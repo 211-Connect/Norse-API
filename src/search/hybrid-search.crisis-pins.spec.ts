@@ -215,6 +215,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     const result = await run();
     expect(crisisRequests()).toHaveLength(0);
     expect(result.crisisPinned).toBeUndefined();
+    expect(result.crisisPinsFailed).toBeUndefined();
     expect(mainRequest().query.pinned.ids).toEqual(['a', 'b', 'c', 'd']);
   });
 
@@ -232,6 +233,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       crisisPins: { count: 3, preferSelfHarm: false },
     });
     expect(result.crisisPinned).toBeUndefined();
+    expect(result.crisisPinsFailed).toBe(true);
     expect(mainRequest().query.pinned.ids).toEqual(['a', 'b', 'c', 'd']);
   });
 

@@ -131,10 +131,6 @@ const mentalHealthEligible = (req: RulesRequest): boolean => {
   );
 };
 
-/**
- * Moves N-MHS-01 to its place in these options: first, or no later than the
- * last visible place (`CUTOFFS.optionsPerQuestion`). Adds nothing.
- */
 export function placeMentalHealth(
   options: QuestionOption[],
   placement: MentalHealthPlacement,
@@ -149,10 +145,6 @@ export function placeMentalHealth(
   return [...rest.slice(0, to), options[from], ...rest.slice(to)];
 }
 
-/**
- * The need question with N-MHS-01 added when `option` is given and the
- * question lacks it, then placed. A null `option` (not eligible) changes nothing.
- */
 export function withMentalHealthOption(
   q: Question,
   placement: MentalHealthPlacement,

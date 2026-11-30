@@ -638,6 +638,7 @@ export class V2SearchService {
       needCountsFailed: _cf1,
       nameClaim,
       crisisPinned,
+      crisisPinsFailed,
       ...firstResponse
     } = first;
 
@@ -854,7 +855,10 @@ export class V2SearchService {
     // settings), a failed name match, or a page or count read that
     // Elasticsearch cut short (the match and the options come from it).
     const degraded =
-      isMarkedNotStorable(searchConfig) || nameFailed || (ruleV1 && partial);
+      isMarkedNotStorable(searchConfig) ||
+      nameFailed ||
+      (ruleV1 && partial) ||
+      crisisPinsFailed === true;
     return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
 }

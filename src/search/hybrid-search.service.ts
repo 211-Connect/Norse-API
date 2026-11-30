@@ -243,11 +243,8 @@ export type HybridSearchResult = SearchResponse & {
    * and a fused order: the org the keyword list names.
    */
   nameClaim?: NameClaim;
-  /**
-   * v2 only, internal (never sent to callers). Present only when crisis pins
-   * were applied: the ids pinned first, in order.
-   */
   crisisPinned?: string[];
+  crisisPinsFailed?: true;
 };
 
 /** Raw top `_score` of the RRF keyword list and of the RRF vector list; 0 when a list has no hit. */
@@ -265,11 +262,6 @@ type HybridSearchOptions = {
   query: SearchResourcesQueryDto;
   body?: SearchResourcesBodyDto;
   needScores?: NeedScore[];
-  /**
-   * v2 only. Pins the best local crisis services (taxonomy RP-1500) first
-   * when the danger popup fires. `preferSelfHarm` leaves abuse hotlines out
-   * of the pins while other crisis services fill them.
-   */
   crisisPins?: { count: number; preferSelfHarm: boolean };
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
@@ -711,6 +703,7 @@ export class HybridSearchService {
       fusedOrder,
       nameClaim,
       crisisPinned,
+      crisisPinsFailed,
     } = await withSpan('hybrid.prepare', async (span) => {
       const prepared = await this.prepareHybridSearch(options, {
         rank: true,
@@ -842,6 +835,7 @@ export class HybridSearchService {
       ...(judges ? { judges } : {}),
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisPinned ? { crisisPinned } : {}),
+      ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
     };
   }
 
@@ -1400,7 +1394,7 @@ export class HybridSearchService {
       : Promise.resolve([]);
 
     const crisisPins = options.crisisPins;
-    const crisisPromise: Promise<string[]> =
+    const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
         ? this.fetchCrisisPins({
             index,
@@ -1483,7 +1477,8 @@ export class HybridSearchService {
     // The claim holds on every sort; only a relevance order is changed by it.
     const namedIds =
       (sort ?? 'relevance') === 'relevance' ? (nameClaim?.pins ?? []) : [];
-    const crisisIds = await crisisPromise;
+    const crisisRead = await crisisPromise;
+    const crisisIds = crisisRead ?? [];
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
     const gatedPinnedIds = [
@@ -1596,6 +1591,7 @@ export class HybridSearchService {
       judges,
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
+      ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
     };
   }
 
@@ -1728,7 +1724,7 @@ export class HybridSearchService {
     queryVector: number[] | undefined;
     count: number;
     preferSelfHarm: boolean;
-  }): Promise<string[]> {
+  }): Promise<string[] | null> {
     const { count, preferSelfHarm } = args;
     const crisisFilters = [
       ...args.filters,
@@ -1773,7 +1769,7 @@ export class HybridSearchService {
       return [...first, ...rest].slice(0, count);
     } catch (error) {
       this.logger.warn(`crisis pins failed: ${(error as Error).message}`);
-      return [];
+      return null;
     }
   }
 

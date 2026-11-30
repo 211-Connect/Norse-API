@@ -3093,6 +3093,16 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(JSON.stringify(res)).not.toContain('crisisPinned');
   });
 
+  it('a failed crisis read makes the answer not storable and never reaches the body', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinsFailed: true }));
+    const { result } = run(okResult({ 'N-FOD': 0.99 }), {}, search);
+    const res = await result;
+    expect(isMarkedNotStorable(res)).toBe(true);
+    expect(JSON.stringify(res)).not.toContain('crisisPinsFailed');
+  });
+
   it('weak match with crisis pins applied: the results are not emptied', async () => {
     const search = jest
       .fn()
