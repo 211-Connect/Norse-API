@@ -51,8 +51,9 @@ const mainResponse = {
 describe('HybridSearchService - population weight (ISS-2693)', () => {
   let service: HybridSearchService;
   let requests: any[];
+  let switchValue: string | undefined;
 
-  beforeEach(async () => {
+  const build = async () => {
     requests = [];
     const esSearch = jest.fn((req: any) => {
       if (req.index === 'hybrid_taxonomies') {
@@ -75,6 +76,7 @@ describe('HybridSearchService - population weight (ISS-2693)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'V2_POPULATION_WEIGHT_ENABLED') return switchValue;
               return undefined;
             }),
           },
@@ -95,6 +97,11 @@ describe('HybridSearchService - population weight (ISS-2693)', () => {
     }).compile();
     service = module.get<HybridSearchService>(HybridSearchService);
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
+  };
+
+  beforeEach(async () => {
+    switchValue = 'true';
+    await build();
   });
 
   const run = (query: string, rankingVersion?: 'v2') =>
@@ -205,5 +212,37 @@ describe('HybridSearchService - population weight (ISS-2693)', () => {
     const boosts = taxonomyBoosts(mainRequest());
     expect(boosts).toHaveProperty([MEN]);
     expect(boosts).toHaveProperty([DV]);
+  });
+
+  describe('V2_POPULATION_WEIGHT_ENABLED switch', () => {
+    it('unset: v2 "my boyfriend hits me" keeps the Men clause, same as v1', async () => {
+      switchValue = undefined;
+      await build();
+      await run('my boyfriend hits me');
+      const v1 = taxonomyBoosts(mainRequest());
+      requests = [];
+      await run('my boyfriend hits me', 'v2');
+      const v2 = taxonomyBoosts(mainRequest());
+      expect(v2).toHaveProperty([MEN]);
+      expect(Object.keys(v2).sort()).toEqual(Object.keys(v1).sort());
+    });
+
+    it.each([
+      [undefined, false],
+      ['false', false],
+      ['true', true],
+      ['TRUE', true],
+      [' true', false],
+    ])('value %j: weight applied = %s', async (value, applied) => {
+      switchValue = value;
+      await build();
+      await run('my boyfriend hits me', 'v2');
+      const boosts = taxonomyBoosts(mainRequest());
+      if (applied) {
+        expect(boosts).not.toHaveProperty([MEN]);
+      } else {
+        expect(boosts).toHaveProperty([MEN]);
+      }
+    });
   });
 });

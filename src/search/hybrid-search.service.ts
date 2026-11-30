@@ -584,6 +584,7 @@ export class HybridSearchService {
   /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
   private readonly keywordLocales: Set<string> | null;
   private readonly urgencyBoostEnabled: boolean;
+  private readonly populationWeightEnabled: boolean;
   private wordRarityKeys = new BoundedKeyRegistry(
     MAX_WORD_RARITY_CACHE_ENTRIES,
   );
@@ -614,6 +615,10 @@ export class HybridSearchService {
     );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),
+      false,
+    );
+    this.populationWeightEnabled = envFlag(
+      this.configService.get<string>('V2_POPULATION_WEIGHT_ENABLED'),
       false,
     );
     this.embeddingCacheEnabled = envFlag(
@@ -1099,12 +1104,14 @@ export class HybridSearchService {
       const predicted = queryVector
         ? await this.getTaxonomyCodes(queryVector, tenantId, preference, v2)
         : [];
-      // v2 only (ISS-2693): a "who it is for" code keeps its boost only when
+      // v2 only (ISS-2693), off unless V2_POPULATION_WEIGHT_ENABLED is true:
+      // a "who it is for" code keeps its boost only when
       // the query names the group. Only the boost builders and the taxonomy
       // list read `boost`; the log reads `predicted`.
-      const boost = v2
-        ? applyPopulationWeight(predicted, queryStr, lang)
-        : predicted;
+      const boost =
+        v2 && this.populationWeightEnabled
+          ? applyPopulationWeight(predicted, queryStr, lang)
+          : predicted;
       return { queryVector, predicted, boost };
     });
     const taxonomyPromise: Promise<RankedList | undefined> | undefined =
