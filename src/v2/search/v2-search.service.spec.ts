@@ -3024,3 +3024,94 @@ describe('V2SearchService name match (question rule v1)', () => {
     expect(search.mock.calls[1][0]).not.toHaveProperty('nameWords');
   });
 });
+
+describe('V2SearchService crisis pins (ISS-2890)', () => {
+  const withEmergency = (score: number) =>
+    okResult(
+      {},
+      {
+        signals: {
+          needs: { status: 'ok', scores: {} },
+          emergency: { status: 'ok', score, floor_hit: false },
+        },
+      },
+    );
+  const judged = (extra: Record<string, unknown> = {}) =>
+    ({
+      ...hybridResponse(),
+      judges: { keyword_top: 0.4, vector_top: 0.3 },
+      ...extra,
+    }) as unknown as SearchResponse;
+  const run = (
+    classifyResult: ClassifyResult,
+    over: Partial<V2SearchQueryDto> = {},
+    search?: jest.Mock,
+  ) => {
+    const built = build({
+      classify: jest.fn().mockResolvedValue(classifyResult),
+      search,
+    });
+    return {
+      ...built,
+      result: built.service.search({
+        headers,
+        query: dto({ query: 'i dont want to be here anymore', ...over }),
+      }),
+    };
+  };
+
+  it('popup band: searchHybrid gets crisisPins count 3 preferring self-harm', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.9));
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+    });
+  });
+
+  it('soft band: no crisisPins', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.3));
+    await result;
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
+  });
+
+  it('caller urgency U-0: crisisPins', async () => {
+    const { searchHybrid, result } = run(okResult({}), { urgency: 'U-0' });
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+    });
+  });
+
+  it('the response body never holds crisisPinned', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1', 'x2'] }));
+    const { result } = run(withEmergency(0.9), {}, search);
+    const res = await result;
+    expect(JSON.stringify(res)).not.toContain('crisisPinned');
+  });
+
+  it('weak match with crisis pins applied: the results are not emptied', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1', 'x2'] }));
+    const { result } = run(okResult({ 'N-FOD': 0.1 }), {}, search);
+    const res = await result;
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(res.search.hits.hits).toHaveLength(1);
+    expect(res.weak_match).not.toBe(true);
+  });
+
+  it('weak match without crisis pins: the results are emptied as before', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(judged())
+      .mockResolvedValueOnce(hybridResponse(0));
+    const { result } = run(okResult({ 'N-FOD': 0.1 }), {}, search);
+    const res = await result;
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toEqual([]);
+  });
+});

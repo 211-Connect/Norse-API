@@ -54,6 +54,8 @@ export interface TenantContext {
 }
 
 export type EmergencyBand = 'popup' | 'soft' | 'none' | 'unknown';
+/** Where Mental Health Support (N-MHS-01) sits in a need question: first, or within the visible options. */
+export type MentalHealthPlacement = 'first' | 'visible';
 export type NeedSource = 'caller' | 'inferred';
 export interface NeedState {
   code: string;
@@ -128,6 +130,12 @@ export interface Decision {
    * Decision 54).
    */
   emergency_band: EmergencyBand;
+  /**
+   * Set in a crisis context (popup band or caller U-0: 'first'; soft band:
+   * 'visible'). finalize re-applies it after the option sort. Internal: not
+   * part of the response.
+   */
+  mental_health_placement?: MentalHealthPlacement;
   /** A shared cache may store the response (ADR 0039 Decision 28). */
   cacheable: boolean;
   needs: NeedState[]; // use + ask only; drops omitted

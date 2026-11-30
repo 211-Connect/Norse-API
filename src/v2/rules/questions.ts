@@ -22,6 +22,7 @@ import {
 } from './sune';
 import {
   EmergencyBand,
+  MentalHealthPlacement,
   Question,
   QuestionOption,
   RulesRequest,
@@ -110,6 +111,64 @@ const needOption = (
     score,
   };
 };
+
+const MENTAL_HEALTH = 'N-MHS-01';
+
+export const mentalHealthPlacement = (
+  band: EmergencyBand | undefined,
+  req: Pick<RulesRequest, 'urgency'>,
+): MentalHealthPlacement | null => {
+  if (band === 'popup' || req.urgency === 'U-0') return 'first';
+  return band === 'soft' ? 'visible' : null;
+};
+
+const mentalHealthEligible = (req: RulesRequest): boolean => {
+  const confirmed = confirmedCodes(req);
+  if (confirmed.includes(NX) || confirmed.includes(MENTAL_HEALTH)) return false;
+  if (passedCodes(req).has(MENTAL_HEALTH)) return false;
+  return !confirmed.some(
+    (c) => isTier2(c) && tier1Of(c) === tier1Of(MENTAL_HEALTH),
+  );
+};
+
+/**
+ * Moves N-MHS-01 to its place in these options: first, or no later than the
+ * last visible place (`CUTOFFS.optionsPerQuestion`). Adds nothing.
+ */
+export function placeMentalHealth(
+  options: QuestionOption[],
+  placement: MentalHealthPlacement,
+): QuestionOption[] {
+  const from = options.findIndex((o) => o.value === MENTAL_HEALTH);
+  const lastVisible = CUTOFFS.optionsPerQuestion - 1;
+  if (from < 0 || (placement === 'visible' && from <= lastVisible)) {
+    return options;
+  }
+  const rest = options.filter((_, i) => i !== from);
+  const to = placement === 'first' ? 0 : lastVisible;
+  return [...rest.slice(0, to), options[from], ...rest.slice(to)];
+}
+
+/**
+ * The need question with N-MHS-01 added when `option` is given and the
+ * question lacks it, then placed. A null `option` (not eligible) changes nothing.
+ */
+export function withMentalHealthOption(
+  q: Question,
+  placement: MentalHealthPlacement,
+  option: QuestionOption | null,
+): Question {
+  if (!option) return q;
+  const has = q.options.some((o) => o.value === MENTAL_HEALTH);
+  const options = has
+    ? q.options
+    : [
+        ...q.options.slice(0, CUTOFFS.optionsPerQuestion - 1),
+        { ...option },
+        ...q.options.slice(CUTOFFS.optionsPerQuestion - 1),
+      ];
+  return { ...q, options: placeMentalHealth(options, placement) };
+}
 
 /** A question that offers need codes (start, area, no_match). */
 export const asksNeeds = (q: Question): boolean => q.type === 'find_need';
@@ -209,6 +268,7 @@ function fallbackAreas(eligible: (code: string) => boolean): string[] {
 export function noMatchQuestion(
   req: RulesRequest,
   tenant: TenantContext,
+  band?: EmergencyBand,
 ): Question | null {
   const confirmed = confirmedCodes(req);
   const passed = passedCodes(req);
@@ -224,10 +284,18 @@ export function noMatchQuestion(
     options: picks.map((c) => needOption(c, 0, tenant)),
     ...needsFlags,
   });
-  q.uncertainty = 1;
-  q.value = valueOf(1, effort(q), 1);
-  q.priority = priorityOf('high', q.value);
-  return q;
+  const placement = mentalHealthPlacement(band, req);
+  const placed = placement
+    ? withMentalHealthOption(
+        q,
+        placement,
+        mentalHealthEligible(req) ? needOption(MENTAL_HEALTH, 0, tenant) : null,
+      )
+    : q;
+  placed.uncertainty = 1;
+  placed.value = valueOf(1, effort(placed), 1);
+  placed.priority = priorityOf('high', placed.value);
+  return placed;
 }
 
 export function buildCandidates(
@@ -410,6 +478,16 @@ export function buildCandidates(
             ...needsFlags,
           }),
         );
+    }
+
+    const placement = mentalHealthPlacement(band, req);
+    if (placement) {
+      const option = mentalHealthEligible(req)
+        ? needOption(MENTAL_HEALTH, sc(MENTAL_HEALTH), tenant)
+        : null;
+      out.forEach((q, i) => {
+        if (asksNeeds(q)) out[i] = withMentalHealthOption(q, placement, option);
+      });
     }
   }
 
