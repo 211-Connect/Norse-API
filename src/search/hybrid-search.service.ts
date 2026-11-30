@@ -71,7 +71,7 @@ import {
   WORD_RARITY_FIELDS,
 } from './internal/text-matching/word-rarity';
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
-import { applyPopulationWeight } from './internal/population-weight/population-weight';
+import * as populationWeight from './internal/population-weight/population-weight';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
 import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
@@ -1110,7 +1110,7 @@ export class HybridSearchService {
       // list read `boost`; the log reads `predicted`.
       const boost =
         v2 && this.populationWeightEnabled
-          ? applyPopulationWeight(predicted, queryStr, lang)
+          ? this.weightPopulation(predicted, queryStr, lang)
           : predicted;
       return { queryVector, predicted, boost };
     });
@@ -2339,6 +2339,21 @@ export class HybridSearchService {
       throw new InternalServerErrorException(
         `Query embedding failed: ${error.message}`,
       );
+    }
+  }
+
+  private weightPopulation(
+    predicted: PredictedTaxonomy[],
+    queryStr: string,
+    lang: string | undefined,
+  ): PredictedTaxonomy[] {
+    try {
+      return populationWeight.applyPopulationWeight(predicted, queryStr, lang);
+    } catch (error) {
+      this.logger.warn(
+        `Population weight failed, using the raw codes: ${error?.message}`,
+      );
+      return predicted;
     }
   }
 

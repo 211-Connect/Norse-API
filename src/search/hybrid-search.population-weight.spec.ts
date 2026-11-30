@@ -6,6 +6,7 @@ import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { MetricsService } from 'src/metrics/metrics.service';
+import * as populationWeight from './internal/population-weight/population-weight';
 
 const headers = {
   'x-tenant-id': 'tenant-a',
@@ -102,6 +103,10 @@ describe('HybridSearchService - population weight (ISS-2693)', () => {
   beforeEach(async () => {
     switchValue = 'true';
     await build();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   const run = (query: string, rankingVersion?: 'v2') =>
@@ -205,6 +210,25 @@ describe('HybridSearchService - population weight (ISS-2693)', () => {
     expect(
       logs.some((l) => l.includes('no group boost') && l.includes(MEN)),
     ).toBe(true);
+  });
+
+  it('v2 falls back to the raw codes when the weight throws, and the log omits the query text', async () => {
+    jest
+      .spyOn(populationWeight, 'applyPopulationWeight')
+      .mockImplementation(() => {
+        throw new Error('weight boom');
+      });
+    const logs: string[] = [];
+    const logger = (service as any).logger;
+    for (const level of ['log', 'warn', 'debug', 'verbose', 'error']) {
+      jest.spyOn(logger, level).mockImplementation((...args: unknown[]) => {
+        logs.push(args.map((a) => String(a)).join(' '));
+      });
+    }
+    await expect(run('my boyfriend hits me', 'v2')).resolves.toBeDefined();
+    expect(taxonomyBoosts(mainRequest())).toHaveProperty([MEN]);
+    expect(logs.some((l) => l.includes('weight boom'))).toBe(true);
+    expect(logs.filter((l) => l.includes('boyfriend'))).toEqual([]);
   });
 
   it('v2 "shelter for men": the Men clause is present', async () => {
