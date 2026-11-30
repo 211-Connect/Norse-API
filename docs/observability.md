@@ -125,7 +125,7 @@ search apart: they all post to the same `_search` path.
 | `v2.rules.decide`, `v2.rules.finalize` | Rules engine |
 | `v2.retrieval` | `HybridSearchService.searchHybrid` |
 | `hybrid.prepare` | Everything before the final request. Attributes: `hybrid.fused`, `hybrid.cutoff`, `hybrid.need_counts` |
-| `hybrid.embed` | Query embedding: cache read, API call on a miss. Attribute: `hybrid.embed_cache_hit` (true when the API was not called), `hybrid.embed_winner` (`local`, `remote`, or `none` when both failed; absent on a cache hit or when `EMBEDDING_LOCAL_BASE_URL` is empty) |
+| `hybrid.embed` | Query embedding: cache read, API call on a miss. Attribute: `hybrid.embed_cache_hit` (true when the API was not called), `hybrid.embed_winner` (`local`, `remote`, or `none` when both failed; absent on v1, on a cache hit, or when `EMBEDDING_LOCAL_BASE_URL` is empty) |
 | `hybrid.word_rarity` | Word rarity: cache read, probe, cache write |
 | `hybrid.cutoff_probe` | Relevance cutoff probe; its Elasticsearch calls are `elasticsearch hybrid_cutoff_head`, `_count`, `_kept`, `_widened` |
 | `hybrid.fused_order` | Rank fusion lists that wait for the taxonomy lookup |
@@ -145,7 +145,12 @@ TraceQL examples: `{ name = "v2.search" && duration > 800ms }`,
 Privacy: a span attribute set by Norse-API code must be on the allowlist in
 [src/tracing-sanitizing-exporter.ts](../src/tracing-sanitizing-exporter.ts), or the
 exporter drops it. Only names, counts, flags and durations go on a span; never search
-text, coordinates or keys. A failed span records the error name, not its message.
+text, coordinates or keys. A failed span from `withSpan` records the error name, not its message. Auto-instrumented
+spans can still carry an error message (Redis, HTTP, Elasticsearch); code must not call
+`recordException` or `setStatus` with text from a Mongo error.
+Mongo and mongoose spans (`db.system` `mongodb` or `mongoose`) also lose `db.query.text`,
+`db.statement`, the exception message and stack, and the status text: a write error
+(for example a duplicate key) holds the stored value. Redis spans keep the command name.
 
 ## URL privacy rules
 

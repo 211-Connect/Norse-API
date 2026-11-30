@@ -284,7 +284,7 @@
             }
           },
           "404": {
-            "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true` (any case), or the tenant in `tenant_id` has `enableV2Api` off."
+            "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
           }
         },
         "tags": [
@@ -589,7 +589,7 @@
             }
           },
           "404": {
-            "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true` (any case), or the tenant in `tenant_id` has `enableV2Api` off."
+            "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
           }
         },
         "tags": [
@@ -880,7 +880,7 @@
             }
           },
           "404": {
-            "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true` (any case), or the tenant in `tenant_id` has `enableV2Api` off."
+            "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
           }
         },
         "tags": [
@@ -891,7 +891,7 @@
   },
   "info": {
     "title": "Norse API: v2 search (draft)",
-    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on.",
+    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.",
     "version": "2.0.0-draft",
     "contact": {}
   },
@@ -1618,6 +1618,10 @@
           "confidence": {
             "type": "number",
             "description": "Model score; inferred needs only."
+          },
+          "description": {
+            "type": "string",
+            "description": "The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today)."
           }
         },
         "required": [
@@ -1701,6 +1705,11 @@
             "type": "string",
             "example": "Help paying rent"
           },
+          "description": {
+            "type": "string",
+            "example": "You may be behind on rent, or you got an eviction notice.",
+            "description": "Need options only: the spoken description of the need (ADR 0039 Decision 31), for the tenant and language of the request. Absent on urgency and emergency options, and when there is no text in that language (English only today)."
+          },
           "parameter": {
             "type": "string",
             "enum": [
@@ -1720,7 +1729,7 @@
           "results_count": {
             "type": "number",
             "nullable": true,
-            "description": "Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number. An option with count 0 is never offered."
+            "description": "Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included (V2_QUESTION_RULE_V1 off: an option with count 0 is never offered)."
           }
         },
         "required": [
@@ -1749,16 +1758,29 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Names the question. The same kind of question has the same id in every search, so an id remembered for one query must not hide a question of another query. Read `placement` and `type` for the display."
           },
           "type": {
             "type": "string",
             "enum": [
               "emergency",
+              "urgency",
+              "need",
               "confirm_urgency",
               "find_need",
               "narrow"
-            ]
+            ],
+            "description": "What it asks about: `emergency`, `urgency` or `need`. The legacy names (`confirm_urgency`, `find_need`, `narrow`) come only when V2_QUESTION_RULE_V1 is off."
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "popup",
+              "before_results",
+              "with_results"
+            ],
+            "description": "Where it shows: popup over everything; the find page before results; the refine card beside results. Absent when V2_QUESTION_RULE_V1 is off (legacy shape)."
           },
           "importance": {
             "type": "string",
@@ -1767,22 +1789,28 @@
               "high",
               "medium",
               "low"
-            ]
+            ],
+            "description": "Legacy shape only (V2_QUESTION_RULE_V1 off). Removed from the new shape: read `placement`."
           },
           "value": {
-            "type": "number"
+            "type": "number",
+            "description": "Legacy shape only."
           },
           "priority": {
-            "type": "number"
+            "type": "number",
+            "description": "Legacy shape only."
           },
           "uncertainty": {
-            "type": "number"
+            "type": "number",
+            "description": "Legacy shape only."
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "description": "Legacy shape only."
           },
           "step": {
-            "type": "number"
+            "type": "number",
+            "description": "Legacy shape only."
           },
           "stem": {
             "type": "string"
@@ -1801,10 +1829,11 @@
             "type": "boolean"
           },
           "none_of_these": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Flag only. The Norse UI draws no 'None of these' button and ignores it (Lucas, 2026-11-23); it stays in the contract for other clients."
           },
           "hotlines": {
-            "description": "Emergency question only. One tap calls a number.",
+            "description": "Emergency question only: the numbers to show, in display order (tenant numbers, else 988 and 911). A safe urgency answer (U-1 to U-4) removes the question and its numbers. One tap calls a number.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2HotlineDto"
@@ -1814,17 +1843,29 @@
         "required": [
           "id",
           "type",
-          "importance",
-          "value",
-          "priority",
-          "uncertainty",
-          "reason",
-          "step",
           "stem",
           "options",
           "multi_select",
           "allow_other",
           "none_of_these"
+        ]
+      },
+      "V2NoticeDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "may_not_match"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
         ]
       },
       "V2ClarificationDto": {
@@ -1834,11 +1875,27 @@
             "type": "string"
           },
           "questions": {
-            "description": "At most 3, ranked.",
+            "description": "At most 3 per answer, ranked. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2QuestionDto"
             }
+          },
+          "notice": {
+            "description": "Set only when the text has no clear need and the hits do not hold the query words (rule R5): the results may not match.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2NoticeDto"
+              }
+            ]
+          },
+          "phone_line": {
+            "description": "A number to call. Set when the search has no results (weak match or zero results) and in rule R5.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2HotlineDto"
+              }
+            ]
           }
         },
         "required": [
