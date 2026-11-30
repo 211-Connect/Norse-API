@@ -103,6 +103,34 @@ export const POPULATION_WEIGHT = 0;
  */
 export const COMPOUND_NOT_NAMED_WEIGHT = 0;
 
+/**
+ * Group words added in code, because tenants differ in which use_references
+ * they hold (Children has none in any tenant). Applied by code prefix. They
+ * only add words; a tenant's use_references are never removed.
+ */
+export const IDENTITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  'YB-9500.1500': ['Kids', 'Kiddos'],
+  'YB-8000': ['Seniors', 'Elderly', 'Elders', 'Aged'],
+  'YB-9500.0500': ['Teens', 'Teenagers'],
+  'YB-9500.3300': ['Babies'],
+};
+
+export function aliasesFor(code: string): string[] {
+  const out: string[] = [];
+  for (const part of code.split('*').map((s) => s.trim())) {
+    for (const [key, words] of Object.entries(IDENTITY_ALIASES)) {
+      if (
+        part === key ||
+        part.startsWith(`${key}.`) ||
+        part.startsWith(`${key}-`)
+      ) {
+        out.push(...words);
+      }
+    }
+  }
+  return out;
+}
+
 export interface PopulationWeightOptions {
   weight?: number;
   compoundWeight?: number;
@@ -707,7 +735,10 @@ export function applyPopulationWeight<T extends WeightablePrediction>(
     if (!label) return null;
     const parts = identityParts(p.code, p.name);
     return {
-      words: groupWords(label, p.useReferences ?? []),
+      words: groupWords(label, [
+        ...(p.useReferences ?? []),
+        ...aliasesFor(p.code),
+      ]),
       actorProne: parts.codes.some(
         (c, i) => parts.identity[i] && /^Y[ST]/.test(c),
       ),

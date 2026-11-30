@@ -1,4 +1,5 @@
 import {
+  aliasesFor,
   applyPopulationWeight,
   groupWords,
   identityLabel,
@@ -463,4 +464,73 @@ describe('applyPopulationWeight: violence stems that start ordinary words (David
       );
     },
   );
+});
+
+describe('applyPopulationWeight: code-side group aliases', () => {
+  const keeps = (c: string, name: string, q: string) => {
+    const input = [code(c, name)];
+    expect(applyPopulationWeight(input, q, 'en')).toEqual(input);
+  };
+  const zeroes = (c: string, name: string, q: string) => {
+    const input = [code(c, name)];
+    expect(applyPopulationWeight(input, q, 'en')[0].score).toBe(0);
+  };
+
+  it.each(['dental care for kids', 'help for my kids'])(
+    'keeps Children without use references for "%s"',
+    (q) => keeps('YB-9500.1500', 'Children', q),
+  );
+
+  it('keeps Primary School Age Children for kids', () => {
+    keeps(
+      'YB-9500.1500-680',
+      'Primary School Age Children',
+      'after school program for kids',
+    );
+  });
+
+  it.each(['meals for seniors', 'food help for elderly'])(
+    'keeps Older Adults without use references for "%s"',
+    (q) => keeps('YB-8000', 'Older Adults', q),
+  );
+
+  it('keeps Adolescents and Infants for their aliases', () => {
+    keeps('YB-9500.0500', 'Adolescents', 'counseling for teens');
+    keeps('YB-9500.3300', 'Infants/Toddlers', 'diapers for babies');
+  });
+
+  it('still zeroes when the query names no group', () => {
+    zeroes('YB-9500.1500', 'Children', 'dental care');
+  });
+
+  it.each(['my boyfriend hits me', 'my older brother hits me'])(
+    'still zeroes Older Adults for "%s"',
+    (q) => zeroes('YB-8000', 'Older Adults', q),
+  );
+
+  it('does not give child aliases to Youth', () => {
+    zeroes('YB-9500', 'Youth', 'dental care for kids');
+  });
+
+  it('a compound code gets the aliases of its identity part', () => {
+    keeps(
+      'BH-1800.8500 * YB-8000',
+      'Homeless Shelter * Older Adults',
+      'homeless shelter for seniors',
+    );
+  });
+});
+
+describe('aliasesFor', () => {
+  it('matches the key, key.x and key-x', () => {
+    expect(aliasesFor('YB-9500.1500')).toContain('Kids');
+    expect(aliasesFor('YB-9500.1500-680')).toContain('Kids');
+    expect(aliasesFor('YB-8000.1000')).toContain('Seniors');
+  });
+
+  it('does not match without a separator or on a parent code', () => {
+    expect(aliasesFor('YB-9500.15000')).toEqual([]);
+    expect(aliasesFor('YB-9500')).toEqual([]);
+    expect(aliasesFor('YB-80001')).toEqual([]);
+  });
 });
