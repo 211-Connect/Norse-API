@@ -34,6 +34,7 @@ import {
   claimName,
   nameHit,
   nameTypoClauses,
+  serviceLift,
 } from './internal/name-match/name-match';
 import { EmbeddingResponse, Aggregations } from './types';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -361,6 +362,7 @@ const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
 // services on 2026-11-16.
 const RRF_NEED_LIST_WEIGHT = 1;
+const RRF_SERVICE_NAME_LIST_WEIGHT = 2;
 // RRF weight of the near-you (proximity) list. Low on purpose: it restores
 // locality without hiding a strong match that is far away (ISS-2796).
 const RRF_PROXIMITY_RELEVANCE_WEIGHT = 0.5;
@@ -1397,6 +1399,7 @@ export class HybridSearchService {
     let fusedIds: string[] | undefined;
     let judges: Judges | undefined;
     let nameHits: NameHits | undefined;
+    let claimOrder: string[] | undefined;
     if (fuseEligible) {
       // `baseFilters` already holds the relevance-cutoff `ids` filter when the
       // cutoff ran, so the lists only see kept services. The cutoff decides
@@ -1420,6 +1423,7 @@ export class HybridSearchService {
       );
       fusedIds = fusedOrder.ids;
       nameHits = fusedOrder.names;
+      claimOrder = fusedOrder.claimIds;
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
 
@@ -1440,7 +1444,7 @@ export class HybridSearchService {
             words: options.nameWords!,
             list: nameHits,
             unknownWords: wordRarity?.unknown ?? null,
-            fusedIds,
+            fusedIds: claimOrder ?? fusedIds,
           })
         : undefined;
     // The claim holds on every sort; only a relevance order is changed by it.
@@ -1750,7 +1754,12 @@ export class HybridSearchService {
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
     nearYou: boolean;
-  }): Promise<{ ids?: string[]; judges?: Judges; names: NameHits }> {
+  }): Promise<{
+    ids?: string[];
+    claimIds?: string[];
+    judges?: Judges;
+    names: NameHits;
+  }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
 
@@ -1831,13 +1840,19 @@ export class HybridSearchService {
         this.logger.warn('RRF every list failed, using summed ranking');
         return { names };
       }
-      const kept = reciprocalRankFusion(lists, RRF_K, weights).slice(
-        0,
-        RRF_LIST_SIZE,
-      );
+      const lift = args.nameWords?.length
+        ? serviceLift(args.nameWords, names)
+        : [];
+      const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
+      const liftedWeights =
+        lift.length > 0 ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT] : weights;
+      const fuseKept = (ls: string[][], ws: number[]) =>
+        reciprocalRankFusion(ls, RRF_K, ws).slice(0, RRF_LIST_SIZE);
+      const kept = fuseKept(liftedLists, liftedWeights);
       if (kept.length === 0) return { judges, names };
 
       let ordered = kept;
+      let claimOrder = lift.length > 0 ? fuseKept(lists, weights) : undefined;
       if (args.nearYou && args.coords?.length === 2) {
         const proximity = await this.runProximityList(
           args,
@@ -1851,14 +1866,18 @@ export class HybridSearchService {
           return [] as string[];
         });
         if (proximity.length > 0) {
-          const inKept = new Set(kept);
-          ordered = reciprocalRankFusion([...lists, proximity], RRF_K, [
-            ...weights,
-            RRF_PROXIMITY_RELEVANCE_WEIGHT,
-          ]).filter((id) => inKept.has(id));
+          const nearer = (ls: string[][], ws: number[], pool: string[]) => {
+            const inPool = new Set(pool);
+            return reciprocalRankFusion([...ls, proximity], RRF_K, [
+              ...ws,
+              RRF_PROXIMITY_RELEVANCE_WEIGHT,
+            ]).filter((id) => inPool.has(id));
+          };
+          ordered = nearer(liftedLists, liftedWeights, kept);
+          claimOrder = claimOrder && nearer(lists, weights, claimOrder);
         }
       }
-      return { ids: ordered, judges, names };
+      return { ids: ordered, claimIds: claimOrder, judges, names };
     } catch (error) {
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,

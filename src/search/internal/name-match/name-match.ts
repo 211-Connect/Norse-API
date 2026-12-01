@@ -6,6 +6,7 @@ import {
   holdsAllWords,
   holdsWord,
   queryTokens,
+  withinEdits,
   withinOneEdit,
 } from '../text-matching/word-match';
 
@@ -14,11 +15,6 @@ import {
  * hits already hold the org names and passed the request's filters (radius,
  * area, cutoff), so a named org is inside them on every sort and no other read
  * is needed.
- *
- * The list also answers a second question: is the query
- * the (near) full name of one service of one org? That counts like a named
- * org. The org rule goes first. The service rule runs only when no org is
- * named and no veto fired.
  */
 
 const NAME = {
@@ -42,14 +38,11 @@ const NAME = {
   typoMinLength: 5,
 };
 
-/** The service name rule (2026-11-24, measured offline). */
-const SERVICE = {
-  // The share of the service name's core words that the query holds.
-  coverMin: 0.75,
-  // Fewest query tokens: one word is a topic, not a name.
+const LIFT = {
   tokensMin: 2,
-  // Most fitting services; more is a type of service, not one name.
-  fitMax: 10,
+  orgWayMax: 10,
+  max: 10,
+  twoTypoLength: 8,
 };
 
 /** What the keyword list returns per hit for the name match. */
@@ -91,19 +84,7 @@ export type NameClaim = {
   veto: 'generic' | 'topic' | null;
   /** The ids that lead a relevance order, in the fused order. */
   pins: string[];
-  /**
-   * The services the query names, in the fused order. Present only when a
-   * service is named; `org_ids` is then empty.
-   */
-  service_ids?: string[];
 };
-
-/** Does the claim name an org or a service? */
-export function isNamed(claim?: NameClaim): boolean {
-  return (
-    (claim?.org_ids.length ?? 0) > 0 || (claim?.service_ids?.length ?? 0) > 0
-  );
-}
 
 export function nameHit(id: string, source: unknown): NameHit {
   const src = (source ?? {}) as Record<string, unknown>;
@@ -252,22 +233,15 @@ export function nameMatch(
     : null;
 }
 
-/**
- * Many hits hold the words but few have them in the name: a common word, not a
- * name. `nameOf` is the name that is read; the org name stands by default.
- */
-export function genericName(
-  words: string[],
-  hits: NameHit[],
-  nameOf: (h: NameHit) => string = (h) => h.org_name ?? '',
-): boolean {
+/** Many hits hold the words but few have them in the org name: a common word, not a name. */
+export function genericName(words: string[], hits: NameHit[]): boolean {
   const qt = queryTokens(words);
   if (qt.length === 0) return false;
   const holders = hits.filter((h) => {
     const xt = new Set(queryWords(h.text));
     return qt.every((t) => holdsWord(t, xt));
   });
-  const inName = holders.filter((h) => holdsAllWords(words, nameOf(h)));
+  const inName = holders.filter((h) => holdsAllWords(words, h.org_name ?? ''));
   return (
     holders.length >= NAME.genericMinHolders &&
     inName.length / holders.length < NAME.genericNameShareMax
@@ -311,92 +285,6 @@ const offeredByOthers = (words: string[], hits: NameHit[]): boolean =>
       holdsAllWords(words, h.service_name.replace(SERVICE_SUFFIX, '')),
   );
 
-const byIdOf = (hits: NameHit[]) => new Map(hits.map((h) => [h.id, h]));
-
-/** The hits of the top `topN` ids of the order. */
-const topHits = (order: string[], byId: Map<string, NameHit>): NameHit[] =>
-  order.slice(0, NAME.topN).flatMap((id) => byId.get(id) ?? []);
-
-/** The ids that lead a relevance order: the fused order, then the rest. */
-function pinIds(
-  hits: NameHit[],
-  order: string[],
-  keep: (h: NameHit) => boolean,
-): string[] {
-  const byId = byIdOf(hits);
-  const rest = hits.map((h) => h.id).filter((id) => !order.includes(id));
-  return [...order, ...rest]
-    .filter((id) => {
-      const h = byId.get(id);
-      return h !== undefined && keep(h);
-    })
-    .slice(0, NAMED_ORG_PIN_MAX);
-}
-
-/**
- * The core of a service name: without the ' offered by ...' tail, and without
- * everything from the first ' - ' or '(' ('Food Pantry - Ballard').
- */
-const serviceCore = (name: string): string[] =>
-  queryWords(
-    name
-      .replace(SERVICE_SUFFIX, '')
-      .replace(/\s[-\u2013]\s.*$/, '')
-      .replace(/\(.*$/, ''),
-  ).filter((w) => !NAME_FUNCTION.has(w));
-
-const plural = (a: string, b: string): boolean =>
-  a === b || a === b + 's' || b === a + 's';
-
-/**
- * The service the query names, or null. The query is the (near) full name of
- * services of one org. Nothing is named when:
- * - a service of another org holds the words (the name is shared);
- * - the words are a topic of the directory, or only taxonomy words (WellSky
- *   names services after taxonomy terms);
- * - too many services fit, or the words are a common word in the top hits;
- * - the org or the taxonomy of a fitting service is unknown.
- */
-function serviceClaim(
-  words: string[],
-  hits: NameHit[],
-  order: string[],
-): string[] | null {
-  const qt = queryTokens(words);
-  if (qt.length < SERVICE.tokensMin) return null;
-  const fits = hits.filter((h) => {
-    const core = serviceCore(h.service_name);
-    if (core.length === 0) return false;
-    if (!qt.every((t) => core.some((w) => plural(t, w)))) return false;
-    const covered = core.filter((w) => words.some((t) => plural(t, w)));
-    return covered.length / core.length >= SERVICE.coverMin;
-  });
-  if (fits.length === 0) return null;
-  if (fits.some((h) => !h.org_name || h.taxonomy_names.length === 0)) {
-    return null;
-  }
-  const orgOf = (h: NameHit) => (h.org_name ?? '').toLowerCase();
-  const holders = hits.filter(
-    (h) =>
-      holdsAllWords(words, h.service_name.replace(SERVICE_SUFFIX, '')) ||
-      holdsAllWords(words, h.org_name ?? ''),
-  );
-  if (new Set([...holders, ...fits].map(orgOf)).size > 1) return null;
-  const terms = hits.flatMap((h) => h.taxonomy_names);
-  if (topicPhrase(words, terms)) return null;
-  const termWords = new Set(terms.flatMap((t) => queryWords(t)));
-  if (qt.every((t) => holdsWord(t, termWords))) return null;
-  if (fits.length > SERVICE.fitMax) return null;
-  const order20 = topHits(order, byIdOf(hits));
-  const both = (h: NameHit) => `${h.org_name ?? ''} ${h.service_name}`;
-  if (genericName(words, order20, both)) return null;
-  const ids = new Set(fits.map((h) => h.id));
-  return [
-    ...order.filter((id) => ids.has(id)),
-    ...fits.map((h) => h.id).filter((id) => !order.includes(id)),
-  ];
-}
-
 /**
  * The org(s) the query names, read from the keyword list.
  *
@@ -406,9 +294,6 @@ function serviceClaim(
  * offers a service by these words. Without a claim the ranking and the
  * questions stay as they are. A claim is dropped when the words are a topic of
  * the directory or a common word in the top hits.
- *
- * A query that names no org may name one service of one
- * org (`service_ids`). The org rule wins, and a veto of the org rule is final.
  */
 export function claimName(i: {
   words: string[];
@@ -447,17 +332,7 @@ export function claimName(i: {
     );
     named = nameMatch(words, candidates);
   }
-  const byId = byIdOf(hits);
-  const order = i.fusedIds ?? hits.map((h) => h.id);
-  if (!named || (!named.start && offeredByOthers(words, hits))) {
-    const service = serviceClaim(i.words, hits, order);
-    if (!service) return none;
-    return {
-      ...none,
-      service_ids: service,
-      pins: pinIds(hits, order, (h) => service.includes(h.id)),
-    };
-  }
+  if (!named || (!named.start && offeredByOthers(words, hits))) return none;
 
   if (
     topicPhrase(
@@ -467,16 +342,77 @@ export function claimName(i: {
   ) {
     return { ...none, veto: 'topic' };
   }
-  if (genericName(words, topHits(order, byId))) {
-    return { ...none, veto: 'generic' };
-  }
+  const byId = new Map(hits.map((h) => [h.id, h]));
+  const order = i.fusedIds ?? hits.map((h) => h.id);
+  const top = order.slice(0, NAME.topN).flatMap((id) => byId.get(id) ?? []);
+  if (genericName(words, top)) return { ...none, veto: 'generic' };
 
   const ids = new Set(named.org_ids);
+  const own = (id: string) => ids.has(byId.get(id)?.org_id ?? '');
+  const rest = hits.map((h) => h.id).filter((id) => !order.includes(id));
   return {
     ...none,
     org_ids: named.org_ids,
-    pins: pinIds(hits, order, (h) => ids.has(h.org_id ?? '')),
+    pins: [...order, ...rest].filter(own).slice(0, NAMED_ORG_PIN_MAX),
   };
+}
+
+const stem = (w: string): string => {
+  if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) {
+    return w.slice(0, -1);
+  }
+  return w;
+};
+
+const stems = (text: string): string[] => queryWords(text).map(stem);
+
+const sameWord = (query: string, word: string): boolean => {
+  if (query === word) return true;
+  if (query.length < NAME.typoMinLength) return false;
+  return query.length < LIFT.twoTypoLength
+    ? withinOneEdit(query, word)
+    : withinEdits(query, word, 2);
+};
+
+const holdsEvery = (query: string[], text: string): boolean => {
+  const words = stems(text);
+  return query.every((q) => words.some((w) => sameWord(q, w)));
+};
+
+const liftServiceName = (name: string): string =>
+  name.replace(/\s+\|.*$/, '').replace(/\s+offered\s+(?:by|at)\s.*$/i, '');
+
+function orgWordFits(query: string[], hits: NameHit[]): NameHit[] {
+  const categories = new Set(
+    hits.flatMap((h) => h.taxonomy_names).flatMap(stems),
+  );
+  const asked = query.filter((q) => !categories.has(q));
+  const fits = hits.filter((h) => {
+    if (h.org_name === null) return false;
+    const org = [h.org_name, ...h.alternate_names].join(' ');
+    return (
+      stems(org).some(
+        (w) => !categories.has(w) && asked.some((q) => sameWord(q, w)),
+      ) &&
+      holdsEvery(query, `${org} ${liftServiceName(h.service_name)} ${h.text}`)
+    );
+  });
+  const orgs = new Set(fits.map((h) => h.org_name?.toLowerCase()));
+  return orgs.size === 1 && fits.length <= LIFT.orgWayMax ? fits : [];
+}
+
+export function serviceLift(words: string[], list: NameHits): string[] {
+  const query = queryTokens(words).map(stem);
+  if (list.state !== 'ok' || query.length < LIFT.tokensMin) return [];
+  const byOrg = orgWordFits(query, list.hits);
+  const fits =
+    byOrg.length > 0
+      ? byOrg
+      : list.hits.filter((h) =>
+          holdsEvery(query, liftServiceName(h.service_name)),
+        );
+  return fits.slice(0, LIFT.max).map((h) => h.id);
 }
 
 /** The query words a name match reads; empty: there is no name to look for. */
