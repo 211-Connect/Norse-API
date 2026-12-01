@@ -52,7 +52,7 @@ const INTEGER_PARAMETERS = new Set(['page', 'limit', 'distance', 'age']);
 // fraction). On v2 the cut uses the dynamic ladder only (ADR 0039 Decision 77).
 const V2_PARAMETER_DESCRIPTIONS: Record<string, string> = {
   relevance_cutoff:
-    '`on` trims low-relevance results; `off` (default) returns the full matched set. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.',
+    '`on` trims low-relevance results; `off` returns the full matched set. Absent: `on` when the server runs the fused cut (`V2_CUTOFF_WINDOW`), else `off`. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.',
 };
 
 const V2_DESCRIPTION = [

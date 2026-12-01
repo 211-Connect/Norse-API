@@ -121,6 +121,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   'query_type',
   'query',
   'coords',
+  'relevance_cutoff',
 ] as const) {
   // v1 drops a malformed coords value and passes any number through, so
   // `Infinity,0` was a 500 and `200,100` searched an impossible point (break
@@ -145,18 +146,14 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @Max(300)
   limit: number = 25;
 
-  // Off by default in v2 until a dev Tempo trace shows the cost (Lucas
-  // 2026-11-19, final); `on` turns it on. The service leaves it off for an
-  // empty query (browse).
   @ApiPropertyOptional({
     enum: RELEVANCE_CUTOFF_VALUES,
-    default: 'off',
     description:
-      'Trims low-relevance results. `off` by default; `on` trims when there is query text. Empty query: always off. See v1 for the rule.',
+      'Trims low-relevance results. Absent: `on` when the server runs the fused cut (`V2_CUTOFF_WINDOW`), else `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule.',
   })
   @IsOptional()
   @IsEnum(RELEVANCE_CUTOFF_VALUES)
-  relevance_cutoff?: RelevanceCutoffValue = 'off';
+  relevance_cutoff?: RelevanceCutoffValue;
 
   // v1 also takes a string array or an AND/OR object. v2 has no use for them:
   // they reached the search as "food,rent" or "[object Object]" (break run

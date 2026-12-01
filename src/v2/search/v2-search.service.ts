@@ -511,7 +511,22 @@ export class V2SearchService {
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
   }): Promise<V2SearchResponseDto> {
-    return withSpan('v2.search', (span) => this.runCached(args, span));
+    const query = this.withCutoffDefault(args.query);
+    return withSpan('v2.search', (span) =>
+      this.runCached({ ...args, query }, span),
+    );
+  }
+
+  private cutoffWindowEnabled(): boolean {
+    return envFlag(this.configService.get<string>('V2_CUTOFF_WINDOW'), false);
+  }
+
+  /** Absent `relevance_cutoff`: on with the fused cut, else off. An explicit value wins. */
+  private withCutoffDefault(query: V2SearchQueryDto): V2SearchQueryDto {
+    if (query.relevance_cutoff) return query;
+    return Object.assign(Object.create(Object.getPrototypeOf(query)), query, {
+      relevance_cutoff: this.cutoffWindowEnabled() ? 'on' : 'off',
+    });
   }
 
   private async runCached(
@@ -521,10 +536,7 @@ export class V2SearchService {
     const key = answerCacheKey({
       ...args,
       ruleV1: this.ruleV1(),
-      cutoffWindow: envFlag(
-        this.configService.get<string>('V2_CUTOFF_WINDOW'),
-        false,
-      ),
+      cutoffWindow: this.cutoffWindowEnabled(),
     });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
