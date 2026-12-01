@@ -15,7 +15,6 @@ const isAnswer = (value: unknown): value is V2SearchResponseDto => {
   );
 };
 
-/** `intent.query` echoes the typed text, which is not kept in Redis. */
 const withEchoedText = (
   answer: V2SearchResponseDto,
   query: string | null,
@@ -24,11 +23,6 @@ const withEchoedText = (
   intent: { ...answer.intent, query },
 });
 
-/**
- * Finished `/v2/search` answers in the request Redis. The caller decides what
- * may be stored: never a degraded answer, never one with the emergency
- * question. A Redis failure is a miss (RequestCacheService never rejects here).
- */
 @Injectable()
 export class V2AnswerCache {
   constructor(
@@ -56,7 +50,6 @@ export class V2AnswerCache {
     );
   }
 
-  /** `V2_ANSWER_CACHE_TTL_MS`. 0 would mean "never expires", so it is not accepted. */
   private ttlMs(): number {
     const ms = Number(this.config.get<string>('V2_ANSWER_CACHE_TTL_MS'));
     return Number.isInteger(ms) && ms > 0 ? ms : DEFAULT_V2_ANSWER_CACHE_TTL_MS;

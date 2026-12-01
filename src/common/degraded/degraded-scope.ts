@@ -2,16 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 const scope = new AsyncLocalStorage<{ degraded: boolean }>();
 
-/**
- * Call where a failure is swallowed and the answer goes on with less. Outside
- * `runTrackingDegraded` it does nothing.
- */
 export function noteDegraded(): void {
   const state = scope.getStore();
   if (state) state.degraded = true;
 }
 
-/** Runs `run` and reports whether anything under it called `noteDegraded`. */
 export async function runTrackingDegraded<T>(
   run: () => Promise<T>,
 ): Promise<{ result: T; degraded: boolean }> {
@@ -26,11 +21,6 @@ class DegradedValue<T> extends Error {
   }
 }
 
-/**
- * For a get-or-set cache: a value computed with a degradation is thrown through
- * the cache, so it is not stored, and every caller that shares the computation
- * gets the value and the note.
- */
 export async function getOrSetComplete<T>(
   getOrSet: (compute: () => Promise<T>) => Promise<T>,
   compute: () => Promise<T>,
@@ -48,7 +38,6 @@ export async function getOrSetComplete<T>(
   }
 }
 
-/** An Elasticsearch 200 that holds only a part of the answer. */
 export function isPartialElasticsearchResult(result: unknown): boolean {
   const body = result as {
     timed_out?: unknown;

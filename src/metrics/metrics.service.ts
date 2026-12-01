@@ -48,7 +48,7 @@ export type DownstreamOutcome = 'ok' | 'timeout' | 'error';
 
 export type CacheName =
   | 'request-redis' // RequestCacheService (Redis)
-  | 'v2-answer' // V2AnswerCache, finished /v2/search answers (request Redis)
+  | 'v2-answer'
   | 'analytics-lru' // AnalyticsCacheService L1, in-process LRU
   | 'analytics-redis' // AnalyticsCacheService L2, app Redis
   | 'tenant-config-lru' // TenantConfigService in-process LRUs

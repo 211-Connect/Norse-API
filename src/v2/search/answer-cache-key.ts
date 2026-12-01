@@ -20,13 +20,6 @@ const sortedKeys = (_key: string, value: unknown): unknown =>
       )
     : value;
 
-/**
- * answer:v2:{tenant}:{sha256 of the whole validated request}
- *
- * Every query and body field goes in, so a new parameter is part of the key
- * without a change here. The text is not normalized: the answer echoes it.
- * Hashed: keys never hold search text or coordinates.
- */
 export const answerCacheKey = ({
   headers,
   query,

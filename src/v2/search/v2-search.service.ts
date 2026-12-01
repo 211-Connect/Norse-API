@@ -357,7 +357,17 @@ export class V2SearchService {
    * `SearchService.searchPins`, the same `resolveArea` as `search`. Weak match
    * is not checked on pins (known limit).
    */
-  async pins({
+  async pins(args: {
+    headers: HeadersDto;
+    query: V2SearchQueryDto;
+  }): Promise<SearchPinsResponseDto> {
+    const { result, degraded } = await runTrackingDegraded(() =>
+      this.runPins(args),
+    );
+    return degraded ? markNotStorable(result) : result;
+  }
+
+  private async runPins({
     headers,
     query: dto,
   }: {
@@ -504,10 +514,6 @@ export class V2SearchService {
     return withSpan('v2.search', (span) => this.runCached(args, span));
   }
 
-  /**
-   * A stored answer skips the whole pipeline. Only a storable, complete answer
-   * with no emergency question is stored.
-   */
   private async runCached(
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
@@ -522,7 +528,8 @@ export class V2SearchService {
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
-    if (!degraded && !asksEmergency && !isMarkedNotStorable(result)) {
+    if (degraded || asksEmergency) return markNotStorable(result);
+    if (!isMarkedNotStorable(result)) {
       void this.answerCache.write(key, result);
     }
     return result;

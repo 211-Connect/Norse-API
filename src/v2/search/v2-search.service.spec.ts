@@ -93,7 +93,6 @@ function build(opts: {
   searchPins?: jest.Mock;
   /** V2_QUESTION_RULE_V1. Default 'true': the suites below test question rule v1. Any other value (or 'off') runs development's engine. */
   ruleV1?: string;
-  /** Default: always a miss. */
   answerCache?: V2AnswerCache;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
@@ -2000,6 +1999,34 @@ describe('V2SearchService.pins', () => {
     expect(searchPins.mock.calls[1][0]).not.toHaveProperty('urgencyBoost');
   });
 
+  const freshPins = () => jest.fn(async () => ({ ...pinsResponse }));
+
+  it('lets a shared cache store complete pins', async () => {
+    const { service } = build({ searchPins: freshPins() });
+    const res = await service.pins({ headers, query: dto({ query: 'food' }) });
+    expect(isMarkedNotStorable(res)).toBe(false);
+  });
+
+  it('marks pins not storable when a fallback ran (embedding, a list)', async () => {
+    const { service } = build({
+      searchPins: jest.fn(async () => {
+        noteDegraded();
+        return { ...pinsResponse };
+      }),
+    });
+    const res = await service.pins({ headers, query: dto({ query: 'food' }) });
+    expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
+  it('marks pins not storable when classify failed', async () => {
+    const { service } = build({
+      classify: jest.fn().mockResolvedValue(errorResult()),
+      searchPins: freshPins(),
+    });
+    const res = await service.pins({ headers, query: dto({ query: 'food' }) });
+    expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
   it('turns a missing index into a 400', async () => {
     const searchPins = jest.fn().mockRejectedValue({
       meta: { body: { error: { type: 'index_not_found_exception' } } },
@@ -2902,7 +2929,7 @@ describe('V2SearchService name match (question rule v1)', () => {
     ['a failed shard', { _shards: { failed: 1 } }, true],
     ['complete', { _shards: { failed: 0 } }, false],
   ])(
-    'the page the question reads: %s; stored only when complete; off: stored',
+    'the page the question reads: %s; stored only when complete, on and off',
     async (_n, over, notStored) => {
       for (const ruleV1 of ['true', 'off']) {
         const base = page({ nameClaim: claim() });
@@ -2915,13 +2942,13 @@ describe('V2SearchService name match (question rule v1)', () => {
           headers,
           query: dto({ query: 'compass housing' }),
         });
-        expect(isMarkedNotStorable(res)).toBe(ruleV1 === 'true' && notStored);
+        expect(isMarkedNotStorable(res)).toBe(notStored);
       }
     },
   );
 
   it.each(['true', 'off'])(
-    'an unreadable total (%s): not stored with the rule on; off as before',
+    'an unreadable total (%s): not stored',
     async (ruleV1) => {
       const r = page({ nameClaim: claim(), totalCounted: false });
       const b = build({ ruleV1, search: jest.fn().mockResolvedValue(r) });
@@ -2929,12 +2956,12 @@ describe('V2SearchService name match (question rule v1)', () => {
         headers,
         query: dto({ query: 'compass housing' }),
       });
-      expect(isMarkedNotStorable(res)).toBe(ruleV1 === 'true');
+      expect(isMarkedNotStorable(res)).toBe(true);
     },
   );
 
   it.each(['true', 'off'])(
-    'a failed count read (%s): not stored with the rule on; never in the response',
+    'a failed count read (%s): not stored; never in the response',
     async (ruleV1) => {
       const b = build({
         ruleV1,
@@ -2948,7 +2975,7 @@ describe('V2SearchService name match (question rule v1)', () => {
         headers,
         query: dto({ query: 'compass housing' }),
       });
-      expect(isMarkedNotStorable(res)).toBe(ruleV1 === 'true');
+      expect(isMarkedNotStorable(res)).toBe(true);
       expect(res).not.toHaveProperty('needCountsFailed');
     },
   );
@@ -3216,6 +3243,8 @@ describe('V2SearchService finished-answer cache', () => {
     const r = await searchTwice(opts, query, requestHeaders);
     expect(r.store.size).toBe(0);
     expect(r.searchHybrid.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(isMarkedNotStorable(r.first)).toBe(true);
+    expect(isMarkedNotStorable(r.second)).toBe(true);
     return r;
   };
 
