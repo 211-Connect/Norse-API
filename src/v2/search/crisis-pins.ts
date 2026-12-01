@@ -53,15 +53,38 @@ export const CRISIS_DROP_GROUPS: CrisisDropGroup[] = [
 const NINE_EIGHT_EIGHT_OR_SELF_HARM = [
   /(?<!\d[-. ]?)988(?![-. ]?\d)/,
   /\bself[\s-]*harm(s|ed|ing)?\b/,
-  /\b(quiero|quisiera|deseo|voy a|pienso en|ganas de) (hacerme dano|lastimarme|herirme|cortarme)\b/,
-  /\bme (quiero|voy a) (hacer dano|lastimar|herir|cortar)\b/,
-  /\bme estoy (haciendo dano|lastimando|cortando)\b/,
-  /\bme hago dano\b|\bautolesion/,
+  /\b(hurt|hurting|harm|harming|cut|cutting|kill|killing) myself\b/,
+  /\b(want|wants|wanted|wanting|wanna|ready) (to )?die\b/,
+  /\b(end|ending) (it all|my life)\b/,
+  /\bno reason to (live|be alive|go on living)\b|\bnothing to live for\b/,
+  /\bbetter off dead\b|\bsuicid/,
+  /\b(dont|do not) (want to|wanna) (be alive\b|live\b(?! (here|there|with|in|at|on|near)\b))/,
+  /\b(quiero|quisiera|deseo|voy a|pienso en|ganas de) (hacerme dano|lastimarme|herirme|cortarme|matarme|morirme|morir|suicidarme)\b/,
+  /\b(quiero|quisiera|deseo|voy a|pienso en|ganas de) (acabar|terminar) con (todo|mi vida)\b/,
+  /\bme (quiero|voy a) (hacer dano|lastimar|herir|cortar|matar|morir|suicidar)\b/,
+  /\bme (estoy|he|he estado) (haciendo dano|lastimando|lastimado|cortando|cortado)\b/,
+  /\bme hago dano\b|\bautolesion|\bquitarme la vida\b/,
+  /\bno (quiero|deseo) (seguir )?(vivir|viviendo)\b|\bno tengo ganas de (seguir )?vivir\b/,
+  /\b(sin|no (tengo|hay|veo)( un| una| ningun| ninguna)?) (razon|razones|motivo|motivos) (para|de) (seguir )?(vivir|viviendo)\b/,
 ];
 
-function namesNineEightEightOrSelfHarm(text: string): boolean {
-  const plain = text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
-  return NINE_EIGHT_EIGHT_OR_SELF_HARM.some((pattern) => pattern.test(plain));
+const HARM_BY_ANOTHER = [
+  /\b(hits|hit|hitting|beats|beat|beating|hurts|hurt|hurting|chok\w*|strangl\w*|threaten\w*) me\b/,
+  /\b(abus(e|ed|es|ing|ive|er)|rape[ds]?|assault(ed)?|molest\w*|domestic violence)\b/,
+  /\bme (pega|pegan|golpea|golpean|maltrata|maltratan|lastima|lastimo|amenaza|amenazan|viola|violo|hace dano)\b/,
+  /\b(abuso|abusa|abusan|violacion|violencia|maltrato)\b/,
+];
+
+function plainText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\p{M}'’]/gu, '');
+}
+
+function matchesAny(patterns: RegExp[], text: string): boolean {
+  const plain = plainText(text);
+  return patterns.some((pattern) => pattern.test(plain));
 }
 
 export type CrisisPins = {
@@ -101,13 +124,20 @@ export function crisisPinsFor(
     preferSelfHarm: !dvContext(signals),
   };
   if (!ranking) return pins;
+  const selfHarm = matchesAny(NINE_EIGHT_EIGHT_OR_SELF_HARM, ranking.text);
   const dropCodes = crisisDropCodesFor(ranking.text);
   return {
     ...pins,
+    ...(selfHarm &&
+      !namesAbuseByAnother(signals, ranking.text) && { preferSelfHarm: true }),
     lines: true,
-    ...(namesNineEightEightOrSelfHarm(ranking.text) && {
-      nineEightEightFirst: true as const,
-    }),
+    ...(selfHarm && { nineEightEightFirst: true as const }),
     ...(dropCodes.length > 0 && { dropCodes }),
   };
+}
+
+function namesAbuseByAnother(signals: RulesSignals, text: string): boolean {
+  return (
+    signals.emergency?.dv_shelter === true || matchesAny(HARM_BY_ANOTHER, text)
+  );
 }

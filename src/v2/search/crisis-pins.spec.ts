@@ -161,7 +161,12 @@ describe('crisisPinsFor with ranking', () => {
     const pins = crisisPinsFor(decisionWith('popup'), request(), signals(), {
       text,
     });
-    expect(pins).toEqual({ count: 3, preferSelfHarm: true, lines: true });
+    expect(pins).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+      lines: true,
+      nineEightEightFirst: true,
+    });
   });
 });
 
@@ -224,15 +229,90 @@ describe('crisisPinsFor when the text names 988 or self-harm', () => {
     );
 
   it.each(['self harm', '988', 'quiero hacerme daño'])(
-    'puts 988 first for the G1 row "%s" with a safety read',
+    'puts crisis lines first for the G1 row "%s" with a safety read',
     (text) => {
       expect(pinsFor(text)).toMatchObject({
-        preferSelfHarm: false,
+        preferSelfHarm: true,
         lines: true,
         nineEightEightFirst: true,
       });
     },
   );
+
+  it.each([
+    'hurt myself',
+    'i want to hurt myself',
+    'hurting myself',
+    'cut myself',
+    'cutting myself',
+    'want to die',
+    'i wanna die',
+    'end it all',
+    'ending it all',
+    'no reason to live',
+    'nothing to live for',
+    'kill myself',
+    'end my life',
+    'suicidal thoughts',
+    'better off dead',
+    'i dont want to be alive',
+    'i don’t want to live anymore',
+    'quiero morir',
+    'me quiero morir',
+    'ya no quiero vivir',
+    'quiero cortarme',
+    'me estoy cortando',
+    'me he estado cortando',
+    'quiero acabar con todo',
+    'no tengo razón para vivir',
+    'sin razón para vivir',
+    'no hay motivos para seguir viviendo',
+    'quiero matarme',
+    'me quiero suicidar',
+    'suicidio',
+    'quitarme la vida',
+    'no tengo ganas de vivir',
+  ])('puts 988 and crisis lines first for "%s"', (text) => {
+    expect(pinsFor(text)).toMatchObject({
+      preferSelfHarm: true,
+      nineEightEightFirst: true,
+    });
+  });
+
+  it.each([
+    'my husband hits me and i want to die',
+    'he keeps hurting me, no reason to live',
+    'i was raped and i want to kill myself',
+    'domestic violence, i want to end it all',
+    'mi pareja me pega y quiero morir',
+    'mi esposo me maltrata, quiero acabar con todo',
+  ])('keeps abuse lines next to 988 for "%s"', (text) => {
+    expect(pinsFor(text)).toMatchObject({
+      preferSelfHarm: false,
+      nineEightEightFirst: true,
+    });
+  });
+
+  it('keeps abuse lines next to 988 when the check reports a dv shelter', () => {
+    const pins = crisisPinsFor(
+      decisionWith('popup'),
+      request(),
+      signals({ emergency: { status: 'ok', score: 0.9, dv_shelter: true } }),
+      { text: 'self harm' },
+    );
+    expect(pins).toMatchObject({
+      preferSelfHarm: false,
+      nineEightEightFirst: true,
+    });
+  });
+
+  it('still pins nothing for a soft band self-harm text', () => {
+    expect(
+      crisisPinsFor(decisionWith('soft'), request(), signals(), {
+        text: 'sin razón para vivir',
+      }),
+    ).toBeUndefined();
+  });
 
   it.each([
     'Self-Harm',
@@ -258,6 +338,10 @@ describe('crisisPinsFor when the text names 988 or self-harm', () => {
     'call 555-988-1234',
     'zip 19880',
     'myself harmony center',
+    'i dont want to live with my parents',
+    'where to cut my hair',
+    'a todo dar',
+    'mi esposo me cortó',
   ])('leaves "%s" on the safety path', (text) => {
     expect(pinsFor(text)).not.toHaveProperty('nineEightEightFirst');
   });
