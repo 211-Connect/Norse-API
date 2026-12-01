@@ -39,7 +39,7 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
-import { crisisPinsFor } from './crisis-pins';
+import { crisisDropCodesFor, crisisPinsFor, dvContext } from './crisis-pins';
 import { RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -725,6 +725,7 @@ export class V2SearchService {
       by_code: firstCounts ?? null,
     };
 
+    let fallbackRan = false;
     if (weak && callerNeeds.length === 0) {
       // No pick yet: no results, and a no_match question. The counts come
       // from a text-free call over the question's need codes.
@@ -733,8 +734,68 @@ export class V2SearchService {
         rulesRequest,
         tenantContext,
       );
-      response = emptyResults(firstResponse);
-      counts = { total: 0, by_code: null };
+      const ranking = this.crisisRanking();
+      const dangerAsked =
+        decision.emergency_band === 'popup' ||
+        decision.emergency_band === 'soft' ||
+        rulesRequest.urgency === 'U-0';
+      const keepFirst =
+        ranking &&
+        !dangerAsked &&
+        (firstResponse.search.hits.hits ?? []).length > 0;
+      response = keepFirst ? firstResponse : emptyResults(firstResponse);
+      counts = { total: keepFirst ? countedTotal(first) : 0, by_code: null };
+      if (ranking && !keepFirst) {
+        const dropCodes = crisisDropCodesFor(text);
+        fallbackRan = true;
+        try {
+          const fallback = await withSpan('v2.retrieval.weak_fallback', () =>
+            this.runSearch(
+              {
+                ...withoutEarly,
+                query: {
+                  ...hybridCall.query,
+                  relevance_cutoff: 'off',
+                } as SearchResourcesQueryDto,
+                ...(dangerAsked && {
+                  crisisPins: {
+                    count: 3,
+                    preferSelfHarm: !dvContext(signals),
+                    lines: true as const,
+                    ...(dropCodes.length > 0 && { dropCodes }),
+                  },
+                }),
+              },
+              headers,
+            ),
+          );
+          const {
+            needCounts: _fn,
+            judges: _fj,
+            totalCounted: _ft,
+            needCountsFailed: _fc,
+            nameClaim: _fnc,
+            crisisPinned: _fp,
+            crisisPinsFailed: _ff,
+            ...fallbackResponse
+          } = fallback;
+          void _fn;
+          void _fj;
+          void _ft;
+          void _fc;
+          void _fnc;
+          void _fp;
+          void _ff;
+          response = fallbackResponse;
+          partial ||= isPartial(fallback);
+          counts = { total: countedTotal(fallback), by_code: null };
+        } catch (error) {
+          totalLogger.warn(
+            `weak-match fallback failed: ${(error as Error).message}`,
+          );
+          partial = true;
+        }
+      }
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
           this.runSearch(
@@ -756,7 +817,7 @@ export class V2SearchService {
         );
         partial ||= isPartial(second);
         counts = {
-          total: countedTotal(second),
+          total: ranking ? counts.total : countedTotal(second),
           by_code: second.needCounts ?? null,
         };
       }
@@ -909,6 +970,8 @@ export class V2SearchService {
       nameFailed ||
       (ruleV1 && partial) ||
       crisisPinsFailed === true;
-    return decision.cacheable && !degraded ? result : markNotStorable(result);
+    return decision.cacheable && !degraded && !fallbackRan
+      ? result
+      : markNotStorable(result);
   }
 }

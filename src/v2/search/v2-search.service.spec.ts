@@ -3437,3 +3437,169 @@ describe('V2SearchService finished-answer cache', () => {
     expect(memory.store.size).toBe(0);
   });
 });
+
+describe('V2SearchService weak-match fallback (ISS-2890)', () => {
+  const quiet = { keyword_top: 0.4, vector_top: 0.3 };
+  const named = (name: string) => ({
+    _id: name,
+    _source: { name, organization: { name: 'An Org' } },
+  });
+  const pageOf = (hits: unknown[], extra: Record<string, unknown> = {}) =>
+    ({
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: { total: { value: hits.length, relation: 'eq' }, hits },
+      },
+      facets: [],
+      ...extra,
+    }) as unknown as SearchResponse;
+  const classifyWith = (score: number) =>
+    okResult(
+      { 'N-FOD': 0.1 },
+      {
+        signals: {
+          needs: { status: 'ok', scores: { 'N-FOD': 0.1 } },
+          emergency: { status: 'ok', score, floor_hit: false },
+        },
+      },
+    );
+  const SOFT = 0.3;
+  const NONE = 0.001;
+  const counts = pageOf([], { needCounts: { 'N-HOU': 4, 'N-FOD': 2 } });
+
+  const scenario = (opts: {
+    score: number;
+    first: SearchResponse;
+    fallback?: SearchResponse | Error;
+    flag?: string;
+    over?: Partial<V2SearchQueryDto>;
+  }) => {
+    let textCalls = 0;
+    const search = jest.fn(
+      (call: { query: { query: string }; needFilter?: string[] }) => {
+        if (call.needFilter) return Promise.resolve(opts.fallback);
+        if (call.query.query === '') return Promise.resolve(counts);
+        textCalls += 1;
+        if (textCalls === 1) return Promise.resolve(opts.first);
+        if (opts.fallback instanceof Error)
+          return Promise.reject(opts.fallback);
+        return Promise.resolve(opts.fallback ?? pageOf([]));
+      },
+    );
+    const built = build({
+      classify: jest.fn().mockResolvedValue(classifyWith(opts.score)),
+      search: search as unknown as jest.Mock,
+      crisisRanking: opts.flag,
+    });
+    const result = built.service.search({
+      headers,
+      query: dto({ query: 'i feel hopeless', ...opts.over }),
+    });
+    const textCallsOf = () =>
+      search.mock.calls
+        .map((c) => c[0] as any)
+        .filter((c) => c.query.query !== '');
+    return { search, result, textCallsOf };
+  };
+  const firstPage = (hits: unknown[]) => pageOf(hits, { judges: quiet });
+
+  it('flag on, weak, soft band: a second search with lines and no cutoff returns its hits, not storable', async () => {
+    const { result, textCallsOf } = scenario({
+      score: SOFT,
+      first: firstPage([named('far')]),
+      fallback: pageOf([named('line'), named('close')]),
+      flag: 'true',
+    });
+    const res = await result;
+    const calls = textCallsOf();
+    expect(calls).toHaveLength(2);
+    expect(calls[1].crisisPins).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+      lines: true,
+      dropCodes: expect.arrayContaining(['LT-3000']),
+    });
+    expect(calls[1].query.relevance_cutoff).toBe('off');
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toHaveLength(2);
+    expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
+  it('flag on, weak, no band, first search has hits: those hits stay and no extra search runs', async () => {
+    const { result, textCallsOf } = scenario({
+      score: NONE,
+      first: firstPage([named('a'), named('b')]),
+      flag: 'true',
+    });
+    const res = await result;
+    expect(textCallsOf()).toHaveLength(1);
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toHaveLength(2);
+  });
+
+  it('flag on, weak, no band, first search empty: one search with no cutoff returns its hits', async () => {
+    const { result, textCallsOf } = scenario({
+      score: NONE,
+      first: firstPage([]),
+      fallback: pageOf([named('closest')]),
+      flag: 'true',
+    });
+    const res = await result;
+    const calls = textCallsOf();
+    expect(calls).toHaveLength(2);
+    expect(calls[1].query.relevance_cutoff).toBe('off');
+    expect(calls[1]).not.toHaveProperty('crisisPins');
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toHaveLength(1);
+    expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
+  it('flag on, fallback throws: no hits, not storable', async () => {
+    const { result, textCallsOf } = scenario({
+      score: SOFT,
+      first: firstPage([named('far')]),
+      fallback: new Error('es down'),
+      flag: 'true',
+    });
+    const res = await result;
+    expect(textCallsOf()).toHaveLength(2);
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toEqual([]);
+    expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
+  it.each([[undefined], ['false']])(
+    'flag %p: weak match returns 0 hits as today',
+    async (flag) => {
+      const { result, textCallsOf } = scenario({
+        score: SOFT,
+        first: firstPage([named('far')]),
+        flag,
+      });
+      const res = await result;
+      expect(textCallsOf()).toHaveLength(1);
+      expect(res.search.hits.hits).toEqual([]);
+    },
+  );
+
+  it.each([['true'], [undefined]])(
+    'flag %p: caller needs after a weak match keep the weak_pick path',
+    async (flag) => {
+      const { result, search } = scenario({
+        score: SOFT,
+        first: firstPage([named('far')]),
+        fallback: pageOf([named('picked')]),
+        flag,
+        over: { needs: ['N-HOU'] } as never,
+      });
+      const res = await result;
+      expect(search).toHaveBeenCalledTimes(2);
+      const pick = search.mock.calls[1][0] as any;
+      expect(pick.needFilter).toEqual(['N-HOU']);
+      expect(pick.query.query).toBe('');
+      expect(res.search.hits.hits).toHaveLength(1);
+    },
+  );
+});
