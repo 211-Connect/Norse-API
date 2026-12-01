@@ -155,11 +155,15 @@ const AGE_PATTERNS = [
   /(?<![a-z0-9])(?:i am|i'm|im|age|aged|ages|age of|tengo)\s+(\d{1,3})(?![a-z0-9])/g,
 ];
 
+const INFANT_AGE =
+  /(?<![a-z0-9])\d{1,2}\s*-?\s*(?:months?|mos?|weeks?|meses|semanas)(?:\s*-?\s*old)?(?![a-z0-9])/;
+
 export function normalizeQuery(query: string): string {
   return query
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
     .replace(/[^a-z0-9'/+ ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -175,6 +179,7 @@ export function traitsNamedByQuery(query: string): Set<EligibilityTrait> {
 export function agesStatedInQuery(query: string): number[] {
   const q = normalizeQuery(query);
   const ages: number[] = [];
+  if (INFANT_AGE.test(q)) ages.push(0);
   for (const re of AGE_PATTERNS) {
     for (const m of q.matchAll(re)) {
       const n = Number(m[1]);

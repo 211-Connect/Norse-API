@@ -55,6 +55,8 @@ describe('agesStatedInQuery', () => {
     ['my 8 year old needs glasses', [8]],
     ['8-year-old dentist', [8]],
     ['tengo 70 años', [70]],
+    ['I’m 67', [67]],
+    ['my 8 month old needs formula', [0]],
     ['3 bedroom apartment', []],
     ['open until 5 years', [5]],
   ])('%s', (query, ages) => {

@@ -43,6 +43,7 @@ export default () => ({
   REQUEST_CACHE_LIMIT_ENABLED: process.env.REQUEST_CACHE_LIMIT_ENABLED,
   // Need boost on hybrid search (ISS-2745); on unless `false` (any case; read by envFlag).
   NEED_BOOST_ENABLED: process.env.NEED_BOOST_ENABLED,
+  V2_ELIGIBILITY_DEMOTE: process.env.V2_ELIGIBILITY_DEMOTE,
   URGENCY_BOOST_ENABLED: process.env.URGENCY_BOOST_ENABLED,
   // One switch for all /v2/search routes (ISS-2499); on only for the exact string `true`.
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
