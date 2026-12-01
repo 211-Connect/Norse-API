@@ -243,6 +243,8 @@ export type HybridSearchResult = SearchResponse & {
    * and a fused order: the org the keyword list names.
    */
   nameClaim?: NameClaim;
+  crisisPinned?: string[];
+  crisisPinsFailed?: true;
 };
 
 /** Raw top `_score` of the RRF keyword list and of the RRF vector list; 0 when a list has no hit. */
@@ -260,6 +262,7 @@ type HybridSearchOptions = {
   query: SearchResourcesQueryDto;
   body?: SearchResourcesBodyDto;
   needScores?: NeedScore[];
+  crisisPins?: { count: number; preferSelfHarm: boolean };
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
    * with that level. Ignored unless URGENCY_BOOST_ENABLED is true (any case, no spaces).
@@ -356,6 +359,17 @@ const PRIORITY_SCORE_WEIGHT = 1;
  */
 const RRF_K = 60;
 const RRF_LIST_SIZE = 100;
+
+const CRISIS_SCOPE = ['RP-1500'];
+const ABUSE_HOTLINE_CODES = [
+  'RP-1500.1400-150',
+  'RP-1500.1400-190',
+  'RP-1500.1400-200',
+  'RP-1500.1400-210',
+  'RP-1500.1400-300',
+  'RP-1500.1400-740',
+  'RP-1500.1400-750',
+];
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
@@ -688,6 +702,8 @@ export class HybridSearchService {
       judges,
       fusedOrder,
       nameClaim,
+      crisisPinned,
+      crisisPinsFailed,
     } = await withSpan('hybrid.prepare', async (span) => {
       const prepared = await this.prepareHybridSearch(options, {
         rank: true,
@@ -818,6 +834,8 @@ export class HybridSearchService {
       ...(totalUnreadable ? { totalCounted: false as const } : {}),
       ...(judges ? { judges } : {}),
       ...(nameClaim ? { nameClaim } : {}),
+      ...(crisisPinned ? { crisisPinned } : {}),
+      ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
     };
   }
 
@@ -1375,6 +1393,19 @@ export class HybridSearchService {
         })
       : Promise.resolve([]);
 
+    const crisisPins = options.crisisPins;
+    const crisisPromise: Promise<string[] | null> =
+      v2 && crisisPins && crisisPins.count > 0
+        ? this.fetchCrisisPins({
+            index,
+            preference,
+            filters: [...baseFilters],
+            queryVector,
+            count: crisisPins.count,
+            preferSelfHarm: crisisPins.preferSelfHarm,
+          })
+        : Promise.resolve([]);
+
     let needShould: QueryDslQueryContainer[] = [];
 
     if (boostTopScorePromise) {
@@ -1446,11 +1477,15 @@ export class HybridSearchService {
     // The claim holds on every sort; only a relevance order is changed by it.
     const namedIds =
       (sort ?? 'relevance') === 'relevance' ? (nameClaim?.pins ?? []) : [];
-    const namedSet = new Set(namedIds);
+    const crisisRead = await crisisPromise;
+    const crisisIds = crisisRead ?? [];
+    const crisisSet = new Set(crisisIds);
+    const earlierPinned = new Set([...crisisIds, ...namedIds]);
     const gatedPinnedIds = [
-      ...namedIds,
-      ...gatedOnlyIds.filter((id) => !namedSet.has(id)),
-    ];
+      ...crisisIds,
+      ...namedIds.filter((id) => !crisisSet.has(id)),
+      ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+    ].slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);
       fusedIds = [
@@ -1555,6 +1590,8 @@ export class HybridSearchService {
       fusedOrder: fusedIds !== undefined && orderedByFusion,
       judges,
       ...(nameClaim ? { nameClaim } : {}),
+      ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
+      ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
     };
   }
 
@@ -1678,6 +1715,62 @@ export class HybridSearchService {
         },
       },
     });
+  }
+
+  private async fetchCrisisPins(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryVector: number[] | undefined;
+    count: number;
+    preferSelfHarm: boolean;
+  }): Promise<string[] | null> {
+    const { count, preferSelfHarm } = args;
+    const crisisFilters = [
+      ...args.filters,
+      this.buildHardTaxonomyScopeFilter(CRISIS_SCOPE, {
+        includeChildren: true,
+      }),
+    ];
+    const idsFor = async (mustNot: QueryDslQueryContainer[]) => {
+      const bool: QueryDslQueryContainer = {
+        bool: {
+          filter: crisisFilters,
+          ...(mustNot.length > 0 && { must_not: mustNot }),
+        },
+      };
+      const list = await this.runRankedList(
+        args,
+        'hybrid_rrf_crisis',
+        args.queryVector
+          ? {
+              script_score: {
+                query: bool,
+                script: {
+                  source:
+                    "Math.max(0, cosineSimilarity(params.qv, 'embedding'))",
+                  params: { qv: args.queryVector },
+                },
+              },
+            }
+          : bool,
+      );
+      return list.ids.slice(0, count);
+    };
+    try {
+      const first = await idsFor(
+        preferSelfHarm
+          ? [this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES)]
+          : [],
+      );
+      if (!preferSelfHarm || first.length >= count) return first;
+      const taken = new Set(first);
+      const rest = (await idsFor([])).filter((id) => !taken.has(id));
+      return [...first, ...rest].slice(0, count);
+    } catch (error) {
+      this.logger.warn(`crisis pins failed: ${(error as Error).message}`);
+      return null;
+    }
   }
 
   private runRankedList(

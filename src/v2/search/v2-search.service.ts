@@ -39,6 +39,7 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
+import { crisisPinsFor } from './crisis-pins';
 import { RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -573,6 +574,7 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
+    const crisisPins = crisisPinsFor(decision, rulesRequest, signals);
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
@@ -602,6 +604,7 @@ export class V2SearchService {
       ...(early && { early }),
       ...(area && { area }),
       needScores,
+      ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
       // Question rule v1 only: a tenant with no need tags counts as "not
@@ -615,11 +618,13 @@ export class V2SearchService {
     const {
       early: _early,
       urgencyBoost: _urgencyBoost,
+      crisisPins: _crisisPins,
       nameWords: _nameWords,
       ...withoutEarly
     } = hybridCall;
     void _early;
     void _urgencyBoost;
+    void _crisisPins;
     void _nameWords;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
@@ -632,6 +637,8 @@ export class V2SearchService {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       needCountsFailed: _cf1,
       nameClaim,
+      crisisPinned,
+      crisisPinsFailed,
       ...firstResponse
     } = first;
 
@@ -640,13 +647,16 @@ export class V2SearchService {
     const { finalize, isWeakMatch, weakMatchDecision } = ruleV1
       ? NEW_ENGINE
       : LEGACY_ENGINE;
-    const weak = isWeakMatch({
-      req: rulesRequest,
-      signals,
-      ai: aiClassification,
-      judges: judges ?? null,
-      has_content_word_raw: contentWords(text, lang).length > 0,
-    });
+    const crisisPinsApplied = (crisisPinned ?? []).length > 0;
+    span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
+    const weak =
+      isWeakMatch({
+        req: rulesRequest,
+        signals,
+        ai: aiClassification,
+        judges: judges ?? null,
+        has_content_word_raw: contentWords(text, lang).length > 0,
+      }) && !(crisisPinsApplied && callerNeeds.length === 0);
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
@@ -845,7 +855,10 @@ export class V2SearchService {
     // settings), a failed name match, or a page or count read that
     // Elasticsearch cut short (the match and the options come from it).
     const degraded =
-      isMarkedNotStorable(searchConfig) || nameFailed || (ruleV1 && partial);
+      isMarkedNotStorable(searchConfig) ||
+      nameFailed ||
+      (ruleV1 && partial) ||
+      crisisPinsFailed === true;
     return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
 }
