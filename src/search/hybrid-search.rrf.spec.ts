@@ -570,7 +570,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(fusedIds()).toEqual(['hi', 'mid']);
     });
 
-    it('B3. a need tag from 0.70 to 0.90 votes at 0.3x', async () => {
+    it('B3. a need tag from 0.70 to 0.90 votes in full', async () => {
       overrides = {
         keyword: ['k1', 'k2', 'k3'],
         vector: [],
@@ -581,10 +581,10 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         ],
       };
       await run({}, { needScores: FOD_NEED });
-      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'k3', 'n']);
+      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'n', 'k3']);
     });
 
-    it('B4. a need tag at 0.90 votes in full and at 0.70 votes at 0.3x', async () => {
+    it('B4. a need tag at 0.90 and at 0.70 votes in full', async () => {
       overrides = {
         keyword: ['k1', 'k2', 'k3'],
         vector: [],
@@ -595,7 +595,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         ],
       };
       await run({}, { needScores: FOD_NEED });
-      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'k3', 'n']);
+      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'n', 'k3']);
     });
 
     it('B5. every need hit dropped: an empty need list, the other lists still fuse', async () => {
@@ -617,7 +617,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       };
       await run({ ...COORDS_Q }, { needScores: FOD_NEED });
       expect(proximityRequests()).toHaveLength(1);
-      expect(fusedIds()).toEqual(['m', 'k1', 'k2', 'k3', 'n']);
+      expect(fusedIds()).toEqual(['m', 'n', 'k1', 'k3', 'k2']);
     });
   });
 
