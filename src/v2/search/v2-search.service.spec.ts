@@ -3522,6 +3522,9 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
       dropCodes: expect.arrayContaining(['LT-3000']),
     });
     expect(calls[1].query.relevance_cutoff).toBe('off');
+    expect(calls[1].countCodes).toBeUndefined();
+    expect(calls[1].needScores).toEqual([]);
+    expect(calls[1].selectedNeeds).toBeUndefined();
     expect(res.weak_match).toBe(true);
     expect(res.search.hits.hits).toHaveLength(2);
     expect(isMarkedNotStorable(res)).toBe(true);

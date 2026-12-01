@@ -757,6 +757,9 @@ export class V2SearchService {
                   ...hybridCall.query,
                   relevance_cutoff: 'off',
                 } as SearchResourcesQueryDto,
+                needScores: [],
+                selectedNeeds: undefined,
+                countCodes: undefined,
                 ...(dangerAsked && {
                   crisisPins: {
                     count: 3,
@@ -787,13 +790,14 @@ export class V2SearchService {
           void _fp;
           void _ff;
           response = fallbackResponse;
-          partial ||= isPartial(fallback);
+          partial ||= isPartial(fallback) || fallback.crisisPinsFailed === true;
           counts = { total: countedTotal(fallback), by_code: null };
         } catch (error) {
           totalLogger.warn(
             `weak-match fallback failed: ${(error as Error).message}`,
           );
           partial = true;
+          counts = { total: null, by_code: null };
         }
       }
       if (clarifyDecision.count_codes.length > 0) {
