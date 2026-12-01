@@ -159,6 +159,40 @@ describe('TypedTownService', () => {
       expect(degraded).toBe(true);
     });
 
+    it.each([
+      [
+        'a timed-out read',
+        {
+          ...statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
+          timed_out: true,
+        },
+      ],
+      [
+        'a failed shard',
+        {
+          ...statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
+          _shards: { failed: 1 },
+        },
+      ],
+      ['zero documents', statesResponse(0, [])],
+      ['no state buckets', statesResponse(10, [])],
+    ])(
+      'answers none and failed on %s, and does not cache the states',
+      async (_label, response) => {
+        const { service, search, namedIn } = build();
+        search.mockResolvedValue(response);
+        expect(
+          await service.resolve('food bank spokane', TENANT, 'en'),
+        ).toEqual({
+          kind: 'none',
+          failed: true,
+        });
+        expect(namedIn).not.toHaveBeenCalled();
+        await service.resolve('food bank spokane', TENANT, 'en');
+        expect(search).toHaveBeenCalledTimes(2);
+      },
+    );
+
     it('answers none and failed when the Region lookup fails', async () => {
       const { service, search, namedIn } = build();
       search.mockResolvedValue(

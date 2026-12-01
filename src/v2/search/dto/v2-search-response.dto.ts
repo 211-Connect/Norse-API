@@ -507,6 +507,13 @@ export class V2LocationUsedDto {
     description: 'The words of the query that named the place.',
   })
   matched_text?: string;
+
+  @ApiPropertyOptional({
+    enum: [true],
+    description:
+      'Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran.',
+  })
+  town_lookup_failed?: true;
 }
 
 export class V2LocationOptionDto {

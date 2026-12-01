@@ -354,6 +354,7 @@ function locationFields(
   }
   const location_used: V2SearchResponseDto['location_used'] = {
     source: dto.region?.length || dto.coords ? 'request' : 'none',
+    ...(resolution.failed && { town_lookup_failed: true as const }),
   };
   return resolution.kind === 'offer'
     ? {

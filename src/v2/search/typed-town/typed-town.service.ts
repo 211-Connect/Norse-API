@@ -19,6 +19,8 @@ const STATE_FIELD = 'location.physical_address.state';
 const MAX_STATES = 10;
 
 interface StatesAggregation {
+  timed_out?: boolean;
+  _shards?: { failed?: number };
   hits: { total?: number | { value: number } };
   aggregations?: {
     states?: { buckets: { key: string; doc_count: number }[] };
@@ -74,7 +76,16 @@ export class TypedTownService {
       typeof response.hits.total === 'number'
         ? response.hits.total
         : (response.hits.total?.value ?? 0);
-    const states = (response.aggregations?.states?.buckets ?? [])
+    const buckets = response.aggregations?.states?.buckets;
+    if (
+      response.timed_out ||
+      (response._shards?.failed ?? 0) > 0 ||
+      total <= 0 ||
+      !buckets?.length
+    ) {
+      throw new Error('Tenant states unreadable');
+    }
+    const states = buckets
       .filter((b) => b.doc_count >= total * TENANT_STATE_MIN_SHARE)
       .map((b) => b.key);
     this.statesByTenant.set(tenantId, { states, at: Date.now() });

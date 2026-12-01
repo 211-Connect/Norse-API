@@ -3719,7 +3719,10 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
         query: dto({ query: 'food spokane' }),
       });
       expect(isMarkedNotStorable(res)).toBe(true);
-      expect(res.location_used).toEqual({ source: 'none' });
+      expect(res.location_used).toEqual({
+        source: 'none',
+        town_lookup_failed: true,
+      });
     });
 
     it('a clean answer with a town is storable', async () => {

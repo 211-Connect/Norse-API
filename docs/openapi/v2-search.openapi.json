@@ -1965,6 +1965,13 @@
           "matched_text": {
             "type": "string",
             "description": "The words of the query that named the place."
+          },
+          "town_lookup_failed": {
+            "type": "number",
+            "enum": [
+              true
+            ],
+            "description": "Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran."
           }
         },
         "required": [
