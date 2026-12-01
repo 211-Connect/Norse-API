@@ -616,6 +616,11 @@ export class HybridSearchService {
       this.configService.get<string>('EMBEDDING_LOCAL_TIMEOUT_MS'),
       DEFAULT_EMBEDDING_LOCAL_TIMEOUT_MS,
     );
+    if (this.embeddingLocalFirstEnabled && !this.embeddingLocalBaseUrl) {
+      this.logger.warn(
+        'EMBEDDING_LOCAL_FIRST_ENABLED is on but EMBEDDING_LOCAL_BASE_URL is empty: v2 embeds through EMBEDDING_BASE_URL only',
+      );
+    }
     // On by default (ADR 0039 Decision 79, Lucas and David, 2026-11-18).
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(

@@ -283,6 +283,35 @@ describe('HybridSearchService local-first embedding', () => {
     await flush();
   });
 
+  it('TEI down and remote unusable: InternalServerErrorException', async () => {
+    local.mockImplementation(() => status(503));
+    remote.mockImplementation(() => ok([]));
+    const service = await build(on);
+    await expect(service.embedQuery('food bank', 'v2')).rejects.toBeInstanceOf(
+      InternalServerErrorException,
+    );
+    expect(winner()).toBe('none');
+  });
+
+  it('cache: a fallback answer is stored under the race key only', async () => {
+    local.mockImplementation(() => status(503));
+    const service = await build({ ...on, EMBEDDING_CACHE_ENABLED: 'true' });
+    expect(await service.embedQuery('food bank', 'v2')).toEqual(REMOTE_VEC);
+    expect(sets).toEqual([
+      queryEmbeddingCacheKey('race', 'model-x', 'food bank'),
+    ]);
+  });
+
+  it('both down: nothing is cached', async () => {
+    local.mockImplementation(() => status(503));
+    remote.mockImplementation(() => status(500));
+    const service = await build({ ...on, EMBEDDING_CACHE_ENABLED: 'true' });
+    await expect(service.embedQuery('food bank', 'v2')).rejects.toBeInstanceOf(
+      InternalServerErrorException,
+    );
+    expect(sets).toEqual([]);
+  });
+
   it('cache: v2 stores under the race key and v1 under the remote key', async () => {
     const service = await build({ ...on, EMBEDDING_CACHE_ENABLED: 'true' });
     expect(await service.embedQuery('food bank', 'v2')).toEqual(LOCAL_VEC);
