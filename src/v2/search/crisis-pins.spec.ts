@@ -381,3 +381,56 @@ describe('crisisPinsFor when the text names 988 or self-harm', () => {
     });
   });
 });
+
+describe('crisisPinsFor abuse context from a real safety need', () => {
+  const needsWith = (scores: Record<string, number>) =>
+    signals({ needs: { status: 'ok', scores } });
+  const pinsFor = (text: string, given: RulesSignals, ranking: boolean) =>
+    crisisPinsFor(
+      decisionWith('popup'),
+      request(),
+      given,
+      ranking ? { text } : undefined,
+    );
+
+  it('with ranking, a tiny N-SAF over N-MHS still prefers self-harm lines', () => {
+    const pins = pinsFor(
+      'help',
+      needsWith({ 'N-SAF': 0.006, 'N-MHS': 0 }),
+      true,
+    );
+    expect(pins?.preferSelfHarm).toBe(true);
+    expect(pins?.lines).toBe(true);
+  });
+
+  it('without ranking, the same signals keep the old abuse reading', () => {
+    const pins = pinsFor(
+      'help',
+      needsWith({ 'N-SAF': 0.006, 'N-MHS': 0 }),
+      false,
+    );
+    expect(pins?.preferSelfHarm).toBe(false);
+  });
+
+  it('with ranking, a real safety need reads as abuse context', () => {
+    const pins = pinsFor(
+      'he hits me and i cant leave',
+      needsWith({ 'N-SAF': 0.991, 'N-MHS': 0.04 }),
+      true,
+    );
+    expect(pins?.preferSelfHarm).toBe(false);
+    expect(pins?.lines).toBe(true);
+  });
+
+  it('with ranking, dv_shelter reads as abuse context whatever the scores', () => {
+    const pins = pinsFor(
+      'help',
+      signals({
+        needs: { status: 'ok', scores: { 'N-SAF': 0.01, 'N-MHS': 0 } },
+        emergency: { status: 'ok', score: 0.9, dv_shelter: true },
+      }),
+      true,
+    );
+    expect(pins?.preferSelfHarm).toBe(false);
+  });
+});

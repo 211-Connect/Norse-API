@@ -1,3 +1,4 @@
+import { CUTOFFS } from '../rules/config';
 import { scoreOf } from '../rules/scores';
 import type { Decision, RulesRequest, RulesSignals } from '../rules/types';
 
@@ -124,6 +125,15 @@ export function dvContext(signals: RulesSignals): boolean {
   return scoreOf(scores, 'N-SAF') > scoreOf(scores, 'N-MHS');
 }
 
+export function rankingDvContext(signals: RulesSignals): boolean {
+  return (
+    signals.emergency?.dv_shelter === true ||
+    (dvContext(signals) &&
+      signals.needs.status === 'ok' &&
+      scoreOf(signals.needs.scores, 'N-SAF') >= CUTOFFS.needs.ask)
+  );
+}
+
 export function crisisPinsFor(
   decision: Pick<Decision, 'emergency_band'>,
   rulesRequest: Pick<RulesRequest, 'urgency'>,
@@ -138,6 +148,7 @@ export function crisisPinsFor(
     preferSelfHarm: !dvContext(signals),
   };
   if (!ranking) return pins;
+  pins.preferSelfHarm = !rankingDvContext(signals);
   const selfHarm = namesNineEightEightOrSelfHarm(ranking.text);
   const linesBeforeAbuse =
     selfHarm &&

@@ -1934,11 +1934,34 @@ export class HybridSearchService {
       await topUp(picked, idsFor);
       return picked;
     };
+    const abuseFirst = async () => {
+      const picked = (
+        await rankedIds({
+          bool: {
+            filter: [
+              ...crisisFilters,
+              this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES),
+            ],
+          },
+        })
+      ).slice(0, count);
+      await topUp(picked, (exclude) =>
+        rankedIds({
+          bool: {
+            filter: lineFilters,
+            ...(exclude.length > 0 && { must_not: exclude }),
+          },
+        }),
+      );
+      await topUp(picked, idsFor);
+      return picked;
+    };
     try {
       if (args.lines === true && preferSelfHarm) return await linesFirst();
       if (args.nineEightEightFirst === true) {
         return await nineEightEightThenAbuse();
       }
+      if (args.lines === true) return await abuseFirst();
       const first = await idsFor(
         preferSelfHarm
           ? [this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES)]

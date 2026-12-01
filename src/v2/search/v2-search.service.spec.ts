@@ -3477,16 +3477,15 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
       facets: [],
       ...extra,
     }) as unknown as SearchResponse;
-  const classifyWith = (score: number) =>
-    okResult(
-      { 'N-FOD': 0.1 },
-      {
-        signals: {
-          needs: { status: 'ok', scores: { 'N-FOD': 0.1 } },
-          emergency: { status: 'ok', score, floor_hit: false },
-        },
+  const classifyWith = (score: number, safety = 0) => {
+    const scores = { 'N-FOD': 0.1, 'N-SAF': safety };
+    return okResult(scores, {
+      signals: {
+        needs: { status: 'ok', scores },
+        emergency: { status: 'ok', score, floor_hit: false },
       },
-    );
+    });
+  };
   const SOFT = 0.3;
   const NONE = 0.001;
   const counts = pageOf([], { needCounts: { 'N-HOU': 4, 'N-FOD': 2 } });
@@ -3497,6 +3496,7 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
     fallback?: SearchResponse | Error;
     flag?: string;
     over?: Partial<V2SearchQueryDto>;
+    safetyScore?: number;
   }) => {
     let textCalls = 0;
     const search = jest.fn(
@@ -3511,7 +3511,13 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
       },
     );
     const built = build({
-      classify: jest.fn().mockResolvedValue(classifyWith(opts.score)),
+      classify: jest
+        .fn()
+        .mockResolvedValue(
+          opts.safetyScore === undefined
+            ? classifyWith(opts.score)
+            : classifyWith(opts.score, opts.safetyScore),
+        ),
       search: search as unknown as jest.Mock,
       crisisRanking: opts.flag,
     });
@@ -3545,6 +3551,18 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
     expect(res.weak_match).toBe(true);
     expect(res.search.hits.hits).toHaveLength(2);
     expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
+  it('flag on, weak, soft band, tiny N-SAF: the fallback still prefers self-harm lines', async () => {
+    const { result, textCallsOf } = scenario({
+      score: SOFT,
+      safetyScore: 0.006,
+      first: firstPage([named('far')]),
+      fallback: pageOf([named('line')]),
+      flag: 'true',
+    });
+    await result;
+    expect(textCallsOf()[1].crisisPins.preferSelfHarm).toBe(true);
   });
 
   it('flag on, weak, no band, first search has hits: those hits stay and no extra search runs', async () => {

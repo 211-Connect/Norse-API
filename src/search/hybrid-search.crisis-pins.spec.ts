@@ -309,6 +309,33 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
   });
 
+  describe('abuse hotlines first in an abuse context (ISS-2890)', () => {
+    const abusePins = {
+      count: 3,
+      preferSelfHarm: false,
+      lines: true as const,
+    };
+
+    it('lines without preferSelfHarm: the first query filters on the abuse hotline codes and the line ids top up', async () => {
+      abuseOnlyIds = ['h1', 'h2'];
+      lineIds = ['l1', 'l2'];
+      const result = await run({ crisisPins: abusePins });
+      const first = crisisRequests()[0];
+      expect(JSON.stringify(innerBool(first).filter)).toContain(ABUSE_CODE);
+      expect(result.crisisPinned).toEqual(['h1', 'h2', 'l1']);
+    });
+
+    it('without lines the old path runs with no abuse filter and no line query', async () => {
+      const result = await run({
+        crisisPins: { count: 3, preferSelfHarm: false },
+      });
+      expect(crisisRequests()).toHaveLength(1);
+      expect(isAbuseOnly(crisisRequests()[0])).toBe(false);
+      expect(requests.filter(isLinesQuery)).toHaveLength(0);
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+    });
+  });
+
   describe('lines and drop codes (ISS-2890)', () => {
     const linesPins = {
       count: 3,
@@ -428,11 +455,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         expect(mainRequest().query.pinned.ids).not.toContain('n1');
       });
 
-      it('sends no 988 query on a safety read without the flag field', async () => {
+      it('sends no 988 query on an abuse read', async () => {
         await run({
           crisisPins: { count: 3, preferSelfHarm: false, lines: true },
         });
-        expect(linesRequests()).toHaveLength(0);
+        expect(linesRequests().some(isNineEightEight)).toBe(false);
       });
     });
 
