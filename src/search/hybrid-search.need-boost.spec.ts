@@ -414,8 +414,8 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
       const m = (w: unknown) => needTagMultiplier(src({ A: w }), [need('A')]);
       expect(m(0.95)).toBe(1);
       expect(m(0.9)).toBe(1);
-      expect(m(0.8999)).toBe(0.3);
-      expect(m(0.7)).toBe(0.3);
+      expect(m(0.8999)).toBe(1);
+      expect(m(0.7)).toBe(1);
       expect(m(0.6999)).toBe(0);
       expect(m(0)).toBe(0);
     });
@@ -429,7 +429,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
 
     it('tier1 terms use the same bands', () => {
       expect(needTagMultiplier(src({ B: 0.8 }), [need('B', 'tier1')])).toBe(
-        0.3,
+        1,
       );
     });
 
@@ -451,7 +451,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
           { sune_need_weights: { A: 0.8, B: 0.3 }, sune_urgency_weights: {} },
           [need('A'), need('B'), u],
         ),
-      ).toBe(0.3);
+      ).toBe(1);
       expect(
         needTagMultiplier(
           {

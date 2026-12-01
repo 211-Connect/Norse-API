@@ -1,6 +1,6 @@
 import { Hotline } from './types';
 
-export const RULES_VERSION = 'rules-2026-11-30.2';
+export const RULES_VERSION = 'rules-2026-12-01.1';
 
 const TIER1_USE = 0.8;
 
@@ -16,7 +16,7 @@ export const CUTOFFS = {
   // asks a quiet 'medium' question. When the hits do not hold the query words (match
   // 'none') such a score makes neither area nor kind clear.
   area: { tier1Min: TIER1_USE, tier2Max: 0.5, kindClearMin: 0.45 },
-  needTags: { label: 0.9, vote: 0.7, midVoteFactor: 0.3 },
+  needTags: { label: 0.9, vote: 0.7, midVoteFactor: 1.0 },
   nx: { label: 0.07 },
   start: { modelAreasMin: 0.3 },
   // Signal D, measured 2026-11-17 (weak-match-2026-11-17/results.md); Lucas 2026-11-18: ship.
