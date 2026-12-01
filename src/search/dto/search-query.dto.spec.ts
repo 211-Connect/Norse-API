@@ -152,3 +152,24 @@ describe('SearchResourcesQueryDto query length cap', () => {
     expect(queryError(['a'.repeat(250), 'b'.repeat(250)])).toBeDefined();
   });
 });
+
+describe('SearchResourcesQueryDto default sort (v1)', () => {
+  it('is relevance when the URL states none, even with coordinates; Norse sends distance itself', () => {
+    const dto = plainToInstance(SearchResourcesQueryDto, {
+      query: 'food',
+      coords: '-93.1,44.9',
+    });
+    expect(dto.sort).toBe('relevance');
+  });
+
+  it.each(['relevance', 'distance', 'name', 'organization'])(
+    'accepts sort=%s',
+    (sort) => {
+      const errors = validateSync(
+        plainToInstance(SearchResourcesQueryDto, { query: 'food', sort }),
+        { whitelist: true, forbidNonWhitelisted: true },
+      );
+      expect(errors.find((e) => e.property === 'sort')).toBeUndefined();
+    },
+  );
+});
