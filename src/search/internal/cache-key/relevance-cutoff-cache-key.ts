@@ -30,16 +30,19 @@ export const relevanceCutoffCacheKey = (
      * empty leaves the key exactly as it was.
      */
     needs?: { code: string; tier: string; score: number }[];
+    dropCodes?: string[];
   },
 ): string => {
   const needs = [...(args.needs ?? [])]
     .sort((a, b) => a.code.localeCompare(b.code))
     .map(({ code, tier, score }) => ({ code, tier, score }));
 
+  const dropCodes = [...(args.dropCodes ?? [])].sort();
   const fingerprint = hashCacheKey({
     search: searchFingerprint(args),
     pinnedMode: args.pinnedMode,
     ...(needs.length > 0 ? { needs } : {}),
+    ...(dropCodes.length > 0 ? { dropCodes } : {}),
   });
 
   // v1 keeps the key string it always had; v2 scores differently, so it must

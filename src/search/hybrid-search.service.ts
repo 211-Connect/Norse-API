@@ -1401,6 +1401,7 @@ export class HybridSearchService {
         pinnedMode,
         rankingVersion: v2 ? 'v2' : 'v1',
         needs: probeNeeds,
+        ...(crisisDropFilter && { dropCodes }),
       });
 
       const runProbe = () =>

@@ -37,7 +37,16 @@ export const CRISIS_DROP_GROUPS: CrisisDropGroup[] = [
   },
   {
     codes: ['TE-8920', 'BV-8900.1700-860', 'DD-1500.9535'],
-    words: ['trash', 'garbage', 'recycling', 'recycle', 'waste', 'dump'],
+    words: [
+      'trash pickup',
+      'garbage pickup',
+      'trash collection',
+      'garbage collection',
+      'waste disposal',
+      'recycling',
+      'recycle',
+      'transfer station',
+    ],
   },
 ];
 

@@ -92,4 +92,14 @@ describe('relevanceCutoffCacheKey', () => {
     expect(key([])).toBe(key());
     expect(key()).toBe(relevanceCutoffCacheKey(base));
   });
+
+  it('separates the crisis drop codes, and ignores their order', () => {
+    const key = (dropCodes?: string[]) =>
+      relevanceCutoffCacheKey({ ...base, dropCodes });
+
+    expect(key(['TE-8920'])).not.toBe(key());
+    expect(key(['TE-8920', 'LT-3000'])).toBe(key(['LT-3000', 'TE-8920']));
+    expect(key([])).toBe(key());
+    expect(key()).toBe(relevanceCutoffCacheKey(base));
+  });
 });

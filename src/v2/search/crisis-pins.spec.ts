@@ -157,7 +157,7 @@ describe('crisisPinsFor with ranking', () => {
   });
 
   it('omits dropCodes when the text names every group', () => {
-    const text = 'hospice runaway funeral trash and i want to die';
+    const text = 'hospice runaway funeral trash pickup and i want to die';
     const pins = crisisPinsFor(decisionWith('popup'), request(), signals(), {
       text,
     });
@@ -189,6 +189,17 @@ describe('crisisDropCodesFor', () => {
     expect(codes).not.toContain('BV-8900.1700-860');
     expect(codes).not.toContain('DD-1500.9535');
     expect(codes).toContain('LT-3000');
+  });
+
+  it('drops the waste codes when a person calls themself trash or waste', () => {
+    for (const text of [
+      'i feel like trash',
+      'i am a waste of space',
+      'i feel like garbage',
+      'my life is a dump',
+    ]) {
+      expect(crisisDropCodesFor(text)).toContain('TE-8920');
+    }
   });
 
   it('matches whole words only', () => {
