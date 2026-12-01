@@ -87,4 +87,26 @@ describe('answerCacheKey', () => {
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
   });
+
+  describe('town', () => {
+    it('keeps the key of a request with no town field', () => {
+      expect(answerCacheKey(base())).toBe(
+        'answer:v2:11111111-1111-4111-8111-111111111111:2575db0dab4e820d9f95f1c9542ca0e73bf57c9d33dab02d4af4d05e7269047c',
+      );
+      expect(answerCacheKey({ ...base(), town: undefined })).toBe(
+        answerCacheKey(base()),
+      );
+    });
+
+    it('changes with the town and its kind', () => {
+      const keys = [
+        undefined,
+        'none',
+        'apply:place:5367000',
+        'apply:place:5380010',
+        'offer:place:5301920,place:5325160',
+      ].map((town) => answerCacheKey({ ...base(), town }));
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+  });
 });

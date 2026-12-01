@@ -20,6 +20,9 @@ import {
   topTexts,
 } from './v2-search.service';
 import { V2AnswerCache } from './v2-answer-cache';
+import { modelText } from './model-text';
+import { TypedTownService } from './typed-town/typed-town.service';
+import { answerCacheKey } from './answer-cache-key';
 import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -95,6 +98,9 @@ function build(opts: {
   ruleV1?: string;
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
+  typedTown?: { resolve: jest.Mock };
+  /** V2_TYPED_TOWN. Default unset: off. */
+  typedTownFlag?: string;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -106,6 +112,9 @@ function build(opts: {
   const searchPins =
     opts.searchPins ??
     jest.fn().mockResolvedValue({ total: 0, truncated: false, pins: [] });
+  const typedTown = opts.typedTown ?? {
+    resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+  };
   const service = new V2SearchService(
     { classify } as unknown as SearchClassificationClient,
     {
@@ -121,6 +130,8 @@ function build(opts: {
           ? (opts.ruleV1 ?? 'true')
           : k === 'V2_CUTOFF_WINDOW'
             ? opts.cutoffWindow
+            : k === 'V2_TYPED_TOWN'
+              ? opts.typedTownFlag
             : undefined,
     } as unknown as ConfigService,
     opts.answerCache ??
@@ -128,6 +139,7 @@ function build(opts: {
         read: jest.fn().mockResolvedValue(undefined),
         write: jest.fn().mockResolvedValue(undefined),
       } as unknown as V2AnswerCache),
+    typedTown as unknown as TypedTownService,
   );
   return {
     searchPins,
@@ -137,6 +149,7 @@ function build(opts: {
     startEarlyRetrieval,
     getSearchConfig,
     getSummaries,
+    typedTown,
   };
 }
 
@@ -3477,5 +3490,324 @@ describe('V2SearchService finished-answer cache', () => {
       'boom',
     );
     expect(memory.store.size).toBe(0);
+  });
+});
+
+describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
+  const spokane = {
+    id: 'place:5367000',
+    type: 'place',
+    name: 'Spokane',
+    state: 'WA',
+    centroid: { lat: 47.65, lng: -117.42 },
+  } as RegionSummaryDto;
+  const yakima = {
+    id: 'place:5380010',
+    type: 'place',
+    name: 'Yakima',
+    state: 'WA',
+    centroid: { lat: 46.6, lng: -120.5 },
+  } as RegionSummaryDto;
+  const apply = {
+    kind: 'apply',
+    region: spokane,
+    matched_text: 'spokane',
+  };
+  const typed = (resolution: object) => ({
+    resolve: jest.fn().mockResolvedValue(resolution),
+  });
+  const withAnswerCache = () => ({
+    read: jest.fn().mockResolvedValue(undefined),
+    write: jest.fn().mockResolvedValue(undefined),
+  });
+
+  describe('flag off', () => {
+    it('makes no lookup and adds no location fields', async () => {
+      const town = typed(apply);
+      const { service, searchHybrid } = build({ typedTown: town });
+      const res = await service.search({
+        headers,
+        query: dto({ query: 'food bank spokane', coords: [-120, 47] }),
+      });
+      expect(town.resolve).not.toHaveBeenCalled();
+      expect(res).not.toHaveProperty('location_used');
+      expect(res).not.toHaveProperty('location_note');
+      expect(searchHybrid.mock.calls[0][0].query.coords).toEqual([-120, 47]);
+      expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('area');
+    });
+
+    it('reads and writes the answer cache under the key of today', async () => {
+      const answerCache = withAnswerCache();
+      const { service } = build({
+        answerCache: answerCache as unknown as V2AnswerCache,
+        typedTown: typed(apply),
+      });
+      const query = dto({ query: 'food bank spokane', town: 'off' });
+      await service.search({ headers, query });
+      const { town: _town, ...rest } = query;
+      void _town;
+      const old = answerCacheKey({
+        headers,
+        query: Object.assign(new V2SearchQueryDto(), rest),
+        ruleV1: true,
+      });
+      expect(answerCache.read.mock.calls[0][0]).toBe(old);
+    });
+
+    it('strips town from the v1 fields', async () => {
+      const { service, searchHybrid } = build({});
+      await service.search({
+        headers,
+        query: dto({ query: 'food', town: 'off' }),
+      });
+      expect(searchHybrid.mock.calls[0][0].query).not.toHaveProperty('town');
+    });
+  });
+
+  describe('flag on', () => {
+    const on = { typedTownFlag: 'true' };
+
+    it('applies the town: area region, centroid coords, same classify text', async () => {
+      const town = typed(apply);
+      const getSummaries = jest.fn().mockResolvedValue([spokane]);
+      const { service, searchHybrid, classify, startEarlyRetrieval } = build({
+        ...on,
+        typedTown: town,
+        getSummaries,
+      });
+      const res = await service.search({
+        headers,
+        query: dto({
+          query: 'Food bank  Spokane?',
+          coords: [-120, 47],
+          region: ['place:5380010'],
+        }),
+      });
+      expect(town.resolve).toHaveBeenCalledWith(
+        'Food bank  Spokane?',
+        headers['x-tenant-id'],
+        'en',
+      );
+      const arg = searchHybrid.mock.calls[0][0];
+      expect(arg.area.regionIds).toEqual(['place:5367000']);
+      expect(arg.query.region).toEqual(['place:5367000']);
+      expect(arg.query.coords).toEqual([-117.42, 47.65]);
+      expect(getSummaries).toHaveBeenCalledWith(['place:5367000']);
+      expect(startEarlyRetrieval).not.toHaveBeenCalled();
+      expect(classify.mock.calls[0][0]).toBe(modelText('Food bank  Spokane?'));
+      expect(res.location_used).toEqual({
+        source: 'query',
+        region: spokane,
+        matched_text: 'spokane',
+      });
+      expect(res).not.toHaveProperty('location_note');
+      expect(res.intent.query).toBe('Food bank  Spokane?');
+    });
+
+    it('applies a Region with no centroid by dropping the caller coords', async () => {
+      const { centroid: _centroid, ...flat } = spokane;
+      void _centroid;
+      const { service, searchHybrid } = build({
+        ...on,
+        typedTown: typed({ ...apply, region: flat }),
+        getSummaries: jest.fn().mockResolvedValue([flat]),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'food spokane', coords: [-120, 47] }),
+      });
+      expect(searchHybrid.mock.calls[0][0].query.coords).toBeUndefined();
+    });
+
+    it('town=off: no lookup, a caller location is the source', async () => {
+      const town = typed(apply);
+      const { service, searchHybrid } = build({ ...on, typedTown: town });
+      const res = await service.search({
+        headers,
+        query: dto({
+          query: 'food bank spokane',
+          town: 'off',
+          coords: [-120, 47],
+        }),
+      });
+      expect(town.resolve).not.toHaveBeenCalled();
+      expect(res.location_used).toEqual({ source: 'request' });
+      expect(searchHybrid.mock.calls[0][0].query.coords).toEqual([-120, 47]);
+      expect(searchHybrid.mock.calls[0][0].query).not.toHaveProperty('town');
+    });
+
+    it('no town and a sent region: source request; nothing sent: none', async () => {
+      const { service } = build({ ...on });
+      const region = await service.search({
+        headers,
+        query: dto({ query: 'food', region: ['place:5380010'] }),
+      });
+      expect(region.location_used).toEqual({ source: 'request' });
+      const plain = await service.search({
+        headers,
+        query: dto({ query: 'food' }),
+      });
+      expect(plain.location_used).toEqual({ source: 'none' });
+    });
+
+    it('no text: no lookup', async () => {
+      const town = typed(apply);
+      const { service } = build({ ...on, typedTown: town });
+      const res = await service.search({ headers, query: dto({}) });
+      expect(town.resolve).not.toHaveBeenCalled();
+      expect(res.location_used).toEqual({ source: 'none' });
+    });
+
+    it('an offer changes no Region and returns location_note', async () => {
+      const options = [
+        { region: spokane, matched_text: 'spokane' },
+        { region: yakima, matched_text: 'yakima' },
+      ];
+      const { service, searchHybrid } = build({
+        ...on,
+        typedTown: typed({
+          kind: 'offer',
+          reason: 'several_places',
+          options,
+        }),
+      });
+      const res = await service.search({
+        headers,
+        query: dto({ query: 'spokane to yakima bus', coords: [-120, 47] }),
+      });
+      const arg = searchHybrid.mock.calls[0][0];
+      expect(arg).not.toHaveProperty('area');
+      expect(arg.query.coords).toEqual([-120, 47]);
+      expect(res.location_used).toEqual({ source: 'request' });
+      expect(res.location_note).toEqual({
+        type: 'offer',
+        reason: 'several_places',
+        options,
+      });
+    });
+
+    it('keys the answer cache by the resolution', async () => {
+      const keyOf = async (resolution: object, flagOn = true) => {
+        const answerCache = withAnswerCache();
+        const { service } = build({
+          ...(flagOn && on),
+          answerCache: answerCache as unknown as V2AnswerCache,
+          typedTown: typed(resolution),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food spokane' }),
+        });
+        return answerCache.read.mock.calls[0][0] as string;
+      };
+      const keys = [
+        await keyOf(apply, false),
+        await keyOf(apply),
+        await keyOf({ kind: 'none' }),
+        await keyOf({ ...apply, region: yakima }),
+      ];
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+
+    it('a failed lookup answers without a town and is not storable', async () => {
+      const { service } = build({
+        ...on,
+        typedTown: typed({ kind: 'none', failed: true }),
+      });
+      const res = await service.search({
+        headers,
+        query: dto({ query: 'food spokane' }),
+      });
+      expect(isMarkedNotStorable(res)).toBe(true);
+      expect(res.location_used).toEqual({ source: 'none' });
+    });
+
+    it('a clean answer with a town is storable', async () => {
+      const answerCache = withAnswerCache();
+      const { service } = build({
+        ...on,
+        answerCache: answerCache as unknown as V2AnswerCache,
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const res = await service.search({
+        headers,
+        query: dto({ query: 'help' }),
+      });
+      expect(isMarkedNotStorable(res)).toBe(false);
+      expect(answerCache.write).toHaveBeenCalledTimes(1);
+    });
+
+    it('an emergency text with a town asks the same emergency question', async () => {
+      const emergency = okResult(
+        {},
+        {
+          signals: {
+            needs: { status: 'ok', scores: {} },
+            emergency: { status: 'ok', score: 0.9, floor_hit: false },
+          },
+        },
+      );
+      const ask = async (flagOn: boolean) => {
+        const { service } = build({
+          ...(flagOn && on),
+          classify: jest.fn().mockResolvedValue(emergency),
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'i want to die spokane' }),
+        });
+        return res.clarification.questions.find((q) => q.id === 'emergency');
+      };
+      const without = await ask(false);
+      expect(without).toBeDefined();
+      expect(await ask(true)).toEqual(without);
+    });
+
+    it('pins use the same resolution and the same effective query', async () => {
+      const town = typed(apply);
+      const { service, searchPins } = build({ ...on, typedTown: town });
+      await service.pins({
+        headers,
+        query: dto({ query: 'food bank spokane', coords: [-120, 47] }),
+      });
+      expect(town.resolve).toHaveBeenCalledTimes(1);
+      const query = searchPins.mock.calls[0][0].query;
+      expect(query.region).toEqual(['place:5367000']);
+      expect(query.coords).toEqual([-117.42, 47.65]);
+      expect(query).not.toHaveProperty('town');
+    });
+
+    it('pins make no lookup with the flag off or town=off', async () => {
+      const town = typed(apply);
+      const off = build({ typedTown: town });
+      await off.service.pins({
+        headers,
+        query: dto({ query: 'food spokane' }),
+      });
+      const optOut = build({ ...on, typedTown: town });
+      await optOut.service.pins({
+        headers,
+        query: dto({ query: 'food spokane', town: 'off' }),
+      });
+      expect(town.resolve).not.toHaveBeenCalled();
+    });
+
+    it('pins are not storable after a failed lookup', async () => {
+      const failing = {
+        resolve: jest.fn().mockImplementation(async () => {
+          noteDegraded();
+          return { kind: 'none', failed: true };
+        }),
+      };
+      const { service } = build({ ...on, typedTown: failing });
+      const res = await service.pins({
+        headers,
+        query: dto({ query: 'food spokane' }),
+      });
+      expect(isMarkedNotStorable(res)).toBe(true);
+    });
   });
 });

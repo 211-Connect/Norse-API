@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { QueryDslQueryContainer } from '@elastic/elasticsearch/lib/api/types';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { callElasticsearch } from 'src/common/elasticsearch/es-call';
 import {
@@ -55,6 +56,21 @@ interface RegionSource {
   attribution?: Record<string, unknown> | null;
 }
 
+/** A Region and its raw name and aliases, for matching names typed in a query. */
+export interface NamedRegion {
+  region: RegionSummaryDto;
+  names: string[];
+}
+
+/** Name slices (folded) and ZIP codes to look up. */
+export interface NameSlices {
+  names: string[];
+  zips: string[];
+}
+
+const NAMED_IN_TYPES: RegionType[] = ['place', 'county', 'zip'];
+const NAMED_IN_LIMIT = 100;
+
 /** A forward-geocoding hit, as `GeocodeResponseDto` carries it. */
 export interface GeocodeHit {
   /** `[lng, lat]`. */
@@ -87,6 +103,52 @@ export class RegionService {
     return {
       items: result.hits.hits.map((hit) => toSummary(hit._source ?? {})),
     };
+  }
+
+  /**
+   * Place, county and ZIP Regions in `states` that a name slice or ZIP names.
+   * Name slices match the Region name as a phrase and the aliases exactly;
+   * the caller compares the names exactly. No slices or no states: no call.
+   */
+  async namedIn(
+    slices: NameSlices,
+    states: readonly string[],
+  ): Promise<NamedRegion[]> {
+    if (states.length === 0) return [];
+    if (slices.names.length === 0 && slices.zips.length === 0) return [];
+    const should: QueryDslQueryContainer[] = [
+      ...slices.names.map((name) => ({ match_phrase: { name } })),
+      ...(slices.names.length > 0
+        ? [{ terms: { aliases: slices.names } }]
+        : []),
+      ...(slices.zips.length > 0 ? [{ terms: { zip: slices.zips } }] : []),
+    ];
+    const result = await this.call('named in', () =>
+      this.elasticsearch.search<RegionSource>({
+        index: REGIONS_INDEX,
+        size: NAMED_IN_LIMIT,
+        _source: [...REGION_SUMMARY_FIELDS, 'aliases'],
+        query: {
+          bool: {
+            filter: [
+              { terms: { type: NAMED_IN_TYPES } },
+              { terms: { state: [...states] } },
+            ],
+            should,
+            minimum_should_match: 1,
+          },
+        },
+      }),
+    );
+    return result.hits.hits.map((hit) => {
+      const source = hit._source ?? {};
+      return {
+        region: toSummary(source),
+        names: [source.name, ...(source.aliases ?? [])].filter(
+          (name): name is string => typeof name === 'string',
+        ),
+      };
+    });
   }
 
   async listPlaces(query: PlaceListQueryDto): Promise<PlaceListDto> {

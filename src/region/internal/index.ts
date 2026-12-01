@@ -7,7 +7,12 @@ export {
   regionIdMessage,
   unknownRegionsError,
 } from './region.constants';
-export { RegionService, type GeocodeHit } from './region.service';
+export {
+  RegionService,
+  type GeocodeHit,
+  type NamedRegion,
+  type NameSlices,
+} from './region.service';
 export {
   RegionDetailDto,
   RegionSummaryDto,

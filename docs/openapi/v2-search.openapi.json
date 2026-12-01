@@ -245,6 +245,20 @@
             }
           },
           {
+            "name": "town",
+            "required": false,
+            "in": "query",
+            "description": "`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -528,6 +542,20 @@
               "enum": [
                 "auto",
                 "never"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "town",
+            "required": false,
+            "in": "query",
+            "description": "`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
               ],
               "type": "string"
             }
@@ -834,6 +862,20 @@
               "enum": [
                 "auto",
                 "never"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "town",
+            "required": false,
+            "in": "query",
+            "description": "`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
               ],
               "type": "string"
             }
@@ -1900,6 +1942,81 @@
           "questions"
         ]
       },
+      "V2LocationUsedDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "query",
+              "request",
+              "none"
+            ],
+            "description": "`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither."
+          },
+          "region": {
+            "description": "The Region applied. Only with source `query`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RegionSummaryDto"
+              }
+            ]
+          },
+          "matched_text": {
+            "type": "string",
+            "description": "The words of the query that named the place."
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "V2LocationOptionDto": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "$ref": "#/components/schemas/RegionSummaryDto"
+          },
+          "matched_text": {
+            "type": "string",
+            "description": "The words of the query that named it."
+          }
+        },
+        "required": [
+          "region",
+          "matched_text"
+        ]
+      },
+      "V2LocationNoteDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "offer"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "weak_match",
+              "several_places"
+            ],
+            "description": "`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2LocationOptionDto"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "reason",
+          "options"
+        ]
+      },
       "V2SearchResponseDto": {
         "type": "object",
         "properties": {
@@ -1949,6 +2066,22 @@
           },
           "rules_version": {
             "type": "string"
+          },
+          "location_used": {
+            "description": "Where the search was placed. Only when typed-town detection is on (`V2_TYPED_TOWN`).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2LocationUsedDto"
+              }
+            ]
+          },
+          "location_note": {
+            "description": "A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2LocationNoteDto"
+              }
+            ]
           }
         },
         "required": [

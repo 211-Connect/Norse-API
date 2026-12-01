@@ -8,6 +8,7 @@ import {
   TaxonomyDto,
 } from '../../../search/dto/search-response.dto';
 import { ShardsInfo } from '../../../search/types';
+import { RegionSummaryDto } from '../../../region/internal/dto/region-response.dto';
 import { CONTRACT_TYPES, Placement, PLACEMENTS } from '../../rules/contract';
 
 // The v1 response DTOs describe the v1 document and feed the frontend SDK, so
@@ -488,6 +489,46 @@ export class V2ClarificationDto {
   phone_line?: V2HotlineDto;
 }
 
+export class V2LocationUsedDto {
+  @ApiProperty({
+    enum: ['query', 'request', 'none'],
+    description:
+      '`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither.',
+  })
+  source: 'query' | 'request' | 'none';
+
+  @ApiPropertyOptional({
+    type: RegionSummaryDto,
+    description: 'The Region applied. Only with source `query`.',
+  })
+  region?: RegionSummaryDto;
+
+  @ApiPropertyOptional({
+    description: 'The words of the query that named the place.',
+  })
+  matched_text?: string;
+}
+
+export class V2LocationOptionDto {
+  @ApiProperty({ type: RegionSummaryDto }) region: RegionSummaryDto;
+  @ApiProperty({ description: 'The words of the query that named it.' })
+  matched_text: string;
+}
+
+export class V2LocationNoteDto {
+  @ApiProperty({ enum: ['offer'] }) type: 'offer';
+
+  @ApiProperty({
+    enum: ['weak_match', 'several_places'],
+    description:
+      '`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
+  })
+  reason: 'weak_match' | 'several_places';
+
+  @ApiProperty({ type: [V2LocationOptionDto] })
+  options: V2LocationOptionDto[];
+}
+
 /**
  * Draft until the v2 ADR (ISS-2493). No top-level emergency block: the
  * emergency is only the emergency question in `clarification` (ADR 0039
@@ -532,4 +573,18 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   })
   model_version: string | null;
   @ApiProperty() rules_version: string;
+
+  @ApiPropertyOptional({
+    type: V2LocationUsedDto,
+    description:
+      'Where the search was placed. Only when typed-town detection is on (`V2_TYPED_TOWN`).',
+  })
+  location_used?: V2LocationUsedDto;
+
+  @ApiPropertyOptional({
+    type: V2LocationNoteDto,
+    description:
+      'A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.',
+  })
+  location_note?: V2LocationNoteDto;
 }
