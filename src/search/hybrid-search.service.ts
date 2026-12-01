@@ -2227,6 +2227,7 @@ export class HybridSearchService {
       this.logger.warn(
         `RRF copies failed or incomplete, using seen copies: ${(error as Error).message}`,
       );
+      noteDegraded();
       copies = undefined;
     }
 
@@ -2254,6 +2255,7 @@ export class HybridSearchService {
         this.logger.warn(
           `RRF proximity list failed, using relevance fusion: ${(error as Error).message}`,
         );
+        noteDegraded();
       }
       if (proximity.length > 0) {
         orderedKeys = reciprocalRankFusion(

@@ -61,6 +61,8 @@ type SearchOptions = {
   area?: AreaFilter;
   /** Set by the v2 routes only; absent means v1 rules. Hybrid pins only. */
   rankingVersion?: RankingVersion;
+  /** Set by the v2 pins route: `service` pins every copy of the kept services. Hybrid pins only. */
+  groupBy?: 'service' | 'location';
   /** Set by the v2 pins route: the need list of the kept set. Hybrid pins only. */
   needScores?: NeedScore[];
   /** Set by the v2 pins route: the used urgency of the kept set. Hybrid pins only. */

@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -388,6 +389,18 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       await run();
 
       expect(mainIds()).toEqual(['solo', 'a']);
+    });
+
+    it('marks the answer degraded when the copies read fails and not otherwise', async () => {
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
+      await run({ coords: COORDS });
+      const okCalls = noted.mock.calls.length;
+      noted.mockClear();
+      copiesMode = 'reject';
+      await run({ coords: COORDS });
+
+      expect(noted.mock.calls.length).toBe(okCalls + 1);
+      noted.mockRestore();
     });
 
     it('falls back to seen copies when the copies request rejects', async () => {

@@ -401,6 +401,7 @@ export class V2SearchService {
         headers,
         query: { ...v1Fields, query_type: 'hybrid' } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
+        groupBy: dto.group_by,
         ...(needScores && { needScores }),
         ...(urgencyBoost && { urgencyBoost }),
         ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -519,7 +520,14 @@ export class V2SearchService {
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
   ): Promise<V2SearchResponseDto> {
-    const key = answerCacheKey({ ...args, ruleV1: this.ruleV1() });
+    const key = answerCacheKey({
+      ...args,
+      ruleV1: this.ruleV1(),
+      serviceGrouping: envFlag(
+        this.configService.get<string>('V2_SERVICE_DEDUPE'),
+        false,
+      ),
+    });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;

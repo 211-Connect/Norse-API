@@ -16,6 +16,7 @@ const base = (): AnswerCacheRequest => ({
     limit: 25,
   }),
   ruleV1: true,
+  serviceGrouping: false,
 });
 
 const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
@@ -25,6 +26,12 @@ const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
 };
 
 describe('answerCacheKey', () => {
+  it('changes with the service grouping switch', () => {
+    expect(answerCacheKey({ ...base(), serviceGrouping: true })).not.toBe(
+      answerCacheKey(base()),
+    );
+  });
+
   it('is stable for equal requests, whatever the field order', () => {
     const reordered = base();
     reordered.query = Object.assign(

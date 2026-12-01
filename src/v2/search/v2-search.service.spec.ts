@@ -3423,6 +3423,16 @@ describe('V2SearchService group_by', () => {
     expect(arg.query).not.toHaveProperty('group_by');
   });
 
+  it('sends group_by to the pins search as groupBy', async () => {
+    const { service, searchPins } = build({});
+    await service.pins({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    expect(searchPins.mock.calls[0][0].groupBy).toBe('service');
+    expect(searchPins.mock.calls[0][0].query).not.toHaveProperty('group_by');
+  });
+
   it('defaults to location and echoes location', async () => {
     const { service, searchHybrid } = build({});
     const res = await service.search({
