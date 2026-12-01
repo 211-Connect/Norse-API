@@ -513,7 +513,7 @@ export class V2SearchService {
     span: Span,
   ): Promise<V2SearchResponseDto> {
     const key = answerCacheKey({ ...args, ruleV1: this.ruleV1() });
-    const stored = await this.answerCache.read(key);
+    const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const { result, degraded } = await runTrackingDegraded(() =>

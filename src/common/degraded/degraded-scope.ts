@@ -20,6 +20,34 @@ export async function runTrackingDegraded<T>(
   return { result, degraded: state.degraded };
 }
 
+class DegradedValue<T> extends Error {
+  constructor(readonly value: T) {
+    super('degraded value, not cached');
+  }
+}
+
+/**
+ * For a get-or-set cache: a value computed with a degradation is thrown through
+ * the cache, so it is not stored, and every caller that shares the computation
+ * gets the value and the note.
+ */
+export async function getOrSetComplete<T>(
+  getOrSet: (compute: () => Promise<T>) => Promise<T>,
+  compute: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await getOrSet(async () => {
+      const { result, degraded } = await runTrackingDegraded(compute);
+      if (degraded) throw new DegradedValue(result);
+      return result;
+    });
+  } catch (error) {
+    if (!(error instanceof DegradedValue)) throw error;
+    noteDegraded();
+    return (error as DegradedValue<T>).value;
+  }
+}
+
 /** An Elasticsearch 200 that holds only a part of the answer. */
 export function isPartialElasticsearchResult(result: unknown): boolean {
   const body = result as {

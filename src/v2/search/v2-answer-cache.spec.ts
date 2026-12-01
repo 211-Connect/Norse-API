@@ -9,6 +9,7 @@ import { V2SearchResponseDto } from './dto/v2-search-response.dto';
 
 const answer = {
   search: { hits: { hits: [] } },
+  intent: { query: null, needs: [] },
   clarification: { questions: [] },
 } as unknown as V2SearchResponseDto;
 
@@ -29,7 +30,7 @@ function build(stored: unknown, ttl?: string) {
 describe('V2AnswerCache', () => {
   it('counts a hit and returns the stored answer', async () => {
     const { cache, recordCacheAccess } = build(answer);
-    await expect(cache.read('k')).resolves.toEqual(answer);
+    await expect(cache.read('k', '')).resolves.toEqual(answer);
     expect(recordCacheAccess).toHaveBeenCalledWith('v2-answer', 'hit');
   });
 
@@ -39,8 +40,28 @@ describe('V2AnswerCache', () => {
     ['a string', 'x'],
   ])('counts a miss for %s', async (_name, stored) => {
     const { cache, recordCacheAccess } = build(stored);
-    await expect(cache.read('k')).resolves.toBeUndefined();
+    await expect(cache.read('k', '')).resolves.toBeUndefined();
     expect(recordCacheAccess).toHaveBeenCalledWith('v2-answer', 'miss');
+  });
+
+  it('keeps the search text out of Redis and puts it back on a hit', async () => {
+    const typed = {
+      ...answer,
+      intent: { query: 'my private text', needs: [] },
+    } as unknown as V2SearchResponseDto;
+    const { cache, setMany } = build(undefined);
+    await cache.write('k', typed);
+    const stored = setMany.mock.calls[0][0].k;
+    expect(JSON.stringify(stored)).not.toContain('my private text');
+    expect(typed.intent.query).toBe('my private text');
+
+    const hit = build(stored);
+    await expect(hit.cache.read('k', 'my private text')).resolves.toEqual(
+      typed,
+    );
+    await expect(hit.cache.read('k', '  ')).resolves.toMatchObject({
+      intent: { query: null },
+    });
   });
 
   it('stores for 5 minutes by default', async () => {

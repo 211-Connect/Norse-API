@@ -1,4 +1,7 @@
-import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
+import {
+  noteDegraded,
+  runTrackingDegraded,
+} from 'src/common/degraded/degraded-scope';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -318,6 +321,96 @@ describe('HybridSearchService — early retrieval start', () => {
     expect(b.res).toEqual(a.res);
   });
 
+  describe('inner caches never keep a degraded value', () => {
+    const coalescingCache = () => {
+      const stored = new Map<string, unknown>();
+      const inflight = new Map<string, Promise<unknown>>();
+      const getOrSet = jest.fn((key: string, factory: () => Promise<any>) => {
+        if (stored.has(key)) return Promise.resolve(stored.get(key));
+        if (!inflight.has(key)) {
+          inflight.set(
+            key,
+            factory()
+              .then((value) => (stored.set(key, value), value))
+              .finally(() => inflight.delete(key)),
+          );
+        }
+        return inflight.get(key)!;
+      });
+      (service as any).requestCacheService.getOrSet = getOrSet;
+      return stored;
+    };
+    const probeKeys = (stored: Map<string, unknown>) =>
+      [...stored.keys()].filter((k) => !k.startsWith('hybrid_alias_exists'));
+    const search = () =>
+      runTrackingDegraded(() =>
+        service.searchHybrid(
+          options({ query: { ...baseQuery, relevance_cutoff: 'on' } }),
+        ),
+      );
+    const stubProbe = (degraded: boolean) => {
+      jest.spyOn(service as any, 'getWordRarity').mockResolvedValue({
+        words: {},
+        splits: [],
+        typoClauses: true,
+        unknown: [],
+      });
+      return jest
+        .spyOn(service as any, 'probeRelevanceCutoff')
+        .mockImplementation(async () => {
+          await tick();
+          if (degraded) noteDegraded();
+          return { keptIds: null, cutoff: { applied: false } };
+        });
+    };
+
+    it('marks every request that shares a degraded cutoff probe, and stores none', async () => {
+      const stored = coalescingCache();
+      const probe = stubProbe(true);
+      const together = await Promise.all([search(), search()]);
+      const later = await search();
+      expect([...together, later].map((r) => r.degraded)).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(probeKeys(stored)).toEqual([]);
+    });
+
+    it('still caches a complete cutoff probe', async () => {
+      const stored = coalescingCache();
+      const probe = stubProbe(false);
+      await search();
+      await expect(search()).resolves.toMatchObject({ degraded: false });
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(probeKeys(stored)).toHaveLength(1);
+    });
+
+    it.each([
+      [false, 1],
+      [true, 0],
+    ])(
+      'stores word rarity only from a complete answer (partial %s)',
+      async (partial, stored) => {
+        const setMany = jest.fn().mockResolvedValue(undefined);
+        (service as any).requestCacheService.setMany = setMany;
+        (service as any).elasticsearchService.search = jest
+          .fn()
+          .mockResolvedValue({
+            timed_out: partial,
+            _shards: { failed: 0 },
+            hits: { total: { value: 10 } },
+            aggregations: {
+              df: { buckets: { w0: { doc_count: 2 }, c0: { doc_count: 2 } } },
+            },
+          });
+        await (service as any).getWordRarity('i', 't', 'en', 'pantry', 'p');
+        expect(Object.keys(setMany.mock.calls[0][0])).toHaveLength(stored);
+      },
+    );
+  });
+
   describe('degraded flag', () => {
     beforeEach(() => {
       jest.spyOn(service as any, 'getWordRarity').mockResolvedValue(null);
@@ -329,6 +422,15 @@ describe('HybridSearchService — early retrieval start', () => {
           early ? { ...opts, early: service.startEarlyRetrieval(opts) } : opts,
         );
       });
+
+    it('is on when the word rarity lookup throws', async () => {
+      jest.restoreAllMocks();
+      jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
+      jest
+        .spyOn(service as any, 'probeWordRarity')
+        .mockRejectedValue(new Error('malformed'));
+      await expect(run(false)).resolves.toMatchObject({ degraded: true });
+    });
 
     it.each([false, true])(
       'is off for a clean search (early %s)',
