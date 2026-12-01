@@ -1,4 +1,4 @@
-import { cutFused, ListScores } from './fused-cut';
+import { cutFused, ListScores, scoredHits } from './fused-cut';
 
 const idsOf = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
 const list = (
@@ -174,5 +174,31 @@ describe('cutFused', () => {
       vectorWeight: 100,
     });
     expect(kept).toEqual(ids.slice(0, 25));
+  });
+});
+
+describe('scoredHits', () => {
+  it('drops hits with a missing or non-finite score and takes the floor from the rest', () => {
+    const scores = scoredHits(
+      [
+        { _id: 'a', _score: 5 },
+        { _id: 'b', _score: null },
+        { _id: 'c', _score: Number.NaN },
+        { _id: 'd', _score: 2 },
+        { _score: 1 },
+      ],
+      100,
+    );
+    expect([...scores.scores.keys()]).toEqual(['a', 'd']);
+    expect(scores.floor).toBe(2);
+    expect(scores.complete).toBe(true);
+  });
+
+  it('marks a list that filled its size as not complete', () => {
+    const hits = Array.from({ length: 3 }, (_, i) => ({
+      _id: `h${i}`,
+      _score: 3 - i,
+    }));
+    expect(scoredHits(hits, 3).complete).toBe(false);
   });
 });

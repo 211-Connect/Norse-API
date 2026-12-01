@@ -9,6 +9,35 @@ export interface ListScores {
   floor: number;
 }
 
+export interface FusedCutScores {
+  keyword: ListScores;
+  vector: ListScores;
+}
+
+export const NO_LEXICAL_LIST_SCORES: ListScores = {
+  scores: new Map(),
+  complete: true,
+  floor: 0,
+};
+
+export const scoredHits = (
+  hits: { _id?: string | null; _score?: number | null }[],
+  listSize: number,
+): ListScores => {
+  const finite = hits.flatMap((h) =>
+    typeof h._id === 'string' &&
+    typeof h._score === 'number' &&
+    Number.isFinite(h._score)
+      ? [[h._id, h._score] as const]
+      : [],
+  );
+  return {
+    scores: new Map(finite),
+    complete: hits.length < listSize,
+    floor: finite.length > 0 ? Math.min(...finite.map(([, s]) => s)) : 0,
+  };
+};
+
 const scoreIn = (list: ListScores | undefined, id: string): number => {
   if (!list) return 0;
   const score = list.scores.get(id);

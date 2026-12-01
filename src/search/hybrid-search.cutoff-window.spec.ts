@@ -45,7 +45,7 @@ const IDS = Array.from({ length: TOTAL }, (_, i) => `k${i}`);
 const STRONG_IDS = IDS.slice(0, STRONG);
 const WEAK_IDS = IDS.slice(STRONG);
 
-type Mode = 'ok' | 'reject-all';
+type Mode = 'ok' | 'reject-all' | 'reject-vector' | 'empty';
 
 describe('HybridSearchService, fused-window relevance cut', () => {
   let service: HybridSearchService;
@@ -94,6 +94,10 @@ describe('HybridSearchService, fused-window relevance cut', () => {
           return Promise.reject(new Error('es down'));
         }
         const kind = kindOf(req);
+        if (mode === 'reject-vector' && kind === 'vector') {
+          return Promise.reject(new Error('vector down'));
+        }
+        if (mode === 'empty') return Promise.resolve({ hits: { hits: [] } });
         if (kind === 'taxonomy') return Promise.resolve({ hits: { hits: [] } });
         return Promise.resolve({ hits: { hits: scored(kind) } });
       }
@@ -266,5 +270,25 @@ describe('HybridSearchService, fused-window relevance cut', () => {
 
     expect(probeRequests()).toHaveLength(1);
     expect(response.relevance_cutoff.matched_before_cutoff).toBe(1234);
+  });
+
+  it('f) the vector list fails: no cut from the keyword list alone, the probe runs', async () => {
+    mode = 'reject-vector';
+    const response = await run({ relevance_cutoff: 'on' });
+
+    expect(probeRequests()).toHaveLength(1);
+    expect(response.relevance_cutoff.matched_before_cutoff).toBe(1234);
+  });
+
+  it('g) the lists succeed with no hits: no probe, nothing to cut', async () => {
+    mode = 'empty';
+    const response = await run({ relevance_cutoff: 'on' });
+
+    expect(probeRequests()).toHaveLength(0);
+    expect(response.relevance_cutoff).toMatchObject({
+      applied: false,
+      reason: 'below_min_keep',
+      kept: 0,
+    });
   });
 });

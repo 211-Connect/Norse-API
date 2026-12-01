@@ -54,7 +54,12 @@ import {
 } from './internal/search-fingerprint';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-cache-key';
-import { cutFused, ListScores } from './internal/relevance-cutoff/fused-cut';
+import {
+  cutFused,
+  FusedCutScores,
+  NO_LEXICAL_LIST_SCORES,
+  scoredHits,
+} from './internal/relevance-cutoff/fused-cut';
 import { RelevanceCutoffDto } from './dto/search-response.dto';
 import {
   fuzzyFallbackFor,
@@ -302,7 +307,7 @@ export type Judges = { keyword_top: number; vector_top: number };
 type RankedList = {
   ids: string[];
   top: number;
-  scores: Map<string, number>;
+  scores: ReadonlyMap<string, number>;
   complete: boolean;
   floor: number;
   /** Only with a `_source`: the hits for the name match. */
@@ -1530,18 +1535,20 @@ export class HybridSearchService {
       nameHits = fusedOrder.names;
       claimOrder = fusedOrder.claimIds;
       if (fusedCut) {
-        if (fusedOrder.ids === undefined) {
+        if (fusedOrder.cutScores === undefined) {
           await runCutoffProbe(boostActive ? boostTerms : undefined);
         } else {
           const cut = cutFused({
-            ids: fusedOrder.relevanceIds ?? fusedOrder.ids,
+            ids: fusedOrder.relevanceIds ?? fusedOrder.ids ?? [],
             ...fusedOrder.cutScores,
             vectorWeight: VECTOR_SCORE_WEIGHT,
           });
           cutoff = cut.cutoff;
-          const keep = new Set(cut.kept);
-          fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
-          claimOrder = claimOrder?.filter((id) => keep.has(id));
+          if (fusedOrder.ids !== undefined) {
+            const keep = new Set(cut.kept);
+            fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
+            claimOrder = claimOrder?.filter((id) => keep.has(id));
+          }
         }
       }
       // The weak-match test needs the keyword judge; without it no weak match.
@@ -1912,13 +1919,7 @@ export class HybridSearchService {
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
-          scores: new Map(
-            response.hits.hits.flatMap((h) =>
-              h._id === undefined ? [] : [[h._id, h._score ?? 0] as const],
-            ),
-          ),
-          complete: response.hits.hits.length < RRF_LIST_SIZE,
-          floor: response.hits.hits[response.hits.hits.length - 1]?._score ?? 0,
+          ...scoredHits(response.hits.hits, RRF_LIST_SIZE),
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
             names: {
@@ -1973,7 +1974,7 @@ export class HybridSearchService {
     judges?: Judges;
     names: NameHits;
     relevanceIds?: string[];
-    cutScores?: { keyword?: ListScores; vector?: ListScores };
+    cutScores?: FusedCutScores;
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
@@ -2076,7 +2077,14 @@ export class HybridSearchService {
       const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
         reciprocalRankFusion(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
       const kept = fuseKept(liftedLists, liftedWeights, liftedItemWeights);
-      if (kept.length === 0) return { judges, names };
+      const cutScores: FusedCutScores | undefined =
+        keywordRes.status === 'fulfilled' && vectorList !== undefined
+          ? {
+              keyword: keywordList ?? NO_LEXICAL_LIST_SCORES,
+              vector: vectorList,
+            }
+          : undefined;
+      if (kept.length === 0) return { judges, names, cutScores };
 
       let ordered = kept;
       let claimOrder =
@@ -2113,22 +2121,13 @@ export class HybridSearchService {
             claimOrder && nearer(lists, weights, itemWeights, claimOrder);
         }
       }
-      const listScores = (list: RankedList | undefined) =>
-        list && {
-          scores: list.scores,
-          complete: list.complete,
-          floor: list.floor,
-        };
       return {
         ids: ordered,
         claimIds: claimOrder,
         judges,
         names,
         relevanceIds: kept,
-        cutScores: {
-          keyword: listScores(keywordList),
-          vector: listScores(vectorList),
-        },
+        cutScores,
       };
     } catch (error) {
       noteDegraded();
