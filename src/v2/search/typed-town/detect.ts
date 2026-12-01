@@ -40,6 +40,10 @@ const CUES = [
   ['por'],
 ];
 
+const STOP_LIST_CUES = CUES.filter(
+  (cue) => cue[0] !== 'at' && cue[0] !== 'around',
+);
+
 const WA_WORDS = [['wa'], ['washington'], ['wa', 'state']];
 
 const NEAR_ME_WORDS = [
@@ -131,8 +135,8 @@ function withoutLastWord(folded: string, drop: (word: string) => boolean) {
 
 /**
  * A Candidate from a Region and its raw name and aliases: folded, with the
- * state code (`, WA`) and the census suffix (`city`, `town`, `cdp`,
- * `village`; `county` on a county) removed.
+ * state code (`, WA`) removed, the census suffix (`city`, `town`, `cdp`,
+ * `village`) removed from aliases only, and `county` removed on a county.
  */
 export function toCandidate(
   region: RegionSummaryDto,
@@ -146,10 +150,16 @@ export function toCandidate(
       ? (word: string) => word === 'county'
       : (word: string) => CENSUS_SUFFIXES.has(word);
   const names = new Set<string>();
-  for (const raw of rawNames) {
+  rawNames.forEach((raw, index) => {
     const folded = foldName(raw.replace(/,\s*[A-Za-z]{2}\s*$/, ''));
-    if (folded) names.add(withoutLastWord(folded, drop));
-  }
+    if (!folded) return;
+    const isAlias = index > 0;
+    names.add(
+      isAlias || region.type === 'county'
+        ? withoutLastWord(folded, drop)
+        : folded,
+    );
+  });
   return { region, names: [...names] };
 }
 
@@ -217,6 +227,20 @@ function isEdge(
 
 type Strength = 'strong' | 'weak' | 'ignored';
 
+function stopListStrength(
+  words: readonly string[],
+  start: number,
+  end: number,
+  state: string,
+): Strength {
+  const stateAfter = startsWithAny(words, end, stateWords(state));
+  const placeCueBefore = STOP_LIST_CUES.some((cue) =>
+    endsWith(words, start, cue),
+  );
+  const last = contentEnd(words, [...NEAR_ME_WORDS, ...stateWords(state)]);
+  return placeCueBefore && (stateAfter || end === last) ? 'weak' : 'ignored';
+}
+
 function placeStrength(
   words: readonly string[],
   slice: string,
@@ -224,9 +248,12 @@ function placeStrength(
   end: number,
   state: string,
 ): Strength {
-  const cue = hasCue(words, start, end, state);
-  if (STOP_LIST.has(slice)) return cue ? 'weak' : 'ignored';
-  return cue || isEdge(words, start, end, state) ? 'strong' : 'weak';
+  if (STOP_LIST.has(slice)) {
+    return stopListStrength(words, start, end, state);
+  }
+  return hasCue(words, start, end, state) || isEdge(words, start, end, state)
+    ? 'strong'
+    : 'weak';
 }
 
 interface Hit {

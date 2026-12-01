@@ -57,6 +57,7 @@ const CANDIDATES: Candidate[] = [
   place('5300002', 'Home', 'WA', ['Home CDP']),
   place('5300003', 'Coeur d’Alene', 'WA'),
   place('5300004', 'Saint Helens', 'WA'),
+  place('5321135', 'Electric City', 'WA', ['Electric City city']),
   county('53063', 'Spokane'),
   county('53077', 'Yakima'),
   county('53049', 'Pacific'),
@@ -131,6 +132,19 @@ describe('toCandidate', () => {
     );
     expect(k.names).toEqual(['spokane']);
   });
+
+  it('keeps a suffix word that is part of the place name', () => {
+    const c = toCandidate(
+      {
+        id: 'place:5321135',
+        type: 'place',
+        name: 'Electric City',
+        state: 'WA',
+      },
+      ['Electric City', 'Electric City city'],
+    );
+    expect(c.names).toEqual(['electric city']);
+  });
 });
 
 describe('resolveTown', () => {
@@ -140,6 +154,12 @@ describe('resolveTown', () => {
     'pacific transit',
     'tacoma rescue mission',
     'seattle housing authority',
+    'stay at home jobs for moms',
+    'in home cna jobs',
+    'at home jobs near me',
+    'help paying electric bill',
+    'tenants union washington state',
+    'work from home washington state',
   ])('%s has no town', (text) => {
     expect(resolve(text)).toEqual({ kind: 'none' });
   });
