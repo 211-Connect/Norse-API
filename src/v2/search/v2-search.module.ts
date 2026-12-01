@@ -5,6 +5,7 @@ import { MlBrokerModule } from 'src/ml-broker/ml-broker.module';
 import { RegionServiceModule } from 'src/region/internal';
 import { SearchModule } from '../../search/search.module';
 import { SearchClassificationClient } from './search-classification.client';
+import { V2AnswerCache } from './v2-answer-cache';
 import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
 import { V2SearchController } from './v2-search.controller';
 import { V2SearchService } from './v2-search.service';
@@ -21,6 +22,7 @@ import { V2SearchService } from './v2-search.service';
   providers: [
     V2SearchService,
     SearchClassificationClient,
+    V2AnswerCache,
     V2SearchEnabledGuard,
   ],
 })

@@ -48,7 +48,18 @@ Usage metric: one `norse_search_requests_total` count per request with `search_t
 
 `intent.taxonomy` echoes the codes the request sent, as sent (not expanded to children), each as `{value, source: "caller"}`. It is absent when the request sent none.
 
-- Response caching: `GET` declares `@SetCdnCacheTTL(V2_SEARCH_CDN_TTL)` (30 minutes, ADR 0039 Question 11), so a calm answer (band `none`, no emergency question, needs ok) gets `public, max-age=1800, s-maxage=1800` (commit 13905bd). The service calls `markNotStorable` on an answer with an emergency question or a failed check (`decision.cacheable` false), so it gets `no-store` (commit c224627, Decisions 28 and 59).
+- Response caching: `GET` declares `@SetCdnCacheTTL(V2_SEARCH_CDN_TTL)` (30 minutes, ADR 0039 Question 11), so a calm answer (band `none`, no emergency question, needs ok) gets `public, max-age=1800, s-maxage=1800` (commit 13905bd). The service calls `markNotStorable` on an answer with an emergency question or a failed check (`decision.cacheable` false), so it gets `no-store` (commit c224627, Decisions 28 and 59). A degraded answer (the "Never stored" list below), `GET` search and pins, is also `no-store`.
+
+## Finished-answer cache
+
+`GET` and `POST /v2/search` keep the finished answer in the request Redis, so an equal request skips tenant config, classify, embedding and Elasticsearch. Pins (`/v2/search/pins`) are not cached. There is no on/off switch.
+
+- The stored value holds no `intent.query`; a hit puts the request's text back. An answer with the `spread` question is not stored, because its stem repeats the typed words.
+- Key: `answer:v2:{tenant}:{sha256}`. The hash covers every validated query field, the POST body, the locale, `V2_QUESTION_RULE_V1`, the rules version and `ANSWER_CACHE_KEY_VERSION` (`src/v2/search/answer-cache-key.ts`). The text is not normalized. Raise `ANSWER_CACHE_KEY_VERSION` when the answer shape changes.
+- Lifetime: `V2_ANSWER_CACHE_TTL_MS`, default 300000 (5 minutes). A value that is not a positive integer means the default. A data publish, a tenant setting change, an env flag change, a model deploy or a new build can show up to one lifetime late.
+- Never stored: an answer with the emergency question; an emergency band other than `none`; a failed classify, needs model or emergency check; a failed embedding; a failed, timed-out or partial Elasticsearch call; a failed tenant config read, name match, count or word rarity lookup; an error response. The cutoff probe and word rarity caches do not keep a partial or degraded value either. A new swallowed failure on this path must call `noteDegraded()` (`src/common/degraded/degraded-scope.ts`). Elasticsearch calls made through `MetricsService.observeDownstream` do this by themselves.
+- Metric: `norse_cache_requests_total{cache="v2-answer", result="hit"|"miss"}`. Span attribute `v2.answer_cache_hit` on `v2.search`.
+- The classify cache and the embedding cache stay: they still hit for a new page, location or need pick.
 
 ## ml-broker failure states
 

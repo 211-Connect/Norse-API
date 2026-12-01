@@ -45,6 +45,13 @@ import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
 import {
+  noteDegraded,
+  runTrackingDegraded,
+} from 'src/common/degraded/degraded-scope';
+import { answerCacheKey } from './answer-cache-key';
+import { classifyOutcomeOf } from './classify-outcome';
+import { V2AnswerCache } from './v2-answer-cache';
+import {
   isMarkedNotStorable,
   markNotStorable,
 } from 'src/common/interceptors/cdn-cache-control.interceptor';
@@ -311,6 +318,7 @@ export class V2SearchService {
     private readonly regionService: RegionService,
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
+    private readonly answerCache: V2AnswerCache,
   ) {}
 
   /** Question rule v1 switch, read per request (off = development's engine). */
@@ -349,7 +357,17 @@ export class V2SearchService {
    * `SearchService.searchPins`, the same `resolveArea` as `search`. Weak match
    * is not checked on pins (known limit).
    */
-  async pins({
+  async pins(args: {
+    headers: HeadersDto;
+    query: V2SearchQueryDto;
+  }): Promise<SearchPinsResponseDto> {
+    const { result, degraded } = await runTrackingDegraded(() =>
+      this.runPins(args),
+    );
+    return degraded ? markNotStorable(result) : result;
+  }
+
+  private async runPins({
     headers,
     query: dto,
   }: {
@@ -439,6 +457,7 @@ export class V2SearchService {
         })
       : null;
     const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
+    if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
       ? floorOnlyEmergency(classifiedSignals)
       : classifiedSignals;
@@ -492,7 +511,28 @@ export class V2SearchService {
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
   }): Promise<V2SearchResponseDto> {
-    return withSpan('v2.search', (span) => this.run(args, span));
+    return withSpan('v2.search', (span) => this.runCached(args, span));
+  }
+
+  private async runCached(
+    args: Parameters<V2SearchService['search']>[0],
+    span: Span,
+  ): Promise<V2SearchResponseDto> {
+    const key = answerCacheKey({ ...args, ruleV1: this.ruleV1() });
+    const stored = await this.answerCache.read(key, args.query.query);
+    span.setAttribute('v2.answer_cache_hit', stored !== undefined);
+    if (stored) return stored;
+    const { result, degraded } = await runTrackingDegraded(() =>
+      this.run(args, span),
+    );
+    const asksEmergency = result.clarification.questions.some(
+      (q) => q.type === 'emergency',
+    );
+    if (degraded || asksEmergency) return markNotStorable(result);
+    if (!isMarkedNotStorable(result)) {
+      void this.answerCache.write(key, result);
+    }
+    return result;
   }
 
   private async run(
@@ -854,6 +894,7 @@ export class V2SearchService {
     // Never cache a degraded result: a failed tenant config read (default
     // settings), a failed name match, or a page or count read that
     // Elasticsearch cut short (the match and the options come from it).
+    if (partial) noteDegraded();
     const degraded =
       isMarkedNotStorable(searchConfig) ||
       nameFailed ||

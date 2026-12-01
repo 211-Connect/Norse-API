@@ -64,6 +64,11 @@ import {
 } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
+  getOrSetComplete,
+  isPartialElasticsearchResult,
+  noteDegraded,
+} from 'src/common/degraded/degraded-scope';
+import {
   contentWords,
   idf,
   adjacentJoins,
@@ -1385,13 +1390,17 @@ export class HybridSearchService {
       // probe scored after a failed rarity lookup (null) is flat; caching it
       // would cut later pages, whose lookup succeeds, with that flat probe.
       const rarityFailed = v2 && wantsVector && wordRarity === null;
+      const cachedProbe = (compute: typeof runProbe) =>
+        this.requestCacheService.getOrSet(
+          cacheKey,
+          compute,
+          CUTOFF_PROBE_TTL_MS,
+        );
       const probed = rarityFailed
         ? await runProbe()
-        : await this.requestCacheService.getOrSet(
-            cacheKey,
-            runProbe,
-            CUTOFF_PROBE_TTL_MS,
-          );
+        : v2
+          ? await getOrSetComplete(cachedProbe, runProbe)
+          : await cachedProbe(runProbe);
 
       cutoff = probed.cutoff;
 
@@ -1950,10 +1959,12 @@ export class HybridSearchService {
 
       const [keywordRes, vectorRes, taxonomyRes, needRes] =
         await Promise.allSettled([keyword, vector, taxonomy, need]);
-      const failed = (name: string, res: PromiseRejectedResult) =>
+      const failed = (name: string, res: PromiseRejectedResult) => {
+        noteDegraded();
         this.logger.warn(
           `RRF ${name} list failed: ${(res.reason as Error)?.message}`,
         );
+      };
       if (keywordRes.status === 'rejected') failed('keyword', keywordRes);
       if (vectorRes.status === 'rejected') failed('vector', vectorRes);
       if (taxonomyRes.status === 'rejected') failed('taxonomy', taxonomyRes);
@@ -2035,6 +2046,7 @@ export class HybridSearchService {
       }
       return { ids: ordered, judges, names };
     } catch (error) {
+      noteDegraded();
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
@@ -2169,6 +2181,7 @@ export class HybridSearchService {
       rarity.typoClauses = needsTypoClauses(docs, words.length);
       return rarity;
     } catch (error) {
+      noteDegraded();
       this.logger.warn(
         `Word rarity lookup failed, keeping flat name match: ${(error as Error).message}`,
       );
@@ -2182,6 +2195,7 @@ export class HybridSearchService {
     rankingVersion?: RankingVersion,
   ): Promise<number[] | undefined> {
     return this.embedQuery(query, rankingVersion).catch((err: Error) => {
+      noteDegraded();
       this.logger.warn(
         `Embedding failed, falling back to lexical-only: ${err.message}`,
       );
@@ -2270,6 +2284,7 @@ export class HybridSearchService {
       throw new Error('malformed word rarity response');
     }
 
+    const partial = isPartialElasticsearchResult(response);
     const out = new Map<
       string,
       { entry: WordRarityEntry; complete: boolean }
@@ -2304,7 +2319,7 @@ export class HybridSearchService {
               ? { phrase: top.phrase, idf: idf(n, top.df) }
               : null,
         },
-        complete: complete[i],
+        complete: complete[i] && !partial,
       });
     });
     return out;
@@ -2944,6 +2959,7 @@ export class HybridSearchService {
     return withSpan(`elasticsearch ${operation}`, async (span) => {
       const response =
         await this.elasticsearchService.search<TDocument>(request);
+      if (isPartialElasticsearchResult(response)) noteDegraded();
       span.setAttribute('downstream.took_ms', response.took);
       return response;
     });

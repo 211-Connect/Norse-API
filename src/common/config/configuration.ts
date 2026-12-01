@@ -48,6 +48,7 @@ export default () => ({
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
   // Question rule v1 for /v2/search; on only for `true` (any case, no spaces; read by envFlag).
   V2_QUESTION_RULE_V1: process.env.V2_QUESTION_RULE_V1,
+  V2_ANSWER_CACHE_TTL_MS: process.env.V2_ANSWER_CACHE_TTL_MS,
   // Timeout of the /v2/search classify call, in ms (integer; default 1000).
   V2_CLASSIFY_TIMEOUT_MS: process.env.V2_CLASSIFY_TIMEOUT_MS,
   // Own sockets and a limit for the Elasticsearch calls of /v2; default in
