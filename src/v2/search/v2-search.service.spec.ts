@@ -302,6 +302,26 @@ describe('V2SearchService', () => {
         await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }, on),
       ).toBe('off');
     });
+    const pinsCutoff = async (
+      query: Partial<V2SearchQueryDto>,
+      cutoffWindow?: string,
+    ) => {
+      const searchPins = jest
+        .fn()
+        .mockResolvedValue({ total: 0, truncated: false, pins: [] });
+      const { service } = build({ cutoffWindow, searchPins });
+      await service.pins({ headers, query: dto(query) });
+      return searchPins.mock.calls[0][0].query.relevance_cutoff;
+    };
+    it('pins match the list: flag on, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, on)).toBe('on');
+    });
+    it('pins: flag unset, absent: off', async () => {
+      expect(await pinsCutoff({ query: 'rent help' })).toBe('off');
+    });
+    it('pins: flag on, empty query: off', async () => {
+      expect(await pinsCutoff({ query: '' }, on)).toBe('off');
+    });
     it('flag on, empty query (browse): off', async () => {
       expect(await cutoffOf({ query: '' }, on)).toBe('off');
       expect(await cutoffOf({ query: '   ' }, on)).toBe('off');

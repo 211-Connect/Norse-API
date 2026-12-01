@@ -375,7 +375,8 @@ export class V2SearchService {
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } = dto;
+    const { needs, passed_needs, urgency, clarify, ...v1Fields } =
+      this.withCutoffDefault(dto);
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
@@ -398,7 +399,11 @@ export class V2SearchService {
     return this.searchService
       .searchPins({
         headers,
-        query: { ...v1Fields, query_type: 'hybrid' } as SearchResourcesQueryDto,
+        query: {
+          ...v1Fields,
+          query_type: 'hybrid',
+          ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
+        } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
         ...(needScores && { needScores }),
         ...(urgencyBoost && { urgencyBoost }),
@@ -524,9 +529,10 @@ export class V2SearchService {
   /** Absent `relevance_cutoff`: on with the fused cut, else off. An explicit value wins. */
   private withCutoffDefault(query: V2SearchQueryDto): V2SearchQueryDto {
     if (query.relevance_cutoff) return query;
-    return Object.assign(Object.create(Object.getPrototypeOf(query)), query, {
+    return {
+      ...query,
       relevance_cutoff: this.cutoffWindowEnabled() ? 'on' : 'off',
-    });
+    };
   }
 
   private async runCached(
@@ -590,7 +596,7 @@ export class V2SearchService {
         // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
         ...(hasText && { query: modelText(text) }),
         query_type: 'hybrid',
-        // Off by default (DTO); a browse has nothing to trim, so it stays off.
+        // A browse has nothing to trim, so it stays off.
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
