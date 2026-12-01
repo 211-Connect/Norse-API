@@ -54,7 +54,9 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
   let taggedHeadHits: any[];
 
   const isTopHead = (r: any) => r._source === false && r.size === 1;
-  const isList = (r: any) => r._source === false && r.size === 100;
+  const isList = (r: any) =>
+    (r._source === false || Array.isArray(r._source?.includes)) &&
+    r.size === 100;
   const isTaggedHead = (r: any) =>
     r.size === 100 && Array.isArray(r._source) && r.min_score == null;
   const isNeedList = (r: any) =>
@@ -69,7 +71,15 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
       requests.push(req);
       if (isList(req)) {
         return Promise.resolve({
-          hits: { hits: [{ _id: 'a' }, { _id: 'b' }] },
+          hits: {
+            hits: ['a', 'b'].map((id) => ({
+              _id: id,
+              _source: {
+                sune_need_weights: { 'N-FOD-01': 0.95 },
+                sune_urgency_weights: { 'U-1': 0.5, 'U-2': 0.5 },
+              },
+            })),
+          },
         });
       }
       if (isTaggedHead(req)) {

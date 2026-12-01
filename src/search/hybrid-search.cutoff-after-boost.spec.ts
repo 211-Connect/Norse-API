@@ -141,7 +141,10 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
       }
       // The fused lists are not under test here: they fail, so the search keeps
       // the summed request this spec reads. They are not recorded.
-      if (req._source === false && req.size === 100) {
+      if (
+        req.size === 100 &&
+        (req._source === false || Array.isArray(req._source?.includes))
+      ) {
         return Promise.reject(new Error('lists not under test'));
       }
       requests.push(req);

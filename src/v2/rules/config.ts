@@ -1,19 +1,22 @@
 import { Hotline } from './types';
 
-export const RULES_VERSION = 'rules-2026-11-24.2';
+export const RULES_VERSION = 'rules-2026-12-01.1';
+
+const TIER1_USE = 0.8;
 
 export const CUTOFFS = {
   emergency: { popup: 0.65, soft: 0.217 }, // Argus hard-negative retrain (argus-hn-notok-s0-floor4-2026-11-18) tuned cutoffs
   urgency: { drop: 0.8, use: 0.93 }, // score < drop -> drop; drop <= s < use -> ask; s >= use -> use
-  // `use` is also the v1 hybrid need boost gate (Tier 2 and Tier 1 boosts both read it).
+  // Search reads the same gates: Tier 2 boosts from `use`, Tier 1 from `tier1Use`.
   // Tier 2: s >= use -> use; ask <= s < use -> ask; else drop. Tier 1 is never `ask`: s >= tier1Use -> use; else drop.
-  needs: { use: 0.97, tier1Use: 0.8, ask: 0.12 },
+  needs: { use: 0.97, tier1Use: TIER1_USE, ask: 0.12 },
   // tier2Max: a Tier 2 score from here makes the AREA clear.
   // kindClearMin (D1 = option D, Lucas 2026-11-23): a Tier 2 score from here makes the
   // KIND clear (results show, no blocking question); below needs.use the area also
   // asks a quiet 'medium' question. When the hits do not hold the query words (match
   // 'none') such a score makes neither area nor kind clear.
-  area: { tier1Min: 0.8, tier2Max: 0.5, kindClearMin: 0.45 },
+  area: { tier1Min: TIER1_USE, tier2Max: 0.5, kindClearMin: 0.45 },
+  needTags: { label: 0.9, vote: 0.7, midVoteFactor: 1.0 },
   nx: { label: 0.07 },
   start: { modelAreasMin: 0.3 },
   // Signal D, measured 2026-11-17 (weak-match-2026-11-17/results.md); Lucas 2026-11-18: ship.
