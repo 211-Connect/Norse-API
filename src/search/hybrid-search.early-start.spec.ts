@@ -314,6 +314,21 @@ describe('HybridSearchService — early retrieval start', () => {
     expect(withEarly).toEqual(without);
   });
 
+  it('crisis drop codes that arrive after the early start reach the page request', async () => {
+    const opts = options();
+    const early = service.startEarlyRetrieval(opts);
+    requests.length = 0;
+    await service.searchHybrid({
+      ...opts,
+      needScores: [],
+      early,
+      crisisPins: { count: 0, preferSelfHarm: true, dropCodes: ['TE-8920'] },
+    });
+    expect(requests.some((r) => JSON.stringify(r).includes('TE-8920'))).toBe(
+      true,
+    );
+  });
+
   it('keeps the page and need-list requests identical when needs arrive after the early start', async () => {
     const needScores = [{ code: 'N-01', tier: 'tier1', score: 0.9 }];
     enabled = 'true';

@@ -1091,27 +1091,6 @@ export class HybridSearchService {
         }),
       );
     }
-    const dropCodes = options.crisisPins?.dropCodes;
-    if (v2 && dropCodes && dropCodes.length > 0) {
-      baseFilters.push({
-        bool: {
-          must_not: [
-            {
-              bool: {
-                filter: [
-                  this.buildHardTaxonomyScopeFilter(dropCodes, {
-                    includeChildren: true,
-                  }),
-                ],
-                must_not: [
-                  this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
-                ],
-              },
-            },
-          ],
-        },
-      });
-    }
 
     // Known before any await. With the cutoff on the lists wait for the cut's
     // `ids` filter, so nothing starts early.
@@ -1329,6 +1308,27 @@ export class HybridSearchService {
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
+    const dropCodes = options.crisisPins?.dropCodes;
+    if (v2 && dropCodes && dropCodes.length > 0) {
+      baseFilters.push({
+        bool: {
+          must_not: [
+            {
+              bool: {
+                filter: [
+                  this.buildHardTaxonomyScopeFilter(dropCodes, {
+                    includeChildren: true,
+                  }),
+                ],
+                must_not: [
+                  this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
+                ],
+              },
+            },
+          ],
+        },
+      });
+    }
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
