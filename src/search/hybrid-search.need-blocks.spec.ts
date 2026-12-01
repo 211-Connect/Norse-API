@@ -305,6 +305,11 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       const sf = mainRequest().script_fields.matched_needs;
       expect(sf).toEqual(buildMatchedNeedsField(['A', 'B']));
       expect(sf.script.params.codes).toEqual(['A', 'B']);
+      expect(sf.script.params.labelMin).toBe(0.9);
+      expect(MATCHED_NEEDS_SCRIPT).toContain("params['_source']");
+      expect(MATCHED_NEEDS_SCRIPT).toContain('sune_need_weights');
+      expect(MATCHED_NEEDS_SCRIPT).toContain('params.labelMin');
+      expect(MATCHED_NEEDS_SCRIPT).toContain('v instanceof Number');
       // one rule, one place: both scripts start with the same match fragment
       const matchPart = NEED_BLOCK_SCRIPT.split(' return ')[0];
       expect(MATCHED_NEEDS_SCRIPT.startsWith(matchPart)).toBe(true);

@@ -119,9 +119,8 @@ const GEO_DEFAULT_SCALE_MI = 5;
 export const VIRTUAL_DISTANCE_IN_SCALES = 1;
 // Need boost (ISS-2745). Start values from the 2026-11-11 boost test: each need
 // clause adds FRACTION x the top base score x the need score (K = fraction x top
-// base score). The gate (0.97, Lucas's pick) is owned by the v2 rules config. Tier 1 needs boost at a smaller factor.
+// base score). The gates (0.97 for tier 2, 0.8 for tier 1) are owned by the v2 rules config. Tier 1 needs boost at a smaller factor.
 const NEED_BOOST_FRACTION = 0.1;
-const NEED_BOOST_GATE = CUTOFFS.needs.use;
 const NEED_BOOST_TIER1_FACTOR = 0.5;
 // Urgency boost (ISS-2867): a used urgency lifts like one tier 2 need.
 const URGENCY_BOOST_FACTOR = 1;
@@ -164,6 +163,40 @@ const boostGroupOf = (n: NeedScore) =>
   n.tier === 'urgency' ? 'sune_urgency_weights' : 'sune_need_weights';
 const boostFeatureField = (n: NeedScore): string =>
   `${boostGroupOf(n)}.${n.code}`;
+type NeedTagSource =
+  | {
+      sune_need_weights?: Record<string, unknown>;
+      sune_urgency_weights?: Record<string, unknown>;
+    }
+  | undefined;
+
+const needTagBandOf = (weight: unknown): number => {
+  if (typeof weight !== 'number') return 0;
+  if (weight >= CUTOFFS.needTags.label) return 1;
+  if (weight >= CUTOFFS.needTags.vote) return CUTOFFS.needTags.midVoteFactor;
+  return 0;
+};
+
+export function needTagMultiplier(
+  source: NeedTagSource,
+  terms: NeedScore[],
+): number {
+  let best = 0;
+  for (const term of terms) {
+    const weight = source?.[boostGroupOf(term)]?.[term.code];
+    const value =
+      term.tier === 'urgency'
+        ? typeof weight === 'number' && weight > 0
+          ? 1
+          : 0
+        : needTagBandOf(weight);
+    if (value > best) best = value;
+  }
+  return best;
+}
+
+export const needBoostGateOf = (tier: NeedScore['tier']): number =>
+  tier === 'tier1' ? CUTOFFS.needs.tier1Use : CUTOFFS.needs.use;
 const boostFactor = (n: NeedScore): number =>
   n.tier === 'tier1'
     ? NEED_BOOST_TIER1_FACTOR
@@ -183,18 +216,27 @@ const NEED_MATCH_PAINLESS =
   "if (doc.containsKey('sune_needs')) { def have = doc['sune_needs']; " +
   'for (def c : params.codes) { if (have.contains(c)) { m.add(c); } } }';
 
+const NEED_LABEL_PAINLESS =
+  NEED_MATCH_PAINLESS +
+  " def w = params['_source']['sune_need_weights']; def r = new ArrayList(); " +
+  'if (w != null) { for (def c : m) { def v = w.get(c); ' +
+  'if (v instanceof Number && ((Number) v).doubleValue() >= params.labelMin) { r.add(c); } } }';
+
 /** Painless: 2 = carries every sent need, 1 = some, 0 = none. */
 export const NEED_BLOCK_SCRIPT =
   NEED_MATCH_PAINLESS +
   ' return m.size() == params.codes.size() ? 2 : (m.size() > 0 ? 1 : 0);';
 
-/** Painless: the sent codes this service carries, in sent order. */
-export const MATCHED_NEEDS_SCRIPT = NEED_MATCH_PAINLESS + ' return m;';
+/** Painless: the sent codes this service carries with a tag weight from `params.labelMin`, in sent order. */
+export const MATCHED_NEEDS_SCRIPT = NEED_LABEL_PAINLESS + ' return r;';
 
-/** Script field: reads doc values, so no `_source` tag is returned and scores do not change. */
+/** Script field: reads `_source` weights, returns no tag and does not change scores. */
 export function buildMatchedNeedsField(codes: string[]) {
   return {
-    script: { source: MATCHED_NEEDS_SCRIPT, params: { codes } },
+    script: {
+      source: MATCHED_NEEDS_SCRIPT,
+      params: { codes, labelMin: CUTOFFS.needTags.label },
+    },
   };
 }
 
@@ -255,6 +297,7 @@ type RankedList = {
   top: number;
   /** Only with a `_source`: the hits for the name match. */
   names?: NameHits;
+  itemWeights?: Map<string, number>;
 };
 
 type HybridSearchOptions = {
@@ -375,6 +418,9 @@ const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
 // services on 2026-11-16.
 const RRF_NEED_LIST_WEIGHT = 1;
+const NEED_LIST_SOURCE = {
+  includes: ['sune_need_weights', 'sune_urgency_weights'],
+};
 // RRF weight of the near-you (proximity) list. Low on purpose: it restores
 // locality without hiding a strong match that is far away (ISS-2796).
 const RRF_PROXIMITY_RELEVANCE_WEIGHT = 0.5;
@@ -1255,7 +1301,7 @@ export class HybridSearchService {
       (n) =>
         (n.tier === 'tier1' || n.tier === 'tier2') &&
         n.code !== 'N-X' &&
-        n.score >= NEED_BOOST_GATE,
+        n.score >= needBoostGateOf(n.tier),
     );
     const { urgencyBoost } = options;
     const urgencyTerms: NeedScore[] =
@@ -1778,6 +1824,7 @@ export class HybridSearchService {
     name: string,
     query: QueryDslQueryContainer,
     names = false,
+    needTerms?: NeedScore[],
   ): Promise<RankedList> {
     return this.metrics
       .observeDownstream('elasticsearch', name, () =>
@@ -1785,30 +1832,53 @@ export class HybridSearchService {
           index: args.index,
           preference: args.preference,
           size: RRF_LIST_SIZE,
-          _source: names ? NAME_SOURCE : false,
+          _source: needTerms ? NEED_LIST_SOURCE : names ? NAME_SOURCE : false,
           track_total_hits: false,
           query,
         }),
       )
-      .then((response) => ({
-        ids: response.hits.hits
-          .map((h) => h._id)
-          .filter((id): id is string => id !== undefined),
-        // Raw score of the first hit: the weak-match judge (ISS-2796).
-        top: response.hits.hits[0]?._score ?? 0,
-        // A timeout inside ES is a 200 with partial hits: not "no org named".
-        ...(names && {
-          names: {
-            state:
-              response.timed_out || (response._shards?.failed ?? 0) > 0
-                ? ('failed' as const)
-                : ('ok' as const),
-            hits: response.hits.hits.flatMap((h) =>
-              h._id === undefined ? [] : [nameHit(h._id, h._source)],
-            ),
-          },
-        }),
-      }));
+      .then((response) => {
+        const itemWeights = new Map<string, number>();
+        const hits = response.hits.hits.filter((h) => {
+          if (!needTerms) return true;
+          if (h._id === undefined) return false;
+          const multiplier = needTagMultiplier(
+            h._source as NeedTagSource,
+            needTerms,
+          );
+          if (multiplier > 0) itemWeights.set(h._id, multiplier);
+          return multiplier > 0;
+        });
+        if (
+          needTerms &&
+          response.hits.hits.length > 0 &&
+          response.hits.hits.every((h) => h._source === undefined)
+        ) {
+          this.logger.warn(
+            'RRF need list: no hit carried need weights in _source; need votes dropped',
+          );
+        }
+        return {
+          ...(needTerms && { itemWeights }),
+          ids: hits
+            .map((h) => h._id)
+            .filter((id): id is string => id !== undefined),
+          // Raw score of the first hit: the weak-match judge (ISS-2796).
+          top: response.hits.hits[0]?._score ?? 0,
+          // A timeout inside ES is a 200 with partial hits: not "no org named".
+          ...(names && {
+            names: {
+              state:
+                response.timed_out || (response._shards?.failed ?? 0) > 0
+                  ? ('failed' as const)
+                  : ('ok' as const),
+              hits: response.hits.hits.flatMap((h) =>
+                h._id === undefined ? [] : [nameHit(h._id, h._source)],
+              ),
+            },
+          }),
+        };
+      });
   }
 
   /**
@@ -1863,13 +1933,19 @@ export class HybridSearchService {
           : undefined;
       const need =
         needs.length > 0
-          ? this.runRankedList(args, 'hybrid_rrf_need', {
-              bool: {
-                filter: filters,
-                should: this.needRankFeatureClauses(needs, 1),
-                minimum_should_match: 1,
+          ? this.runRankedList(
+              args,
+              'hybrid_rrf_need',
+              {
+                bool: {
+                  filter: filters,
+                  should: this.needRankFeatureClauses(needs, 1),
+                  minimum_should_match: 1,
+                },
               },
-            })
+              false,
+              needs,
+            )
           : undefined;
 
       const [keywordRes, vectorRes, taxonomyRes, needRes] =
@@ -1910,24 +1986,28 @@ export class HybridSearchService {
       // Order: keyword, vector, taxonomy, need. The weights follow the lists.
       const lists: string[][] = [];
       const weights: number[] = [];
-      for (const [ids, weight] of [
-        [keywordList?.ids, 1],
-        [vectorList?.ids, 1],
-        [taxonomyList?.ids, 1],
-        [needList?.ids, RRF_NEED_LIST_WEIGHT],
+      const itemWeights: (ReadonlyMap<string, number> | undefined)[] = [];
+      for (const [list, weight] of [
+        [keywordList, 1],
+        [vectorList, 1],
+        [taxonomyList, 1],
+        [needList, RRF_NEED_LIST_WEIGHT],
       ] as const) {
-        if (ids === undefined) continue;
-        lists.push(ids);
+        if (list === undefined) continue;
+        lists.push(list.ids);
         weights.push(weight);
+        itemWeights.push(list.itemWeights);
       }
       if (lists.length === 0) {
         this.logger.warn('RRF every list failed, using summed ranking');
         return { names };
       }
-      const kept = reciprocalRankFusion(lists, RRF_K, weights).slice(
-        0,
-        RRF_LIST_SIZE,
-      );
+      const kept = reciprocalRankFusion(
+        lists,
+        RRF_K,
+        weights,
+        itemWeights,
+      ).slice(0, RRF_LIST_SIZE);
       if (kept.length === 0) return { judges, names };
 
       let ordered = kept;
@@ -1945,10 +2025,12 @@ export class HybridSearchService {
         });
         if (proximity.length > 0) {
           const inKept = new Set(kept);
-          ordered = reciprocalRankFusion([...lists, proximity], RRF_K, [
-            ...weights,
-            RRF_PROXIMITY_RELEVANCE_WEIGHT,
-          ]).filter((id) => inKept.has(id));
+          ordered = reciprocalRankFusion(
+            [...lists, proximity],
+            RRF_K,
+            [...weights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
+            [...itemWeights, undefined],
+          ).filter((id) => inKept.has(id));
         }
       }
       return { ids: ordered, judges, names };

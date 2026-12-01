@@ -64,7 +64,9 @@ describe('HybridSearchService — early retrieval start', () => {
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
   });
-  const isList = (r: any) => r._source === false && r.size === 100;
+  const isList = (r: any) =>
+    (r._source === false || Array.isArray(r._source?.includes)) &&
+    r.size === 100;
   const kindOf = (r: any) =>
     r.query.script_score
       ? r.query.script_score.query.bool.should
@@ -94,15 +96,25 @@ describe('HybridSearchService — early retrieval start', () => {
         if (kind === 'keyword' && mode === 'reject-keyword') {
           return Promise.reject(new Error('es down'));
         }
+        if (kind === 'need') {
+          return Promise.resolve({
+            hits: {
+              hits: NEED.map((id) => ({
+                _id: id,
+                _source: {
+                  sune_need_weights: { 'N-01': 0.95, 'N-FOD-01': 0.95 },
+                },
+              })),
+            },
+          });
+        }
         return Promise.resolve(
           hitsOf(
             kind === 'keyword'
               ? KEYWORD
               : kind === 'vector'
                 ? VECTOR
-                : kind === 'need'
-                  ? NEED
-                  : TAXONOMY,
+                : TAXONOMY,
           ),
         );
       }
