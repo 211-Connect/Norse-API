@@ -49,6 +49,7 @@ describe('answerCacheKey', () => {
     ['passed_needs', { passed_needs: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
     ['clarify', { clarify: 'never' }],
+    ['group_by', { group_by: 'service' }],
     ['page', { page: 2 }],
     ['limit', { limit: 26 }],
     ['sort', { sort: 'distance' }],

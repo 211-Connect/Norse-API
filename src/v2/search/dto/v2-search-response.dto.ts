@@ -207,7 +207,7 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
-      'Other locations of the same service in the results population (the "+N locations" link). Present only when service dedupe is on.',
+      'Other locations of the same service in the results population (the "+N locations" link). Present only when `grouped_by` is `service`.',
   })
   also_at_count?: number;
 }
@@ -517,6 +517,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
     description: 'Empty unless the tenant defines facets.',
   })
   facets: V2FacetDto[];
+
+  @ApiProperty({
+    enum: ['service', 'location'],
+    description:
+      'The unit of `search.hits`, `search.hits.total`, `facets` and the need counts in `clarification`. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
+  })
+  grouped_by: 'service' | 'location';
 
   @ApiProperty({
     description:

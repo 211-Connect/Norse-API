@@ -298,6 +298,8 @@ export type HybridSearchResult = SearchResponse & {
   nameClaim?: NameClaim;
   crisisPinned?: string[];
   crisisPinsFailed?: true;
+  /** v2 only, internal. Present when the hits are one per service. */
+  groupedBy?: 'service';
 };
 
 /** Raw top `_score` of the RRF keyword list and of the RRF vector list; 0 when a list has no hit. */
@@ -328,6 +330,11 @@ type HybridSearchOptions = {
   headers: HeadersDto;
   query: SearchResourcesQueryDto;
   body?: SearchResourcesBodyDto;
+  /**
+   * v2 only. `service` asks for one hit per service. It takes effect only
+   * together with a fused search and V2_SERVICE_DEDUPE.
+   */
+  groupBy?: 'service' | 'location';
   needScores?: NeedScore[];
   crisisPins?: { count: number; preferSelfHarm: boolean };
   /**
@@ -909,6 +916,7 @@ export class HybridSearchService {
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisPinned ? { crisisPinned } : {}),
       ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
+      ...(dedupeInfo ? { groupedBy: 'service' as const } : {}),
     };
   }
 
@@ -1113,6 +1121,7 @@ export class HybridSearchService {
     const startLists = fuseEligible && !cutoffRequested;
     const dedupe =
       fuseEligible &&
+      options.groupBy === 'service' &&
       envFlag(this.configService.get<string>('V2_SERVICE_DEDUPE'), false);
 
     const embedPromise: Promise<number[] | undefined> = wantsVector

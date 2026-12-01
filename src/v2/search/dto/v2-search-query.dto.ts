@@ -34,6 +34,7 @@ export const V2_URGENCY_CODES = [
   'U-X',
 ] as const;
 export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
+export const V2_GROUP_BY_VALUES = ['location', 'service'] as const;
 
 /** Codes that are neither SUNE Tier 1, Tier 2 nor N-X, in request order. */
 function unknownCodes(value: unknown): string[] {
@@ -222,4 +223,14 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_CLARIFY_VALUES)
   clarify: (typeof V2_CLARIFY_VALUES)[number] = 'auto';
+
+  @ApiPropertyOptional({
+    enum: V2_GROUP_BY_VALUES,
+    default: 'location',
+    description:
+      '`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.',
+  })
+  @IsOptional()
+  @IsIn(V2_GROUP_BY_VALUES)
+  group_by: (typeof V2_GROUP_BY_VALUES)[number] = 'location';
 }

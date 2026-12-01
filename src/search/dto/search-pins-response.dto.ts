@@ -5,6 +5,14 @@ export class SearchPinDto {
   @ApiProperty({ description: 'Document id, the same `_id` as a list hit.' })
   id: string;
 
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description:
+      'The service this location belongs to. Pins that share it are copies of one service.',
+  })
+  service_id: string | null;
+
   @ApiProperty({ nullable: true, type: String })
   service_at_location_id: string | null;
 

@@ -375,7 +375,8 @@ export class V2SearchService {
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } = dto;
+    const { needs, passed_needs, urgency, clarify, group_by, ...v1Fields } =
+      dto;
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
@@ -558,7 +559,8 @@ export class V2SearchService {
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } = dto;
+    const { needs, passed_needs, urgency, clarify, group_by, ...v1Fields } =
+      dto;
     const orgWords = this.orgWordsOf(text, headers);
     // What retrieval gets that does not depend on classify. It is built once:
     // the early start and the final call use the same values.
@@ -575,6 +577,7 @@ export class V2SearchService {
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
+      groupBy: group_by,
       ...(selectedNeeds.length > 0 && { selectedNeeds }),
       body,
       ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -679,6 +682,7 @@ export class V2SearchService {
       nameClaim,
       crisisPinned,
       crisisPinsFailed,
+      groupedBy: firstGroupedBy,
       ...firstResponse
     } = first;
 
@@ -705,6 +709,7 @@ export class V2SearchService {
     > = firstResponse;
     let clarifyDecision = decision;
     let partial = isPartial(first);
+    let groupedBy = firstGroupedBy;
     let counts: {
       total: number | null;
       by_code: Record<string, number> | null;
@@ -725,6 +730,7 @@ export class V2SearchService {
         tenantContext,
       );
       response = emptyResults(firstResponse);
+      groupedBy = undefined;
       counts = { total: 0, by_code: null };
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
@@ -780,6 +786,7 @@ export class V2SearchService {
         ...secondResponse
       } = second;
       response = secondResponse;
+      groupedBy = undefined;
       partial ||= isPartial(second);
       counts = { total: countedTotal(second), by_code: secondCounts ?? null };
     }
@@ -857,6 +864,7 @@ export class V2SearchService {
 
     const result: V2SearchResponseDto = {
       ...response,
+      grouped_by: groupedBy ?? 'location',
       weak_match: weak,
       ...(resolved && { resolved_location: resolved }),
       intent: {

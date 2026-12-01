@@ -126,6 +126,16 @@ describe('V2SearchQueryDto', () => {
     expect(parse({ needs: 'N-HOU,,N-HOU,' }).dto.needs).toEqual(['N-HOU']);
   });
 
+  it('defaults group_by to location and accepts service', () => {
+    expect(parse({}).dto.group_by).toBe('location');
+    expect(parse({ group_by: 'service' }).errors).toEqual([]);
+    expect(parse({ group_by: 'service' }).dto.group_by).toBe('service');
+  });
+
+  it('rejects an unknown group_by value', () => {
+    expect(parse({ group_by: 'org' }).props).toContain('group_by');
+  });
+
   it('rejects an unknown clarify value', () => {
     expect(parse({ clarify: 'always' }).props).toContain('clarify');
     expect(parse({ clarify: 'never' }).errors).toEqual([]);

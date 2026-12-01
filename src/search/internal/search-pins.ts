@@ -28,6 +28,7 @@ export const toPinsRequest = (request: SearchRequest): SearchRequest => {
       },
     },
     _source: [
+      'service_id',
       'service_at_location_id',
       'name',
       'location.point',
@@ -60,6 +61,9 @@ export const toPinsResponse = (
     return [
       {
         id: hit._id as string,
+        service_id:
+          (hit._source as { service_id?: string } | undefined)?.service_id ??
+          null,
         service_at_location_id: hit._source?.service_at_location_id ?? null,
         name: hit._source?.name ?? null,
         physical_address: hit._source?.location?.physical_address ?? null,

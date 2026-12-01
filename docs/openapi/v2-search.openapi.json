@@ -246,6 +246,20 @@
             }
           },
           {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "location",
+              "enum": [
+                "location",
+                "service"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -530,6 +544,20 @@
               "enum": [
                 "auto",
                 "never"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "location",
+              "enum": [
+                "location",
+                "service"
               ],
               "type": "string"
             }
@@ -837,6 +865,20 @@
               "enum": [
                 "auto",
                 "never"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "location",
+              "enum": [
+                "location",
+                "service"
               ],
               "type": "string"
             }
@@ -1460,7 +1502,7 @@
           },
           "also_at_count": {
             "type": "number",
-            "description": "Other locations of the same service in the results population (the \"+N locations\" link). Present only when service dedupe is on."
+            "description": "Other locations of the same service in the results population (the \"+N locations\" link). Present only when `grouped_by` is `service`."
           }
         },
         "required": [
@@ -1931,6 +1973,14 @@
               "$ref": "#/components/schemas/V2FacetDto"
             }
           },
+          "grouped_by": {
+            "type": "string",
+            "enum": [
+              "service",
+              "location"
+            ],
+            "description": "The unit of `search.hits`, `search.hits.total`, `facets` and the need counts in `clarification`. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations."
+          },
           "weak_match": {
             "type": "boolean",
             "description": "True when the text found no good match (ISS-2796). Without `needs` the results are empty and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text."
@@ -1953,6 +2003,7 @@
         "required": [
           "search",
           "facets",
+          "grouped_by",
           "weak_match",
           "intent",
           "clarification",
@@ -2045,6 +2096,11 @@
             "type": "string",
             "description": "Document id, the same `_id` as a list hit."
           },
+          "service_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The service this location belongs to. Pins that share it are copies of one service."
+          },
           "service_at_location_id": {
             "type": "string",
             "nullable": true
@@ -2077,6 +2133,7 @@
         },
         "required": [
           "id",
+          "service_id",
           "service_at_location_id",
           "name",
           "physical_address",

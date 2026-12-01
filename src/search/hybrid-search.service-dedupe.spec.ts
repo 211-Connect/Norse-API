@@ -257,6 +257,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       headers,
       query: { ...baseQuery, ...queryOverrides },
       rankingVersion: 'v2',
+      groupBy: 'service',
       ...extra,
     }) as any;
   const run = (
@@ -308,6 +309,39 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       );
       expect(named).toHaveLength(1);
       expect(named[0]._source).not.toContain('service_id');
+    });
+  });
+
+  describe('group_by gate', () => {
+    it.each([undefined, 'location'])(
+      'does not group with the flag on and group_by %s',
+      async (groupBy) => {
+        const response = await run({ coords: COORDS }, { groupBy });
+
+        expect(requests.some(isCopies)).toBe(false);
+        expect(JSON.stringify(requests)).not.toContain('service_id');
+        expect(mainIds()).toEqual(['a', 'b', 'c']);
+        expect(response.groupedBy).toBeUndefined();
+        expect(
+          response.search.hits.hits.every((h: any) => !('also_at_count' in h)),
+        ).toBe(true);
+      },
+    );
+
+    it('groups with the flag on and group_by service, and says so', async () => {
+      const response = await run({ coords: COORDS });
+
+      expect(requests.some(isCopies)).toBe(true);
+      expect(response.groupedBy).toBe('service');
+    });
+
+    it('does not group with the flag off, whatever group_by says', async () => {
+      dedupeFlag = undefined;
+      await build();
+      const response = await run({ coords: COORDS });
+
+      expect(requests.some(isCopies)).toBe(false);
+      expect(response.groupedBy).toBeUndefined();
     });
   });
 
