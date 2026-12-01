@@ -44,6 +44,8 @@ const mainResponse = {
   aggregations: {},
 };
 
+type NeedHit = { id: string; source?: Record<string, unknown> };
+
 type Mode =
   | 'ok'
   | 'reject-vector'
@@ -61,7 +63,10 @@ const KEYWORD = ['a', 'b', 'c'];
 const VECTOR = ['b', 'd', 'a'];
 const TAXONOMY = ['c'];
 const FUSED = ['b', 'a', 'c', 'd'];
-const NEED = ['n1'];
+const NEED_WEIGHTS = { 'N-FOD-01': 0.95, 'N-HOU-01': 0.95 };
+const NEED_HITS: NeedHit[] = [
+  { id: 'n1', source: { sune_need_weights: NEED_WEIGHTS } },
+];
 
 describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let service: HybridSearchService;
@@ -70,6 +75,12 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let enabled: string | undefined;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
+  let overrides: {
+    keyword?: string[];
+    vector?: string[];
+    taxonomy?: string[];
+    need?: NeedHit[];
+  };
 
   // The first hit of the keyword list scores 12.5, of the vector list 0.61
   // (the weak-match judges, ISS-2796).
@@ -87,7 +98,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     !r.query?.bool?.should &&
     r.query?.bool?.filter?.some?.((f: any) => f.ids);
   const isList = (r: any) =>
-    r._source === false && r.size === 100 && !Array.isArray(r.sort);
+    (r._source === false || Array.isArray(r._source?.includes)) &&
+    r.size === 100 &&
+    !Array.isArray(r.sort);
   // The filter of the main page request, whatever the sort made of the query.
   const mainFilterOf = (r: any) =>
     r.query.pinned ? r.query.pinned.organic.bool.filter : r.query.bool.filter;
@@ -153,12 +166,22 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         ) {
           return Promise.resolve(hitsOf([]));
         }
+        if (kind === 'need') {
+          return Promise.resolve({
+            hits: {
+              hits: (overrides.need ?? NEED_HITS).map((h) => ({
+                _id: h.id,
+                ...(h.source && { _source: h.source }),
+              })),
+            },
+          });
+        }
         return Promise.resolve(
           kind === 'keyword'
-            ? hitsOf(KEYWORD, 12.5)
+            ? hitsOf(overrides.keyword ?? KEYWORD, 12.5)
             : kind === 'vector'
-              ? hitsOf(VECTOR, 0.61)
-              : hitsOf(kind === 'need' ? NEED : TAXONOMY),
+              ? hitsOf(overrides.vector ?? VECTOR, 0.61)
+              : hitsOf(overrides.taxonomy ?? TAXONOMY),
         );
       }
       // relevance cutoff probe: head (size 21), count, survivors
@@ -288,6 +311,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
   beforeEach(async () => {
     mode = 'ok';
+    overrides = {};
     enabled = 'false';
     taxonomyGate = undefined;
     searchConfig = {};
@@ -506,6 +530,95 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(JSON.stringify(main.query.pinned.organic)).not.toContain(
       'rank_feature',
     );
+  });
+
+  describe('need tag bands (ISS-2891)', () => {
+    const FOD = (w: number): NeedHit['source'] => ({
+      sune_need_weights: { 'N-FOD-01': w },
+    });
+    const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }];
+    const fusedIds = () => mainRequest().query.pinned.ids;
+
+    beforeEach(async () => {
+      enabled = 'true';
+      await build();
+    });
+
+    it('B1. the need list asks for the need and urgency weights in _source', async () => {
+      await run({}, { needScores: FOD_NEED });
+      const need = lists().find((r: any) => kindOf(r) === 'need');
+      expect(need._source).toEqual({
+        includes: ['sune_need_weights', 'sune_urgency_weights'],
+      });
+      const keyword = lists().find((r: any) => kindOf(r) === 'keyword');
+      expect(keyword._source).toBe(false);
+    });
+
+    it('B2. a need tag under 0.70 is out: the id gets no vote from the need list', async () => {
+      overrides = {
+        keyword: [],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'hi', source: FOD(0.95) },
+          { id: 'mid', source: FOD(0.8) },
+          { id: 'low', source: FOD(0.6) },
+          { id: 'none' },
+        ],
+      };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(['hi', 'mid']);
+    });
+
+    it('B3. a need tag from 0.70 to 0.90 votes at 0.3x', async () => {
+      overrides = {
+        keyword: ['k1', 'k2', 'k3'],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'm', source: FOD(0.95) },
+          { id: 'n', source: FOD(0.8) },
+        ],
+      };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'k3', 'n']);
+    });
+
+    it('B4. a need tag at 0.90 votes in full and at 0.70 votes at 0.3x', async () => {
+      overrides = {
+        keyword: ['k1', 'k2', 'k3'],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'm', source: FOD(0.9) },
+          { id: 'n', source: FOD(0.7) },
+        ],
+      };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'k3', 'n']);
+    });
+
+    it('B5. every need hit dropped: an empty need list, the other lists still fuse', async () => {
+      overrides = { need: [{ id: 'low', source: FOD(0.5) }] };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(FUSED);
+    });
+
+    it('B6. the proximity re-fusion keeps the need item weights', async () => {
+      overrides = {
+        keyword: ['k1', 'k2', 'k3'],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'm', source: FOD(0.95) },
+          { id: 'n', source: FOD(0.8) },
+          { id: 'low', source: FOD(0.1) },
+        ],
+      };
+      await run({ ...COORDS_Q }, { needScores: FOD_NEED });
+      expect(proximityRequests()).toHaveLength(1);
+      expect(fusedIds()).toEqual(['m', 'k1', 'k2', 'k3', 'n']);
+    });
   });
 
   it('5b. v2 fused with an active need boost, cutoff on: need list sent; every kept doc is pinned, so no scoring clauses', async () => {

@@ -115,4 +115,51 @@ describe('reciprocalRankFusion', () => {
       new Error('weights must match lists'),
     );
   });
+
+  it('scales only the weighted id vote in that list by its item weight', () => {
+    // k=0. a: 1/1 = 1 in list 0. b: 0.3 * 1/2 = 0.15 in list 0, plus 1/1 in list 1.
+    expect(
+      reciprocalRankFusion([['a', 'b'], ['c']], 0, undefined, [
+        new Map([['a', 0.3]]),
+        undefined,
+      ]),
+    ).toEqual(['c', 'b', 'a']);
+    expect(
+      reciprocalRankFusion([['a', 'b'], ['c']], 0, undefined, [
+        new Map([['b', 0.3]]),
+        undefined,
+      ]),
+    ).toEqual(['a', 'c', 'b']);
+  });
+
+  it('multiplies the list weight and the item weight', () => {
+    // k=0. x: 2 * 0.25 / 1 = 0.5. y: 1 / 1 = 1.
+    expect(
+      reciprocalRankFusion(
+        [['x'], ['y']],
+        0,
+        [2, 1],
+        [new Map([['x', 0.25]]), undefined],
+      ),
+    ).toEqual(['y', 'x']);
+  });
+
+  it('treats missing item weights as the old behavior', () => {
+    const lists = [
+      ['a', 'b'],
+      ['b', 'c'],
+    ];
+    expect(reciprocalRankFusion(lists, 60, [1, 1], undefined)).toEqual(
+      reciprocalRankFusion(lists, 60),
+    );
+    expect(
+      reciprocalRankFusion(lists, 60, undefined, [undefined, undefined]),
+    ).toEqual(reciprocalRankFusion(lists, 60));
+  });
+
+  it('throws when itemWeights and lists differ in length', () => {
+    expect(() =>
+      reciprocalRankFusion([['a'], ['b']], 60, undefined, [undefined]),
+    ).toThrow(new Error('itemWeights must match lists'));
+  });
 });

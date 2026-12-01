@@ -1,7 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
-import { HybridSearchService } from './hybrid-search.service';
+import {
+  HybridSearchService,
+  needBoostGateOf,
+  needTagMultiplier,
+} from './hybrid-search.service';
+import { CUTOFFS } from 'src/v2/rules/config';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -353,12 +358,113 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
   // A change to this gate changes v1 ranking for every caller: v1 uses the
   // shared CUTOFFS.needs.use (one owner, chosen in PR #283). Update this test
   // only on purpose.
-  it('the v1 need boost gate is 0.97 (a need at 0.97 boosts, at 0.969 does not)', async () => {
+  it('the Tier 2 need boost gate is 0.97 (a need at 0.97 boosts, at 0.969 does not)', async () => {
     await run([{ code: 'N-FOD-01', tier: 'tier2', score: 0.969 }]);
     expect(headCalls()).toHaveLength(0);
 
     await build();
     await run([{ code: 'N-FOD-01', tier: 'tier2', score: 0.97 }]);
     expect(headCalls()).toHaveLength(1);
+  });
+
+  describe('need gates follow the rules engine (ISS-2891)', () => {
+    it('a tier1 need at 0.85 adds a rank_feature clause', async () => {
+      await run([{ code: 'N-FOD', tier: 'tier1', score: 0.85 }]);
+      expect(headCalls()).toHaveLength(1);
+      expect(
+        rankFeatures(mainRequest()).map((c: any) => c.rank_feature.field),
+      ).toEqual(['sune_need_weights.N-FOD']);
+    });
+
+    it('a tier1 need at 0.79 adds none', async () => {
+      await run([{ code: 'N-FOD', tier: 'tier1', score: 0.79 }]);
+      expect(headCalls()).toHaveLength(0);
+    });
+
+    it('a tier1 need at exactly 0.8 adds a clause', async () => {
+      await run([{ code: 'N-FOD', tier: 'tier1', score: 0.8 }]);
+      expect(headCalls()).toHaveLength(1);
+    });
+
+    it('a tier2 need at 0.96 adds none and at 0.97 adds one', async () => {
+      await run([{ code: 'N-FOD-01', tier: 'tier2', score: 0.96 }]);
+      expect(headCalls()).toHaveLength(0);
+      await build();
+      await run([{ code: 'N-FOD-01', tier: 'tier2', score: 0.97 }]);
+      expect(headCalls()).toHaveLength(1);
+    });
+  });
+
+  describe('needBoostGateOf', () => {
+    it('is the tier 1 gate for tier1 and the tier 2 gate for tier2', () => {
+      expect(needBoostGateOf('tier1')).toBe(CUTOFFS.needs.tier1Use);
+      expect(needBoostGateOf('tier2')).toBe(CUTOFFS.needs.use);
+    });
+  });
+
+  describe('needTagMultiplier', () => {
+    const need = (code: string, tier: 'tier1' | 'tier2' = 'tier2') => ({
+      code,
+      tier,
+      score: 0.99,
+    });
+    const src = (w: Record<string, unknown>) => ({ sune_need_weights: w });
+
+    it('bands at 0.70 and 0.90', () => {
+      const m = (w: unknown) => needTagMultiplier(src({ A: w }), [need('A')]);
+      expect(m(0.95)).toBe(1);
+      expect(m(0.9)).toBe(1);
+      expect(m(0.8999)).toBe(0.3);
+      expect(m(0.7)).toBe(0.3);
+      expect(m(0.6999)).toBe(0);
+      expect(m(0)).toBe(0);
+    });
+
+    it('a missing or non-number weight is out', () => {
+      expect(needTagMultiplier(undefined, [need('A')])).toBe(0);
+      expect(needTagMultiplier(src({}), [need('A')])).toBe(0);
+      expect(needTagMultiplier(src({ A: '0.95' }), [need('A')])).toBe(0);
+      expect(needTagMultiplier(src({ A: null }), [need('A')])).toBe(0);
+    });
+
+    it('tier1 terms use the same bands', () => {
+      expect(needTagMultiplier(src({ B: 0.8 }), [need('B', 'tier1')])).toBe(
+        0.3,
+      );
+    });
+
+    it('an urgency term is 1 for a weight above 0, else 0', () => {
+      const u = { code: 'U-1', tier: 'urgency' as const, score: 0.95 };
+      expect(
+        needTagMultiplier({ sune_urgency_weights: { 'U-1': 0.05 } }, [u]),
+      ).toBe(1);
+      expect(
+        needTagMultiplier({ sune_urgency_weights: { 'U-1': 0 } }, [u]),
+      ).toBe(0);
+      expect(needTagMultiplier({}, [u])).toBe(0);
+    });
+
+    it('takes the max over terms', () => {
+      const u = { code: 'U-1', tier: 'urgency' as const, score: 0.95 };
+      expect(
+        needTagMultiplier(
+          { sune_need_weights: { A: 0.8, B: 0.3 }, sune_urgency_weights: {} },
+          [need('A'), need('B'), u],
+        ),
+      ).toBe(0.3);
+      expect(
+        needTagMultiplier(
+          {
+            sune_need_weights: { A: 0.8 },
+            sune_urgency_weights: { 'U-1': 0.5 },
+          },
+          [need('A'), u],
+        ),
+      ).toBe(1);
+    });
+
+    it('no terms is 0', () => {
+      expect(needTagMultiplier(src({ A: 0.95 }), [])).toBe(0);
+    });
   });
 });

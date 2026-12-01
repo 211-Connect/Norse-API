@@ -34,8 +34,11 @@ import { join } from 'path';
  * Fixture built by eval-data/rank-gate-2026-11-12/freeze_fixture.py.
  * The count is a regression ceiling, not a quality target. Lower it when
  * the boost improves; raise it only with a new measurement and a reason.
+ * 16 since ISS-2891: Tier 1 needs boost from 0.80 (the rules gate); the one
+ * new fail is s280 name base #3 -> #5. Measurement: v2-search--retrieval/
+ * cutoffs-2026-11-30.md section 4.
  */
-const ALLOWED_FAILS = 15;
+const ALLOWED_FAILS = 16;
 
 /**
  * The fixture freezes 100 hits per search, so a hit below #100 that the
