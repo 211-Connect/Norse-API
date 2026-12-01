@@ -76,6 +76,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   let searchConfig: Record<string, unknown>;
   let keywordMode: 'ok' | 'reject' | 'timed-out' | 'shard-failed';
   let pinMeters: number | 'reject' | undefined;
+  let pinLocality: string | undefined;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -257,6 +258,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
+              if (key === 'V2_PIN_LOCALITY') return pinLocality;
               return undefined;
             }),
           },
@@ -328,6 +330,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     taxonomyGate = undefined;
     keywordMode = 'ok';
     pinMeters = undefined;
+    pinLocality = 'true';
     searchConfig = { pinned_resources_mode: 'boost' };
     await build();
   });
@@ -386,6 +389,23 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     await run();
     expect(gates()).toHaveLength(1);
     expect(mainRequest().query.pinned.ids).toEqual(['p1', 'b', 'a', 'c', 'd']);
+  });
+
+  it('5c0. flag off (default), pin 120 mi away: the pin keeps rank 1 and no distance request is sent', async () => {
+    pinLocality = undefined;
+    await build();
+    pinMeters = 120 * 1609.344;
+    await run({ coords: SEA });
+    expect(mainRequest().query.pinned.ids).toEqual(['p1', 'b', 'a', 'c', 'd']);
+    expect(
+      requests.some(
+        (r: any) =>
+          r.sort &&
+          r.query?.bool?.filter?.some?.(
+            (f: any) => f.ids?.values?.length === 1 && f.ids.values[0] === 'p1',
+          ),
+      ),
+    ).toBe(false);
   });
 
   it('5c. v2 fused, pin 120 mi away: it ranks 3rd, behind two near results', async () => {

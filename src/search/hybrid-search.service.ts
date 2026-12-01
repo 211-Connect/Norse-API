@@ -629,6 +629,7 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
+  private readonly pinLocalityEnabled: boolean;
   /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
   private readonly keywordLocales: Set<string> | null;
   private readonly urgencyBoostEnabled: boolean;
@@ -659,6 +660,10 @@ export class HybridSearchService {
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
       true,
+    );
+    this.pinLocalityEnabled = envFlag(
+      this.configService.get<string>('V2_PIN_LOCALITY'),
+      false,
     );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),
@@ -1550,6 +1555,7 @@ export class HybridSearchService {
       ].slice(0, RRF_LIST_SIZE);
       const farCandidates = gatedPinnedIds.filter((id) => !crisisSet.has(id));
       if (
+        this.pinLocalityEnabled &&
         (sort ?? 'relevance') === 'relevance' &&
         coords !== undefined &&
         coords.length === 2 &&
