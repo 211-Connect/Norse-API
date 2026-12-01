@@ -25,6 +25,16 @@ export class EmbeddingRaceError extends Error {
   }
 }
 
+export class EmbeddingStatusError extends Error {
+  constructor(
+    readonly status: number,
+    text: string,
+  ) {
+    super(`Embedding API returned ${status}: ${text}`);
+    this.name = 'EmbeddingStatusError';
+  }
+}
+
 /**
  * Starts both calls at once and resolves with the first usable embedding.
  * The slower side is not aborted: it runs to its own timeout so its latency

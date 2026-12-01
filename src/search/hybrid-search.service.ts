@@ -1,6 +1,11 @@
 import type { Span } from '@opentelemetry/api';
 import { withSpan } from 'src/common/tracing/with-span';
-import { EmbeddingSide, raceEmbeddings } from './internal/embedding-race';
+import {
+  EmbeddingSide,
+  EmbeddingStatusError,
+  isUsableEmbedding,
+  raceEmbeddings,
+} from './internal/embedding-race';
 import {
   Injectable,
   Logger,
@@ -341,6 +346,13 @@ export interface EarlyLists {
 // holds the remote provider's spelling; TEI warns on any other spelling.
 const EMBEDDING_LOCAL_MODEL = 'BAAI/bge-m3';
 const EMBEDDING_TIMEOUT_MS = 10_000;
+const DEFAULT_EMBEDDING_LOCAL_MAX_IN_FLIGHT = 8;
+const DEFAULT_EMBEDDING_LOCAL_TIMEOUT_MS = 1_000;
+
+function positiveIntegerOr(value: string | undefined, fallback: number) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
 
 // When a tenant sets `pinned_resources_mode` to `boost`, pinned/priority stop
 // being hard sort tiers and become small score contributions instead (so a
@@ -562,6 +574,10 @@ export class HybridSearchService {
   private readonly embeddingModel: string;
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
+  private readonly embeddingLocalFirstEnabled: boolean;
+  private readonly embeddingLocalMaxInFlight: number;
+  private readonly embeddingLocalTimeoutMs: number;
+  private localEmbedInFlight = 0;
   private readonly needBoostEnabled: boolean;
   /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
   private readonly keywordLocales: Set<string> | null;
@@ -588,6 +604,18 @@ export class HybridSearchService {
     this.embeddingLocalBaseUrl =
       this.configService.get<string>('EMBEDDING_LOCAL_BASE_URL')?.trim() ||
       undefined;
+    this.embeddingLocalFirstEnabled = envFlag(
+      this.configService.get<string>('EMBEDDING_LOCAL_FIRST_ENABLED'),
+      false,
+    );
+    this.embeddingLocalMaxInFlight = positiveIntegerOr(
+      this.configService.get<string>('EMBEDDING_LOCAL_MAX_IN_FLIGHT'),
+      DEFAULT_EMBEDDING_LOCAL_MAX_IN_FLIGHT,
+    );
+    this.embeddingLocalTimeoutMs = positiveIntegerOr(
+      this.configService.get<string>('EMBEDDING_LOCAL_TIMEOUT_MS'),
+      DEFAULT_EMBEDDING_LOCAL_TIMEOUT_MS,
+    );
     // On by default (ADR 0039 Decision 79, Lucas and David, 2026-11-18).
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(
@@ -2198,6 +2226,7 @@ export class HybridSearchService {
     operation: 'embed' | 'embed_local',
     model: string,
     query: string,
+    timeoutMs: number = EMBEDDING_TIMEOUT_MS,
   ): Promise<number[]> {
     const response = await this.metrics.observeDownstream(
       'embedding',
@@ -2210,14 +2239,14 @@ export class HybridSearchService {
             ...(apiKey === null ? {} : { Authorization: `Bearer ${apiKey}` }),
           },
           body: JSON.stringify({ model, input: query }),
-          signal: AbortSignal.timeout(EMBEDDING_TIMEOUT_MS),
+          signal: AbortSignal.timeout(timeoutMs),
         }),
       (res) => (res.ok ? 'ok' : 'error'),
     );
 
     if (!response.ok) {
       const text = await response.text();
-      throw new Error(`Embedding API returned ${response.status}: ${text}`);
+      throw new EmbeddingStatusError(response.status, text);
     }
 
     const data: EmbeddingResponse = await response.json();
@@ -2246,7 +2275,9 @@ export class HybridSearchService {
 
     try {
       let embedding: number[];
-      if (localBaseUrl) {
+      if (localBaseUrl && this.embeddingLocalFirstEnabled) {
+        embedding = await this.localFirstEmbedding(localBaseUrl, query, span);
+      } else if (localBaseUrl) {
         const side =
           (name: EmbeddingSide, call: () => Promise<number[]>) => async () => {
             try {
@@ -2299,6 +2330,53 @@ export class HybridSearchService {
         `Query embedding failed: ${error.message}`,
       );
     }
+  }
+
+  private async localFirstEmbedding(
+    localBaseUrl: string,
+    query: string,
+    span: Span,
+  ): Promise<number[]> {
+    let reason: 'busy' | 'error' = 'busy';
+    if (this.localEmbedInFlight < this.embeddingLocalMaxInFlight) {
+      this.localEmbedInFlight += 1;
+      try {
+        const local = await this.requestEmbedding(
+          localBaseUrl,
+          null,
+          'embed_local',
+          EMBEDDING_LOCAL_MODEL,
+          query,
+          this.embeddingLocalTimeoutMs,
+        );
+        if (!isUsableEmbedding(local)) throw new Error('unusable embedding');
+        span.setAttribute('hybrid.embed_winner', 'local');
+        return local;
+      } catch (err) {
+        if (err instanceof EmbeddingStatusError && err.status === 429) {
+          reason = 'busy';
+        } else {
+          reason = 'error';
+          this.logger.warn(
+            `Embedding local side failed: ${(err as Error).message}`,
+          );
+        }
+      } finally {
+        this.localEmbedInFlight -= 1;
+      }
+    }
+
+    span.setAttribute('hybrid.embed_fallback', reason);
+    const remote = await this.requestEmbedding(
+      this.embeddingBaseUrl,
+      this.runpodApiKey,
+      'embed',
+      this.embeddingModel,
+      query,
+    );
+    if (!isUsableEmbedding(remote)) throw new Error('unusable embedding');
+    span.setAttribute('hybrid.embed_winner', 'remote');
+    return remote;
   }
 
   private async getTaxonomyCodes(
