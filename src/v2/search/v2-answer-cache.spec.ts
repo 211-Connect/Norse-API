@@ -64,6 +64,17 @@ describe('V2AnswerCache', () => {
     });
   });
 
+  it('stores no answer whose question repeats the typed words', async () => {
+    const { cache, setMany } = build(undefined);
+    await cache.write('k', {
+      ...answer,
+      clarification: {
+        questions: [{ id: 'spread', stem: 'Which kind of private words?' }],
+      },
+    } as unknown as V2SearchResponseDto);
+    expect(setMany).not.toHaveBeenCalled();
+  });
+
   it('stores for 5 minutes by default', async () => {
     const { cache, setMany } = build(undefined);
     await cache.write('k', answer);

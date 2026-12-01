@@ -15,6 +15,9 @@ const isAnswer = (value: unknown): value is V2SearchResponseDto => {
   );
 };
 
+const stemEchoesText = (answer: V2SearchResponseDto): boolean =>
+  answer.clarification.questions.some((q) => q.id === 'spread');
+
 const withEchoedText = (
   answer: V2SearchResponseDto,
   query: string | null,
@@ -44,6 +47,7 @@ export class V2AnswerCache {
   }
 
   write(key: string, answer: V2SearchResponseDto): Promise<void> {
+    if (stemEchoesText(answer)) return Promise.resolve();
     return this.requestCache.setMany(
       { [key]: withEchoedText(answer, null) },
       this.ttlMs(),
