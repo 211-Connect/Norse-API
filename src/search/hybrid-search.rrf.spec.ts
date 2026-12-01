@@ -73,6 +73,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let requests: any[];
   let mode: Mode;
   let enabled: string | undefined;
+  let eligibilityFlag: string | undefined;
+  let eligibilityDocs: Record<string, Record<string, unknown>>;
+  let eligibilityFails: boolean;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
   let overrides: {
@@ -92,6 +95,8 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       })),
     },
   });
+  const isEligibilityRead = (r: any) =>
+    Array.isArray(r._source) && r._source.includes('elig_restrictions');
   const isProximity = (r: any) =>
     r._source === false &&
     Array.isArray(r.sort) &&
@@ -126,6 +131,17 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           : Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+
+      if (isEligibilityRead(req)) {
+        if (eligibilityFails) return Promise.reject(new Error('es down'));
+        return Promise.resolve({
+          hits: {
+            hits: req.query.ids.values
+              .filter((id: string) => eligibilityDocs[id])
+              .map((id: string) => ({ _id: id, _source: eligibilityDocs[id] })),
+          },
+        });
+      }
 
       if (isProximity(req)) {
         if (mode === 'reject-proximity') {
@@ -256,6 +272,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
+              if (key === 'V2_ELIGIBILITY_DEMOTE') return eligibilityFlag;
               return undefined;
             }),
           },
@@ -313,6 +330,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     mode = 'ok';
     overrides = {};
     enabled = 'false';
+    eligibilityFlag = undefined;
+    eligibilityDocs = {};
+    eligibilityFails = false;
     taxonomyGate = undefined;
     searchConfig = {};
     await build();
@@ -663,6 +683,100 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     release();
     await pending;
     expect(lists()).toHaveLength(3);
+  });
+
+  describe('eligibility demote (V2_ELIGIBILITY_DEMOTE, ADR 0042)', () => {
+    const eligRequests = () => requests.filter(isEligibilityRead);
+    const veteranOnly = {
+      elig_status: 'labelled',
+      elig_restrictions: ['E-VET'],
+    };
+
+    it('flag off: no field read and the fused order is unchanged', async () => {
+      eligibilityDocs = { c: veteranOnly };
+      await run({ query: 'help paying rent' });
+
+      expect(eligRequests()).toHaveLength(0);
+      expect(mainRequest().query.pinned.ids).toEqual(FUSED);
+      expect(lists().map(kindOf).sort()).toEqual([
+        'keyword',
+        'taxonomy',
+        'vector',
+      ]);
+    });
+
+    it('flag on: a tagged service leaves the taxonomy list but keeps its keyword place', async () => {
+      eligibilityFlag = 'true';
+      await build();
+      eligibilityDocs = { c: veteranOnly };
+      await run({ query: 'help paying rent' });
+
+      const read = eligRequests();
+      expect(read).toHaveLength(1);
+      expect(read[0].query.ids.values).toEqual(['c']);
+      expect(mainRequest().query.pinned.ids).toEqual(['b', 'a', 'd', 'c']);
+    });
+
+    it('flag on: the query names the trait, so nothing changes', async () => {
+      eligibilityFlag = 'true';
+      await build();
+      eligibilityDocs = { c: veteranOnly };
+      await run({ query: 'veteran housing' });
+
+      expect(mainRequest().query.pinned.ids).toEqual(FUSED);
+    });
+
+    it('flag on: veterinarian does not name veteran', async () => {
+      eligibilityFlag = 'true';
+      await build();
+      eligibilityDocs = { c: veteranOnly };
+      await run({ query: 'veterinarian' });
+
+      expect(mainRequest().query.pinned.ids).toEqual(['b', 'a', 'd', 'c']);
+    });
+
+    it.each(['pending', 'abstain', 'error', 'open'])(
+      'flag on: status %s changes nothing',
+      async (status) => {
+        eligibilityFlag = 'true';
+        await build();
+        eligibilityDocs = {
+          c: { elig_status: status, elig_restrictions: ['E-VET'] },
+        };
+        await run({ query: 'help paying rent' });
+
+        expect(mainRequest().query.pinned.ids).toEqual(FUSED);
+      },
+    );
+
+    it('flag on: documents without the fields change nothing', async () => {
+      eligibilityFlag = 'true';
+      await build();
+      await run({ query: 'help paying rent' });
+
+      expect(mainRequest().query.pinned.ids).toEqual(FUSED);
+    });
+
+    it('flag on: a failed field read keeps every list, warns and marks the response degraded', async () => {
+      eligibilityFlag = 'true';
+      await build();
+      eligibilityFails = true;
+      const warn = jest.spyOn((service as any).logger, 'warn');
+      await run({ query: 'help paying rent' });
+
+      expect(mainRequest().query.pinned.ids).toEqual(FUSED);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Eligibility fields read failed'),
+      );
+    });
+
+    it('v1 sends no field read even with the flag on', async () => {
+      eligibilityFlag = 'true';
+      await build();
+      await run({}, { rankingVersion: undefined });
+
+      expect(eligRequests()).toHaveLength(0);
+    });
   });
 
   it('6. the vector list fails: keyword and taxonomy still fuse, no judges, a warning', async () => {

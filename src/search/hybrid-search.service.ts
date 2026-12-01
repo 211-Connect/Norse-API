@@ -62,6 +62,11 @@ import {
   SUNE_ENRICHMENT_FIELDS,
   stripEnrichment,
 } from './internal/enrichment-fields';
+import {
+  ELIGIBILITY_SOURCE_FIELDS,
+  EligibilityFields,
+  isRestrictedForQuery,
+} from './internal/eligibility-demote';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
   getOrSetComplete,
@@ -304,6 +309,17 @@ type RankedList = {
   names?: NameHits;
   itemWeights?: Map<string, number>;
 };
+
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/** The list without `drop`; `list` itself when nothing is dropped. */
+function withoutIds(
+  list: RankedList | undefined,
+  drop: ReadonlySet<string>,
+): RankedList | undefined {
+  if (!list || drop.size === 0) return list;
+  return { ...list, ids: list.ids.filter((id) => !drop.has(id)) };
+}
 
 type HybridSearchOptions = {
   headers: HeadersDto;
@@ -628,6 +644,7 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
+  private readonly eligibilityDemoteEnabled: boolean;
   /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
   private readonly keywordLocales: Set<string> | null;
   private readonly urgencyBoostEnabled: boolean;
@@ -658,6 +675,10 @@ export class HybridSearchService {
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
       true,
+    );
+    this.eligibilityDemoteEnabled = envFlag(
+      this.configService.get<string>('V2_ELIGIBILITY_DEMOTE'),
+      false,
     );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),
@@ -1981,8 +2002,16 @@ export class HybridSearchService {
       if (keywordRes.status === 'fulfilled') {
         names = keywordList?.names ?? { state: 'skipped', hits: [] };
       }
-      const taxonomyList = valueOf(taxonomyRes);
-      const needList = valueOf(needRes);
+      const rawTaxonomyList = valueOf(taxonomyRes);
+      const rawNeedList = valueOf(needRes);
+      const restricted = this.eligibilityDemoteEnabled
+        ? await this.eligibilityRestrictedIds(args, [
+            ...(rawTaxonomyList?.ids ?? []),
+            ...(rawNeedList?.ids ?? []),
+          ])
+        : NO_IDS;
+      const taxonomyList = withoutIds(rawTaxonomyList, restricted);
+      const needList = withoutIds(rawNeedList, restricted);
 
       // Judges only when the keyword and the vector list both succeeded. No
       // lexical clause sends no keyword list: that is a success with top 0.
@@ -2051,6 +2080,51 @@ export class HybridSearchService {
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
       return { names: { state: 'failed', hits: [] } };
+    }
+  }
+
+  /**
+   * V2_ELIGIBILITY_DEMOTE (default off). The ids among `candidates` that serve
+   * only a group the query did not name (`elig_*` fields from Dagster, ADR
+   * 0042). They leave the taxonomy and need lists; the keyword and vector
+   * lists keep them. Unknown stays safe: no candidates, a failed
+   * read, or a missing field all return an empty set (a failed read also marks
+   * the response degraded so it is not cached).
+   */
+  private async eligibilityRestrictedIds(
+    args: { index: string; preference: string; queryStr: string },
+    candidates: string[],
+  ): Promise<ReadonlySet<string>> {
+    const none = NO_IDS;
+    const ids = [...new Set(candidates)];
+    if (ids.length === 0) return none;
+    try {
+      const res = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_eligibility_fields',
+        () =>
+          this.elasticsearchService.search<EligibilityFields>({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            track_total_hits: false,
+            _source: [...ELIGIBILITY_SOURCE_FIELDS],
+            query: { ids: { values: ids } },
+          }),
+      );
+      const restricted = new Set<string>();
+      for (const hit of res.hits.hits) {
+        if (isRestrictedForQuery(hit._source, args.queryStr)) {
+          restricted.add(hit._id as string);
+        }
+      }
+      return restricted;
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(
+        `Eligibility fields read failed, lists unchanged: ${(error as Error).message}`,
+      );
+      return none;
     }
   }
 
