@@ -153,6 +153,20 @@ describe('HybridSearchService v2 embedding: own TEI first, remote second', () =>
     expect(fallback()).toBe('busy');
   });
 
+  it.each([[undefined], ['0'], ['abc']])(
+    'timeout env %p gives TEI 1 s and remote 10 s',
+    async (value) => {
+      const timeout = jest.spyOn(AbortSignal, 'timeout');
+      local.mockImplementation(() => status(500));
+      const service = await build(
+        value === undefined ? on : { ...on, EMBEDDING_LOCAL_TIMEOUT_MS: value },
+      );
+      await service.embedQuery('food bank', 'v2');
+      expect(timeout.mock.calls).toEqual([[1_000], [10_000]]);
+      timeout.mockRestore();
+    },
+  );
+
   it('TEI hangs: it times out and remote answers', async () => {
     fetchMock.mockImplementation((url: string, init: any) =>
       url === LOCAL_URL
