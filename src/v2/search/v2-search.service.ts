@@ -329,6 +329,10 @@ export class V2SearchService {
     );
   }
 
+  private crisisRanking(): boolean {
+    return envFlag(this.configService.get<string>('V2_CRISIS_RANKING'), false);
+  }
+
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
     return this.ruleV1()
@@ -614,7 +618,12 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
-    const crisisPins = crisisPinsFor(decision, rulesRequest, signals);
+    const crisisPins = crisisPinsFor(
+      decision,
+      rulesRequest,
+      signals,
+      this.crisisRanking() ? { text } : undefined,
+    );
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;

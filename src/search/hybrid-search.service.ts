@@ -27,6 +27,7 @@ import {
 } from './dto/search-response.dto';
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
 import { CUTOFFS } from 'src/v2/rules/config';
+import { CRISIS_LINE_CODES } from 'src/v2/search/crisis-pins';
 import {
   NAME_SOURCE,
   NameClaim,
@@ -310,7 +311,12 @@ type HybridSearchOptions = {
   query: SearchResourcesQueryDto;
   body?: SearchResourcesBodyDto;
   needScores?: NeedScore[];
-  crisisPins?: { count: number; preferSelfHarm: boolean };
+  crisisPins?: {
+    count: number;
+    preferSelfHarm: boolean;
+    lines?: true;
+    dropCodes?: string[];
+  };
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
    * with that level. Ignored unless URGENCY_BOOST_ENABLED is true (any case, no spaces).
@@ -409,6 +415,11 @@ const RRF_K = 60;
 const RRF_LIST_SIZE = 100;
 
 const CRISIS_SCOPE = ['RP-1500'];
+const NINE_EIGHT_EIGHT_FIELDS = [
+  'name.clean',
+  'service.name.clean',
+  'organization.name.clean',
+];
 const ABUSE_HOTLINE_CODES = [
   'RP-1500.1400-150',
   'RP-1500.1400-190',
@@ -1080,6 +1091,27 @@ export class HybridSearchService {
         }),
       );
     }
+    const dropCodes = options.crisisPins?.dropCodes;
+    if (v2 && dropCodes && dropCodes.length > 0) {
+      baseFilters.push({
+        bool: {
+          must_not: [
+            {
+              bool: {
+                filter: [
+                  this.buildHardTaxonomyScopeFilter(dropCodes, {
+                    includeChildren: true,
+                  }),
+                ],
+                must_not: [
+                  this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
+                ],
+              },
+            },
+          ],
+        },
+      });
+    }
 
     // Known before any await. With the cutoff on the lists wait for the cut's
     // `ids` filter, so nothing starts early.
@@ -1458,6 +1490,7 @@ export class HybridSearchService {
             queryVector,
             count: crisisPins.count,
             preferSelfHarm: crisisPins.preferSelfHarm,
+            lines: crisisPins.lines === true,
           })
         : Promise.resolve([]);
 
@@ -1779,6 +1812,7 @@ export class HybridSearchService {
     queryVector: number[] | undefined;
     count: number;
     preferSelfHarm: boolean;
+    lines?: boolean;
   }): Promise<string[] | null> {
     const { count, preferSelfHarm } = args;
     const crisisFilters = [
@@ -1787,13 +1821,7 @@ export class HybridSearchService {
         includeChildren: true,
       }),
     ];
-    const idsFor = async (mustNot: QueryDslQueryContainer[]) => {
-      const bool: QueryDslQueryContainer = {
-        bool: {
-          filter: crisisFilters,
-          ...(mustNot.length > 0 && { must_not: mustNot }),
-        },
-      };
+    const rankedIds = async (bool: QueryDslQueryContainer) => {
       const list = await this.runRankedList(
         args,
         'hybrid_rrf_crisis',
@@ -1810,9 +1838,76 @@ export class HybridSearchService {
             }
           : bool,
       );
-      return list.ids.slice(0, count);
+      return list.ids;
+    };
+    const idsFor = async (mustNot: QueryDslQueryContainer[]) =>
+      (
+        await rankedIds({
+          bool: {
+            filter: crisisFilters,
+            ...(mustNot.length > 0 && { must_not: mustNot }),
+          },
+        })
+      ).slice(0, count);
+    const linesFirst = async () => {
+      const lineFilters = [
+        ...args.filters,
+        this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
+      ];
+      const picked: string[] = [];
+      const exclude = () =>
+        picked.length > 0 ? [{ ids: { values: [...picked] } }] : [];
+      const nine = await rankedIds({
+        bool: {
+          filter: lineFilters,
+          must: [
+            {
+              bool: {
+                should: NINE_EIGHT_EIGHT_FIELDS.map((field) => ({
+                  match: { [field]: '988' },
+                })),
+                minimum_should_match: 1,
+              },
+            },
+          ],
+        },
+      });
+      picked.push(...nine.slice(0, 1));
+      if (picked.length < count) {
+        const lines = await rankedIds({
+          bool: {
+            filter: lineFilters,
+            ...(picked.length > 0 && { must_not: exclude() }),
+          },
+        });
+        picked.push(
+          ...lines
+            .filter((id) => !picked.includes(id))
+            .slice(0, count - picked.length),
+        );
+      }
+      if (picked.length < count) {
+        const abuse = [
+          this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES),
+          ...exclude(),
+        ];
+        picked.push(
+          ...(await idsFor(abuse))
+            .filter((id) => !picked.includes(id))
+            .slice(0, count - picked.length),
+        );
+      }
+      if (picked.length < count) {
+        picked.push(
+          ...(await idsFor(exclude()))
+            .filter((id) => !picked.includes(id))
+            .slice(0, count - picked.length),
+        );
+      }
+      return picked;
     };
     try {
+      if (args.lines === true && preferSelfHarm) return await linesFirst();
       const first = await idsFor(
         preferSelfHarm
           ? [this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES)]

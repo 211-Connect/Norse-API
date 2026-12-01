@@ -94,6 +94,7 @@ function build(opts: {
   /** V2_QUESTION_RULE_V1. Default 'true': the suites below test question rule v1. Any other value (or 'off') runs development's engine. */
   ruleV1?: string;
   answerCache?: V2AnswerCache;
+  crisisRanking?: string;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -115,8 +116,11 @@ function build(opts: {
     { getSummaries } as unknown as RegionService,
     { searchPins } as unknown as SearchService,
     {
-      get: (k: string) =>
-        k === 'V2_QUESTION_RULE_V1' ? (opts.ruleV1 ?? 'true') : undefined,
+      get: (k: string) => {
+        if (k === 'V2_QUESTION_RULE_V1') return opts.ruleV1 ?? 'true';
+        if (k === 'V2_CRISIS_RANKING') return opts.crisisRanking;
+        return undefined;
+      },
     } as unknown as ConfigService,
     opts.answerCache ??
       ({
@@ -3084,10 +3088,12 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     classifyResult: ClassifyResult,
     over: Partial<V2SearchQueryDto> = {},
     search?: jest.Mock,
+    crisisRanking?: string,
   ) => {
     const built = build({
       classify: jest.fn().mockResolvedValue(classifyResult),
       search,
+      crisisRanking,
     });
     return {
       ...built,
@@ -3100,6 +3106,48 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
 
   it('popup band: searchHybrid gets crisisPins count 3 preferring self-harm', async () => {
     const { searchHybrid, result } = run(withEmergency(0.9));
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+    });
+  });
+
+  it('flag on: crisisPins has lines and the drop codes for the text', async () => {
+    const { searchHybrid, result } = run(
+      withEmergency(0.9),
+      {},
+      undefined,
+      'true',
+    );
+    await result;
+    const pins = searchHybrid.mock.calls[0][0].crisisPins;
+    expect(pins.lines).toBe(true);
+    expect(pins.dropCodes).toEqual(
+      expect.arrayContaining(['LT-3000', 'TE-8920', 'RP-1500.1400-700']),
+    );
+  });
+
+  it('flag on: the drop codes follow the query text', async () => {
+    const { searchHybrid, result } = run(
+      withEmergency(0.9),
+      { query: 'hospice for my dad, i want to die' },
+      undefined,
+      'true',
+    );
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins.dropCodes).not.toContain(
+      'LT-3000',
+    );
+  });
+
+  it("flag off: crisisPins is today's object", async () => {
+    const { searchHybrid, result } = run(
+      withEmergency(0.9),
+      {},
+      undefined,
+      'false',
+    );
     await result;
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,

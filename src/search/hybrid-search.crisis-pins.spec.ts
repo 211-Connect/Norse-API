@@ -48,6 +48,8 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let plainCrisisIds: string[];
   let selfHarmCrisisIds: string[];
   let crisisFails: boolean;
+  let nineEightEightIds: string[];
+  let lineIds: string[];
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -58,6 +60,15 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     r.min_score == null;
   const isCrisis = (r: any) =>
     isList(r) && JSON.stringify(r.query).includes('"RP-1500"');
+  const LINE_CODE = 'RP-1500.1400-500';
+  const isLinesQuery = (r: any) =>
+    isList(r) &&
+    JSON.stringify(r.query).includes(LINE_CODE) &&
+    !JSON.stringify(r.query).includes('"RP-1500"');
+  const isNineEightEight = (r: any) =>
+    isLinesQuery(r) && JSON.stringify(r.query).includes('988');
+  const innerBool = (r: any) =>
+    r.query.script_score?.query.bool ?? r.query.bool;
   const hasAbuseMustNot = (r: any) => {
     const bool = r.query.script_score?.query.bool ?? r.query.bool;
     return JSON.stringify(bool.must_not ?? []).includes(ABUSE_CODE);
@@ -70,6 +81,12 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (isNineEightEight(req)) {
+        return Promise.resolve(hitsOf(nineEightEightIds));
+      }
+      if (isLinesQuery(req)) {
+        return Promise.resolve(hitsOf(lineIds));
+      }
       if (isCrisis(req)) {
         if (crisisFails) return Promise.reject(new Error('crisis down'));
         return Promise.resolve(
@@ -187,6 +204,8 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     plainCrisisIds = ['x1', 'x2', 'x3', 'x4'];
     selfHarmCrisisIds = ['x1', 'x2', 'x3'];
     crisisFails = false;
+    nineEightEightIds = [];
+    lineIds = [];
     await build();
   });
 
@@ -277,5 +296,77 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       'x3',
     ]);
     expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+  });
+
+  describe('lines and drop codes (ISS-2890)', () => {
+    const linesPins = {
+      count: 3,
+      preferSelfHarm: true,
+      lines: true as const,
+    };
+    const linesRequests = () => requests.filter(isLinesQuery);
+
+    it('sends the 988 match and the crisis-line scope and pins [988, line, scope]', async () => {
+      nineEightEightIds = ['n1'];
+      lineIds = ['n1', 'l1'];
+      selfHarmCrisisIds = ['x1', 'x2'];
+      const result = await run({ crisisPins: linesPins });
+      const sent = linesRequests();
+      expect(sent.some(isNineEightEight)).toBe(true);
+      const nine = sent.find(isNineEightEight);
+      expect(JSON.stringify(innerBool(nine).must)).toContain('988');
+      expect(JSON.stringify(innerBool(nine).filter)).toContain(LINE_CODE);
+      expect(JSON.stringify(innerBool(nine).filter)).toContain(
+        'RP-1500.1400-800',
+      );
+      expect(result.crisisPinned).toEqual(['n1', 'l1', 'x1']);
+      expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
+        'n1',
+        'l1',
+        'x1',
+      ]);
+    });
+
+    it('without a 988 hit the crisis lines fill first', async () => {
+      nineEightEightIds = [];
+      lineIds = ['l1', 'l2', 'l3', 'l4'];
+      const result = await run({ crisisPins: linesPins });
+      expect(result.crisisPinned).toEqual(['l1', 'l2', 'l3']);
+      expect(crisisRequests()).toHaveLength(0);
+    });
+
+    it('excludes the taken ids from the later queries', async () => {
+      nineEightEightIds = ['n1'];
+      lineIds = ['l1'];
+      await run({ crisisPins: linesPins });
+      const lines = linesRequests().find((r) => !isNineEightEight(r));
+      expect(JSON.stringify(innerBool(lines).must_not)).toContain('n1');
+      expect(JSON.stringify(innerBool(crisisRequests()[0]).must_not)).toContain(
+        'l1',
+      );
+    });
+
+    it('dropCodes put one must_not clause on the list requests', async () => {
+      await run({
+        crisisPins: {
+          ...linesPins,
+          dropCodes: ['TE-8920', 'LT-3000'],
+        },
+      });
+      const keywordList = requests.find(
+        (r) => isList(r) && JSON.stringify(r.query).includes('TE-8920'),
+      );
+      const filters = JSON.stringify(keywordList.query);
+      expect(filters).toContain('"TE-8920."');
+      expect(filters).toContain('LT-3000');
+      expect(filters).toContain(LINE_CODE);
+      expect(filters).toContain('"must_not":[{"bool":{"filter":[{"nested"');
+    });
+
+    it('without lines or dropCodes the requests match today', async () => {
+      await run({ crisisPins: { count: 3, preferSelfHarm: true } });
+      expect(linesRequests()).toHaveLength(0);
+      expect(JSON.stringify(requests)).not.toContain(LINE_CODE);
+    });
   });
 });
