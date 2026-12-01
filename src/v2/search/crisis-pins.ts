@@ -80,14 +80,14 @@ const WORDS_THAT_ADD_NO_OTHER_PERSON_OR_DANGER = new Set(
     .split(' '),
 );
 
-function plainText(text: string): string {
+export function plainText(text: string): string {
   return text
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\p{M}'‘’]/gu, '');
 }
 
-function namesNineEightEightOrSelfHarm(text: string): boolean {
+export function namesNineEightEightOrSelfHarm(text: string): boolean {
   const plain = plainText(text);
   return NINE_EIGHT_EIGHT_OR_SELF_HARM.some((pattern) => pattern.test(plain));
 }

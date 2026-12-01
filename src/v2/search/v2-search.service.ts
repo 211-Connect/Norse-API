@@ -39,6 +39,7 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
+import { withoutObjectSenseEmergency } from './emergency-negatives';
 import { crisisPinsFor } from './crisis-pins';
 import { RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
@@ -329,6 +330,13 @@ export class V2SearchService {
     );
   }
 
+  private emergencyNegatives(): boolean {
+    return envFlag(
+      this.configService.get<string>('V2_EMERGENCY_NEGATIVES'),
+      false,
+    );
+  }
+
   private crisisRanking(): boolean {
     return envFlag(this.configService.get<string>('V2_CRISIS_RANKING'), false);
   }
@@ -462,9 +470,13 @@ export class V2SearchService {
       : null;
     const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
-    const signals = limitedLocale
+    const localeSignals = limitedLocale
       ? floorOnlyEmergency(classifiedSignals)
       : classifiedSignals;
+    const signals =
+      hasText && this.emergencyNegatives()
+        ? withoutObjectSenseEmergency(localeSignals, text)
+        : localeSignals;
     const scores = classified?.scores ?? {};
 
     const rulesRequest: RulesRequest = {

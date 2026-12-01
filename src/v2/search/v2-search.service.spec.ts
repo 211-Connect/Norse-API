@@ -95,6 +95,7 @@ function build(opts: {
   ruleV1?: string;
   answerCache?: V2AnswerCache;
   crisisRanking?: string;
+  emergencyNegatives?: string;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -119,6 +120,7 @@ function build(opts: {
       get: (k: string) => {
         if (k === 'V2_QUESTION_RULE_V1') return opts.ruleV1 ?? 'true';
         if (k === 'V2_CRISIS_RANKING') return opts.crisisRanking;
+        if (k === 'V2_EMERGENCY_NEGATIVES') return opts.emergencyNegatives;
         return undefined;
       },
     } as unknown as ConfigService,
@@ -3641,4 +3643,36 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
       expect(res.search.hits.hits).toHaveLength(1);
     },
   );
+});
+
+describe('V2SearchService emergency negatives', () => {
+  const asksEmergencyQuestion = async (emergencyNegatives?: string) => {
+    const { service } = build({
+      classify: jest.fn().mockResolvedValue(
+        okResult(
+          {},
+          {
+            signals: {
+              needs: { status: 'ok', scores: {} },
+              emergency: { status: 'ok', score: 0.52, floor_hit: false },
+            },
+          },
+        ),
+      ),
+      emergencyNegatives,
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'die cutting machine' }),
+    });
+    return res.clarification.questions.some((q) => q.id === 'emergency');
+  };
+
+  it('flag on: an object sense of die asks no emergency question', async () => {
+    expect(await asksEmergencyQuestion('true')).toBe(false);
+  });
+
+  it('flag off: the emergency question is still asked', async () => {
+    expect(await asksEmergencyQuestion(undefined)).toBe(true);
+  });
 });
