@@ -398,7 +398,7 @@ function orgWordFits(query: string[], hits: NameHit[]): NameHit[] {
       holdsEvery(query, `${org} ${liftServiceName(h.service_name)} ${h.text}`)
     );
   });
-  const orgs = new Set(fits.map((h) => h.org_name?.toLowerCase()));
+  const orgs = new Set(fits.map((h) => h.org_id ?? h.org_name?.toLowerCase()));
   return orgs.size === 1 && fits.length <= LIFT.orgWayMax ? fits : [];
 }
 

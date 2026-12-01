@@ -588,6 +588,19 @@ describe('serviceLift (P1 + typo, a fusion lift, never a claim)', () => {
     });
   const ids = (...hits: NameHit[]) => hits.map((h) => h.id);
 
+  describe('one org means one org id', () => {
+    it('two orgs with the same name do not lift as one org', () => {
+      const a = hit('Hope Center', 'Alpha', 'jobs', { org_id: '1' });
+      const b = hit('Hope Center', 'Beta', 'jobs', { org_id: '2' });
+      expect(lift('hope jobs', [a, b])).toEqual([]);
+    });
+    it('one org id lifts when the name is spelled two ways', () => {
+      const a = hit('Hope Center', 'Alpha', 'jobs', { org_id: '1' });
+      const b = hit('HOPE CENTER INC', 'Beta', 'jobs', { org_id: '1' });
+      expect(lift('hope jobs', [a, b])).toEqual(ids(a, b));
+    });
+  });
+
   describe('plurals match', () => {
     it.each([
       ['food donations', 'Food Donation'],
