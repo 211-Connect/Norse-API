@@ -45,6 +45,12 @@ import {
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
 import { envFlag } from 'src/common/config/configuration';
+import {
+  pickShown,
+  serviceKeyOf,
+  toServiceItemWeights,
+  toServiceList,
+} from './internal/ranking/service-dedupe';
 import { matchLocale } from 'src/common/locales';
 import { shardPreference } from 'src/common/elasticsearch/shard-preference';
 import {
@@ -298,6 +304,19 @@ type RankedList = {
   /** Only with a `_source`: the hits for the name match. */
   names?: NameHits;
   itemWeights?: Map<string, number>;
+  keys?: Map<string, string>;
+};
+
+type ServiceCopies = {
+  docs: string[];
+  nearestWithPoint?: string;
+  meters?: number;
+};
+
+export type DedupeInfo = {
+  alsoAtByKey: Map<string, number>;
+  keyOfDoc: Map<string, string>;
+  copiesByKey: Map<string, string[]>;
 };
 
 type HybridSearchOptions = {
@@ -426,6 +445,7 @@ const NEED_LIST_SOURCE = {
 const RRF_PROXIMITY_RELEVANCE_WEIGHT = 0.5;
 // Any sort value at or above this means the doc has no `location.point`.
 const NO_POINT_METERS = 1e12;
+const SERVICE_COPIES_LIMIT = 1000;
 
 const BM25_NAME_BOOST = 15;
 const BM25_SERVICE_NAME_BOOST = 10;
@@ -750,6 +770,7 @@ export class HybridSearchService {
       nameClaim,
       crisisPinned,
       crisisPinsFailed,
+      dedupeInfo,
     } = await withSpan('hybrid.prepare', async (span) => {
       const prepared = await this.prepareHybridSearch(options, {
         rank: true,
@@ -821,6 +842,15 @@ export class HybridSearchService {
             }),
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
+          : {}),
+        ...(dedupeInfo
+          ? {
+              also_at_count:
+                dedupeInfo.alsoAtByKey.get(
+                  dedupeInfo.keyOfDoc.get(hit._id) ??
+                    serviceKeyOf(hit._id, hit._source),
+                ) ?? 0,
+            }
           : {}),
       };
     });
@@ -960,6 +990,7 @@ export class HybridSearchService {
     const { request } = await this.prepareHybridSearch(options, {
       rank: sameKeptSet || options.query.relevance_cutoff === 'on',
       fuse: sameKeptSet,
+      allCopies: true,
     });
 
     return request;
@@ -1083,6 +1114,9 @@ export class HybridSearchService {
     // list, and the other lists still fuse.
     const fuseEligible = this.shouldFuse({ fuse, v2, rank, queryStr });
     const startLists = fuseEligible && !cutoffRequested;
+    const dedupe =
+      fuseEligible &&
+      envFlag(this.configService.get<string>('V2_SERVICE_DEDUPE'), false);
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -1121,6 +1155,7 @@ export class HybridSearchService {
               wordRarity,
               keyword: keywordLocale,
               nameWords: options.nameWords,
+              dedupe,
             }),
           )
         : undefined;
@@ -1134,6 +1169,7 @@ export class HybridSearchService {
                   preference,
                   filters: [...baseFilters],
                   queryVector,
+                  dedupe,
                 })
               : undefined,
           )
@@ -1158,6 +1194,7 @@ export class HybridSearchService {
                   queryStr,
                   queryVector,
                   predicted,
+                  dedupe,
                 })
               : undefined,
           )
@@ -1219,6 +1256,7 @@ export class HybridSearchService {
                     wordRarity,
                     keyword: true,
                     nameWords: options.nameWords,
+                    dedupe,
                   })
                 : keywordPromise!,
             vector: vectorPromise!,
@@ -1254,6 +1292,7 @@ export class HybridSearchService {
       keyword,
       cutoffRequested,
       fuseEligible,
+      dedupe,
       baseFilters,
       earlyLists,
       aggs,
@@ -1263,7 +1302,11 @@ export class HybridSearchService {
 
   private async prepareHybridSearch(
     options: HybridSearchOptions,
-    { rank, fuse }: { rank: boolean; fuse: boolean },
+    {
+      rank,
+      fuse,
+      allCopies = false,
+    }: { rank: boolean; fuse: boolean; allCopies?: boolean },
   ) {
     const stage1 = options.early
       ? ((await options.early.stage) as Awaited<
@@ -1287,6 +1330,7 @@ export class HybridSearchService {
       keyword,
       cutoffRequested,
       fuseEligible,
+      dedupe,
       earlyLists,
       aggs,
       predictedTaxonomies,
@@ -1474,6 +1518,7 @@ export class HybridSearchService {
     let fusedIds: string[] | undefined;
     let judges: Judges | undefined;
     let nameHits: NameHits | undefined;
+    let dedupeInfo: DedupeInfo | undefined;
     if (fuseEligible) {
       // `baseFilters` already holds the relevance-cutoff `ids` filter when the
       // cutoff ran, so the lists only see kept services. The cutoff decides
@@ -1493,9 +1538,11 @@ export class HybridSearchService {
           earlyLists,
           coords,
           nearYou,
+          dedupe,
         }),
       );
       fusedIds = fusedOrder.ids;
+      dedupeInfo = fusedOrder.dedupe;
       nameHits = fusedOrder.names;
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
@@ -1534,10 +1581,36 @@ export class HybridSearchService {
     ].slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);
+      const pinnedKeys = new Set<string>();
+      if (dedupeInfo) {
+        for (const id of gatedPinnedIds) {
+          const key = dedupeInfo.keyOfDoc.get(id);
+          if (key !== undefined) pinnedKeys.add(key);
+        }
+      }
+      const sameServiceAsPinned = (id: string) => {
+        const key = dedupeInfo?.keyOfDoc.get(id);
+        return key !== undefined && pinnedKeys.has(key);
+      };
       fusedIds = [
         ...gatedPinnedIds,
-        ...fusedIds.filter((id) => !gated.has(id)),
+        ...fusedIds.filter((id) => !gated.has(id) && !sameServiceAsPinned(id)),
       ].slice(0, RRF_LIST_SIZE);
+    }
+    let pinsAtDocumentGrain = false;
+    if (allCopies && dedupeInfo && fusedIds !== undefined) {
+      const info = dedupeInfo;
+      fusedIds = [
+        ...new Set(
+          fusedIds.flatMap((id) => {
+            const key = info.keyOfDoc.get(id);
+            return key === undefined
+              ? [id]
+              : (info.copiesByKey.get(key) ?? [id]);
+          }),
+        ),
+      ];
+      pinsAtDocumentGrain = true;
     }
 
     const request = this.buildHybridQuery({
@@ -1558,7 +1631,7 @@ export class HybridSearchService {
       wordRarity,
       keyword,
       fusedIds,
-      orderedByFusion,
+      orderedByFusion: orderedByFusion && !pinsAtDocumentGrain,
       gatedPinnedIds: fusedIds === undefined ? gatedPinnedIds : [],
       selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
       v2,
@@ -1633,11 +1706,13 @@ export class HybridSearchService {
       lang,
       fused: fusedIds !== undefined,
       // The page is in the fused order (pinned query): no sort values to show.
-      fusedOrder: fusedIds !== undefined && orderedByFusion,
+      fusedOrder:
+        fusedIds !== undefined && orderedByFusion && !pinsAtDocumentGrain,
       judges,
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
       ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
+      ...(dedupeInfo ? { dedupeInfo } : {}),
     };
   }
 
@@ -1683,6 +1758,7 @@ export class HybridSearchService {
     wordRarity: WordRarity;
     keyword: boolean;
     nameWords?: string[];
+    dedupe?: boolean;
   }): Promise<RankedList> | undefined {
     const { filters, queryStr, wordRarity, keyword } = args;
     const lexical = keyword
@@ -1713,6 +1789,7 @@ export class HybridSearchService {
     preference: string;
     filters: QueryDslQueryContainer[];
     queryVector: number[];
+    dedupe?: boolean;
   }): Promise<RankedList> {
     const { filters, queryVector } = args;
     return this.runRankedList(args, 'hybrid_rrf_vector', {
@@ -1737,6 +1814,7 @@ export class HybridSearchService {
     queryStr: string;
     queryVector: number[];
     predicted: PredictedTaxonomy[];
+    dedupe?: boolean;
   }): Promise<RankedList> | undefined {
     const { filters, queryStr, queryVector, predicted } = args;
     const taxonomy = this.buildTaxonomyBoostClauses(predicted, queryStr);
@@ -1820,19 +1898,31 @@ export class HybridSearchService {
   }
 
   private runRankedList(
-    args: { index: string; preference: string },
+    args: { index: string; preference: string; dedupe?: boolean },
     name: string,
     query: QueryDslQueryContainer,
     names = false,
     needTerms?: NeedScore[],
   ): Promise<RankedList> {
+    const dedupe = args.dedupe === true;
+    const source = dedupe
+      ? needTerms
+        ? { includes: [...NEED_LIST_SOURCE.includes, 'service_id'] }
+        : names
+          ? [...NAME_SOURCE, 'service_id']
+          : ['service_id']
+      : needTerms
+        ? NEED_LIST_SOURCE
+        : names
+          ? NAME_SOURCE
+          : false;
     return this.metrics
       .observeDownstream('elasticsearch', name, () =>
         this.elasticsearchService.search({
           index: args.index,
           preference: args.preference,
           size: RRF_LIST_SIZE,
-          _source: needTerms ? NEED_LIST_SOURCE : names ? NAME_SOURCE : false,
+          _source: source,
           track_total_hits: false,
           query,
         }),
@@ -1858,8 +1948,16 @@ export class HybridSearchService {
             'RRF need list: no hit carried need weights in _source; need votes dropped',
           );
         }
+        const keys = new Map<string, string>();
+        if (dedupe) {
+          for (const h of hits) {
+            if (h._id !== undefined)
+              keys.set(h._id, serviceKeyOf(h._id, h._source));
+          }
+        }
         return {
           ...(needTerms && { itemWeights }),
+          ...(dedupe && { keys }),
           ids: hits
             .map((h) => h._id)
             .filter((id): id is string => id !== undefined),
@@ -1913,7 +2011,13 @@ export class HybridSearchService {
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
     nearYou: boolean;
-  }): Promise<{ ids?: string[]; judges?: Judges; names: NameHits }> {
+    dedupe?: boolean;
+  }): Promise<{
+    ids?: string[];
+    judges?: Judges;
+    names: NameHits;
+    dedupe?: DedupeInfo;
+  }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
 
@@ -1987,6 +2091,7 @@ export class HybridSearchService {
       const lists: string[][] = [];
       const weights: number[] = [];
       const itemWeights: (ReadonlyMap<string, number> | undefined)[] = [];
+      const rankedLists: RankedList[] = [];
       for (const [list, weight] of [
         [keywordList, 1],
         [vectorList, 1],
@@ -1997,10 +2102,22 @@ export class HybridSearchService {
         lists.push(list.ids);
         weights.push(weight);
         itemWeights.push(list.itemWeights);
+        rankedLists.push(list);
       }
       if (lists.length === 0) {
         this.logger.warn('RRF every list failed, using summed ranking');
         return { names };
+      }
+      if (args.dedupe) {
+        const fused = await this.fuseByService({
+          args,
+          filters,
+          lists,
+          weights,
+          itemWeights,
+          rankedLists,
+        });
+        return { ...fused, judges, names };
       }
       const kept = reciprocalRankFusion(
         lists,
@@ -2040,6 +2157,188 @@ export class HybridSearchService {
       );
       return { names: { state: 'failed', hits: [] } };
     }
+  }
+
+  private async fuseByService(input: {
+    args: {
+      index: string;
+      preference: string;
+      coords: number[] | undefined;
+      nearYou: boolean;
+    };
+    filters: QueryDslQueryContainer[];
+    lists: string[][];
+    weights: number[];
+    itemWeights: (ReadonlyMap<string, number> | undefined)[];
+    rankedLists: RankedList[];
+  }): Promise<{ ids?: string[]; dedupe?: DedupeInfo }> {
+    const { args, filters, lists, weights, itemWeights, rankedLists } = input;
+    const coords = args.coords?.length === 2 ? args.coords : undefined;
+
+    const docOrder = reciprocalRankFusion(lists, RRF_K, weights, itemWeights);
+    const docRank = new Map(docOrder.map((id, i) => [id, i]));
+    const keys = new Map<string, string>();
+    for (const list of rankedLists) {
+      for (const [id, key] of list.keys ?? []) keys.set(id, key);
+    }
+    const keyOf = (id: string) => keys.get(id) ?? id;
+    const serviceLists = lists.map((ids) => toServiceList(ids, keys));
+    const serviceItemWeights = lists.map((ids, i) =>
+      toServiceItemWeights(ids, keys, itemWeights[i]),
+    );
+    const keptKeys = reciprocalRankFusion(
+      serviceLists,
+      RRF_K,
+      weights,
+      serviceItemWeights,
+    ).slice(0, RRF_LIST_SIZE);
+    if (keptKeys.length === 0) return {};
+    const inKept = new Set(keptKeys);
+
+    const seenByKey = new Map<string, string[]>();
+    for (const id of docOrder) {
+      const key = keyOf(id);
+      if (!inKept.has(key)) continue;
+      const seen = seenByKey.get(key);
+      if (seen) seen.push(id);
+      else seenByKey.set(key, [id]);
+    }
+
+    let copies: Map<string, ServiceCopies> | undefined;
+    try {
+      copies = await this.fetchServiceCopies(args, filters, keptKeys, coords);
+      if (keptKeys.some((key) => !copies!.has(key))) {
+        throw new Error('a kept service has no copy');
+      }
+    } catch (error) {
+      this.logger.warn(
+        `RRF copies failed or incomplete, using seen copies: ${(error as Error).message}`,
+      );
+      copies = undefined;
+    }
+
+    let orderedKeys = keptKeys;
+    if (args.nearYou && coords) {
+      let proximity: string[] = [];
+      try {
+        if (copies) {
+          const position = new Map(keptKeys.map((key, i) => [key, i]));
+          proximity = keptKeys
+            .filter((key) => copies!.get(key)?.nearestWithPoint !== undefined)
+            .sort(
+              (x, y) =>
+                copies!.get(x)!.meters! - copies!.get(y)!.meters! ||
+                position.get(x)! - position.get(y)!,
+            );
+        } else {
+          const pool = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
+          proximity = toServiceList(
+            await this.runProximityList(args, filters, pool, coords),
+            keys,
+          );
+        }
+      } catch (error) {
+        this.logger.warn(
+          `RRF proximity list failed, using relevance fusion: ${(error as Error).message}`,
+        );
+      }
+      if (proximity.length > 0) {
+        orderedKeys = reciprocalRankFusion(
+          [...serviceLists, proximity],
+          RRF_K,
+          [...weights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
+          [...serviceItemWeights, undefined],
+        ).filter((key) => inKept.has(key));
+      }
+    }
+
+    const alsoAtByKey = new Map<string, number>();
+    const keyOfDoc = new Map<string, string>();
+    const copiesByKey = new Map<string, string[]>();
+    const ids = orderedKeys.map((key) => {
+      const found = copies?.get(key);
+      const all = found?.docs ?? seenByKey.get(key) ?? [];
+      const shown = pickShown({
+        key,
+        copiesNearestFirst:
+          coords && found?.nearestWithPoint !== undefined
+            ? [found.nearestWithPoint]
+            : undefined,
+        docRank,
+        seenCopies: seenByKey.get(key) ?? [],
+      });
+      const ordered = [...new Set([shown, ...all])];
+      copiesByKey.set(key, ordered);
+      alsoAtByKey.set(key, Math.max(ordered.length - 1, 0));
+      for (const id of ordered) keyOfDoc.set(id, key);
+      return shown;
+    });
+    return { ids, dedupe: { alsoAtByKey, keyOfDoc, copiesByKey } };
+  }
+
+  private async fetchServiceCopies(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    keptKeys: string[],
+    coords: number[] | undefined,
+  ): Promise<Map<string, ServiceCopies>> {
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_rrf_copies',
+      () =>
+        this.elasticsearchService.search({
+          index: args.index,
+          preference: args.preference,
+          size: SERVICE_COPIES_LIMIT,
+          _source: ['service_id'],
+          track_total_hits: false,
+          query: {
+            bool: {
+              filter: [
+                ...filters,
+                {
+                  bool: {
+                    should: [
+                      { terms: { 'service_id.keyword': keptKeys } },
+                      { ids: { values: keptKeys } },
+                    ],
+                    minimum_should_match: 1,
+                  },
+                },
+              ],
+            },
+          },
+          sort: coords
+            ? [SearchUtilsService.getGeoDistanceSort(coords)]
+            : ['_doc'],
+        }),
+    );
+    if (response.timed_out || (response._shards?.failed ?? 0) > 0) {
+      throw new Error('partial response');
+    }
+    const found = new Map<string, ServiceCopies>();
+    for (const hit of response.hits.hits) {
+      if (hit._id === undefined) continue;
+      const key = serviceKeyOf(hit._id, hit._source);
+      let entry = found.get(key);
+      if (!entry) {
+        entry = { docs: [] };
+        found.set(key, entry);
+      }
+      entry.docs.push(hit._id);
+      const value = hit.sort?.[0];
+      if (
+        coords &&
+        entry.nearestWithPoint === undefined &&
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value < NO_POINT_METERS
+      ) {
+        entry.nearestWithPoint = hit._id;
+        entry.meters = value;
+      }
+    }
+    return found;
   }
 
   /**

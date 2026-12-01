@@ -1457,6 +1457,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "also_at_count": {
+            "type": "number",
+            "description": "Other locations of the same service in the results population (the \"+N locations\" link). Present only when service dedupe is on."
           }
         },
         "required": [

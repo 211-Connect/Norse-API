@@ -203,6 +203,13 @@ export class V2SearchHitDto {
       'Need codes sent in `needs` that this service matches, in sent order. Present only when the request sent `needs`.',
   })
   matched_needs?: string[];
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Other locations of the same service in the results population (the "+N locations" link). Present only when service dedupe is on.',
+  })
+  also_at_count?: number;
 }
 
 export class V2HitsTotalDto {
