@@ -1,11 +1,9 @@
 import type { Span } from '@opentelemetry/api';
 import { withSpan } from 'src/common/tracing/with-span';
 import {
-  EmbeddingSide,
   EmbeddingStatusError,
   isUsableEmbedding,
-  raceEmbeddings,
-} from './internal/embedding-race';
+} from './internal/embedding-response';
 import {
   Injectable,
   Logger,
@@ -574,7 +572,6 @@ export class HybridSearchService {
   private readonly embeddingModel: string;
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
-  private readonly embeddingLocalFirstEnabled: boolean;
   private readonly embeddingLocalMaxInFlight: number;
   private readonly embeddingLocalTimeoutMs: number;
   private localEmbedInFlight = 0;
@@ -604,10 +601,6 @@ export class HybridSearchService {
     this.embeddingLocalBaseUrl =
       this.configService.get<string>('EMBEDDING_LOCAL_BASE_URL')?.trim() ||
       undefined;
-    this.embeddingLocalFirstEnabled = envFlag(
-      this.configService.get<string>('EMBEDDING_LOCAL_FIRST_ENABLED'),
-      false,
-    );
     this.embeddingLocalMaxInFlight = positiveIntegerOr(
       this.configService.get<string>('EMBEDDING_LOCAL_MAX_IN_FLIGHT'),
       DEFAULT_EMBEDDING_LOCAL_MAX_IN_FLIGHT,
@@ -616,11 +609,6 @@ export class HybridSearchService {
       this.configService.get<string>('EMBEDDING_LOCAL_TIMEOUT_MS'),
       DEFAULT_EMBEDDING_LOCAL_TIMEOUT_MS,
     );
-    if (this.embeddingLocalFirstEnabled && !this.embeddingLocalBaseUrl) {
-      this.logger.warn(
-        'EMBEDDING_LOCAL_FIRST_ENABLED is on but EMBEDDING_LOCAL_BASE_URL is empty: v2 embeds through EMBEDDING_BASE_URL only',
-      );
-    }
     // On by default (ADR 0039 Decision 79, Lucas and David, 2026-11-18).
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(
@@ -2259,9 +2247,8 @@ export class HybridSearchService {
   }
 
   /**
-   * One embedding call to EMBEDDING_BASE_URL. With a `localBaseUrl`, it races
-   * the own TEI server against it (same model) and records the winner on the
-   * span.
+   * One embedding call to EMBEDDING_BASE_URL. With a `localBaseUrl`, the own TEI
+   * server (same model) is asked first and the span records which one answered.
    */
   private async fetchEmbedding(
     query: string,
@@ -2280,42 +2267,8 @@ export class HybridSearchService {
 
     try {
       let embedding: number[];
-      if (localBaseUrl && this.embeddingLocalFirstEnabled) {
+      if (localBaseUrl) {
         embedding = await this.localFirstEmbedding(localBaseUrl, query, span);
-      } else if (localBaseUrl) {
-        const side =
-          (name: EmbeddingSide, call: () => Promise<number[]>) => async () => {
-            try {
-              return await call();
-            } catch (err) {
-              this.logger.warn(
-                `Embedding ${name} side failed: ${(err as Error).message}`,
-              );
-              throw err;
-            }
-          };
-        const result = await raceEmbeddings({
-          local: side('local', () =>
-            this.requestEmbedding(
-              localBaseUrl,
-              null,
-              'embed_local',
-              EMBEDDING_LOCAL_MODEL,
-              query,
-            ),
-          ),
-          remote: side('remote', () =>
-            this.requestEmbedding(
-              this.embeddingBaseUrl,
-              this.runpodApiKey,
-              'embed',
-              this.embeddingModel,
-              query,
-            ),
-          ),
-        });
-        span.setAttribute('hybrid.embed_winner', result.winner);
-        embedding = result.embedding;
       } else {
         embedding = await this.requestEmbedding(
           this.embeddingBaseUrl,

@@ -33,7 +33,7 @@ const status = (code: number) =>
     text: () => Promise.resolve('nope'),
   });
 
-describe('HybridSearchService embedding race', () => {
+describe('HybridSearchService v1 embedding', () => {
   let store: Map<string, unknown>;
   let sets: string[];
   let local: jest.Mock;
@@ -86,12 +86,8 @@ describe('HybridSearchService embedding race', () => {
   };
   const withLocal = { EMBEDDING_LOCAL_BASE_URL: 'http://tei.local/v1' };
   const urls = () => fetchMock.mock.calls.map((c) => c[0]);
-  const callTo = (url: string) =>
-    fetchMock.mock.calls.find((c) => c[0] === url);
   const winner = () =>
     setAttribute.mock.calls.find((c) => c[0] === 'hybrid.embed_winner')?.[1];
-  // Well past the 15 ms side delays, so the slow side has settled.
-  const flush = () => new Promise((r) => setTimeout(r, 60));
 
   beforeEach(() => {
     store = new Map();
@@ -125,80 +121,10 @@ describe('HybridSearchService embedding race', () => {
     },
   );
 
-  it('TEI wins when it answers first; remote is still called', async () => {
-    let release: (v: unknown) => void;
-    remote.mockImplementation(
-      () => new Promise((res) => (release = () => res(ok(REMOTE_VEC)))),
-    );
-    const service = await build(withLocal);
-    expect(await service.embedQuery('food bank', 'v2')).toEqual(LOCAL_VEC);
-    expect(urls().sort()).toEqual([LOCAL_URL, REMOTE_URL].sort());
-    expect(callTo(LOCAL_URL)[1].headers.Authorization).toBeUndefined();
-    expect(callTo(REMOTE_URL)[1].headers.Authorization).toBe('Bearer k');
-    expect(JSON.parse(callTo(LOCAL_URL)[1].body)).toEqual({
-      model: 'BAAI/bge-m3',
-      input: 'food bank',
-    });
-    expect(JSON.parse(callTo(REMOTE_URL)[1].body)).toEqual({
-      model: 'model-x',
-      input: 'food bank',
-    });
-    expect(winner()).toBe('local');
-    release(undefined);
-    await flush();
-  });
-
-  it('OpenRouter wins when it answers first', async () => {
-    local.mockImplementation(
-      () => new Promise((res) => setTimeout(() => res(ok(LOCAL_VEC)), 15)),
-    );
-    const service = await build(withLocal);
-    expect(await service.embedQuery('food bank', 'v2')).toEqual(REMOTE_VEC);
-    expect(winner()).toBe('remote');
-    await flush();
-  });
-
-  it.each([
-    ['rejects', () => Promise.reject(new Error('conn refused'))],
-    ['returns 503', () => status(503)],
-    ['returns an empty vector', () => ok([])],
-  ])('TEI %s: remote wins', async (_n, impl) => {
-    local.mockImplementation(impl);
-    remote.mockImplementation(
-      () => new Promise((res) => setTimeout(() => res(ok(REMOTE_VEC)), 10)),
-    );
-    const service = await build(withLocal);
-    expect(await service.embedQuery('food bank', 'v2')).toEqual(REMOTE_VEC);
-    expect(winner()).toBe('remote');
-  });
-
-  it('OpenRouter 500: local wins', async () => {
-    remote.mockImplementation(() => status(500));
-    const service = await build(withLocal);
-    expect(await service.embedQuery('food bank', 'v2')).toEqual(LOCAL_VEC);
-    expect(winner()).toBe('local');
-    await flush();
-  });
-
-  it('both down: InternalServerErrorException and winner none', async () => {
-    local.mockImplementation(() => status(503));
-    remote.mockImplementation(() => status(500));
-    const service = await build(withLocal);
-    await expect(service.embedQuery('food bank', 'v2')).rejects.toBeInstanceOf(
-      InternalServerErrorException,
-    );
-    expect(winner()).toBe('none');
-  });
-
   describe('v1 stays on EMBEDDING_BASE_URL (Lucas 2026-11-25)', () => {
     const cacheOn = { ...withLocal, EMBEDDING_CACHE_ENABLED: 'true' };
     const REMOTE_KEY = queryEmbeddingCacheKey('remote', 'model-x', 'food bank');
     const RACE_KEY = queryEmbeddingCacheKey('race', 'model-x', 'food bank');
-    /** The remote side answers after the local side, so local wins a race. */
-    const slowRemote = () =>
-      remote.mockImplementation(
-        () => new Promise((res) => setTimeout(() => res(ok(REMOTE_VEC)), 15)),
-      );
 
     it.each([[undefined], ['v1' as const]])(
       'version %p makes no TEI call and sets no winner',
@@ -222,7 +148,6 @@ describe('HybridSearchService embedding race', () => {
       expect(urls()).toEqual([REMOTE_URL]);
       await service.startEmbedding('food bank', 'v2');
       expect(urls().filter((u) => u === LOCAL_URL)).toHaveLength(1);
-      await flush();
     });
 
     it('OpenRouter down: v1 fails as before, v2 answers from TEI', async () => {
@@ -242,7 +167,6 @@ describe('HybridSearchService embedding race', () => {
       await expect(service.embedQuery('food bank')).rejects.toBeInstanceOf(
         InternalServerErrorException,
       );
-      await flush();
     });
 
     it('TEI down: v1 sees nothing of it', async () => {
@@ -253,26 +177,21 @@ describe('HybridSearchService embedding race', () => {
     });
 
     it('v1 never reads what v2 stored', async () => {
-      slowRemote();
       const service = await build(cacheOn);
       expect(await service.embedQuery('food bank', 'v2')).toEqual(LOCAL_VEC);
-      await flush();
       expect(sets).toEqual([RACE_KEY]);
       expect(await service.embedQuery('food bank', 'v1')).toEqual(REMOTE_VEC);
       expect(sets).toEqual([RACE_KEY, REMOTE_KEY]);
     });
 
     it('v2 with TEI never reads what v1 stored', async () => {
-      slowRemote();
       const service = await build(cacheOn);
       expect(await service.embedQuery('food bank', 'v1')).toEqual(REMOTE_VEC);
       expect(await service.embedQuery('food bank', 'v2')).toEqual(LOCAL_VEC);
       expect(sets).toEqual([REMOTE_KEY, RACE_KEY]);
-      await flush();
     });
 
     it('concurrent v1 and v2 calls do not share one in-flight answer', async () => {
-      slowRemote();
       const service = await build(cacheOn);
       const [v2, v1] = await Promise.all([
         service.embedQuery('food bank', 'v2'),
@@ -280,7 +199,6 @@ describe('HybridSearchService embedding race', () => {
       ]);
       expect(v2).toEqual(LOCAL_VEC);
       expect(v1).toEqual(REMOTE_VEC);
-      await flush();
     });
 
     it('v1 does not read a vector stored under the key of older builds', async () => {
@@ -296,7 +214,6 @@ describe('HybridSearchService embedding race', () => {
     });
 
     it('a corrupt entry is refetched from the right side only', async () => {
-      slowRemote();
       const service = await build(cacheOn);
       store.set(REMOTE_KEY, 'garbage!!');
       store.set(RACE_KEY, 'garbage!!');
@@ -304,7 +221,6 @@ describe('HybridSearchService embedding race', () => {
       expect(local).not.toHaveBeenCalled();
       expect(await service.embedQuery('food bank', 'v2')).toEqual(LOCAL_VEC);
       expect(sets).toEqual([REMOTE_KEY, RACE_KEY]);
-      await flush();
     });
 
     it.each([[undefined], ['   ']])(

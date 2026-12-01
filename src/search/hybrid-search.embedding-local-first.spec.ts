@@ -33,7 +33,7 @@ const status = (code: number) =>
     text: () => Promise.resolve('nope'),
   });
 
-describe('HybridSearchService local-first embedding', () => {
+describe('HybridSearchService v2 embedding: own TEI first, remote second', () => {
   let store: Map<string, unknown>;
   let sets: string[];
   let local: jest.Mock;
@@ -84,10 +84,7 @@ describe('HybridSearchService local-first embedding', () => {
     }).compile();
     return module.get(HybridSearchService);
   };
-  const on = {
-    EMBEDDING_LOCAL_BASE_URL: 'http://tei.local/v1',
-    EMBEDDING_LOCAL_FIRST_ENABLED: 'true',
-  };
+  const on = { EMBEDDING_LOCAL_BASE_URL: 'http://tei.local/v1' };
   const urls = () => fetchMock.mock.calls.map((c) => c[0]);
   const callTo = (url: string) =>
     fetchMock.mock.calls.find((c) => c[0] === url);
@@ -95,7 +92,6 @@ describe('HybridSearchService local-first embedding', () => {
     setAttribute.mock.calls.find((c) => c[0] === 'hybrid.embed_winner')?.[1];
   const fallback = () =>
     setAttribute.mock.calls.find((c) => c[0] === 'hybrid.embed_fallback')?.[1];
-  const flush = () => new Promise((r) => setTimeout(r, 60));
 
   beforeEach(() => {
     store = new Map();
@@ -244,7 +240,7 @@ describe('HybridSearchService local-first embedding', () => {
   });
 
   it.each([[undefined], ['v1' as const]])(
-    'version %p stays on the remote URL with the flag on',
+    'version %p stays on the remote URL',
     async (version) => {
       const service = await build(on);
       expect(await service.embedQuery('food bank', version)).toEqual(
@@ -263,24 +259,6 @@ describe('HybridSearchService local-first embedding', () => {
       InternalServerErrorException,
     );
     expect(local).not.toHaveBeenCalled();
-  });
-
-  it('flag on without a local URL: remote only', async () => {
-    const service = await build({ EMBEDDING_LOCAL_FIRST_ENABLED: 'true' });
-    expect(await service.embedQuery('food bank', 'v2')).toEqual(REMOTE_VEC);
-    expect(urls()).toEqual([REMOTE_URL]);
-    expect(winner()).toBeUndefined();
-  });
-
-  it.each([[undefined], ['false']])('flag %p keeps the race', async (value) => {
-    const service = await build({
-      EMBEDDING_LOCAL_BASE_URL: 'http://tei.local/v1',
-      ...(value !== undefined && { EMBEDDING_LOCAL_FIRST_ENABLED: value }),
-    });
-    await service.embedQuery('food bank', 'v2');
-    expect(urls().sort()).toEqual([LOCAL_URL, REMOTE_URL].sort());
-    expect(fallback()).toBeUndefined();
-    await flush();
   });
 
   it('TEI down and remote unusable: InternalServerErrorException', async () => {
