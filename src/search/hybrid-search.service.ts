@@ -82,6 +82,7 @@ import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   PINNED_GATE_TIER_BOOST,
+  demoteFarPins,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
   v2RankingPinnedMode,
@@ -1547,6 +1548,27 @@ export class HybridSearchService {
         ...gatedPinnedIds,
         ...fusedIds.filter((id) => !gated.has(id)),
       ].slice(0, RRF_LIST_SIZE);
+      const farCandidates = gatedPinnedIds.filter((id) => !crisisSet.has(id));
+      if (
+        (sort ?? 'relevance') === 'relevance' &&
+        coords !== undefined &&
+        coords.length === 2 &&
+        farCandidates.length > 0
+      ) {
+        const meters = await this.fetchPinMeters(
+          { index, preference },
+          baseFilters,
+          farCandidates,
+          coords,
+        );
+        fusedIds = demoteFarPins({
+          ordered: fusedIds,
+          crisisIds,
+          pinIds: farCandidates,
+          meters,
+          radiusMiles: distance ?? 0,
+        });
+      }
     }
 
     const request = this.buildHybridQuery({
@@ -2051,6 +2073,50 @@ export class HybridSearchService {
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
       return { names: { state: 'failed', hits: [] } };
+    }
+  }
+
+  /**
+   * Distance in meters from `coords` for each of `ids` that has a map point.
+   * Never rejects: on error the map is empty and no pin is treated as far.
+   */
+  private async fetchPinMeters(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    coords: number[],
+  ): Promise<Map<string, number>> {
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_pin_distance',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            _source: false,
+            track_total_hits: false,
+            query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
+            sort: [SearchUtilsService.getGeoDistanceSort(coords)],
+          }),
+      );
+      const meters = new Map<string, number>();
+      for (const hit of response.hits.hits) {
+        const value = hit.sort?.[0];
+        if (
+          hit._id !== undefined &&
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value < NO_POINT_METERS
+        ) {
+          meters.set(hit._id, value);
+        }
+      }
+      return meters;
+    } catch (error) {
+      this.logger.warn(`pin distance failed: ${(error as Error).message}`);
+      return new Map();
     }
   }
 

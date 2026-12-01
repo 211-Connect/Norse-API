@@ -75,6 +75,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
   let keywordMode: 'ok' | 'reject' | 'timed-out' | 'shard-failed';
+  let pinMeters: number | 'reject' | undefined;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -102,6 +103,20 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
           : Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      const pinDistanceIds = req.query?.bool?.filter?.find?.((f: any) => f.ids)
+        ?.ids?.values;
+      if (
+        pinMeters !== undefined &&
+        pinDistanceIds?.length === 1 &&
+        pinDistanceIds[0] === 'p1' &&
+        req.sort
+      ) {
+        if (pinMeters === 'reject')
+          return Promise.reject(new Error('geo down'));
+        return Promise.resolve({
+          hits: { hits: [{ _id: 'p1', sort: [pinMeters] }] },
+        });
+      }
       if (isGate(req)) {
         if (gateMode === 'reject')
           return Promise.reject(new Error('gate down'));
@@ -312,6 +327,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     enabled = undefined;
     taxonomyGate = undefined;
     keywordMode = 'ok';
+    pinMeters = undefined;
     searchConfig = { pinned_resources_mode: 'boost' };
     await build();
   });
@@ -370,6 +386,25 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     await run();
     expect(gates()).toHaveLength(1);
     expect(mainRequest().query.pinned.ids).toEqual(['p1', 'b', 'a', 'c', 'd']);
+  });
+
+  it('5c. v2 fused, pin 120 mi away: it ranks 3rd, behind two near results', async () => {
+    pinMeters = 120 * 1609.344;
+    await run({ coords: SEA });
+    const ids = mainRequest().query.pinned.ids as string[];
+    expect(ids.indexOf('p1')).toBe(2);
+  });
+
+  it('5d. v2 fused, pin 3 mi away: it keeps rank 1', async () => {
+    pinMeters = 3 * 1609.344;
+    await run({ coords: SEA });
+    expect(mainRequest().query.pinned.ids[0]).toBe('p1');
+  });
+
+  it('5e. v2 fused, pin distance request fails: the pin keeps rank 1', async () => {
+    pinMeters = 'reject';
+    await run({ coords: SEA });
+    expect(mainRequest().query.pinned.ids[0]).toBe('p1');
   });
 
   it('5b. v2 fused, mode top: no pinned sort tier; the gated id leads the fused order', async () => {
