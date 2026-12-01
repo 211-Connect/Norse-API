@@ -43,7 +43,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
   let vector: string[];
   let crisis: string[];
   let universe: string[];
-  let copiesMode: 'ok' | 'reject' | 'miss-key';
+  let copiesMode: 'ok' | 'reject' | 'miss-key' | 'truncated';
   let warn: jest.SpyInstance;
 
   const sourceOf = (id: string, withKey: boolean) =>
@@ -109,6 +109,10 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
         if (geo) ids.sort((p, q) => distanceOf(p) - distanceOf(q));
         return Promise.resolve({
           hits: {
+            total: {
+              value: ids.length + (copiesMode === 'truncated' ? 1 : 0),
+              relation: 'eq',
+            },
             hits: ids.map((id) => ({
               _id: id,
               _source: sourceOf(id, true),
@@ -329,7 +333,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       const copies = requests.filter(isCopies);
       expect(copies).toHaveLength(1);
       expect(copies[0]._source).toEqual(['service_id']);
-      expect(copies[0].track_total_hits).toBe(false);
+      expect(copies[0].track_total_hits).toBe(true);
       expect(copies[0].sort[0]._geo_distance).toBeDefined();
     });
 
@@ -367,6 +371,16 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
 
     it('falls back to seen copies when a kept service has no copy', async () => {
       copiesMode = 'miss-key';
+      await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['a', 'c']);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('RRF copies failed or incomplete'),
+      );
+    });
+
+    it('falls back to seen copies when the copies request is cut short', async () => {
+      copiesMode = 'truncated';
       await run({ coords: COORDS });
 
       expect(mainIds()).toEqual(['a', 'c']);

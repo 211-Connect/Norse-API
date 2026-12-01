@@ -843,15 +843,7 @@ export class HybridSearchService {
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
-        ...(dedupeInfo
-          ? {
-              also_at_count:
-                dedupeInfo.alsoAtByKey.get(
-                  dedupeInfo.keyOfDoc.get(hit._id) ??
-                    serviceKeyOf(hit._id, hit._source),
-                ) ?? 0,
-            }
-          : {}),
+        ...this.alsoAtField(dedupeInfo, hit._id, hit._source),
       };
     });
 
@@ -2276,6 +2268,18 @@ export class HybridSearchService {
     return { ids, dedupe: { alsoAtByKey, keyOfDoc, copiesByKey } };
   }
 
+  private alsoAtField(
+    info: DedupeInfo | undefined,
+    id: string | undefined,
+    source: unknown,
+  ): { also_at_count?: number } {
+    if (!info || id === undefined) return {};
+    const count = info.alsoAtByKey.get(
+      info.keyOfDoc.get(id) ?? serviceKeyOf(id, source),
+    );
+    return count === undefined ? {} : { also_at_count: count };
+  }
+
   private async fetchServiceCopies(
     args: { index: string; preference: string },
     filters: QueryDslQueryContainer[],
@@ -2291,7 +2295,7 @@ export class HybridSearchService {
           preference: args.preference,
           size: SERVICE_COPIES_LIMIT,
           _source: ['service_id'],
-          track_total_hits: false,
+          track_total_hits: true,
           query: {
             bool: {
               filter: [
@@ -2315,6 +2319,11 @@ export class HybridSearchService {
     );
     if (response.timed_out || (response._shards?.failed ?? 0) > 0) {
       throw new Error('partial response');
+    }
+    const total = response.hits.total;
+    const totalCount = typeof total === 'number' ? total : total?.value;
+    if (totalCount === undefined || totalCount > response.hits.hits.length) {
+      throw new Error('copies cut short');
     }
     const found = new Map<string, ServiceCopies>();
     for (const hit of response.hits.hits) {
