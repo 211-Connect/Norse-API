@@ -220,7 +220,7 @@ const NEED_LABEL_PAINLESS =
   NEED_MATCH_PAINLESS +
   " def w = params['_source']['sune_need_weights']; def r = new ArrayList(); " +
   'if (w != null) { for (def c : m) { def v = w.get(c); ' +
-  'if (v != null && ((Number) v).doubleValue() >= params.labelMin) { r.add(c); } } }';
+  'if (v instanceof Number && ((Number) v).doubleValue() >= params.labelMin) { r.add(c); } } }';
 
 /** Painless: 2 = carries every sent need, 1 = some, 0 = none. */
 export const NEED_BLOCK_SCRIPT =
@@ -1849,6 +1849,15 @@ export class HybridSearchService {
           if (multiplier > 0) itemWeights.set(h._id, multiplier);
           return multiplier > 0;
         });
+        if (
+          needTerms &&
+          response.hits.hits.length > 0 &&
+          response.hits.hits.every((h) => h._source === undefined)
+        ) {
+          this.logger.warn(
+            'RRF need list: no hit carried need weights in _source; need votes dropped',
+          );
+        }
         return {
           ...(needTerms && { itemWeights }),
           ids: hits

@@ -12,6 +12,14 @@
  */
 const SCORE_EPSILON = 1e-12;
 
+const itemWeightOf = (
+  itemMap: ReadonlyMap<string, number> | undefined,
+  id: string,
+): number => {
+  const w = itemMap?.get(id) ?? 1;
+  return Number.isFinite(w) && w > 0 ? w : 0;
+};
+
 export function reciprocalRankFusion(
   lists: readonly (readonly string[])[],
   k: number,
@@ -37,7 +45,7 @@ export function reciprocalRankFusion(
       if (seen.has(id)) return;
       seen.add(id);
       const rank = i + 1;
-      const vote = (weight * (itemMap?.get(id) ?? 1)) / (k + rank);
+      const vote = (weight * itemWeightOf(itemMap, id)) / (k + rank);
       const entry = entries.get(id);
       if (!entry) {
         entries.set(id, {

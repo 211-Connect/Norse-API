@@ -162,4 +162,18 @@ describe('reciprocalRankFusion', () => {
       reciprocalRankFusion([['a'], ['b']], 60, undefined, [undefined]),
     ).toThrow(new Error('itemWeights must match lists'));
   });
+
+  it('gives a non-finite or negative item weight no vote', () => {
+    const lists = [
+      ['a', 'b'],
+      ['b', 'a'],
+    ];
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      const order = reciprocalRankFusion(lists, 60, undefined, [
+        new Map([['a', bad]]),
+        undefined,
+      ]);
+      expect(order).toEqual(['b', 'a']);
+    }
+  });
 });
