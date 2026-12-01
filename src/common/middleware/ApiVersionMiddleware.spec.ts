@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { RELEASE_HEADER } from '../release/release-info';
+import { RELEASE_HEADER, releaseInfo } from '../release/release-info';
 import { ApiVersionMiddleware } from './ApiVersionMiddleware';
 
 function run(headers: Record<string, string | string[]>) {
@@ -36,12 +36,15 @@ describe('ApiVersionMiddleware on a v1 call (x-api-version)', () => {
 
   it('names the path as the way to pick a version', () => {
     const { call } = run({ 'x-api-version': '2' });
-    expect(call).toThrow(/\/v2\//);
+    expect(call).toThrow(/the path does \(\/v1\/\.\.\., \/v2\/\.\.\.\)/);
   });
 
   it('stamps the release header before it checks the version', () => {
     const { call, setHeader } = run({ 'x-api-version': '2' });
     expect(call).toThrow(BadRequestException);
-    expect(setHeader).toHaveBeenCalledWith(RELEASE_HEADER, expect.any(String));
+    expect(setHeader).toHaveBeenCalledWith(
+      RELEASE_HEADER,
+      releaseInfo().release,
+    );
   });
 });

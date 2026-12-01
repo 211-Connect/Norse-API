@@ -172,4 +172,15 @@ describe('SearchResourcesQueryDto default sort (v1)', () => {
       expect(errors.find((e) => e.property === 'sort')).toBeUndefined();
     },
   );
+
+  it('rejects an unknown sort', () => {
+    const errors = validateSync(
+      plainToInstance(SearchResourcesQueryDto, {
+        query: 'food',
+        sort: 'bogus',
+      }),
+      { whitelist: true, forbidNonWhitelisted: true },
+    );
+    expect(errors.find((e) => e.property === 'sort')).toBeDefined();
+  });
 });
