@@ -209,3 +209,63 @@ describe('crisisDropCodesFor', () => {
     );
   });
 });
+
+describe('crisisPinsFor when the text names 988 or self-harm', () => {
+  const abuseRead = () =>
+    signals({
+      needs: { status: 'ok', scores: { 'N-SAF': 0.9, 'N-MHS': 0.2 } },
+    });
+  const pinsFor = (text: string, ranked = true) =>
+    crisisPinsFor(
+      decisionWith('popup'),
+      request(),
+      abuseRead(),
+      ranked ? { text } : undefined,
+    );
+
+  it.each(['self harm', '988', 'quiero hacerme daño'])(
+    'puts 988 first for the G1 row "%s" with a safety read',
+    (text) => {
+      expect(pinsFor(text)).toMatchObject({
+        preferSelfHarm: false,
+        lines: true,
+        nineEightEightFirst: true,
+      });
+    },
+  );
+
+  it.each([
+    'Self-Harm',
+    'i have been self harming',
+    'selfharm',
+    'call 988.',
+    'quiero hacerme dano',
+    'QUIERO HACERME DAÑO',
+    'quiero lastimarme',
+    'me quiero hacer daño',
+    'me hago daño',
+    'pienso en autolesionarme',
+    'autolesión',
+  ])('matches "%s"', (text) => {
+    expect(pinsFor(text)?.nineEightEightFirst).toBe(true);
+  });
+
+  it.each([
+    'my husband hits me',
+    'mi pareja quiere hacerme daño',
+    'él me quiere lastimar',
+    'mi esposo me lastimó',
+    'call 555-988-1234',
+    'zip 19880',
+    'myself harmony center',
+  ])('leaves "%s" on the safety path', (text) => {
+    expect(pinsFor(text)).not.toHaveProperty('nineEightEightFirst');
+  });
+
+  it('adds nothing without ranking', () => {
+    expect(pinsFor('self harm', false)).toEqual({
+      count: 3,
+      preferSelfHarm: false,
+    });
+  });
+});

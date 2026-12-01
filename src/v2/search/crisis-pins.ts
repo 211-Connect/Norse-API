@@ -50,10 +50,25 @@ export const CRISIS_DROP_GROUPS: CrisisDropGroup[] = [
   },
 ];
 
+const NINE_EIGHT_EIGHT_OR_SELF_HARM = [
+  /(?<!\d[-. ]?)988(?![-. ]?\d)/,
+  /\bself[\s-]*harm(s|ed|ing)?\b/,
+  /\b(quiero|quisiera|deseo|voy a|pienso en|ganas de) (hacerme dano|lastimarme|herirme|cortarme)\b/,
+  /\bme (quiero|voy a) (hacer dano|lastimar|herir|cortar)\b/,
+  /\bme estoy (haciendo dano|lastimando|cortando)\b/,
+  /\bme hago dano\b|\bautolesion/,
+];
+
+function namesNineEightEightOrSelfHarm(text: string): boolean {
+  const plain = text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  return NINE_EIGHT_EIGHT_OR_SELF_HARM.some((pattern) => pattern.test(plain));
+}
+
 export type CrisisPins = {
   count: number;
   preferSelfHarm: boolean;
   lines?: true;
+  nineEightEightFirst?: true;
   dropCodes?: string[];
 };
 
@@ -90,6 +105,9 @@ export function crisisPinsFor(
   return {
     ...pins,
     lines: true,
+    ...(namesNineEightEightOrSelfHarm(ranking.text) && {
+      nineEightEightFirst: true as const,
+    }),
     ...(dropCodes.length > 0 && { dropCodes }),
   };
 }

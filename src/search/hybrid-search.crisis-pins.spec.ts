@@ -47,6 +47,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let fusedList: string[];
   let plainCrisisIds: string[];
   let selfHarmCrisisIds: string[];
+  let abuseOnlyIds: string[];
   let crisisFails: boolean;
   let nineEightEightIds: string[];
   let lineIds: string[];
@@ -74,6 +75,9 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     return JSON.stringify(bool.must_not ?? []).includes(ABUSE_CODE);
   };
 
+  const isAbuseOnly = (r: any) =>
+    JSON.stringify(innerBool(r).filter ?? []).includes(ABUSE_CODE);
+
   const build = async () => {
     requests = [];
     const esSearch = jest.fn((req: any) => {
@@ -89,6 +93,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       }
       if (isCrisis(req)) {
         if (crisisFails) return Promise.reject(new Error('crisis down'));
+        if (isAbuseOnly(req)) return Promise.resolve(hitsOf(abuseOnlyIds));
         return Promise.resolve(
           hitsOf(hasAbuseMustNot(req) ? selfHarmCrisisIds : plainCrisisIds),
         );
@@ -203,6 +208,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     fusedList = ['a', 'b', 'c', 'd'];
     plainCrisisIds = ['x1', 'x2', 'x3', 'x4'];
     selfHarmCrisisIds = ['x1', 'x2', 'x3'];
+    abuseOnlyIds = [];
     crisisFails = false;
     nineEightEightIds = [];
     lineIds = [];
@@ -361,6 +367,49 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(filters).toContain('LT-3000');
       expect(filters).toContain(LINE_CODE);
       expect(filters).toContain('"must_not":[{"bool":{"filter":[{"nested"');
+    });
+
+    describe('988 first on a safety read', () => {
+      const abusePins = {
+        count: 3,
+        preferSelfHarm: false,
+        lines: true as const,
+        nineEightEightFirst: true as const,
+      };
+
+      it('pins 988, then abuse hotlines', async () => {
+        nineEightEightIds = ['n1'];
+        abuseOnlyIds = ['a1', 'a2', 'a3'];
+        const result = await run({ crisisPins: abusePins });
+        expect(result.crisisPinned).toEqual(['n1', 'a1', 'a2']);
+        expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
+          'n1',
+          'a1',
+          'a2',
+        ]);
+      });
+
+      it('fills from the crisis scope when abuse hotlines run out', async () => {
+        nineEightEightIds = ['n1'];
+        abuseOnlyIds = ['a1'];
+        plainCrisisIds = ['a1', 'x1', 'x2'];
+        const result = await run({ crisisPins: abusePins });
+        expect(result.crisisPinned).toEqual(['n1', 'a1', 'x1']);
+      });
+
+      it('starts with abuse hotlines without a 988 hit', async () => {
+        nineEightEightIds = [];
+        abuseOnlyIds = ['a1', 'a2', 'a3'];
+        const result = await run({ crisisPins: abusePins });
+        expect(result.crisisPinned).toEqual(['a1', 'a2', 'a3']);
+      });
+
+      it('sends no 988 query on a safety read without the flag field', async () => {
+        await run({
+          crisisPins: { count: 3, preferSelfHarm: false, lines: true },
+        });
+        expect(linesRequests()).toHaveLength(0);
+      });
     });
 
     it('without lines or dropCodes the requests match today', async () => {

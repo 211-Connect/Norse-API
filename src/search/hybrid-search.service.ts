@@ -315,6 +315,7 @@ type HybridSearchOptions = {
     count: number;
     preferSelfHarm: boolean;
     lines?: true;
+    nineEightEightFirst?: true;
     dropCodes?: string[];
   };
   /**
@@ -1494,6 +1495,7 @@ export class HybridSearchService {
             count: crisisPins.count,
             preferSelfHarm: crisisPins.preferSelfHarm,
             lines: crisisPins.lines === true,
+            nineEightEightFirst: crisisPins.nineEightEightFirst === true,
           })
         : Promise.resolve([]);
 
@@ -1817,6 +1819,7 @@ export class HybridSearchService {
     count: number;
     preferSelfHarm: boolean;
     lines?: boolean;
+    nineEightEightFirst?: boolean;
   }): Promise<string[] | null> {
     const { count, preferSelfHarm } = args;
     const crisisFilters = [
@@ -1853,65 +1856,84 @@ export class HybridSearchService {
           },
         })
       ).slice(0, count);
-    const linesFirst = async () => {
-      const lineFilters = [
-        ...args.filters,
-        this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
-      ];
-      const picked: string[] = [];
-      const exclude = () =>
-        picked.length > 0 ? [{ ids: { values: [...picked] } }] : [];
-      const nine = await rankedIds({
-        bool: {
-          filter: lineFilters,
-          must: [
-            {
-              bool: {
-                should: NINE_EIGHT_EIGHT_FIELDS.map((field) => ({
-                  match: { [field]: '988' },
-                })),
-                minimum_should_match: 1,
-              },
-            },
-          ],
-        },
-      });
-      picked.push(...nine.slice(0, 1));
-      if (picked.length < count) {
-        const lines = await rankedIds({
+    const lineFilters = [
+      ...args.filters,
+      this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
+    ];
+    const excluding = (ids: string[]) =>
+      ids.length > 0 ? [{ ids: { values: [...ids] } }] : [];
+    const topUp = async (
+      picked: string[],
+      read: (exclude: QueryDslQueryContainer[]) => Promise<string[]>,
+    ) => {
+      if (picked.length >= count) return;
+      const found = await read(excluding(picked));
+      picked.push(
+        ...found
+          .filter((id) => !picked.includes(id))
+          .slice(0, count - picked.length),
+      );
+    };
+    const nineEightEight = async () =>
+      (
+        await rankedIds({
           bool: {
             filter: lineFilters,
-            ...(picked.length > 0 && { must_not: exclude() }),
+            must: [
+              {
+                bool: {
+                  should: NINE_EIGHT_EIGHT_FIELDS.map((field) => ({
+                    match: { [field]: '988' },
+                  })),
+                  minimum_should_match: 1,
+                },
+              },
+            ],
           },
-        });
-        picked.push(
-          ...lines
-            .filter((id) => !picked.includes(id))
-            .slice(0, count - picked.length),
-        );
-      }
-      if (picked.length < count) {
-        const abuse = [
+        })
+      ).slice(0, 1);
+    const linesFirst = async () => {
+      const picked = await nineEightEight();
+      await topUp(picked, (exclude) =>
+        rankedIds({
+          bool: {
+            filter: lineFilters,
+            ...(exclude.length > 0 && { must_not: exclude }),
+          },
+        }),
+      );
+      await topUp(picked, (exclude) =>
+        idsFor([
           this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES),
-          ...exclude(),
-        ];
-        picked.push(
-          ...(await idsFor(abuse))
-            .filter((id) => !picked.includes(id))
-            .slice(0, count - picked.length),
-        );
-      }
-      if (picked.length < count) {
-        picked.push(
-          ...(await idsFor(exclude()))
-            .filter((id) => !picked.includes(id))
-            .slice(0, count - picked.length),
-        );
-      }
+          ...exclude,
+        ]),
+      );
+      await topUp(picked, idsFor);
+      return picked;
+    };
+    const nineEightEightThenAbuse = async () => {
+      const picked = await nineEightEight();
+      await topUp(picked, async (exclude) =>
+        (
+          await rankedIds({
+            bool: {
+              filter: [
+                ...crisisFilters,
+                this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES),
+              ],
+              ...(exclude.length > 0 && { must_not: exclude }),
+            },
+          })
+        ).slice(0, count),
+      );
+      await topUp(picked, idsFor);
       return picked;
     };
     try {
       if (args.lines === true && preferSelfHarm) return await linesFirst();
+      if (args.nineEightEightFirst === true) {
+        return await nineEightEightThenAbuse();
+      }
       const first = await idsFor(
         preferSelfHarm
           ? [this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES)]
