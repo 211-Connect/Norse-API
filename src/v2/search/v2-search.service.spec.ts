@@ -3555,7 +3555,7 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
     expect(isMarkedNotStorable(res)).toBe(true);
   });
 
-  it('flag on, weak, soft band, tiny N-SAF: the fallback still prefers self-harm lines', async () => {
+  it('flag on, weak, soft band, tiny N-SAF: the fallback still sends no pins', async () => {
     const { result, textCallsOf } = scenario({
       score: SOFT,
       safetyScore: 0.006,
@@ -3564,7 +3564,7 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
       flag: 'true',
     });
     await result;
-    expect(textCallsOf()[1].crisisPins.preferSelfHarm).toBe(true);
+    expect(textCallsOf()[1]).not.toHaveProperty('crisisPins');
   });
 
   it('flag on, weak, no band, first search has hits: those hits stay and no extra search runs', async () => {
