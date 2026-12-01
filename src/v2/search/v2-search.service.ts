@@ -518,7 +518,14 @@ export class V2SearchService {
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
   ): Promise<V2SearchResponseDto> {
-    const key = answerCacheKey({ ...args, ruleV1: this.ruleV1() });
+    const key = answerCacheKey({
+      ...args,
+      ruleV1: this.ruleV1(),
+      cutoffWindow: envFlag(
+        this.configService.get<string>('V2_CUTOFF_WINDOW'),
+        false,
+      ),
+    });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
