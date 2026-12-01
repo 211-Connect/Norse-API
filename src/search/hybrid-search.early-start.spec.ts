@@ -329,6 +329,21 @@ describe('HybridSearchService — early retrieval start', () => {
     );
   });
 
+  it('crisis drop codes filter the fused ids of the page request', async () => {
+    const opts = options();
+    const early = service.startEarlyRetrieval(opts);
+    requests.length = 0;
+    await service.searchHybrid({
+      ...opts,
+      needScores: [],
+      early,
+      crisisPins: { count: 0, preferSelfHarm: true, dropCodes: ['TE-8920'] },
+    });
+    const page = requests.find((r) => r.query?.bool?.must?.[0]?.pinned);
+    expect(page).toBeDefined();
+    expect(JSON.stringify(page.query.bool.filter)).toContain('TE-8920');
+  });
+
   it('keeps the page and need-list requests identical when needs arrive after the early start', async () => {
     const needScores = [{ code: 'N-01', tier: 'tier1', score: 0.9 }];
     enabled = 'true';

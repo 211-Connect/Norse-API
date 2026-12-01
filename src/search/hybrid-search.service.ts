@@ -1309,26 +1309,28 @@ export class HybridSearchService {
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
     const dropCodes = options.crisisPins?.dropCodes;
-    if (v2 && dropCodes && dropCodes.length > 0) {
-      baseFilters.push({
-        bool: {
-          must_not: [
-            {
-              bool: {
-                filter: [
-                  this.buildHardTaxonomyScopeFilter(dropCodes, {
-                    includeChildren: true,
-                  }),
-                ],
-                must_not: [
-                  this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
-                ],
-              },
+    const crisisDropFilter: QueryDslQueryContainer | undefined =
+      v2 && dropCodes && dropCodes.length > 0
+        ? {
+            bool: {
+              must_not: [
+                {
+                  bool: {
+                    filter: [
+                      this.buildHardTaxonomyScopeFilter(dropCodes, {
+                        includeChildren: true,
+                      }),
+                    ],
+                    must_not: [
+                      this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
+                    ],
+                  },
+                },
+              ],
             },
-          ],
-        },
-      });
-    }
+          }
+        : undefined;
+    if (crisisDropFilter) baseFilters.push(crisisDropFilter);
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1604,6 +1606,7 @@ export class HybridSearchService {
       gatedPinnedIds: fusedIds === undefined ? gatedPinnedIds : [],
       selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
       v2,
+      crisisDropFilter,
     });
 
     const countCodes = options.countCodes ?? [];
@@ -3680,6 +3683,7 @@ export class HybridSearchService {
     gatedPinnedIds?: string[];
     selectedNeeds?: string[];
     v2: boolean;
+    crisisDropFilter?: QueryDslQueryContainer;
   }): SearchRequest {
     const {
       index,
@@ -3756,7 +3760,14 @@ export class HybridSearchService {
       // fused order of the kept ids.
       query:
         keptFilter && orderedByFusion
-          ? { pinned: { ids: fusedIds!, organic: keptFilter } }
+          ? args.crisisDropFilter
+            ? {
+                bool: {
+                  must: [{ pinned: { ids: fusedIds!, organic: keptFilter } }],
+                  filter: [args.crisisDropFilter],
+                },
+              }
+            : { pinned: { ids: fusedIds!, organic: keptFilter } }
           : esQuery,
       sort,
     };
