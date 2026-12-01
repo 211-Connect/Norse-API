@@ -855,6 +855,11 @@ export class V2SearchService {
       ? toContractClarification(localized)
       : localized;
 
+    const requestUrgency = {
+      value: decision.urgency.value,
+      source: decision.urgency.source,
+      state: decision.urgency.state,
+    };
     const result: V2SearchResponseDto = {
       ...response,
       weak_match: weak,
@@ -876,12 +881,9 @@ export class V2SearchService {
           // Need descriptions (ADR 0039 Decision 31) are new behavior: switch on only.
           ...(ruleV1 &&
             needDescription(n.code, { locale: tenantContext.locale })),
+          urgency: { ...requestUrgency },
         })),
-        urgency: {
-          value: decision.urgency.value,
-          source: decision.urgency.source,
-          state: decision.urgency.state,
-        },
+        urgency: requestUrgency,
       },
       // No top-level emergency block (ADR 0039 Decision 54): the emergency
       // lives only in the emergency question inside `clarification`.

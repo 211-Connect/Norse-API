@@ -688,9 +688,19 @@ describe('V2SearchService', () => {
           source: 'caller',
           state: 'use',
           description: expect.stringMatching(/\S/),
+          urgency: {
+            value: 'U-3',
+            source: 'caller',
+            state: expect.any(String),
+          },
         },
         expect.objectContaining({
           value: 'N-HOU-02',
+          urgency: {
+            value: 'U-3',
+            source: 'caller',
+            state: expect.any(String),
+          },
           source: 'inferred',
           state: 'use',
           confidence: 0.99,
