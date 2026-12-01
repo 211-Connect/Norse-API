@@ -2163,9 +2163,9 @@ export class HybridSearchService {
    * as a miss, and a thrown factory writes nothing.
    *
    * v1 (also the default) asks EMBEDDING_BASE_URL only (Lucas 2026-11-25). For
-   * v2 with EMBEDDING_LOCAL_BASE_URL set, a miss asks the own TEI server and
-   * EMBEDDING_BASE_URL at once and takes the first good answer. Such an answer
-   * has its own cache key, so v1 never reads a vector that TEI made.
+   * v2 with EMBEDDING_LOCAL_BASE_URL set, a miss asks the own TEI server first
+   * and EMBEDDING_BASE_URL only when TEI is busy or fails. Such an answer has
+   * its own cache key, so v1 never reads a vector that TEI made.
    */
   async embedQuery(
     query: string,

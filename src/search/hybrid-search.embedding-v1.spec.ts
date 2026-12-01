@@ -142,6 +142,34 @@ describe('HybridSearchService v1 embedding', () => {
       },
     );
 
+    it('v1 sends the same remote request with TEI configured', async () => {
+      const timeout = jest.spyOn(AbortSignal, 'timeout');
+      const service = await build(withLocal);
+      await service.embedQuery('food bank', 'v1');
+      expect(fetchMock.mock.calls).toEqual([
+        [
+          REMOTE_URL,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer k',
+            },
+            body: JSON.stringify({ model: 'model-x', input: 'food bank' }),
+            signal: expect.any(AbortSignal),
+          },
+        ],
+      ]);
+      expect(timeout.mock.calls).toEqual([[10_000]]);
+      timeout.mockRestore();
+
+      remote.mockImplementation(() => status(500));
+      await expect(service.embedQuery('shelter', 'v1')).rejects.toThrow(
+        'Query embedding failed: Embedding API returned 500: nope',
+      );
+      expect(local).not.toHaveBeenCalled();
+    });
+
     it('startEmbedding passes the version on', async () => {
       const service = await build(withLocal);
       await service.startEmbedding('food bank');
