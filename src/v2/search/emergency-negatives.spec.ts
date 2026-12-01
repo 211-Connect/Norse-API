@@ -37,6 +37,11 @@ describe('withoutObjectSenseEmergency', () => {
     'kill mice then kill myself',
     'rat poison overdose',
     'he wants to kill me',
+    'exterminate me',
+    'help exterminate me',
+    'need help with exterminating my',
+    'exterminator 💀🔪',
+    'die cutting machine 😭',
   ])('leaves the signals unchanged for %s', (text) => {
     const signals = signalsWith();
     expect(withoutObjectSenseEmergency(signals, text)).toBe(signals);

@@ -3,7 +3,7 @@ import type { RulesSignals } from '../rules/types';
 
 const OBJECT_SENSE = [
   /\bdie[\s-]?(cut|cuts|cutter|cutters|cutting|cast|casting|castings|maker|making|set|sets|grinder|grinding)\b/g,
-  /\bpest[\s-]?control\b|\bexterminat\w*/g,
+  /\bpest[\s-]?control\b|\bexterminators?\b|\bextermination\b/g,
   /\b(kill|killing|kills|killer)( the| my| all)? (bugs?|bed ?bugs?|roaches|cockroaches|mice|mouse|rats?|weeds|ants|termites|fleas|lice|mold|germs)\b/g,
   /\b(bugs?|bed ?bugs?|roach|weed|ant|flea|lice) killer\b/g,
 ];
@@ -27,6 +27,7 @@ function isOnlyObjectSense(text: string): boolean {
   const plain = plainText(text);
   const rest = withoutObjectSenses(plain);
   if (rest === plain) return false;
+  if (/[^\p{L}\p{N}\s.,?!-]/u.test(rest)) return false;
   return (rest.match(/[\p{L}\p{N}]+/gu) ?? []).every((word) =>
     HARMLESS_WORDS.has(word),
   );
