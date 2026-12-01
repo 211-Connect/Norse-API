@@ -304,8 +304,10 @@ With `V2_CUTOFF_WINDOW` on, a fused v2 search with `relevance_cutoff=on` cuts
 inside the fused top 100. The cut reads the scores the keyword and vector
 lists already returned, so there is no probe and no extra Elasticsearch call.
 The cut runs on the relevance order, before the crisis, named and gated pins
-are added, so pins always survive. If the fusion fails, the search falls back
-to the probe. A search that does not fuse (v1, browse, unranked) always uses
+are added, so pins always survive. The score is keyword score plus 100 x
+cosine, and the rule is the probe's: keep scores of at least
+min(0.2 x top, 21st score), and the fused top 20 always stay. If the fusion
+fails, or the keyword or vector list fails, the search falls back to the probe. A search that does not fuse (v1, browse, unranked) always uses
 the probe. With the flag off, the probe runs as before.
 
 ## Contract
