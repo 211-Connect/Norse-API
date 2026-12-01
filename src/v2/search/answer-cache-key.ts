@@ -4,7 +4,7 @@ import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import { RULES_VERSION } from '../rules';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 
-export const ANSWER_CACHE_KEY_VERSION = 1;
+export const ANSWER_CACHE_KEY_VERSION = 2;
 
 export interface AnswerCacheRequest {
   headers: HeadersDto;
