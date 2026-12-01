@@ -1913,6 +1913,10 @@ export class HybridSearchService {
     };
     const nineEightEightThenAbuse = async () => {
       const picked = await nineEightEight();
+      if (picked.length === 0) {
+        const lines = await rankedIds({ bool: { filter: lineFilters } });
+        picked.push(...lines.slice(0, 1));
+      }
       await topUp(picked, async (exclude) =>
         (
           await rankedIds({

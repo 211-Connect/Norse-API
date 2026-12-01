@@ -397,11 +397,12 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         expect(result.crisisPinned).toEqual(['n1', 'a1', 'x1']);
       });
 
-      it('starts with abuse hotlines without a 988 hit', async () => {
+      it('starts with one crisis line without a 988 hit', async () => {
         nineEightEightIds = [];
+        lineIds = ['l1', 'l2'];
         abuseOnlyIds = ['a1', 'a2', 'a3'];
         const result = await run({ crisisPins: abusePins });
-        expect(result.crisisPinned).toEqual(['a1', 'a2', 'a3']);
+        expect(result.crisisPinned).toEqual(['l1', 'a1', 'a2']);
       });
 
       it('sends no 988 query on a safety read without the flag field', async () => {
