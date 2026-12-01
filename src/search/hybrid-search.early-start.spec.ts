@@ -1,3 +1,4 @@
+import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -183,7 +184,11 @@ describe('HybridSearchService — early retrieval start', () => {
         HybridSearchService,
         {
           provide: ElasticsearchService,
-          useValue: { search: esSearch, count: jest.fn() },
+          useValue: {
+            search: esSearch,
+            count: jest.fn(),
+            indices: { existsAlias: jest.fn().mockResolvedValue(false) },
+          },
         },
         {
           provide: ConfigService,
@@ -311,6 +316,36 @@ describe('HybridSearchService — early retrieval start', () => {
     const b = await run(true);
     expect(b.sent.sort()).toEqual(a.sent.sort());
     expect(b.res).toEqual(a.res);
+  });
+
+  describe('degraded flag', () => {
+    beforeEach(() => {
+      jest.spyOn(service as any, 'getWordRarity').mockResolvedValue(null);
+    });
+    const run = (early: boolean) =>
+      runTrackingDegraded(async () => {
+        const opts = options();
+        return service.searchHybrid(
+          early ? { ...opts, early: service.startEarlyRetrieval(opts) } : opts,
+        );
+      });
+
+    it.each([false, true])(
+      'is off for a clean search (early %s)',
+      async (early) => {
+        await expect(run(early)).resolves.toMatchObject({ degraded: false });
+      },
+    );
+
+    it.each([false, true])(
+      'is on when the embedding fails and keywords answer (early %s)',
+      async (early) => {
+        jest
+          .spyOn(service, 'embedQuery')
+          .mockRejectedValue(new Error('embed down'));
+        await expect(run(early)).resolves.toMatchObject({ degraded: true });
+      },
+    );
   });
 
   describe('each request starts when its own inputs exist', () => {

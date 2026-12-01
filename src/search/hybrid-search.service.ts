@@ -64,6 +64,10 @@ import {
 } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
+  isPartialElasticsearchResult,
+  noteDegraded,
+} from 'src/common/degraded/degraded-scope';
+import {
   contentWords,
   idf,
   adjacentJoins,
@@ -1953,6 +1957,7 @@ export class HybridSearchService {
       }
       return { ids: ordered, judges, names };
     } catch (error) {
+      noteDegraded();
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
@@ -2087,6 +2092,7 @@ export class HybridSearchService {
       rarity.typoClauses = needsTypoClauses(docs, words.length);
       return rarity;
     } catch (error) {
+      noteDegraded();
       this.logger.warn(
         `Word rarity lookup failed, keeping flat name match: ${(error as Error).message}`,
       );
@@ -2100,6 +2106,7 @@ export class HybridSearchService {
     rankingVersion?: RankingVersion,
   ): Promise<number[] | undefined> {
     return this.embedQuery(query, rankingVersion).catch((err: Error) => {
+      noteDegraded();
       this.logger.warn(
         `Embedding failed, falling back to lexical-only: ${err.message}`,
       );
@@ -2862,6 +2869,7 @@ export class HybridSearchService {
     return withSpan(`elasticsearch ${operation}`, async (span) => {
       const response =
         await this.elasticsearchService.search<TDocument>(request);
+      if (isPartialElasticsearchResult(response)) noteDegraded();
       span.setAttribute('downstream.took_ms', response.took);
       return response;
     });

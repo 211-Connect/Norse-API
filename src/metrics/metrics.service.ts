@@ -9,6 +9,10 @@ import {
   collectDefaultMetrics,
   register,
 } from '@prometheus-io/client';
+import {
+  isPartialElasticsearchResult,
+  noteDegraded,
+} from '../common/degraded/degraded-scope';
 
 const DURATION_BUCKETS_SECONDS = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
@@ -44,6 +48,7 @@ export type DownstreamOutcome = 'ok' | 'timeout' | 'error';
 
 export type CacheName =
   | 'request-redis' // RequestCacheService (Redis)
+  | 'v2-answer' // V2AnswerCache, finished /v2/search answers (request Redis)
   | 'analytics-lru' // AnalyticsCacheService L1, in-process LRU
   | 'analytics-redis' // AnalyticsCacheService L2, app Redis
   | 'tenant-config-lru' // TenantConfigService in-process LRUs
@@ -180,6 +185,12 @@ export class MetricsService {
         const start = performance.now();
         try {
           const result = await fn();
+          if (
+            dependency === 'elasticsearch' &&
+            isPartialElasticsearchResult(result)
+          ) {
+            noteDegraded();
+          }
           const outcome: DownstreamOutcome = classifyResult
             ? classifyResult(result)
             : 'ok';
@@ -188,6 +199,7 @@ export class MetricsService {
           this.recordDownstream(dependency, operation, outcome, start);
           return result;
         } catch (err) {
+          if (dependency === 'elasticsearch') noteDegraded();
           const outcome = this.downstreamOutcomeFromError(err);
           span.setAttribute('downstream.outcome', outcome);
           this.recordDownstream(dependency, operation, outcome, start);

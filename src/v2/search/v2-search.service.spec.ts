@@ -19,6 +19,10 @@ import {
   tenantHotlines,
   topTexts,
 } from './v2-search.service';
+import { V2AnswerCache } from './v2-answer-cache';
+import { noteDegraded } from 'src/common/degraded/degraded-scope';
+import { MetricsService } from 'src/metrics/metrics.service';
+import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { DEFAULT_HOTLINES, DEFAULT_TOP_AREAS } from '../rules/config';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
@@ -89,6 +93,8 @@ function build(opts: {
   searchPins?: jest.Mock;
   /** V2_QUESTION_RULE_V1. Default 'true': the suites below test question rule v1. Any other value (or 'off') runs development's engine. */
   ruleV1?: string;
+  /** Default: always a miss. */
+  answerCache?: V2AnswerCache;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -113,6 +119,11 @@ function build(opts: {
       get: (k: string) =>
         k === 'V2_QUESTION_RULE_V1' ? (opts.ruleV1 ?? 'true') : undefined,
     } as unknown as ConfigService,
+    opts.answerCache ??
+      ({
+        read: jest.fn().mockResolvedValue(undefined),
+        write: jest.fn().mockResolvedValue(undefined),
+      } as unknown as V2AnswerCache),
   );
   return {
     searchPins,
@@ -3123,5 +3134,229 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     const res = await result;
     expect(res.weak_match).toBe(true);
     expect(res.search.hits.hits).toEqual([]);
+  });
+});
+
+describe('V2SearchService finished-answer cache', () => {
+  const memoryCache = () => {
+    const store = new Map<string, string>();
+    const recordCacheAccess = jest.fn();
+    const answerCache = new V2AnswerCache(
+      {
+        getMany: async (keys: string[]) =>
+          keys.map((k) =>
+            store.has(k) ? JSON.parse(store.get(k)!) : undefined,
+          ),
+        setMany: async (entries: Record<string, unknown>) => {
+          for (const [k, v] of Object.entries(entries)) {
+            store.set(k, JSON.stringify(v));
+          }
+        },
+      } as unknown as RequestCacheService,
+      { recordCacheAccess } as unknown as MetricsService,
+      { get: () => undefined } as unknown as ConfigService,
+    );
+    return { store, answerCache, recordCacheAccess };
+  };
+
+  const food = () => dto({ query: 'food', page: 1, limit: 25 });
+
+  const completePage = () => ({
+    ...hybridResponse(),
+    nameClaim: { status: 'ok', org_ids: [], veto: null, pins: [] },
+  });
+  const cacheable = (opts: Parameters<typeof build>[0] = {}) =>
+    build({ search: jest.fn(async () => completePage()), ...opts });
+
+  const searchTwice = async (
+    opts: Parameters<typeof build>[0] = {},
+    query: () => V2SearchQueryDto = food,
+    requestHeaders: HeadersDto = headers,
+  ) => {
+    const memory = memoryCache();
+    const built = cacheable({ ...opts, answerCache: memory.answerCache });
+    const run = () =>
+      built.service.search({ headers: requestHeaders, query: query() });
+    const first = await run();
+    const second = await run();
+    return { ...built, ...memory, first, second };
+  };
+
+  it.each(['true', 'off'])(
+    'answers the second equal request from the cache (rule v1 %s)',
+    async (ruleV1) => {
+      const r = await searchTwice({ ruleV1 });
+      expect(r.searchHybrid).toHaveBeenCalledTimes(1);
+      expect(r.classify).toHaveBeenCalledTimes(1);
+      expect(r.startEarlyRetrieval).toHaveBeenCalledTimes(1);
+      expect(r.second).toEqual(JSON.parse(JSON.stringify(r.first)));
+      expect(isMarkedNotStorable(r.second)).toBe(false);
+      expect(r.recordCacheAccess.mock.calls).toEqual([
+        ['v2-answer', 'miss'],
+        ['v2-answer', 'hit'],
+      ]);
+    },
+  );
+
+  it('does not share an answer between two requests that differ', async () => {
+    const memory = memoryCache();
+    const { service, searchHybrid } = cacheable({
+      answerCache: memory.answerCache,
+    });
+    await service.search({ headers, query: food() });
+    await service.search({ headers, query: dto({ query: 'food', page: 2 }) });
+    expect(searchHybrid).toHaveBeenCalledTimes(2);
+  });
+
+  const notStored = async (
+    opts: Parameters<typeof build>[0],
+    query?: () => V2SearchQueryDto,
+    requestHeaders?: HeadersDto,
+  ) => {
+    const r = await searchTwice(opts, query, requestHeaders);
+    expect(r.store.size).toBe(0);
+    expect(r.searchHybrid.mock.calls.length).toBeGreaterThanOrEqual(2);
+    return r;
+  };
+
+  const emergency = (score: number, floorHit = false): ClassifyResult =>
+    okResult(
+      {},
+      {
+        signals: {
+          needs: { status: 'ok', scores: {} },
+          emergency: { status: 'ok', score, floor_hit: floorHit },
+        },
+      },
+    );
+
+  describe.each(['true', 'off'])('never stores (rule v1 %s)', (ruleV1) => {
+    it.each<[string, ClassifyResult]>([
+      ['the emergency popup', emergency(0.95)],
+      ['a keyword floor hit', emergency(0.001, true)],
+      ['a soft emergency band', emergency(0.4)],
+      ['a failed classify', errorResult()],
+      [
+        'a failed needs model',
+        okResult(
+          {},
+          {
+            signals: {
+              needs: { status: 'error' },
+              emergency: { status: 'ok', score: 0.001, floor_hit: false },
+            },
+          },
+        ),
+      ],
+      [
+        'a failed emergency check',
+        okResult(
+          {},
+          {
+            signals: {
+              needs: { status: 'ok', scores: {} },
+              emergency: { status: 'error' },
+            },
+          },
+        ),
+      ],
+    ])('%s', async (_name, result) => {
+      await notStored({
+        ruleV1,
+        classify: jest.fn().mockResolvedValue(result),
+      });
+    });
+
+    it('an answer to a caller-sent U-0', async () => {
+      const r = await notStored({ ruleV1 }, () =>
+        dto({ query: 'food', urgency: 'U-0' }),
+      );
+      expect(
+        r.first.clarification.questions.some((q) => q.type === 'emergency'),
+      ).toBe(true);
+    });
+
+    it('a failed classify in a limited locale', async () => {
+      await notStored(
+        { ruleV1, classify: jest.fn().mockResolvedValue(errorResult()) },
+        food,
+        { ...headers, 'accept-language': 'vi' },
+      );
+    });
+
+    it('a search where a fallback ran (embedding, a list, a boost)', async () => {
+      await notStored({
+        ruleV1,
+        search: jest.fn(async () => {
+          noteDegraded();
+          return completePage();
+        }),
+      });
+    });
+
+    it('an answer where the early retrieval fell back', async () => {
+      await notStored({
+        ruleV1,
+        startEarlyRetrieval: jest.fn(() => {
+          void Promise.resolve().then(() => noteDegraded());
+          return { stage: undefined };
+        }),
+      });
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['a timed out page', { search: { timed_out: true } }],
+      ['a failed shard', { search: { _shards: { failed: 1 } } }],
+      ['an unreadable total', { totalCounted: false }],
+      ['failed need counts', { needCountsFailed: true }],
+    ])('%s', async (_name, over) => {
+      const page = completePage() as unknown as {
+        search: Record<string, unknown>;
+      };
+      await notStored({
+        ruleV1,
+        search: jest.fn().mockResolvedValue({
+          ...page,
+          ...over,
+          search: { ...page.search, ...(over.search as object) },
+        }),
+      });
+    });
+
+    it('an answer built on a failed tenant config read', async () => {
+      await notStored({
+        ruleV1,
+        searchConfig: markNotStorable({}) as SearchConfigCache,
+      });
+    });
+  });
+
+  it('serves the next request fresh after a degraded one, then stores it', async () => {
+    const memory = memoryCache();
+    const classify = jest
+      .fn()
+      .mockResolvedValueOnce(errorResult())
+      .mockResolvedValue(okResult({}));
+    const { service, searchHybrid } = cacheable({
+      classify,
+      answerCache: memory.answerCache,
+    });
+    for (let i = 0; i < 3; i++) {
+      await service.search({ headers, query: food() });
+    }
+    expect(searchHybrid).toHaveBeenCalledTimes(2);
+    expect(memory.store.size).toBe(1);
+  });
+
+  it('stores nothing when the search throws', async () => {
+    const memory = memoryCache();
+    const { service } = build({
+      search: jest.fn().mockRejectedValue(new Error('boom')),
+      answerCache: memory.answerCache,
+    });
+    await expect(service.search({ headers, query: food() })).rejects.toThrow(
+      'boom',
+    );
+    expect(memory.store.size).toBe(0);
   });
 });
