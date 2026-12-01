@@ -54,6 +54,7 @@ import {
 } from './internal/search-fingerprint';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-cache-key';
+import { cutFused, ListScores } from './internal/relevance-cutoff/fused-cut';
 import { RelevanceCutoffDto } from './dto/search-response.dto';
 import {
   fuzzyFallbackFor,
@@ -301,6 +302,9 @@ export type Judges = { keyword_top: number; vector_top: number };
 type RankedList = {
   ids: string[];
   top: number;
+  scores: Map<string, number>;
+  complete: boolean;
+  floor: number;
   /** Only with a `_source`: the hits for the name match. */
   names?: NameHits;
   itemWeights?: Map<string, number>;
@@ -630,6 +634,7 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
+  private readonly cutoffWindowEnabled: boolean;
   /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
   private readonly keywordLocales: Set<string> | null;
   private readonly urgencyBoostEnabled: boolean;
@@ -660,6 +665,10 @@ export class HybridSearchService {
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
       true,
+    );
+    this.cutoffWindowEnabled = envFlag(
+      this.configService.get<string>('V2_CUTOFF_WINDOW'),
+      false,
     );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),
@@ -1089,7 +1098,10 @@ export class HybridSearchService {
     // The embedding is not a condition: a missing vector is a failed vector
     // list, and the other lists still fuse.
     const fuseEligible = this.shouldFuse({ fuse, v2, rank, queryStr });
-    const startLists = fuseEligible && !cutoffRequested;
+    const fusedCut =
+      cutoffRequested && this.cutoffWindowEnabled && fuseEligible;
+    const probeCut = cutoffRequested && !fusedCut;
+    const startLists = fuseEligible && !probeCut;
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -1212,7 +1224,7 @@ export class HybridSearchService {
     // Handed to fetchFusedOrder, which awaits the original promises: a failed
     // list is logged and the surviving lists fuse.
     const earlyLists: EarlyLists | undefined =
-      fuseEligible && !cutoffRequested
+      fuseEligible && !probeCut
         ? {
             // The early keyword list honored the locale switch; when the
             // embedding then failed, the keyword leg runs after all here too.
@@ -1260,6 +1272,8 @@ export class HybridSearchService {
       wordRarity,
       keyword,
       cutoffRequested,
+      probeCut,
+      fusedCut,
       fuseEligible,
       baseFilters,
       earlyLists,
@@ -1292,7 +1306,8 @@ export class HybridSearchService {
       gateActive,
       wordRarity,
       keyword,
-      cutoffRequested,
+      probeCut,
+      fusedCut,
       fuseEligible,
       earlyLists,
       aggs,
@@ -1359,16 +1374,13 @@ export class HybridSearchService {
     // search's top-score call no longer needs the cut's ids and starts now, in
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
-      cutoffRequested && v2 && boostActive ? needBoostTopScore() : undefined;
-    const probeNeeds =
-      boostTopScorePromise !== undefined ? boostTerms : undefined;
-
-    if (cutoffRequested) {
+      probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
+    const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
         pinnedMode,
         rankingVersion: v2 ? 'v2' : 'v1',
-        needs: probeNeeds,
+        needs,
       });
 
       const runProbe = () =>
@@ -1383,7 +1395,7 @@ export class HybridSearchService {
             pinnedMode,
             wordRarity,
             keyword,
-            needs: probeNeeds,
+            needs,
           }),
         );
 
@@ -1413,6 +1425,13 @@ export class HybridSearchService {
         // where the returned hits are not in score order at all.
         baseFilters.push({ ids: { values: probed.keptIds } });
       }
+    };
+
+    const probeNeeds =
+      boostTopScorePromise !== undefined ? boostTerms : undefined;
+
+    if (probeCut) {
+      await runCutoffProbe(probeNeeds);
     }
 
     // v2 sort=distance with a search point: nearest first. A service with no
@@ -1471,7 +1490,7 @@ export class HybridSearchService {
       if (topScore > 0) {
         needShould = this.buildNeedBoostClauses(boostTerms, topScore);
       }
-    } else if (boostActive && !(fuseEligible && !cutoffRequested)) {
+    } else if (boostActive && !(fuseEligible && !probeCut)) {
       // Fused with the cutoff off: the need list replaces the boost and the
       // top-score request is not sent. The organic tail after the fused top
       // 100 then has no need boost. If the fusion fails, the block after the
@@ -1510,10 +1529,25 @@ export class HybridSearchService {
       fusedIds = fusedOrder.ids;
       nameHits = fusedOrder.names;
       claimOrder = fusedOrder.claimIds;
+      if (fusedCut) {
+        if (fusedOrder.ids === undefined) {
+          await runCutoffProbe(boostActive ? boostTerms : undefined);
+        } else {
+          const cut = cutFused({
+            ids: fusedOrder.relevanceIds ?? fusedOrder.ids,
+            ...fusedOrder.cutScores,
+            vectorWeight: VECTOR_SCORE_WEIGHT,
+          });
+          cutoff = cut.cutoff;
+          const keep = new Set(cut.kept);
+          fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
+          claimOrder = claimOrder?.filter((id) => keep.has(id));
+        }
+      }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
 
-      if (fusedIds === undefined && boostActive && !cutoffRequested) {
+      if (fusedIds === undefined && boostActive && !probeCut) {
         // Fusion failed after the top-score request was skipped: fall back
         // to today's summed ranking, need boost included.
         const topScore = await needBoostTopScore();
@@ -1878,6 +1912,13 @@ export class HybridSearchService {
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
+          scores: new Map(
+            response.hits.hits.flatMap((h) =>
+              h._id === undefined ? [] : [[h._id, h._score ?? 0] as const],
+            ),
+          ),
+          complete: response.hits.hits.length < RRF_LIST_SIZE,
+          floor: response.hits.hits[response.hits.hits.length - 1]?._score ?? 0,
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
             names: {
@@ -1931,6 +1972,8 @@ export class HybridSearchService {
     claimIds?: string[];
     judges?: Judges;
     names: NameHits;
+    relevanceIds?: string[];
+    cutScores?: { keyword?: ListScores; vector?: ListScores };
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
@@ -2070,7 +2113,23 @@ export class HybridSearchService {
             claimOrder && nearer(lists, weights, itemWeights, claimOrder);
         }
       }
-      return { ids: ordered, claimIds: claimOrder, judges, names };
+      const listScores = (list: RankedList | undefined) =>
+        list && {
+          scores: list.scores,
+          complete: list.complete,
+          floor: list.floor,
+        };
+      return {
+        ids: ordered,
+        claimIds: claimOrder,
+        judges,
+        names,
+        relevanceIds: kept,
+        cutScores: {
+          keyword: listScores(keywordList),
+          vector: listScores(vectorList),
+        },
+      };
     } catch (error) {
       noteDegraded();
       this.logger.warn(
