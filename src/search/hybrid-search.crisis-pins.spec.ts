@@ -49,6 +49,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let selfHarmCrisisIds: string[];
   let abuseOnlyIds: string[];
   let crisisFails: boolean;
+  let nineEightEightFails: boolean;
   let nineEightEightIds: string[];
   let lineIds: string[];
 
@@ -86,6 +87,9 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       }
       requests.push(req);
       if (isNineEightEight(req)) {
+        if (nineEightEightFails) {
+          return Promise.reject(new Error('988 read down'));
+        }
         return Promise.resolve(hitsOf(nineEightEightIds));
       }
       if (isLinesQuery(req)) {
@@ -210,6 +214,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     selfHarmCrisisIds = ['x1', 'x2', 'x3'];
     abuseOnlyIds = [];
     crisisFails = false;
+    nineEightEightFails = false;
     nineEightEightIds = [];
     lineIds = [];
     await build();
@@ -403,6 +408,24 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         abuseOnlyIds = ['a1', 'a2', 'a3'];
         const result = await run({ crisisPins: abusePins });
         expect(result.crisisPinned).toEqual(['l1', 'a1', 'a2']);
+      });
+
+      it('a failed 988 read reports failed pins and keeps the search going', async () => {
+        nineEightEightFails = true;
+        abuseOnlyIds = ['a1', 'a2', 'a3'];
+        const result = await run({ crisisPins: abusePins });
+        expect(result.crisisPinned).toBeUndefined();
+        expect(result.crisisPinsFailed).toBe(true);
+        expect(mainRequest().query.pinned.ids).toEqual(['a', 'b', 'c', 'd']);
+      });
+
+      it('a failure after the 988 read drops the half-built chain', async () => {
+        nineEightEightIds = ['n1'];
+        crisisFails = true;
+        const result = await run({ crisisPins: abusePins });
+        expect(result.crisisPinned).toBeUndefined();
+        expect(result.crisisPinsFailed).toBe(true);
+        expect(mainRequest().query.pinned.ids).not.toContain('n1');
       });
 
       it('sends no 988 query on a safety read without the flag field', async () => {

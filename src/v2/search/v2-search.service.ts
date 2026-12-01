@@ -39,7 +39,7 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
-import { crisisDropCodesFor, crisisPinsFor, dvContext } from './crisis-pins';
+import { crisisPinsFor } from './crisis-pins';
 import { RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -725,7 +725,7 @@ export class V2SearchService {
       by_code: firstCounts ?? null,
     };
 
-    let fallbackRan = false;
+    let weakRanked = false;
     if (weak && callerNeeds.length === 0) {
       // No pick yet: no results, and a no_match question. The counts come
       // from a text-free call over the question's need codes.
@@ -745,9 +745,8 @@ export class V2SearchService {
         (firstResponse.search.hits.hits ?? []).length > 0;
       response = keepFirst ? firstResponse : emptyResults(firstResponse);
       counts = { total: keepFirst ? countedTotal(first) : 0, by_code: null };
+      weakRanked = ranking;
       if (ranking && !keepFirst) {
-        const dropCodes = crisisDropCodesFor(text);
-        fallbackRan = true;
         try {
           const fallback = await withSpan('v2.retrieval.weak_fallback', () =>
             this.runSearch(
@@ -760,14 +759,7 @@ export class V2SearchService {
                 needScores: [],
                 selectedNeeds: undefined,
                 countCodes: undefined,
-                ...(dangerAsked && {
-                  crisisPins: {
-                    count: 3,
-                    preferSelfHarm: !dvContext(signals),
-                    lines: true as const,
-                    ...(dropCodes.length > 0 && { dropCodes }),
-                  },
-                }),
+                ...(crisisPins && { crisisPins }),
               },
               headers,
             ),
@@ -974,7 +966,7 @@ export class V2SearchService {
       nameFailed ||
       (ruleV1 && partial) ||
       crisisPinsFailed === true;
-    return decision.cacheable && !degraded && !fallbackRan
+    return decision.cacheable && !degraded && !weakRanked
       ? result
       : markNotStorable(result);
   }

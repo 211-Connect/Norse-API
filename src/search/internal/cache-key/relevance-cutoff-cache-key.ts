@@ -31,6 +31,7 @@ export const relevanceCutoffCacheKey = (
      */
     needs?: { code: string; tier: string; score: number }[];
     dropCodes?: string[];
+    crisisRanking?: true;
   },
 ): string => {
   const needs = [...(args.needs ?? [])]
@@ -43,6 +44,7 @@ export const relevanceCutoffCacheKey = (
     pinnedMode: args.pinnedMode,
     ...(needs.length > 0 ? { needs } : {}),
     ...(dropCodes.length > 0 ? { dropCodes } : {}),
+    ...(args.crisisRanking ? { crisisRanking: true } : {}),
   });
 
   // v1 keeps the key string it always had; v2 scores differently, so it must

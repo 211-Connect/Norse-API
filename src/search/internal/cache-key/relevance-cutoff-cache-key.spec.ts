@@ -102,4 +102,12 @@ describe('relevanceCutoffCacheKey', () => {
     expect(key([])).toBe(key());
     expect(key()).toBe(relevanceCutoffCacheKey(base));
   });
+
+  it('separates a crisis-ranking search, and leaves the flag-off key as it was', () => {
+    const on = relevanceCutoffCacheKey({ ...base, crisisRanking: true });
+    expect(on).not.toBe(relevanceCutoffCacheKey(base));
+    expect(relevanceCutoffCacheKey({ ...base })).toBe(
+      relevanceCutoffCacheKey(base),
+    );
+  });
 });

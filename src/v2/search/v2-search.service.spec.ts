@@ -3128,6 +3128,28 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     );
   });
 
+  it('flag on: "i dont want to be here anymore" pins 988 first', async () => {
+    const { searchHybrid, result } = run(
+      withEmergency(0.9),
+      {},
+      undefined,
+      'true',
+    );
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toMatchObject({
+      lines: true,
+      nineEightEightFirst: true,
+    });
+  });
+
+  it('flag off: the same text sends no 988-first field', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.9));
+    await result;
+    expect(
+      searchHybrid.mock.calls[0][0].crisisPins.nineEightEightFirst,
+    ).toBeUndefined();
+  });
+
   it('flag on: the drop codes follow the query text', async () => {
     const { searchHybrid, result } = run(
       withEmergency(0.9),
@@ -3505,7 +3527,7 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
   };
   const firstPage = (hits: unknown[]) => pageOf(hits, { judges: quiet });
 
-  it('flag on, weak, soft band: a second search with lines and no cutoff returns its hits, not storable', async () => {
+  it('flag on, weak, soft band: a second search with no cutoff and no pins returns its hits, not storable', async () => {
     const { result, textCallsOf } = scenario({
       score: SOFT,
       first: firstPage([named('far')]),
@@ -3515,12 +3537,7 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
     const res = await result;
     const calls = textCallsOf();
     expect(calls).toHaveLength(2);
-    expect(calls[1].crisisPins).toEqual({
-      count: 3,
-      preferSelfHarm: true,
-      lines: true,
-      dropCodes: expect.arrayContaining(['LT-3000']),
-    });
+    expect(calls[1]).not.toHaveProperty('crisisPins');
     expect(calls[1].query.relevance_cutoff).toBe('off');
     expect(calls[1].countCodes).toBeUndefined();
     expect(calls[1].needScores).toEqual([]);
@@ -3540,6 +3557,7 @@ describe('V2SearchService weak-match fallback (ISS-2890)', () => {
     expect(textCallsOf()).toHaveLength(1);
     expect(res.weak_match).toBe(true);
     expect(res.search.hits.hits).toHaveLength(2);
+    expect(isMarkedNotStorable(res)).toBe(true);
   });
 
   it('flag on, weak, no band, first search empty: one search with no cutoff returns its hits', async () => {

@@ -1403,6 +1403,7 @@ export class HybridSearchService {
         rankingVersion: v2 ? 'v2' : 'v1',
         needs: probeNeeds,
         ...(crisisDropFilter && { dropCodes }),
+        ...(options.crisisPins?.lines && { crisisRanking: true as const }),
       });
 
       const runProbe = () =>

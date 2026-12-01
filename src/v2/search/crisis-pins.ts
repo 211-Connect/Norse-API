@@ -58,6 +58,7 @@ const NINE_EIGHT_EIGHT_OR_SELF_HARM = [
   /\b(end|ending) (it all|my life)\b|\b(take|taking) my own life\b/,
   /\bno reason to (live|be alive|go on living)\b|\bnothing to live for\b/,
   /\bbetter off dead\b|\bwish i (was|were) dead\b|\bsuicid\w*/,
+  /\b(dont|do not) (want to|wanna) be (here|around) (any ?more|any longer)\b/,
   /\b(dont|do not) (want to|wanna) (be alive\b|live\b(?! (here|there|with|in|at|on|near)\b))/,
   /\b(quiero|quisiera|deseo|voy a|pienso en|ganas de) (hacerme dano|lastimarme|herirme|cortarme|matarme|morirme|morir|suicidarme)\b/,
   /\b(quiero|quisiera|deseo|voy a|pienso en|ganas de) (acabar|terminar) con (todo|mi vida)\b/,
