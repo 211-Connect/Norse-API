@@ -1502,7 +1502,7 @@
           },
           "also_at_count": {
             "type": "number",
-            "description": "Other locations of the same service in the results population (the \"+N locations\" link). Present only when `grouped_by` is `service`."
+            "description": "Other locations of the same service among the top 100 matches (the \"and other locations\" link). Present only when `grouped_by` is `service`."
           }
         },
         "required": [
