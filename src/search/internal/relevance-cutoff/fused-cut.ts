@@ -2,7 +2,7 @@ import type { RelevanceCutoffDto } from '../../dto/search-response.dto';
 
 export const FUSED_CUT_FLOOR = 20;
 export const FUSED_CUT_FRACTION = 0.2;
-export const NEAREST_CUT_FLOOR = 10;
+export const NEAREST_CUT_FLOOR = 20;
 export const NEAREST_CUT_FRACTION = 0.5;
 
 export interface ListScores {
