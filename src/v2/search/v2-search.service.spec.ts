@@ -2354,6 +2354,47 @@ describe('question contract v2 in the service', () => {
     expect(res.clarification.phone_line.number).toBe('211');
   });
 
+  it('nearby from the search passes into the response', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue({
+        ...hybridResponse(5),
+        nearby: 'none',
+      }),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(res.nearby).toBe('none');
+  });
+
+  it('no nearby from the search: no nearby in the response', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue(hybridResponse(5)),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(res).not.toHaveProperty('nearby');
+  });
+
+  it('weak match: no nearby, the results are empty', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue({
+        ...hybridResponse(5),
+        judges: { keyword_top: 0.4, vector_top: 0.3 },
+        nearby: 'some',
+      }),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'qzxv blorp' }),
+    });
+    expect(res.weak_match).toBe(true);
+    expect(res).not.toHaveProperty('nearby');
+  });
+
   it('the trace holds what the response leaves out; nothing new when off', async () => {
     const setAttribute = jest.fn();
     const span = { setAttribute, setAttributes: jest.fn(), end: jest.fn() };

@@ -73,6 +73,8 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let requests: any[];
   let mode: Mode;
   let enabled: string | undefined;
+  let nearFirstSwitch: string | undefined;
+  let proximityMeters: Record<string, number> | undefined;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
   let overrides: {
@@ -138,7 +140,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           hits: {
             hits: [...pool].reverse().map((id, i) => ({
               _id: id,
-              sort: [1000 * (i + 1)],
+              sort: [proximityMeters?.[id] ?? 1000 * (i + 1)],
             })),
           },
         });
@@ -256,6 +258,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
+              if (key === 'V2_NEAR_FIRST') return nearFirstSwitch;
               return undefined;
             }),
           },
@@ -313,6 +316,8 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     mode = 'ok';
     overrides = {};
     enabled = 'false';
+    nearFirstSwitch = undefined;
+    proximityMeters = undefined;
     taxonomyGate = undefined;
     searchConfig = {};
     await build();
@@ -404,6 +409,62 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(response.search.hits.hits.every((h: any) => h._score === null)).toBe(
       true,
     );
+  });
+
+  describe('near first inside the shortlist', () => {
+    const MILE = 1609.344;
+    const FAR_TOP = { b: 40 * MILE, a: 2 * MILE, c: 3 * MILE, d: 4 * MILE };
+    const near = () => run({ ...COORDS_Q, sort: 'relevance' });
+
+    it('NF1. the switch on: a far top row moves below the near rows and nearby is some', async () => {
+      nearFirstSwitch = 'false';
+      proximityMeters = FAR_TOP;
+      await near();
+      const rrfOrder: string[] = mainRequest().query.pinned.ids;
+      expect(rrfOrder.indexOf('b')).toBeLessThan(3);
+
+      nearFirstSwitch = undefined;
+      await build();
+      const result = await near();
+      const main = mainRequest();
+      expect(main.query.pinned.ids).toEqual([
+        ...rrfOrder.filter((id) => id !== 'b'),
+        'b',
+      ]);
+      expect(result.nearby).toBe('some');
+    });
+
+    it('NF2. the switch off: the RRF order and no nearby', async () => {
+      nearFirstSwitch = 'false';
+      proximityMeters = FAR_TOP;
+      const result = await near();
+      expect(mainRequest().query.pinned.ids.indexOf('b')).toBeLessThan(3);
+      expect(result.nearby).toBeUndefined();
+    });
+
+    it('NF3. every shortlist service past 25 miles: nearby is none and the order stays', async () => {
+      proximityMeters = {
+        a: 30 * MILE,
+        b: 31 * MILE,
+        c: 32 * MILE,
+        d: 33 * MILE,
+      };
+      const result = await near();
+      expect(result.nearby).toBe('none');
+      expect(mainRequest().query.pinned.ids).toHaveLength(4);
+    });
+
+    it('NF4. the proximity request fails: today order and no nearby', async () => {
+      mode = 'reject-proximity';
+      const result = await near();
+      expect(mainRequest().query.pinned.ids).toEqual(FUSED);
+      expect(result.nearby).toBeUndefined();
+    });
+
+    it('NF5. no coords: no nearby', async () => {
+      const result = await run({});
+      expect(result.nearby).toBeUndefined();
+    });
   });
 
   it('T2. v2 text + region + coords: no proximity request', async () => {

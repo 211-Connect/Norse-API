@@ -258,9 +258,12 @@ export function topTexts(response: {
 /** A weak match shows no results, no facets and no relevance cut (Lucas 2026-11-18). */
 function emptyResults<T extends HybridSearchResult>(
   response: Omit<T, 'needCounts' | 'judges'>,
-): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff'> {
+): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff' | 'nearby'> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { relevance_cutoff, ...rest } = response as Record<string, unknown>;
+  const { relevance_cutoff, nearby, ...rest } = response as Record<
+    string,
+    unknown
+  >;
   return {
     ...rest,
     search: {
