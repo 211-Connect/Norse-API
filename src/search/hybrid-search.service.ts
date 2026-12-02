@@ -1145,6 +1145,7 @@ export class HybridSearchService {
     const dedupe =
       fuseEligible &&
       options.groupBy === 'service' &&
+      (sort ?? 'relevance') === 'relevance' &&
       envFlag(this.configService.get<string>('V2_SERVICE_FOLD'), true);
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
@@ -2203,6 +2204,9 @@ export class HybridSearchService {
       if (args.dedupe) {
         const fused = await this.fuseByService({
           args,
+          nameLift: args.nameWords?.length
+            ? serviceLift(args.nameWords, names)
+            : [],
           filters,
           lists,
           weights,
@@ -2271,6 +2275,7 @@ export class HybridSearchService {
   }
 
   private async fuseByService(input: {
+    nameLift: string[];
     args: {
       index: string;
       preference: string;
@@ -2292,6 +2297,7 @@ export class HybridSearchService {
       itemWeights,
       rankedLists,
       distance,
+      nameLift,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
@@ -2302,14 +2308,24 @@ export class HybridSearchService {
       for (const [id, key] of list.keys ?? []) keys.set(id, key);
     }
     const keyOf = (id: string) => keys.get(id) ?? id;
-    const serviceLists = lists.map((ids) => toServiceList(ids, keys));
-    const serviceItemWeights = lists.map((ids, i) =>
-      toServiceItemWeights(ids, keys, itemWeights[i]),
-    );
+    const liftActive = nameLift.length > 0;
+    const serviceLists = [
+      ...lists.map((ids) => toServiceList(ids, keys)),
+      ...(liftActive ? [toServiceList(nameLift, keys)] : []),
+    ];
+    const fuseWeights = liftActive
+      ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT]
+      : weights;
+    const serviceItemWeights = [
+      ...lists.map((ids, i) =>
+        toServiceItemWeights(ids, keys, itemWeights[i]),
+      ),
+      ...(liftActive ? [undefined] : []),
+    ];
     const keptKeys = reciprocalRankFusion(
       serviceLists,
       RRF_K,
-      weights,
+      fuseWeights,
       serviceItemWeights,
     ).slice(0, RRF_LIST_SIZE);
     if (keptKeys.length === 0) return {};
@@ -2370,7 +2386,7 @@ export class HybridSearchService {
         orderedKeys = reciprocalRankFusion(
           [...serviceLists, proximity],
           RRF_K,
-          [...weights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
+          [...fuseWeights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
           [...serviceItemWeights, undefined],
         ).filter((key) => inKept.has(key));
       }
@@ -2419,6 +2435,9 @@ export class HybridSearchService {
       for (const id of ordered) keyOfDoc.set(id, key);
       return shown;
     });
+    for (const [id, key] of keys) {
+      if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
+    }
     return {
       ids,
       dedupe: {

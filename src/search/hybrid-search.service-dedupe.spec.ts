@@ -14,6 +14,13 @@ import { RequestCacheService } from 'src/common/services/cache/request-cache.ser
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { MetricsService } from 'src/metrics/metrics.service';
 
+const mockServiceLift = jest.fn((): string[] => []);
+jest.mock('./internal/name-match/name-match', () => ({
+  ...jest.requireActual('./internal/name-match/name-match'),
+  serviceLift: (...args: unknown[]) =>
+    (mockServiceLift as (...a: unknown[]) => string[])(...args),
+}));
+
 const headers = {
   'x-tenant-id': 'tenant-a',
   'accept-language': 'en',
@@ -351,6 +358,8 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
 
   beforeEach(async () => {
     DOCS = { ...BASE_DOCS };
+    mockServiceLift.mockReset();
+    mockServiceLift.mockReturnValue([]);
     foldFlag = undefined;
     followersMode = 'ok';
     keyword = ['a', 'b', 'c'];
@@ -419,6 +428,24 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
 
       expect(requests.some(isCopies)).toBe(true);
       expect(response.groupedBy).toBe('service');
+    });
+
+    it.each(['name', 'distance'])(
+      'does not group under sort=%s',
+      async (sort) => {
+        const response = await run({ coords: COORDS, sort });
+
+        expect(requests.some(isCopies)).toBe(false);
+        expect(response.groupedBy).toBeUndefined();
+      },
+    );
+
+    it('lifts a service named in the query into the folded result', async () => {
+      mockServiceLift.mockReturnValueOnce(['x']);
+      const response = await run({}, { nameWords: ['shelter', 'army'] });
+
+      expect(response.groupedBy).toBe('service');
+      expect(mainIds()).toContain('x');
     });
 
     it('does not group with the fold off, whatever group_by says', async () => {
