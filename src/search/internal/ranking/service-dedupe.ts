@@ -185,9 +185,14 @@ function planOnePage(
   start: number,
   limit: number,
   cap: number,
+  minLeaders: number,
 ): FoldPagePlan {
   const remaining = available.length - start;
-  let count = Math.min(Math.ceil(limit * LEADER_SHARE), remaining);
+  let count = Math.min(
+    Math.max(Math.ceil(limit * LEADER_SHARE), minLeaders),
+    remaining,
+    limit,
+  );
   for (;;) {
     const takes = dealFollowers(
       available.slice(start, start + count),
@@ -207,15 +212,16 @@ export function planFoldPage(args: {
   limit: number;
   cap: number;
   page: number;
+  pinnedLeaders?: number;
 }): FoldPagePlan {
-  const { available, limit, cap, page } = args;
-  let plan = planOnePage(available, 0, limit, cap);
+  const { available, limit, cap, page, pinnedLeaders = 0 } = args;
+  let plan = planOnePage(available, 0, limit, cap, pinnedLeaders);
   for (let p = 2; p <= page; p++) {
     const end = plan.start + plan.count;
     if (end >= available.length) {
       return { start: end + (page - p) * limit, count: limit, takes: [] };
     }
-    plan = planOnePage(available, end, limit, cap);
+    plan = planOnePage(available, end, limit, cap, 0);
   }
   return plan;
 }

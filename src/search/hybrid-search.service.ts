@@ -1730,6 +1730,7 @@ export class HybridSearchService {
           ? FOLLOWERS_PER_GROUP_REGION
           : FOLLOWERS_PER_GROUP_ADDRESS,
         page,
+        pinnedLeaders: gatedPinnedIds.length,
       });
       window = { from: plan.start, size: plan.count };
       info.takeByKey = new Map();

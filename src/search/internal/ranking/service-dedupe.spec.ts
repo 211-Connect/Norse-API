@@ -243,6 +243,18 @@ describe('planFoldPage', () => {
     expect(plan.takes).toEqual([3, 3, 3, 3, 2, 2, 2]);
   });
 
+  it('keeps every pinned leader on page 1 when the limit is small', () => {
+    const plan = planFoldPage({
+      available: many(40, 10),
+      limit: 8,
+      cap: 3,
+      page: 1,
+      pinnedLeaders: 3,
+    });
+    expect(plan.start).toBe(0);
+    expect(plan.count).toBe(3);
+  });
+
   it('deals one follower to every leader before a second to any', () => {
     const plan = planFoldPage({
       available: many(40, 10),
