@@ -1097,8 +1097,8 @@ export class HybridSearchService {
       );
     }
 
-    // Known before any await. With the cutoff on the lists wait for the cut's
-    // `ids` filter, so nothing starts early.
+    // Known before any await. With the probe cut (cut on, no fusion) the lists
+    // wait for the cut's `ids` filter, so nothing starts early.
     const cutoffRequested = (q.relevance_cutoff ?? 'off') === 'on';
     // The embedding is not a condition: a missing vector is a failed vector
     // list, and the other lists still fuse.
@@ -1496,10 +1496,11 @@ export class HybridSearchService {
         needShould = this.buildNeedBoostClauses(boostTerms, topScore);
       }
     } else if (boostActive && !(fuseEligible && !probeCut)) {
-      // Fused with the cutoff off: the need list replaces the boost and the
-      // top-score request is not sent. The organic tail after the fused top
-      // 100 then has no need boost. If the fusion fails, the block after the
-      // fusion call restores today's boost.
+      // Not fused, or the probe cut is on: the top-score request is sent here.
+      // A fused request (fusedCut or no cut) skips it: the need list replaces
+      // the boost, so the organic tail after the fused top 100 has no need
+      // boost. If the fusion fails, the block after the fusion call restores
+      // today's boost.
       const topScore = await needBoostTopScore();
       if (topScore > 0) {
         needShould = this.buildNeedBoostClauses(boostTerms, topScore);
