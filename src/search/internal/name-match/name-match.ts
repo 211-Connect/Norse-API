@@ -6,6 +6,7 @@ import {
   holdsAllWords,
   holdsWord,
   queryTokens,
+  withinEdits,
   withinOneEdit,
 } from '../text-matching/word-match';
 
@@ -35,6 +36,13 @@ const NAME = {
   topicTermMin: 0.6,
   // Shortest word that is checked for a typo.
   typoMinLength: 5,
+};
+
+const LIFT = {
+  tokensMin: 2,
+  orgWayMax: 10,
+  max: 10,
+  twoTypoLength: 8,
 };
 
 /** What the keyword list returns per hit for the name match. */
@@ -347,6 +355,64 @@ export function claimName(i: {
     org_ids: named.org_ids,
     pins: [...order, ...rest].filter(own).slice(0, NAMED_ORG_PIN_MAX),
   };
+}
+
+const stem = (w: string): string => {
+  if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) {
+    return w.slice(0, -1);
+  }
+  return w;
+};
+
+const stems = (text: string): string[] => queryWords(text).map(stem);
+
+const sameWord = (query: string, word: string): boolean => {
+  if (query === word) return true;
+  if (query.length < NAME.typoMinLength) return false;
+  return query.length < LIFT.twoTypoLength
+    ? withinOneEdit(query, word)
+    : withinEdits(query, word, 2);
+};
+
+const holdsEvery = (query: string[], text: string): boolean => {
+  const words = stems(text);
+  return query.every((q) => words.some((w) => sameWord(q, w)));
+};
+
+const liftServiceName = (name: string): string =>
+  name.replace(/\s+\|.*$/, '').replace(/\s+offered\s+(?:by|at)\s.*$/i, '');
+
+function orgWordFits(query: string[], hits: NameHit[]): NameHit[] {
+  const categories = new Set(
+    hits.flatMap((h) => h.taxonomy_names).flatMap(stems),
+  );
+  const asked = query.filter((q) => !categories.has(q));
+  const fits = hits.filter((h) => {
+    if (h.org_name === null) return false;
+    const org = [h.org_name, ...h.alternate_names].join(' ');
+    return (
+      stems(org).some(
+        (w) => !categories.has(w) && asked.some((q) => sameWord(q, w)),
+      ) &&
+      holdsEvery(query, `${org} ${liftServiceName(h.service_name)} ${h.text}`)
+    );
+  });
+  const orgs = new Set(fits.map((h) => h.org_id ?? h.org_name?.toLowerCase()));
+  return orgs.size === 1 && fits.length <= LIFT.orgWayMax ? fits : [];
+}
+
+export function serviceLift(words: string[], list: NameHits): string[] {
+  const query = queryTokens(words).map(stem);
+  if (list.state !== 'ok' || query.length < LIFT.tokensMin) return [];
+  const byOrg = orgWordFits(query, list.hits);
+  const fits =
+    byOrg.length > 0
+      ? byOrg
+      : list.hits.filter((h) =>
+          holdsEvery(query, liftServiceName(h.service_name)),
+        );
+  return fits.slice(0, LIFT.max).map((h) => h.id);
 }
 
 /** The query words a name match reads; empty: there is no name to look for. */
