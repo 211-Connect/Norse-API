@@ -219,10 +219,9 @@ export class V2SearchHitDto {
   group_key?: string;
 
   @ApiPropertyOptional({
-    type: 'boolean',
-    enum: [true],
+    type: Boolean,
     description:
-      'Followers only: another location of the service of the leader hit before it. Absent on a leader.',
+      'Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader.',
   })
   folded?: true;
 

@@ -1510,11 +1510,8 @@
             "description": "Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names."
           },
           "folded": {
-            "type": "number",
-            "enum": [
-              true
-            ],
-            "description": "Followers only: another location of the service of the leader hit before it. Absent on a leader."
+            "type": "boolean",
+            "description": "Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader."
           },
           "group_size": {
             "type": "number",
