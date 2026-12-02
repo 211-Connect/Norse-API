@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { HYBRID_SORT_FIELDS } from './search-utils.service';
 
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -466,6 +467,26 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     it('NF10. distance sort, an unreadable distance value: no nearby, never none', async () => {
       proximityMeters = { a: NaN, b: NaN, c: NaN, d: NaN };
       expect((await nearest()).nearby).toBeUndefined();
+    });
+
+    const HEALTHY_DEGRADED_NOTES = 1;
+    const degradedNotes = async (proximityFails: boolean) => {
+      const spy = jest.spyOn(degradedScope, 'noteDegraded');
+      mode = proximityFails ? 'reject-proximity' : 'ok';
+      await near();
+      const count = spy.mock.calls.length;
+      spy.mockRestore();
+      return count;
+    };
+
+    it('NF11. relevance sort, one unreadable distance value: no extra degraded mark', async () => {
+      proximityMeters = { a: NaN };
+      expect(await degradedNotes(false)).toBe(HEALTHY_DEGRADED_NOTES);
+      expect(proximityRequests()).toHaveLength(1);
+    });
+
+    it('NF12. relevance sort, the proximity request fails: one more degraded mark', async () => {
+      expect(await degradedNotes(true)).toBe(HEALTHY_DEGRADED_NOTES + 1);
     });
 
     it('NF9. distance sort, the proximity request fails: same order, no nearby', async () => {

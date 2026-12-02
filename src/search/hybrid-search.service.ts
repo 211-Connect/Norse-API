@@ -1568,6 +1568,7 @@ export class HybridSearchService {
           coords,
           nearYou,
           wantsMeters,
+          strictDistance: nearestStrict,
         }),
       );
       fusedIds = fusedOrder.ids;
@@ -2025,6 +2026,7 @@ export class HybridSearchService {
     coords: number[] | undefined;
     nearYou: boolean;
     wantsMeters: boolean;
+    strictDistance: boolean;
   }): Promise<{
     ids?: string[];
     claimIds?: string[];
@@ -2154,7 +2156,9 @@ export class HybridSearchService {
           filters,
           kept,
           args.coords,
+          args.strictDistance,
         ).catch((error: Error) => {
+          noteDegraded();
           this.logger.warn(
             `RRF proximity list failed, using relevance fusion: ${error.message}`,
           );
@@ -2215,6 +2219,7 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[],
     pool: string[],
     coords: number[],
+    strict: boolean,
   ): Promise<{ id: string; meters: number }[]> {
     const response = await this.metrics.observeDownstream(
       'elasticsearch',
@@ -2239,13 +2244,12 @@ export class HybridSearchService {
       .filter((h): h is typeof h & { _id: string } => h._id !== undefined)
       .flatMap((h) => {
         const value = h.sort?.[0];
-        if (typeof value !== 'number' || !Number.isFinite(value)) {
+        const readable = typeof value === 'number' && Number.isFinite(value);
+        if (!readable && strict) {
           throw new Error('proximity sort value unreadable');
         }
         // Elasticsearch sorts a doc with no point last, with a huge value.
-        return typeof value === 'number' &&
-          Number.isFinite(value) &&
-          value < NO_POINT_METERS
+        return readable && value < NO_POINT_METERS
           ? [{ id: h._id, meters: value }]
           : [];
       })
