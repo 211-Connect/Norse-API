@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 
-export const FOLLOWERS_PER_GROUP = 10;
-export const FOLLOWERS_PER_PAGE = 100;
+export const FOLLOWERS_PER_GROUP_ADDRESS = 3;
+export const FOLLOWERS_PER_GROUP_REGION = 10;
+export const LEADER_SHARE = 0.25;
 export const PINS_PER_GROUP = 11;
 export const FOLLOWER_MAX_METERS = 50 * 1609.344;
 
@@ -153,4 +154,68 @@ export function pickShown(args: {
     }
   }
   return best ?? key;
+}
+
+export interface FoldPagePlan {
+  start: number;
+  count: number;
+  takes: number[];
+}
+
+function dealFollowers(
+  available: number[],
+  budget: number,
+  cap: number,
+): number[] {
+  const takes = available.map(() => 0);
+  let left = budget;
+  for (let round = 1; round <= cap && left > 0; round++) {
+    for (let i = 0; i < available.length && left > 0; i++) {
+      if (available[i] >= round) {
+        takes[i] += 1;
+        left -= 1;
+      }
+    }
+  }
+  return takes;
+}
+
+function planOnePage(
+  available: number[],
+  start: number,
+  limit: number,
+  cap: number,
+): FoldPagePlan {
+  const remaining = available.length - start;
+  let count = Math.min(Math.ceil(limit * LEADER_SHARE), remaining);
+  for (;;) {
+    const takes = dealFollowers(
+      available.slice(start, start + count),
+      limit - count,
+      cap,
+    );
+    const entries = count + takes.reduce((sum, take) => sum + take, 0);
+    if (entries >= limit || count >= remaining) {
+      return { start, count, takes };
+    }
+    count += 1;
+  }
+}
+
+export function planFoldPage(args: {
+  available: number[];
+  limit: number;
+  cap: number;
+  page: number;
+}): FoldPagePlan {
+  const { available, limit, cap, page } = args;
+  let plan = planOnePage(available, 0, limit, cap);
+  for (let p = 2; p <= page; p++) {
+    const end = plan.start + plan.count;
+    if (end >= available.length) {
+      return { start: end + (page - p) * limit, count: limit, takes: [] };
+    }
+    plan = planOnePage(available, end, limit, cap);
+  }
+  return plan;
 }

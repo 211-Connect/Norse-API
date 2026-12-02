@@ -117,6 +117,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -249,7 +250,7 @@
             "name": "group_by",
             "required": false,
             "in": "query",
-            "description": "`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
             "schema": {
               "default": "service",
               "enum": [
@@ -420,6 +421,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -552,7 +554,7 @@
             "name": "group_by",
             "required": false,
             "in": "query",
-            "description": "`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
             "schema": {
               "default": "service",
               "enum": [
@@ -741,6 +743,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -873,7 +876,7 @@
             "name": "group_by",
             "required": false,
             "in": "query",
-            "description": "`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
             "schema": {
               "default": "service",
               "enum": [
@@ -1519,7 +1522,7 @@
           },
           "group_total": {
             "type": "number",
-            "description": "Leaders only, and only when a cap cut followers: locations of the group that passed the follower rules. Larger than `group_size`."
+            "description": "Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules. Larger than `group_size`."
           }
         },
         "required": [

@@ -49,8 +49,9 @@ import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-docume
 import { envFlag } from 'src/common/config/configuration';
 import {
   FOLLOWER_MAX_METERS,
-  FOLLOWERS_PER_GROUP,
-  FOLLOWERS_PER_PAGE,
+  FOLLOWERS_PER_GROUP_ADDRESS,
+  FOLLOWERS_PER_GROUP_REGION,
+  planFoldPage,
   PINS_PER_GROUP,
   pickShown,
   publicGroupKey,
@@ -334,6 +335,7 @@ export type DedupeInfo = {
   keyOfDoc: Map<string, string>;
   copiesByKey: Map<string, string[]>;
   followersByKey: Map<string, string[]>;
+  takeByKey?: Map<string, number>;
   degraded: boolean;
 };
 
@@ -1666,6 +1668,34 @@ export class HybridSearchService {
       pinsAtDocumentGrain = true;
     }
 
+    let window: { from: number; size: number } | undefined;
+    if (
+      dedupeInfo &&
+      !dedupeInfo.degraded &&
+      !pinsAtDocumentGrain &&
+      fusedIds !== undefined &&
+      fusedIds.length > 0
+    ) {
+      const info = dedupeInfo;
+      const keys = fusedIds.map((id) => info.keyOfDoc.get(id));
+      const plan = planFoldPage({
+        available: keys.map((key) =>
+          key === undefined ? 0 : (info.followersByKey.get(key)?.length ?? 0),
+        ),
+        limit: limit || 25,
+        cap: options.area?.regionIds.length
+          ? FOLLOWERS_PER_GROUP_REGION
+          : FOLLOWERS_PER_GROUP_ADDRESS,
+        page,
+      });
+      window = { from: plan.start, size: plan.count };
+      info.takeByKey = new Map();
+      plan.takes.forEach((take, i) => {
+        const key = keys[plan.start + i];
+        if (key !== undefined) info.takeByKey?.set(key, take);
+      });
+    }
+
     const request = this.buildHybridQuery({
       index,
       preference,
@@ -1677,6 +1707,7 @@ export class HybridSearchService {
       distance: distance ?? 0,
       page,
       limit: limit || 25,
+      window,
       aggs,
       pinnedMode: rankingPinnedMode,
       sort,
@@ -2428,15 +2459,12 @@ export class HybridSearchService {
 
     const leaderIds = new Set(leaderHits.map((hit) => hit._id as string));
     const chosen = new Map<string, string[]>();
-    let budget = FOLLOWERS_PER_PAGE;
     for (const hit of leaderHits) {
       const key = keyOfHit(hit);
       if (chosen.has(key)) continue;
-      const take = Math.min(FOLLOWERS_PER_GROUP, budget);
       const ids = (dedupeInfo.followersByKey.get(key) ?? [])
         .filter((id) => !leaderIds.has(id))
-        .slice(0, take);
-      budget -= ids.length;
+        .slice(0, dedupeInfo.takeByKey?.get(key) ?? 0);
       chosen.set(key, ids);
     }
 
@@ -4108,6 +4136,7 @@ export class HybridSearchService {
     distance: number;
     page: number;
     limit: number;
+    window?: { from: number; size: number };
     aggs: Aggregations;
     pinnedMode: PinnedResourcesMode;
     sort: SearchResourcesQueryDto['sort'];
@@ -4132,6 +4161,7 @@ export class HybridSearchService {
       distance,
       page,
       limit,
+      window,
       aggs,
       pinnedMode,
       sort: sortOption,
@@ -4180,8 +4210,8 @@ export class HybridSearchService {
     return {
       index,
       preference,
-      from: (page - 1) * limit,
-      size: limit,
+      from: window?.from ?? (page - 1) * limit,
+      size: window?.size ?? limit,
       track_total_hits: true,
       _source: this.hybridSourceExcludes(),
       ...(selectedNeeds && selectedNeeds.length > 0

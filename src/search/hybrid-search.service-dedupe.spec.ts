@@ -3,8 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
 import {
-  FOLLOWERS_PER_GROUP,
-  FOLLOWERS_PER_PAGE,
+  FOLLOWERS_PER_GROUP_ADDRESS,
   PINS_PER_GROUP,
   SERVICE_KEY_SOURCE,
   publicGroupKey,
@@ -98,7 +97,10 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
         ? 'taxonomy'
         : 'vector'
       : 'keyword';
-  const mainRequest = () => requests.find((r) => r.size === 25);
+  const mainRequest = () =>
+    requests.find(
+      (r) => r.size === 25 || (r.query?.pinned && r.track_total_hits === true),
+    );
   const mainIds = () => {
     const r = mainRequest();
     const filter = r.query.pinned
@@ -214,16 +216,20 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
           aggregations: { need_counts: { buckets: [] } },
         });
       }
-      if (req.size === 25) {
-        const ids: string[] = req.query.pinned
+      if (
+        req.size === 25 ||
+        (req.query?.pinned && req.track_total_hits === true)
+      ) {
+        const all: string[] = req.query.pinned
           ? req.query.pinned.ids
           : req.query.bool.filter.find((f: any) => f.ids).ids.values;
+        const ids = all.slice(req.from ?? 0, (req.from ?? 0) + req.size);
         return Promise.resolve({
           took: 1,
           timed_out: false,
           _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
           hits: {
-            total: { value: ids.length, relation: 'eq' },
+            total: { value: all.length, relation: 'eq' },
             hits: ids.map((id) => ({
               _index: 'hybrid_search_resources_en',
               _id: id,
@@ -661,14 +667,16 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
       vector = [];
       const response = await run({ coords: COORDS });
 
-      expect(ids(response)).toEqual(g.slice(0, 1 + FOLLOWERS_PER_GROUP));
+      expect(ids(response)).toEqual(
+        g.slice(0, 1 + FOLLOWERS_PER_GROUP_ADDRESS),
+      );
       const [leader] = response.search.hits.hits;
-      expect(leader.group_size).toBe(11);
+      expect(leader.group_size).toBe(4);
       expect(leader.group_total).toBe(16);
-      expect(leader.also_at_count).toBe(10);
+      expect(leader.also_at_count).toBe(3);
     });
 
-    it('spends a page budget of followers in leader order', async () => {
+    it('fills the page with a quarter leaders, then followers dealt evenly', async () => {
       universe = [];
       const groups = Array.from({ length: 12 }, (_, i) =>
         addGroup(`P${i}_`, 11, 100 + i * 1000),
@@ -678,17 +686,28 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
       const response = await run({ coords: COORDS });
 
       const hits = response.search.hits.hits;
-      expect(hits.filter((h: any) => h.folded)).toHaveLength(
-        FOLLOWERS_PER_PAGE,
-      );
+      expect(hits).toHaveLength(25);
       const lead = leaders(response);
-      expect(lead).toHaveLength(12);
-      expect(lead[9].group_size).toBe(11);
-      for (const h of [lead[10], lead[11]]) {
-        expect(h.group_size).toBe(1);
-        expect(h.group_total).toBe(11);
-      }
-      expect(followerRequests()[0].size).toBe(FOLLOWERS_PER_PAGE);
+      expect(lead).toHaveLength(7);
+      expect(lead.map((h: any) => h.group_size)).toEqual([4, 4, 4, 4, 3, 3, 3]);
+      expect(lead[0].group_total).toBe(11);
+      expect(followerRequests()[0].size).toBe(18);
+      expect(response.search.hits.total.value).toBe(12);
+    });
+
+    it('starts page 2 at the next unshown service and ends short when results run out', async () => {
+      universe = [];
+      const groups = Array.from({ length: 12 }, (_, i) =>
+        addGroup(`P${i}_`, 11, 100 + i * 1000),
+      );
+      keyword = groups.flat();
+      vector = [];
+      const response = await run({ coords: COORDS, page: 2 });
+
+      const lead = leaders(response);
+      expect(lead[0].group_key).toBe(keyOf('P7_'));
+      expect(lead).toHaveLength(5);
+      expect(response.search.hits.hits).toHaveLength(20);
     });
 
     describe('reach cap', () => {

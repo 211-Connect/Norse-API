@@ -138,7 +138,13 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   coords?: [number, number];
 
   // v1 keeps @Min(25); v2 takes 1 to 300 (Lucas 2026-11-17).
-  @ApiPropertyOptional({ minimum: 1, maximum: 300, default: 25 })
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 300,
+    default: 25,
+    description:
+      'Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -228,7 +234,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     enum: V2_GROUP_BY_VALUES,
     default: 'service',
     description:
-      '`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.',
+      '`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.',
   })
   @IsOptional()
   @IsIn(V2_GROUP_BY_VALUES)

@@ -235,7 +235,7 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
-      'Leaders only, and only when a cap cut followers: locations of the group that passed the follower rules. Larger than `group_size`.',
+      'Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules. Larger than `group_size`.',
   })
   group_total?: number;
 }

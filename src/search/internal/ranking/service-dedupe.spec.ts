@@ -1,5 +1,6 @@
 import {
   contentKeyOf,
+  planFoldPage,
   pickShown,
   publicGroupKey,
   serviceKeyOf,
@@ -223,5 +224,85 @@ describe('publicGroupKey', () => {
 
   it('differs between tenants for the same key', () => {
     expect(publicGroupKey('t1', 'k')).not.toBe(publicGroupKey('t2', 'k'));
+  });
+});
+
+describe('planFoldPage', () => {
+  const many = (n: number, followers: number) =>
+    Array.from({ length: n }, () => followers);
+
+  it('reserves a quarter of the page as leaders and deals followers evenly', () => {
+    const plan = planFoldPage({
+      available: many(40, 10),
+      limit: 25,
+      cap: 3,
+      page: 1,
+    });
+    expect(plan.start).toBe(0);
+    expect(plan.count).toBe(7);
+    expect(plan.takes).toEqual([3, 3, 3, 3, 2, 2, 2]);
+  });
+
+  it('deals one follower to every leader before a second to any', () => {
+    const plan = planFoldPage({
+      available: many(40, 10),
+      limit: 25,
+      cap: 10,
+      page: 1,
+    });
+    expect(plan.count).toBe(7);
+    expect(plan.takes).toEqual([3, 3, 3, 3, 2, 2, 2]);
+    expect(plan.count + plan.takes.reduce((a, b) => a + b, 0)).toBe(25);
+  });
+
+  it('respects the per-service cap', () => {
+    const plan = planFoldPage({
+      available: [1, 10, 0, 10, 10, 10, 10, 10],
+      limit: 10,
+      cap: 2,
+      page: 1,
+    });
+    expect(Math.max(...plan.takes)).toBeLessThanOrEqual(2);
+    expect(plan.takes[0]).toBe(1);
+    expect(plan.takes[2]).toBe(0);
+  });
+
+  it('adds leaders when followers run out, up to the page size', () => {
+    const plan = planFoldPage({
+      available: many(40, 0),
+      limit: 25,
+      cap: 3,
+      page: 1,
+    });
+    expect(plan.count).toBe(25);
+    expect(plan.takes.every((take) => take === 0)).toBe(true);
+  });
+
+  it('starts page 2 right after the leaders of page 1', () => {
+    const available = many(40, 10);
+    const first = planFoldPage({ available, limit: 25, cap: 3, page: 1 });
+    const second = planFoldPage({ available, limit: 25, cap: 3, page: 2 });
+    expect(second.start).toBe(first.count);
+  });
+
+  it('ends short when the results run out', () => {
+    const plan = planFoldPage({
+      available: [1, 0],
+      limit: 25,
+      cap: 3,
+      page: 1,
+    });
+    expect(plan.count).toBe(2);
+    expect(plan.takes).toEqual([1, 0]);
+  });
+
+  it('limit 1 gives one leader and no follower', () => {
+    const plan = planFoldPage({
+      available: many(5, 10),
+      limit: 1,
+      cap: 3,
+      page: 3,
+    });
+    expect(plan).toEqual({ start: 2, count: 1, takes: [0] });
   });
 });
