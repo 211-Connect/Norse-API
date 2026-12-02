@@ -520,7 +520,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
     required: false,
     enum: ['some', 'none'],
     description:
-      'Sort relevance with a search point only. "none": no service in the top 10 relevant results is within 25 miles (phone and online services do not count); show "We didn\'t find good matches nearby." Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed).',
+      'Sort relevance or distance with a search point. "none": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show "We didn\'t find good matches nearby." Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed).',
   })
   nearby?: 'some' | 'none';
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;

@@ -257,6 +257,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
               if (key === 'V2_NEAR_FIRST') return nearFirstSwitch;
               return undefined;
@@ -411,38 +412,76 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     );
   });
 
-  describe('near first inside the shortlist', () => {
+  describe('nearby notice over the kept set', () => {
     const MILE = 1609.344;
     const FAR_TOP = { b: 40 * MILE, a: 2 * MILE, c: 3 * MILE, d: 4 * MILE };
     const near = () => run({ ...COORDS_Q, sort: 'relevance' });
+    const nearest = () => run({ ...COORDS_Q, sort: 'distance' });
 
-    it('NF1. the switch on: a far top row moves below the near rows and nearby is some', async () => {
+    it('NF1. relevance sort: no distance band, the order is the same with the switch on and off, nearby is some', async () => {
       nearFirstSwitch = 'false';
       proximityMeters = FAR_TOP;
       await near();
-      const rrfOrder: string[] = mainRequest().query.pinned.ids;
-      expect(rrfOrder.indexOf('b')).toBeLessThan(3);
+      const switchedOff: string[] = mainRequest().query.pinned.ids;
 
       nearFirstSwitch = undefined;
       await build();
       const result = await near();
-      const main = mainRequest();
-      expect(main.query.pinned.ids).toEqual([
-        ...rrfOrder.filter((id) => id !== 'b'),
-        'b',
-      ]);
+      expect(mainRequest().query.pinned.ids).toEqual(switchedOff);
       expect(result.nearby).toBe('some');
     });
 
-    it('NF2. the switch off: the RRF order and no nearby', async () => {
+    it('NF6. distance sort with a point: pure ES distance sort over the fused ids, nearby is some', async () => {
+      proximityMeters = FAR_TOP;
+      const result = await nearest();
+      const main = mainRequest();
+      expect(main.sort[0]).toHaveProperty('_geo_distance');
+      expect(main.query.pinned).toBeUndefined();
+      expect(
+        mainFilterOf(main)
+          .find((f: any) => f.ids)
+          .ids.values.sort(),
+      ).toEqual([...FUSED].sort());
+      expect(result.nearby).toBe('some');
+    });
+
+    it('NF7. distance sort: every kept service past 25 miles is none', async () => {
+      proximityMeters = {
+        a: 30 * MILE,
+        b: 31 * MILE,
+        c: 32 * MILE,
+        d: 33 * MILE,
+      };
+      expect((await nearest()).nearby).toBe('none');
+    });
+
+    it('NF8. distance sort, switch off: no nearby and no proximity request', async () => {
       nearFirstSwitch = 'false';
       proximityMeters = FAR_TOP;
-      const result = await near();
-      expect(mainRequest().query.pinned.ids.indexOf('b')).toBeLessThan(3);
+      const result = await nearest();
+      expect(result.nearby).toBeUndefined();
+      expect(requests.filter(isProximity)).toHaveLength(0);
+    });
+
+    it('NF9. distance sort, the proximity request fails: same order, no nearby', async () => {
+      mode = 'reject-proximity';
+      const result = await nearest();
+      expect(
+        mainFilterOf(mainRequest())
+          .find((f: any) => f.ids)
+          .ids.values.sort(),
+      ).toEqual([...FUSED].sort());
       expect(result.nearby).toBeUndefined();
     });
 
-    it('NF3. every shortlist service past 25 miles: nearby is none and the order stays', async () => {
+    it('NF2. the switch off: no nearby', async () => {
+      nearFirstSwitch = 'false';
+      proximityMeters = FAR_TOP;
+      const result = await near();
+      expect(result.nearby).toBeUndefined();
+    });
+
+    it('NF3. every kept service past 25 miles: nearby is none', async () => {
       proximityMeters = {
         a: 30 * MILE,
         b: 31 * MILE,
@@ -484,14 +523,14 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(mainRequest().query.pinned.ids).toEqual(FUSED);
   });
 
-  it('T3. v2 text + sort distance + coords: fusion runs; ids filter only (no map-point filter, nothing hidden), count has ids only', async () => {
+  it('T3. v2 text + sort distance + coords: fusion runs, one distance read for nearby; ids filter only (no map-point filter, nothing hidden), count has ids only', async () => {
     const response = await run(
       { ...COORDS_Q, sort: 'distance' },
       { countCodes: ['N-HOU'] },
     );
 
     expect(lists()).toHaveLength(3);
-    expect(proximityRequests()).toHaveLength(0);
+    expect(proximityRequests()).toHaveLength(1);
     expect(response.judges).toEqual({ keyword_top: 12.5, vector_top: 0.61 });
 
     const main = mainRequest();

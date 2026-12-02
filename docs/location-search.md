@@ -149,17 +149,22 @@ Everything here is v2 with a text query. v1 and an empty query do not change.
 - **Near you:** with `sort=relevance`, `coords` and no region, a low-weight
   (0.5) proximity list joins the fusion. Services with no map point get no
   vote. Region searches have no such list.
-- **Near first (`V2_NEAR_FIRST`, on unless `false`, 2026-12-02):** after the
-  near-you fusion, the first 10 ids of the fused order (the shortlist) are
-  reordered by distance band: under 10 miles, 10 to 25 miles, then 25 miles
-  or more. Services with no map point (phone, online) are in the first band.
-  Topic order stays inside a band, and ids after the 10th keep their order,
-  so no weaker result moves onto the first page. Pins stay first. The
-  response field `nearby` is `none` when no shortlist service with a point
-  is under 25 miles (Norse shows "We didn't find good matches nearby."),
-  else `some`. No `nearby` when near-you did not run or the distance read
-  failed. Tuned on 112 judged queries: same top-10 set as before, no service
-  past 25 miles in the top 3.
+- **Nearest first (`V2_NEAR_FIRST`, on unless `false`, 2026-12-02):** v2
+  `sort=distance` with `coords` first cuts the fused top 100 with a stricter
+  version of the fused cut (keep score >= 0.5 of the top score, at least the
+  first 10 ids stay; relevance sort keeps 0.2 and 20), then sorts the kept set
+  by pure miles (`_geo_distance`; services with no map point last). On 212
+  labelled searches this lifted P@10 from .265 to .421, with no search under
+  10 results (median kept 39 of 100). The relevance sort has no distance
+  bands: near-you stays a low-weight nudge. With the switch off, `sort=distance`
+  uses the relevance cut (0.2 and 20) and no `nearby` is sent. The cut also
+  needs `V2_CUTOFF_WINDOW` on and `relevance_cutoff` not `off`.
+- **`nearby` notice (same switch):** with a point and no region, in both sorts,
+  `nearby` is `none` when no service of the kept (cut) set with a map point is
+  under 25 miles (Norse shows "We didn't find good matches nearby."), else
+  `some`. Phone and online services do not count. Absent when there is no
+  point, an area search, another sort, a weak match, the switch off or the
+  distance read failed (a failed read is never `none`).
 - **Kept set:** the first 100 ids of the fused order. The page request filters
   to those ids, so `hits.total` is the kept count and a page past the 100th
   result is empty. There is no summed tail.

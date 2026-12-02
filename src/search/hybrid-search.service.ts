@@ -54,6 +54,14 @@ import {
 } from './internal/search-fingerprint';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-cache-key';
+import {
+  cutFused,
+  FusedCutScores,
+  NEAREST_CUT_FLOOR,
+  NEAREST_CUT_FRACTION,
+  NO_LEXICAL_LIST_SCORES,
+  scoredHits,
+} from './internal/relevance-cutoff/fused-cut';
 import { RelevanceCutoffDto } from './dto/search-response.dto';
 import {
   fuzzyFallbackFor,
@@ -286,7 +294,7 @@ export type HybridSearchResult = SearchResponse & {
    * The v1 /search never fuses, so it never gets this field.
    */
   judges?: Judges;
-  /** v2 only: whether the relevance shortlist has a service near the search point; absent when near-you did not run. */
+  /** v2 only: whether the kept result set has a service near the search point; absent when the distance read did not run. */
   nearby?: 'some' | 'none';
   /**
    * v2 only, internal (never sent to callers). Present only with `nameWords`
@@ -298,37 +306,21 @@ export type HybridSearchResult = SearchResponse & {
 };
 
 /**
- * Reorders the first `shortlist` ids by distance band, near first, keeping the
- * topic order inside a band. An id with no map point is in the first band.
- * `nearby` is `none` when no shortlist id is inside the last band edge.
+ * `some` when one id of the kept set is under `edgeMiles` from the search
+ * point, else `none`. An id with no map point or no distance read is not near.
  */
-export function nearFirst(
-  ordered: readonly string[],
+export function nearbyOf(
+  ids: readonly string[],
   meters: ReadonlyMap<string, number>,
-  shortlist: number,
-  edgesMiles: readonly number[],
-): { ids: string[]; nearby: 'some' | 'none' } {
-  const bandOf = (id: string): number => {
+  edgeMiles: number,
+): 'some' | 'none' {
+  const edge = edgeMiles * METERS_PER_MILE;
+  return ids.some((id) => {
     const m = meters.get(id);
-    if (m === undefined) return 0;
-    const miles = m / METERS_PER_MILE;
-    const band = edgesMiles.findIndex((edge) => miles < edge);
-    return band === -1 ? edgesMiles.length : band;
-  };
-  const head = ordered.slice(0, shortlist);
-  const sorted = head
-    .map((id, i) => ({ id, i, band: bandOf(id) }))
-    .sort((x, y) => x.band - y.band || x.i - y.i)
-    .map((h) => h.id);
-  const lastEdge = (edgesMiles[edgesMiles.length - 1] ?? 0) * METERS_PER_MILE;
-  const some = head.some((id) => {
-    const m = meters.get(id);
-    return m !== undefined && m < lastEdge;
-  });
-  return {
-    ids: [...sorted, ...ordered.slice(shortlist)],
-    nearby: some ? 'some' : 'none',
-  };
+    return m !== undefined && m < edge;
+  })
+    ? 'some'
+    : 'none';
 }
 
 /** Raw top `_score` of the RRF keyword list and of the RRF vector list; 0 when a list has no hit. */
@@ -337,6 +329,9 @@ export type Judges = { keyword_top: number; vector_top: number };
 type RankedList = {
   ids: string[];
   top: number;
+  scores: ReadonlyMap<string, number>;
+  complete: boolean;
+  floor: number;
   /** Only with a `_source`: the hits for the name match. */
   names?: NameHits;
   itemWeights?: Map<string, number>;
@@ -467,8 +462,7 @@ const NEED_LIST_SOURCE = {
 // RRF weight of the near-you (proximity) list. Low on purpose: it restores
 // locality without hiding a strong match that is far away (ISS-2796).
 const RRF_PROXIMITY_RELEVANCE_WEIGHT = 0.5;
-const NEAR_FIRST_SHORTLIST = 10;
-const NEAR_BAND_EDGES_MILES = [10, 25];
+const NEARBY_EDGE_MILES = 25;
 const METERS_PER_MILE = 1609.344;
 // Any sort value at or above this means the doc has no `location.point`.
 const NO_POINT_METERS = 1e12;
@@ -669,6 +663,7 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
+  private readonly cutoffWindowEnabled: boolean;
   /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
   private readonly keywordLocales: Set<string> | null;
   private readonly urgencyBoostEnabled: boolean;
@@ -698,6 +693,10 @@ export class HybridSearchService {
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
+      true,
+    );
+    this.cutoffWindowEnabled = envFlag(
+      this.configService.get<string>('V2_CUTOFF_WINDOW'),
       true,
     );
     this.urgencyBoostEnabled = envFlag(
@@ -1124,13 +1123,16 @@ export class HybridSearchService {
       );
     }
 
-    // Known before any await. With the cutoff on the lists wait for the cut's
-    // `ids` filter, so nothing starts early.
+    // Known before any await. With the probe cut (cut on, no fusion) the lists
+    // wait for the cut's `ids` filter, so nothing starts early.
     const cutoffRequested = (q.relevance_cutoff ?? 'off') === 'on';
     // The embedding is not a condition: a missing vector is a failed vector
     // list, and the other lists still fuse.
     const fuseEligible = this.shouldFuse({ fuse, v2, rank, queryStr });
-    const startLists = fuseEligible && !cutoffRequested;
+    const fusedCut =
+      cutoffRequested && this.cutoffWindowEnabled && fuseEligible;
+    const probeCut = cutoffRequested && !fusedCut;
+    const startLists = fuseEligible && !probeCut;
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -1253,7 +1255,7 @@ export class HybridSearchService {
     // Handed to fetchFusedOrder, which awaits the original promises: a failed
     // list is logged and the surviving lists fuse.
     const earlyLists: EarlyLists | undefined =
-      fuseEligible && !cutoffRequested
+      fuseEligible && !probeCut
         ? {
             // The early keyword list honored the locale switch; when the
             // embedding then failed, the keyword leg runs after all here too.
@@ -1301,6 +1303,8 @@ export class HybridSearchService {
       wordRarity,
       keyword,
       cutoffRequested,
+      probeCut,
+      fusedCut,
       fuseEligible,
       baseFilters,
       earlyLists,
@@ -1333,7 +1337,8 @@ export class HybridSearchService {
       gateActive,
       wordRarity,
       keyword,
-      cutoffRequested,
+      probeCut,
+      fusedCut,
       fuseEligible,
       earlyLists,
       aggs,
@@ -1400,16 +1405,13 @@ export class HybridSearchService {
     // search's top-score call no longer needs the cut's ids and starts now, in
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
-      cutoffRequested && v2 && boostActive ? needBoostTopScore() : undefined;
-    const probeNeeds =
-      boostTopScorePromise !== undefined ? boostTerms : undefined;
-
-    if (cutoffRequested) {
+      probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
+    const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
         pinnedMode,
         rankingVersion: v2 ? 'v2' : 'v1',
-        needs: probeNeeds,
+        needs,
       });
 
       const runProbe = () =>
@@ -1424,7 +1426,7 @@ export class HybridSearchService {
             pinnedMode,
             wordRarity,
             keyword,
-            needs: probeNeeds,
+            needs,
           }),
         );
 
@@ -1454,6 +1456,13 @@ export class HybridSearchService {
         // where the returned hits are not in score order at all.
         baseFilters.push({ ids: { values: probed.keptIds } });
       }
+    };
+
+    const probeNeeds =
+      boostTopScorePromise !== undefined ? boostTerms : undefined;
+
+    if (probeCut) {
+      await runCutoffProbe(probeNeeds);
     }
 
     // v2 sort=distance with a search point: nearest first. A service with no
@@ -1474,6 +1483,15 @@ export class HybridSearchService {
       (sort ?? 'relevance') === 'relevance' &&
       coords !== undefined &&
       coords.length === 2 &&
+      !options.area?.regionIds.length;
+    const nearFirstOn = envFlag(
+      this.configService.get<string>('V2_NEAR_FIRST'),
+      true,
+    );
+    const nearestStrict = nearFirstOn && distanceWithPoint === true;
+    const wantsMeters =
+      nearFirstOn &&
+      (nearYou || distanceWithPoint === true) &&
       !options.area?.regionIds.length;
 
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
@@ -1512,11 +1530,12 @@ export class HybridSearchService {
       if (topScore > 0) {
         needShould = this.buildNeedBoostClauses(boostTerms, topScore);
       }
-    } else if (boostActive && !(fuseEligible && !cutoffRequested)) {
-      // Fused with the cutoff off: the need list replaces the boost and the
-      // top-score request is not sent. The organic tail after the fused top
-      // 100 then has no need boost. If the fusion fails, the block after the
-      // fusion call restores today's boost.
+    } else if (boostActive && !(fuseEligible && !probeCut)) {
+      // Not fused, or the probe cut is on: the top-score request is sent here.
+      // A fused request (fusedCut or no cut) skips it: the need list replaces
+      // the boost, so the organic tail after the fused top 100 has no need
+      // boost. If the fusion fails, the block after the fusion call restores
+      // today's boost.
       const topScore = await needBoostTopScore();
       if (topScore > 0) {
         needShould = this.buildNeedBoostClauses(boostTerms, topScore);
@@ -1547,16 +1566,40 @@ export class HybridSearchService {
           earlyLists,
           coords,
           nearYou,
+          wantsMeters,
         }),
       );
       fusedIds = fusedOrder.ids;
       nameHits = fusedOrder.names;
       claimOrder = fusedOrder.claimIds;
+      if (fusedCut) {
+        if (fusedOrder.cutScores === undefined) {
+          await runCutoffProbe(boostActive ? boostTerms : undefined);
+        } else {
+          const cut = cutFused({
+            ids: fusedOrder.relevanceIds ?? fusedOrder.ids ?? [],
+            ...fusedOrder.cutScores,
+            vectorWeight: VECTOR_SCORE_WEIGHT,
+            ...(nearestStrict && {
+              fraction: NEAREST_CUT_FRACTION,
+              floor: NEAREST_CUT_FLOOR,
+            }),
+          });
+          cutoff = cut.cutoff;
+          if (fusedOrder.ids !== undefined) {
+            const keep = new Set(cut.kept);
+            fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
+            claimOrder = claimOrder?.filter((id) => keep.has(id));
+          }
+        }
+      }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
-      nearby = fusedOrder.nearby;
+      if (fusedIds !== undefined && fusedOrder.meters !== undefined) {
+        nearby = nearbyOf(fusedIds, fusedOrder.meters, NEARBY_EDGE_MILES);
+      }
 
-      if (fusedIds === undefined && boostActive && !cutoffRequested) {
+      if (fusedIds === undefined && boostActive && !probeCut) {
         // Fusion failed after the top-score request was skipped: fall back
         // to today's summed ranking, need boost included.
         const topScore = await needBoostTopScore();
@@ -1922,6 +1965,11 @@ export class HybridSearchService {
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
+          ...scoredHits(
+            response.hits.hits,
+            RRF_LIST_SIZE,
+            isPartialElasticsearchResult(response),
+          ),
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
             names: {
@@ -1970,12 +2018,15 @@ export class HybridSearchService {
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
     nearYou: boolean;
+    wantsMeters: boolean;
   }): Promise<{
     ids?: string[];
     claimIds?: string[];
     judges?: Judges;
     names: NameHits;
-    nearby?: 'some' | 'none';
+    meters?: ReadonlyMap<string, number>;
+    relevanceIds?: string[];
+    cutScores?: FusedCutScores;
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
@@ -2078,13 +2129,20 @@ export class HybridSearchService {
       const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
         reciprocalRankFusion(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
       const kept = fuseKept(liftedLists, liftedWeights, liftedItemWeights);
-      if (kept.length === 0) return { judges, names };
+      const cutScores: FusedCutScores | undefined =
+        keywordRes.status === 'fulfilled' && vectorList !== undefined
+          ? {
+              keyword: keywordList ?? NO_LEXICAL_LIST_SCORES,
+              vector: vectorList,
+            }
+          : undefined;
+      if (kept.length === 0) return { judges, names, cutScores };
 
       let ordered = kept;
-      let nearby: 'some' | 'none' | undefined;
+      let meters: ReadonlyMap<string, number> | undefined;
       let claimOrder =
         lift.length > 0 ? fuseKept(lists, weights, itemWeights) : undefined;
-      if (args.nearYou && args.coords?.length === 2) {
+      if ((args.nearYou || args.wantsMeters) && args.coords?.length === 2) {
         const proximity = await this.runProximityList(
           args,
           filters,
@@ -2096,7 +2154,10 @@ export class HybridSearchService {
           );
           return undefined;
         });
-        if (proximity !== undefined && proximity.length > 0) {
+        if (proximity !== undefined) {
+          meters = new Map(proximity.map((p) => [p.id, p.meters]));
+        }
+        if (args.nearYou && proximity !== undefined && proximity.length > 0) {
           const proximityIds = proximity.map((p) => p.id);
           const nearer = (
             ls: string[][],
@@ -2116,26 +2177,15 @@ export class HybridSearchService {
           claimOrder =
             claimOrder && nearer(lists, weights, itemWeights, claimOrder);
         }
-        if (
-          proximity !== undefined &&
-          envFlag(this.configService.get<string>('V2_NEAR_FIRST'), true)
-        ) {
-          const result = nearFirst(
-            ordered,
-            new Map(proximity.map((p) => [p.id, p.meters])),
-            NEAR_FIRST_SHORTLIST,
-            NEAR_BAND_EDGES_MILES,
-          );
-          ordered = result.ids;
-          nearby = result.nearby;
-        }
       }
       return {
         ids: ordered,
         claimIds: claimOrder,
         judges,
         names,
-        ...(nearby && { nearby }),
+        ...(args.wantsMeters && meters && { meters }),
+        relevanceIds: kept,
+        cutScores,
       };
     } catch (error) {
       noteDegraded();
