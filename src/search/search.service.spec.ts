@@ -2,6 +2,7 @@ import { RegionService } from 'src/region/internal';
 import { Test, TestingModule } from '@nestjs/testing';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { SearchService } from './search.service';
+import { ELIGIBILITY_FIELDS } from './internal/enrichment-fields';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
@@ -117,6 +118,27 @@ describe('SearchService', () => {
       ]),
     );
     expect(request._source_excludes).not.toContain('taxonomies.description');
+  });
+
+  it('excludes every elig_* field, elig_need_implied included, from the v1 request', async () => {
+    await service.searchResources({
+      headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
+      query: {
+        query: 'housing',
+        query_type: 'text',
+        page: 1,
+        limit: 25,
+        filters: {},
+        taxonomy: [],
+        distance: 0,
+        sort: 'relevance',
+      } as SearchResourcesQueryDto,
+    });
+
+    const request = elasticsearchService.search.mock.calls[0][0];
+    expect(request._source_excludes).toEqual(
+      expect.arrayContaining([...ELIGIBILITY_FIELDS]),
+    );
   });
 
   it('accepts complex taxonomy query objects', async () => {

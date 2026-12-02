@@ -1,5 +1,9 @@
 import { SEARCH_SOURCE_EXCLUDES } from './response-fields';
-import { stripEnrichment, SUNE_ENRICHMENT_FIELDS } from './enrichment-fields';
+import {
+  ELIGIBILITY_FIELDS,
+  stripEnrichment,
+  SUNE_ENRICHMENT_FIELDS,
+} from './enrichment-fields';
 
 describe('stripEnrichment', () => {
   const source = {
@@ -34,36 +38,33 @@ describe('stripEnrichment', () => {
 });
 
 describe('eligibility labels (elig_*)', () => {
-  const eligFields = [
-    'elig_status',
-    'elig_version',
-    'elig_restrictions',
-    'elig_age_min',
-    'elig_age_max',
-  ];
   const doc = {
     name: 'Shelter',
     sune_needs: ['N-HOU'],
     elig_status: 'restricted',
     elig_version: 'v0',
     elig_restrictions: [{ code: 'veteran' }],
+    elig_need_implied: ['N-HOU'],
     elig_age_min: 18,
     elig_age_max: 65,
   };
 
-  it('strips every elig_* field from a v1 response source', () => {
-    const result = stripEnrichment(doc);
-    expect(result).toEqual({ name: 'Shelter' });
-    for (const f of eligFields) expect(SUNE_ENRICHMENT_FIELDS).toContain(f);
+  it('strips every elig_* field, elig_need_implied included, from a hit source', () => {
+    expect(stripEnrichment(doc)).toEqual({
+      name: 'Shelter',
+    });
+    expect(ELIGIBILITY_FIELDS).toContain('elig_need_implied');
   });
 
-  it('excludes elig_* from the /search _source request', () => {
-    for (const f of eligFields) expect(SEARCH_SOURCE_EXCLUDES).toContain(f);
+  it('keeps elig_* out of the hybrid list request excludes, which v2 shares', () => {
+    for (const f of ELIGIBILITY_FIELDS) {
+      expect(SEARCH_SOURCE_EXCLUDES).not.toContain(f);
+    }
   });
 
   it('leaves the raw document readable for v2 ranking', () => {
     stripEnrichment(doc);
-    expect(doc.elig_status).toBe('restricted');
+    expect(doc.elig_restrictions).toEqual([{ code: 'veteran' }]);
     expect(doc.elig_age_min).toBe(18);
   });
 });
