@@ -1,4 +1,9 @@
-import { holdsAllWords, queryTokens, withinOneEdit } from './word-match';
+import {
+  holdsAllWords,
+  queryTokens,
+  withinEdits,
+  withinOneEdit,
+} from './word-match';
 
 describe('holdsAllWords', () => {
   it('a word, or the start of one with 4+ letters', () => {
@@ -23,5 +28,24 @@ describe('queryTokens, withinOneEdit', () => {
     expect(withinOneEdit('fuod', 'food')).toBe(true);
     expect(withinOneEdit('fodo', 'food')).toBe(true);
     expect(withinOneEdit('fxxd', 'food')).toBe(false);
+  });
+});
+
+describe('withinEdits', () => {
+  it.each([
+    ['pantry', 'pantry', 0, true],
+    ['pantry', 'pantyr', 1, true],
+    ['pantry', 'pantyr', 0, false],
+    ['neighborhood', 'neighbourhood', 1, true],
+    ['neighborhood', 'neighbrhod', 2, true],
+    ['neighborhood', 'neighbrhd', 2, false],
+    ['abcdefgh', 'abxdefxh', 2, true],
+    ['abcdefgh', 'abxdxfxh', 2, false],
+    ['pantry', 'pantry plus', 2, false],
+    ['', '', 0, true],
+    ['', 'ab', 2, true],
+    ['', 'abc', 2, false],
+  ])('%s vs %s within %i: %s', (a, b, max, expected) => {
+    expect(withinEdits(a, b, max)).toBe(expected);
   });
 });

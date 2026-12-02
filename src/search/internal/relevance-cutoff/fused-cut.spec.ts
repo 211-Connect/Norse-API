@@ -1,0 +1,209 @@
+import { cutFused, ListScores, scoredHits } from './fused-cut';
+
+const idsOf = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
+const list = (
+  entries: Record<string, number>,
+  complete = true,
+  floor = 0,
+): ListScores => ({
+  scores: new Map(Object.entries(entries)),
+  complete,
+  floor,
+});
+
+describe('cutFused', () => {
+  it('keeps the first 20 ids even when they score zero', () => {
+    const ids = idsOf(40);
+    const keyword = list({ s30: 10 });
+    const { kept } = cutFused({ ids, keyword, vectorWeight: 100 });
+    expect(kept.slice(0, 20)).toEqual(ids.slice(0, 20));
+  });
+
+  it('cuts a weak tail below the threshold', () => {
+    const ids = idsOf(60);
+    const scores: Record<string, number> = {};
+    ids.forEach((id, i) => {
+      scores[id] = i < 30 ? 10 : 1;
+    });
+    const { kept, cutoff } = cutFused({
+      ids,
+      keyword: list(scores),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids.slice(0, 30));
+    expect(cutoff).toEqual({
+      applied: true,
+      reason: null,
+      kept: 30,
+      matched_before_cutoff: 60,
+      cutoff_score: 2,
+      candidates_examined: 60,
+    });
+  });
+
+  it('imputes the floor for a missing id when the list is not complete', () => {
+    const ids = idsOf(30);
+    const scores: Record<string, number> = {};
+    ids.slice(0, 25).forEach((id) => {
+      scores[id] = 10;
+    });
+    const { kept } = cutFused({
+      ids,
+      keyword: list(scores, false, 9),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids);
+  });
+
+  it('imputes zero for a missing id when the list is complete', () => {
+    const ids = idsOf(30);
+    const scores: Record<string, number> = {};
+    ids.slice(0, 25).forEach((id) => {
+      scores[id] = 10;
+    });
+    const { kept, cutoff } = cutFused({
+      ids,
+      keyword: list(scores, true, 9),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids.slice(0, 25));
+    expect(cutoff.applied).toBe(true);
+  });
+
+  it('works with the keyword list missing', () => {
+    const ids = idsOf(40);
+    const scores: Record<string, number> = {};
+    ids.forEach((id, i) => {
+      scores[id] = i < 25 ? 0.5 : 0.01;
+    });
+    const { kept } = cutFused({
+      ids,
+      vector: list(scores),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids.slice(0, 25));
+  });
+
+  it('works with the vector list missing', () => {
+    const ids = idsOf(40);
+    const scores: Record<string, number> = {};
+    ids.forEach((id, i) => {
+      scores[id] = i < 25 ? 10 : 0.1;
+    });
+    const { kept } = cutFused({
+      ids,
+      keyword: list(scores),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids.slice(0, 25));
+  });
+
+  it('cuts nothing when both lists are missing', () => {
+    const ids = idsOf(40);
+    const { kept, cutoff } = cutFused({ ids, vectorWeight: 100 });
+    expect(kept).toEqual(ids);
+    expect(cutoff).toEqual({
+      applied: false,
+      reason: 'no_elbow',
+      kept: 40,
+      matched_before_cutoff: 40,
+      cutoff_score: null,
+      candidates_examined: 40,
+    });
+  });
+
+  it('reports below_min_keep for 20 ids or fewer', () => {
+    const ids = idsOf(20);
+    const { kept, cutoff } = cutFused({
+      ids,
+      keyword: list({ s0: 5 }),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids);
+    expect(cutoff).toEqual({
+      applied: false,
+      reason: 'below_min_keep',
+      kept: 20,
+      matched_before_cutoff: 20,
+      cutoff_score: null,
+      candidates_examined: 20,
+    });
+  });
+
+  it('keeps ids that tie with the threshold', () => {
+    const ids = idsOf(30);
+    const scores: Record<string, number> = {};
+    ids.forEach((id, i) => {
+      scores[id] = i < 20 ? 10 : i < 25 ? 2 : 1;
+    });
+    const { kept, cutoff } = cutFused({
+      ids,
+      keyword: list(scores),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids.slice(0, 25));
+    expect(cutoff.cutoff_score).toBe(2);
+  });
+
+  it('keeps the fused order and does not re-sort by score', () => {
+    const ids = idsOf(30);
+    const scores: Record<string, number> = {};
+    ids.forEach((id, i) => {
+      scores[id] = i + 1;
+    });
+    const { kept } = cutFused({
+      ids,
+      keyword: list(scores),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids);
+  });
+
+  it('adds the vector score at the vector weight', () => {
+    const ids = idsOf(30);
+    const keyword: Record<string, number> = {};
+    const vector: Record<string, number> = {};
+    ids.forEach((id, i) => {
+      keyword[id] = 1;
+      vector[id] = i < 25 ? 1 : 0;
+    });
+    const { kept } = cutFused({
+      ids,
+      keyword: list(keyword),
+      vector: list(vector),
+      vectorWeight: 100,
+    });
+    expect(kept).toEqual(ids.slice(0, 25));
+  });
+});
+
+describe('scoredHits', () => {
+  it('drops hits with a missing or non-finite score and takes the floor from the rest', () => {
+    const scores = scoredHits(
+      [
+        { _id: 'a', _score: 5 },
+        { _id: 'b', _score: null },
+        { _id: 'c', _score: Number.NaN },
+        { _id: 'd', _score: 2 },
+        { _score: 1 },
+      ],
+      100,
+    );
+    expect([...scores.scores.keys()]).toEqual(['a', 'd']);
+    expect(scores.floor).toBe(2);
+    expect(scores.complete).toBe(true);
+  });
+
+  it('marks a timed-out or partial list as not complete', () => {
+    const scores = scoredHits([{ _id: 'a', _score: 5 }], 100, true);
+    expect(scores.complete).toBe(false);
+  });
+
+  it('marks a list that filled its size as not complete', () => {
+    const hits = Array.from({ length: 3 }, (_, i) => ({
+      _id: `h${i}`,
+      _score: 3 - i,
+    }));
+    expect(scoredHits(hits, 3).complete).toBe(false);
+  });
+});

@@ -255,6 +255,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
               return undefined;
             }),
@@ -951,6 +952,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       ['relevance', { coords: [-93.1, 44.9], distance: 25, sort: 'relevance' }],
       ['distance', { coords: [-93.1, 44.9], distance: 25, sort: 'distance' }],
       ['no-coords', { sort: 'relevance' }],
+      ['name', { coords: [-93.1, 44.9], distance: 25, sort: 'name' }],
+      [
+        'organization',
+        { coords: [-93.1, 44.9], distance: 25, sort: 'organization' },
+      ],
     ] as const;
     it.each(cases)('v1 text + %s', async (name, q) => {
       await run({ ...q }, { rankingVersion: undefined });
