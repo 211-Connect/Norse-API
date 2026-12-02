@@ -11,6 +11,7 @@ export interface AnswerCacheRequest {
   query: V2SearchQueryDto;
   body?: SearchResourcesBodyDto;
   ruleV1: boolean;
+  cutoffWindow: boolean;
 }
 
 const sortedKeys = (_key: string, value: unknown): unknown =>
@@ -25,12 +26,14 @@ export const answerCacheKey = ({
   query,
   body,
   ruleV1,
+  cutoffWindow,
 }: AnswerCacheRequest): string => {
   const request = JSON.stringify(
     {
       keyVersion: ANSWER_CACHE_KEY_VERSION,
       rulesVersion: RULES_VERSION,
       ruleV1,
+      cutoffWindow,
       locale: headers['accept-language'],
       query,
       body,
