@@ -13,7 +13,12 @@
       "sune_needs",
       "sune_need_weights",
       "sune_urgency_weights",
-      "sune_scorecard_version"
+      "sune_scorecard_version",
+      "elig_status",
+      "elig_version",
+      "elig_restrictions",
+      "elig_age_min",
+      "elig_age_max"
     ]
   },
   "aggs": {},
