@@ -523,7 +523,7 @@ export class V2SearchService {
   }
 
   private cutoffWindowEnabled(): boolean {
-    return envFlag(this.configService.get<string>('V2_CUTOFF_WINDOW'), false);
+    return envFlag(this.configService.get<string>('V2_CUTOFF_WINDOW'), true);
   }
 
   /** Absent `relevance_cutoff`: on with the fused cut, else off. An explicit value wins. */

@@ -673,7 +673,7 @@ export class HybridSearchService {
     );
     this.cutoffWindowEnabled = envFlag(
       this.configService.get<string>('V2_CUTOFF_WINDOW'),
-      false,
+      true,
     );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),

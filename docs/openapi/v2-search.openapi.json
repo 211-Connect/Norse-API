@@ -166,7 +166,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on` when the server runs the fused cut (`V2_CUTOFF_WINDOW`), else `off`. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the server sets `V2_CUTOFF_WINDOW=false`, then `off`. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
             "schema": {
               "enum": [
                 "off",
@@ -454,7 +454,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on` when the server runs the fused cut (`V2_CUTOFF_WINDOW`), else `off`. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the server sets `V2_CUTOFF_WINDOW=false`, then `off`. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
             "schema": {
               "enum": [
                 "off",
@@ -760,7 +760,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on` when the server runs the fused cut (`V2_CUTOFF_WINDOW`), else `off`. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the server sets `V2_CUTOFF_WINDOW=false`, then `off`. The cut uses the dynamic ladder only: 0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive, and never below the top-20 scores. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The cut reads scores after the need boost (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
             "schema": {
               "enum": [
                 "off",

@@ -286,13 +286,22 @@ describe('V2SearchService', () => {
       return searchHybrid.mock.calls[0][0].query.relevance_cutoff;
     };
     const on = 'true';
-    it('flag unset, absent: off (as development)', async () => {
-      expect(await cutoffOf({ query: 'rent help' })).toBe('off');
+    const off = 'false';
+    it('flag unset, absent: on (default)', async () => {
+      expect(await cutoffOf({ query: 'rent help' })).toBe('on');
     });
-    it('flag unset, caller on: on', async () => {
+    it('flag false, absent: off (explicit off switch)', async () => {
+      expect(await cutoffOf({ query: 'rent help' }, off)).toBe('off');
+    });
+    it('flag false, caller on: on', async () => {
       expect(
-        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }),
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }, off),
       ).toBe('on');
+    });
+    it('flag unset, caller off: off', async () => {
+      expect(
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }),
+      ).toBe('off');
     });
     it('flag on, absent: on', async () => {
       expect(await cutoffOf({ query: 'rent help' }, on)).toBe('on');
@@ -316,8 +325,11 @@ describe('V2SearchService', () => {
     it('pins match the list: flag on, absent: on', async () => {
       expect(await pinsCutoff({ query: 'rent help' }, on)).toBe('on');
     });
-    it('pins: flag unset, absent: off', async () => {
-      expect(await pinsCutoff({ query: 'rent help' })).toBe('off');
+    it('pins: flag unset, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' })).toBe('on');
+    });
+    it('pins: flag false, absent: off', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, off)).toBe('off');
     });
     it('pins: flag on, empty query: off', async () => {
       expect(await pinsCutoff({ query: '' }, on)).toBe('off');
