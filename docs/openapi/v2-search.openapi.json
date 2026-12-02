@@ -2116,7 +2116,7 @@
           "service_id": {
             "type": "string",
             "nullable": true,
-            "description": "The service this location belongs to. Pins that share it are copies of one service."
+            "description": "Present on v2 pins only. The service this location belongs to. Pins that share it are copies of one service."
           },
           "service_at_location_id": {
             "type": "string",
@@ -2154,7 +2154,6 @@
         },
         "required": [
           "id",
-          "service_id",
           "service_at_location_id",
           "name",
           "physical_address",
