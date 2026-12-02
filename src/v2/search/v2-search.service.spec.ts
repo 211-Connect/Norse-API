@@ -95,6 +95,7 @@ function build(opts: {
   ruleV1?: string;
   /** V2_WEAK_FALLBACK. Default 'false' here so the older suites test the switch-off path. */
   weakFallback?: string;
+  cutoffWindow?: string;
   answerCache?: V2AnswerCache;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
@@ -124,7 +125,9 @@ function build(opts: {
             ? 'weakFallback' in opts
               ? opts.weakFallback
               : 'false'
-            : undefined,
+            : k === 'V2_CUTOFF_WINDOW'
+              ? opts.cutoffWindow
+              : undefined,
     } as unknown as ConfigService,
     opts.answerCache ??
       ({
@@ -279,23 +282,67 @@ describe('V2SearchService', () => {
     expect(final.rankingVersion).toBe(started.rankingVersion);
   });
 
-  describe('relevance_cutoff (off by default)', () => {
-    const cutoffOf = async (query: Partial<V2SearchQueryDto>) => {
-      const { service, searchHybrid } = build({});
+  describe('relevance_cutoff default follows V2_CUTOFF_WINDOW', () => {
+    const cutoffOf = async (
+      query: Partial<V2SearchQueryDto>,
+      cutoffWindow?: string,
+    ) => {
+      const { service, searchHybrid } = build({ cutoffWindow });
       await service.search({ headers, query: dto(query) });
       return searchHybrid.mock.calls[0][0].query.relevance_cutoff;
     };
-    it('text: the default off reaches the search', async () => {
-      expect(await cutoffOf({ query: 'rent help' })).toBe('off');
+    const on = 'true';
+    const off = 'false';
+    it('flag unset, absent: on (default)', async () => {
+      expect(await cutoffOf({ query: 'rent help' })).toBe('on');
     });
-    it('text: caller on reaches the search', async () => {
+    it('flag false, absent: off (explicit off switch)', async () => {
+      expect(await cutoffOf({ query: 'rent help' }, off)).toBe('off');
+    });
+    it('flag false, caller on: on', async () => {
       expect(
-        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }),
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }, off),
       ).toBe('on');
     });
-    it('empty query (browse): off', async () => {
-      expect(await cutoffOf({ query: '' })).toBe('off');
-      expect(await cutoffOf({ query: '   ' })).toBe('off');
+    it('flag unset, caller off: off', async () => {
+      expect(
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }),
+      ).toBe('off');
+    });
+    it('flag on, absent: on', async () => {
+      expect(await cutoffOf({ query: 'rent help' }, on)).toBe('on');
+    });
+    it('flag on, caller off: off', async () => {
+      expect(
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }, on),
+      ).toBe('off');
+    });
+    const pinsCutoff = async (
+      query: Partial<V2SearchQueryDto>,
+      cutoffWindow?: string,
+    ) => {
+      const searchPins = jest
+        .fn()
+        .mockResolvedValue({ total: 0, truncated: false, pins: [] });
+      const { service } = build({ cutoffWindow, searchPins });
+      await service.pins({ headers, query: dto(query) });
+      return searchPins.mock.calls[0][0].query.relevance_cutoff;
+    };
+    it('pins match the list: flag on, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, on)).toBe('on');
+    });
+    it('pins: flag unset, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' })).toBe('on');
+    });
+    it('pins: flag false, absent: off', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, off)).toBe('off');
+    });
+    it('pins: flag on, empty query: off', async () => {
+      expect(await pinsCutoff({ query: '' }, on)).toBe('off');
+    });
+    it('flag on, empty query (browse): off', async () => {
+      expect(await cutoffOf({ query: '' }, on)).toBe('off');
+      expect(await cutoffOf({ query: '   ' }, on)).toBe('off');
     });
   });
 
@@ -3566,6 +3613,6 @@ describe('V2SearchService weak-match closest results (V2_WEAK_FALLBACK)', () => 
     expect(textCallsOf().length).toBeLessThanOrEqual(2);
     expect(
       textCallsOf().filter((c) => c.query.relevance_cutoff === 'off'),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 });

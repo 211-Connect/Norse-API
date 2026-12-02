@@ -81,7 +81,7 @@ describe('logger config', () => {
           .pinoHttp as pino.LoggerOptions;
         expect(options.transport).toMatchObject({
           target: 'pino-pretty',
-          options: { ignore: 'context' },
+          options: { ignore: 'context,pid,hostname' },
         });
       } finally {
         if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
