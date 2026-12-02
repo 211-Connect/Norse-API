@@ -1545,6 +1545,7 @@ export class HybridSearchService {
     let fusedIds: string[] | undefined;
     let judges: Judges | undefined;
     let nearby: 'some' | 'none' | undefined;
+    let probeFallback = false;
     let nameHits: NameHits | undefined;
     let claimOrder: string[] | undefined;
     if (fuseEligible) {
@@ -1574,6 +1575,7 @@ export class HybridSearchService {
       claimOrder = fusedOrder.claimIds;
       if (fusedCut) {
         if (fusedOrder.cutScores === undefined) {
+          probeFallback = true;
           await runCutoffProbe(boostActive ? boostTerms : undefined);
         } else {
           const cut = cutFused({
@@ -1595,7 +1597,11 @@ export class HybridSearchService {
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
-      if (fusedIds !== undefined && fusedOrder.meters !== undefined) {
+      if (
+        !probeFallback &&
+        fusedIds !== undefined &&
+        fusedOrder.meters !== undefined
+      ) {
         nearby = nearbyOf(fusedIds, fusedOrder.meters, NEARBY_EDGE_MILES);
       }
 
@@ -2233,6 +2239,9 @@ export class HybridSearchService {
       .filter((h): h is typeof h & { _id: string } => h._id !== undefined)
       .flatMap((h) => {
         const value = h.sort?.[0];
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+          throw new Error('proximity sort value unreadable');
+        }
         // Elasticsearch sorts a doc with no point last, with a huge value.
         return typeof value === 'number' &&
           Number.isFinite(value) &&

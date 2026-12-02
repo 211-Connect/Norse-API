@@ -164,7 +164,7 @@ Everything here is v2 with a text query. v1 and an empty query do not change.
   under 25 miles (Norse shows "We didn't find good matches nearby."), else
   `some`. Phone and online services do not count. Absent when there is no
   point, an area search, another sort, a weak match, the switch off or the
-  distance read failed (a failed read is never `none`).
+  distance read failed or was unreadable (a failed read is never `none`), or the cut fell back to the probe. Crisis and name-claim pins are not counted.
 - **Kept set:** the first 100 ids of the fused order. The page request filters
   to those ids, so `hits.total` is the kept count and a page past the 100th
   result is empty. There is no summed tail.

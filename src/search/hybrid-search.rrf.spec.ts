@@ -463,6 +463,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(requests.filter(isProximity)).toHaveLength(0);
     });
 
+    it('NF10. distance sort, an unreadable distance value: no nearby, never none', async () => {
+      proximityMeters = { a: NaN, b: NaN, c: NaN, d: NaN };
+      expect((await nearest()).nearby).toBeUndefined();
+    });
+
     it('NF9. distance sort, the proximity request fails: same order, no nearby', async () => {
       mode = 'reject-proximity';
       const result = await nearest();
