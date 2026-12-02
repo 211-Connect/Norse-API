@@ -1919,7 +1919,11 @@ export class HybridSearchService {
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
-          ...scoredHits(response.hits.hits, RRF_LIST_SIZE),
+          ...scoredHits(
+            response.hits.hits,
+            RRF_LIST_SIZE,
+            isPartialElasticsearchResult(response),
+          ),
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
             names: {

@@ -194,6 +194,11 @@ describe('scoredHits', () => {
     expect(scores.complete).toBe(true);
   });
 
+  it('marks a timed-out or partial list as not complete', () => {
+    const scores = scoredHits([{ _id: 'a', _score: 5 }], 100, true);
+    expect(scores.complete).toBe(false);
+  });
+
   it('marks a list that filled its size as not complete', () => {
     const hits = Array.from({ length: 3 }, (_, i) => ({
       _id: `h${i}`,

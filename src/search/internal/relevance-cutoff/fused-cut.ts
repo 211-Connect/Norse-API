@@ -23,6 +23,7 @@ export const NO_LEXICAL_LIST_SCORES: ListScores = {
 export const scoredHits = (
   hits: { _id?: string | null; _score?: number | null }[],
   listSize: number,
+  partial = false,
 ): ListScores => {
   const finite = hits.flatMap((h) =>
     typeof h._id === 'string' &&
@@ -33,7 +34,7 @@ export const scoredHits = (
   );
   return {
     scores: new Map(finite),
-    complete: hits.length < listSize,
+    complete: !partial && hits.length < listSize,
     floor: finite.length > 0 ? Math.min(...finite.map(([, s]) => s)) : 0,
   };
 };
