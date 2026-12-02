@@ -207,7 +207,7 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
-      'Other locations of the same service in the results population (the "+N locations" link). Present only when `grouped_by` is `service`.',
+      'Other locations of the same service among the top 100 matches (the "and other locations" link). Present only when `grouped_by` is `service`.',
   })
   also_at_count?: number;
 }
