@@ -329,6 +329,11 @@ export class V2SearchService {
     );
   }
 
+  /** Weak match shows the closest results instead of 0; unset = on. */
+  private weakFallback(): boolean {
+    return envFlag(this.configService.get<string>('V2_WEAK_FALLBACK'), true);
+  }
+
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
     return this.ruleV1()
@@ -716,6 +721,7 @@ export class V2SearchService {
       by_code: firstCounts ?? null,
     };
 
+    let weakRanked = false;
     if (weak && callerNeeds.length === 0) {
       // No pick yet: no results, and a no_match question. The counts come
       // from a text-free call over the question's need codes.
@@ -724,8 +730,59 @@ export class V2SearchService {
         rulesRequest,
         tenantContext,
       );
+      const closest =
+        this.weakFallback() &&
+        decision.emergency_band !== 'popup' &&
+        rulesRequest.urgency !== 'U-0';
       response = emptyResults(firstResponse);
       counts = { total: 0, by_code: null };
+      if (closest) {
+        weakRanked = true;
+        if ((firstResponse.search.hits.hits ?? []).length > 0) {
+          response = firstResponse;
+          counts = { total: countedTotal(first), by_code: null };
+        } else {
+          try {
+            const fallback = await withSpan('v2.retrieval.weak_fallback', () =>
+              this.runSearch(
+                {
+                  ...withoutEarly,
+                  query: {
+                    ...hybridCall.query,
+                    relevance_cutoff: 'off',
+                  } as SearchResourcesQueryDto,
+                  needScores: [],
+                  selectedNeeds: undefined,
+                  countCodes: undefined,
+                },
+                headers,
+              ),
+            );
+            const {
+              needCounts: _fn,
+              judges: _fj,
+              totalCounted: _ft,
+              needCountsFailed: _fc,
+              nameClaim: _fnc,
+              ...fallbackResponse
+            } = fallback;
+            void _fn;
+            void _fj;
+            void _ft;
+            void _fc;
+            void _fnc;
+            response = fallbackResponse;
+            partial ||= isPartial(fallback);
+            counts = { total: countedTotal(fallback), by_code: null };
+          } catch (error) {
+            totalLogger.warn(
+              `weak-match fallback failed: ${(error as Error).message}`,
+            );
+            partial = true;
+            counts = { total: null, by_code: null };
+          }
+        }
+      }
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
           this.runSearch(
@@ -747,7 +804,7 @@ export class V2SearchService {
         );
         partial ||= isPartial(second);
         counts = {
-          total: countedTotal(second),
+          total: weakRanked ? counts.total : countedTotal(second),
           by_code: second.needCounts ?? null,
         };
       }
@@ -900,6 +957,8 @@ export class V2SearchService {
       nameFailed ||
       (ruleV1 && partial) ||
       crisisPinsFailed === true;
-    return decision.cacheable && !degraded ? result : markNotStorable(result);
+    return decision.cacheable && !degraded && !weakRanked
+      ? result
+      : markNotStorable(result);
   }
 }
