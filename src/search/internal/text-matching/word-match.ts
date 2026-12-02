@@ -102,6 +102,26 @@ export function withinOneEdit(a: string, b: string): boolean {
   return s.slice(i) === l.slice(i + 1);
 }
 
+export function withinEdits(a: string, b: string, max: number): boolean {
+  if (Math.abs(a.length - b.length) > max) return false;
+  let older: number[] = [];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const change = a[i - 1] === b[j - 1] ? 0 : 1;
+      let d = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + change);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d = Math.min(d, older[j - 2] + 1);
+      }
+      row.push(d);
+    }
+    older = prev;
+    prev = row;
+  }
+  return prev[b.length] <= max;
+}
+
 /** The stem rule, or (5+ letters) a one-edit typo of a word of 4+ letters. */
 export function holdsWord(t: string, words: Set<string>): boolean {
   const stem = t.slice(0, Math.max(4, t.length - 2));
