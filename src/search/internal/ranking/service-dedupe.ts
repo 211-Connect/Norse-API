@@ -64,6 +64,7 @@ export function contentKeyOf(source: unknown): string | undefined {
       ? s.summary
       : s?.service?.summary,
   );
+  if (summary === '') return undefined;
   const summaryHash = createHash('sha1')
     .update(summary)
     .digest('hex')

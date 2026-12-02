@@ -100,6 +100,15 @@ describe('contentKeyOf', () => {
     summary,
   });
 
+  it('gives no content key without a summary, so look-alike organizations stay apart', () => {
+    expect(
+      contentKeyOf(doc('Housing', 'Families in Crisis', '')),
+    ).toBeUndefined();
+    expect(
+      contentKeyOf(doc('Housing', 'Families in Transition', '')),
+    ).toBeUndefined();
+  });
+
   it('gives one key to location copies of the same service', () => {
     expect(
       contentKeyOf(doc('Food Bank', 'Sea Mar in Grays Harbor', 'Free food.')),
@@ -149,7 +158,9 @@ describe('serviceKeyOf with a content key', () => {
       service_id: 'svc-1',
       service: { name: 'A' },
       organization: { name: 'O' },
+      summary: 'Helps.',
     };
+    expect(contentKeyOf(source)).toBeDefined();
     expect(serviceKeyOf('doc-1', source)).toBe(contentKeyOf(source));
   });
 });
