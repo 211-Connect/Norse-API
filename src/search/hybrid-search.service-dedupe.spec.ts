@@ -2,7 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
-import { SERVICE_KEY_SOURCE } from './internal/ranking/service-dedupe';
+import {
+  FOLLOWERS_PER_GROUP,
+  FOLLOWERS_PER_PAGE,
+  PINS_PER_GROUP,
+  SERVICE_KEY_SOURCE,
+  publicGroupKey,
+} from './internal/ranking/service-dedupe';
 import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -24,7 +30,7 @@ const taxonomyResponse = {
 
 type Doc = { service?: string; meters?: number; content?: string };
 
-const DOCS: Record<string, Doc> = {
+const BASE_DOCS: Record<string, Doc> = {
   a: { service: 'S', meters: 9000 },
   b: { service: 'S', meters: 100 },
   c: { service: 'T', meters: 5000 },
@@ -36,14 +42,16 @@ const DOCS: Record<string, Doc> = {
   w2: { content: 'food', meters: 200 },
   w3: { content: 'rent', meters: 100 },
 };
+let DOCS: Record<string, Doc> = BASE_DOCS;
 const DEFAULT_UNIVERSE = ['a', 'b', 'c', 'x', 'solo'];
 
 const COORDS = [-87.6, 41.9];
 
-describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
+describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
   let service: HybridSearchService;
   let requests: any[];
-  let dedupeFlag: string | undefined;
+  let foldFlag: string | undefined;
+  let followersMode: 'ok' | 'reject' | 'missing';
   let keyword: string[];
   let vector: string[];
   let crisis: string[];
@@ -67,6 +75,13 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
     r._source === false &&
     Array.isArray(r.sort) &&
     r.query?.bool?.filter?.some?.((f: any) => f.ids);
+  const isFollowers = (r: any) =>
+    r.from === 0 &&
+    !('sort' in r) &&
+    !('aggs' in r) &&
+    r.track_total_hits === false &&
+    r.query?.bool?.filter?.length === 1 &&
+    r.query.bool.filter[0].ids !== undefined;
   const isCount = (r: any) => r.size === 0 && r.aggs?.need_counts;
   const isCrisis = (r: any) =>
     r.size === 100 && JSON.stringify(r.query).includes('"RP-1500"');
@@ -130,6 +145,30 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
               _id: id,
               _source: sourceOf(id, true),
               ...(geo && { sort: [distanceOf(id)] }),
+            })),
+          },
+        });
+      }
+      if (isFollowers(req)) {
+        if (followersMode === 'reject') {
+          return Promise.reject(new Error('followers down'));
+        }
+        const wanted: string[] = req.query.bool.filter[0].ids.values;
+        const returned = (
+          followersMode === 'missing' ? wanted.slice(1) : wanted
+        )
+          .slice()
+          .reverse();
+        return Promise.resolve({
+          took: 1,
+          timed_out: false,
+          _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+          hits: {
+            hits: returned.map((id) => ({
+              _index: 'hybrid_search_resources_en',
+              _id: id,
+              _score: 1,
+              _source: { name: id, ...sourceOf(id, true), facets: {} },
             })),
           },
         });
@@ -224,7 +263,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return 'false';
-              if (key === 'V2_SERVICE_DEDUPE') return dedupeFlag;
+              if (key === 'V2_SERVICE_FOLD') return foldFlag;
               return undefined;
             }),
           },
@@ -258,6 +297,27 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       .mockImplementation(() => undefined);
   };
 
+  const leaders = (response: any): any[] =>
+    response.search.hits.hits.filter((h: any) => !h.folded);
+  const ids = (response: any): string[] =>
+    response.search.hits.hits.map((h: any) => h._id);
+
+  const addGroup = (
+    prefix: string,
+    count: number,
+    metersFrom: number,
+    step = 10,
+  ): string[] => {
+    const added: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = `${prefix}${i}`;
+      DOCS[id] = { service: prefix, meters: metersFrom + i * step };
+      added.push(id);
+    }
+    universe = [...universe, ...added];
+    return added;
+  };
+
   const baseQuery = {
     query: 'food shelf',
     page: 1,
@@ -284,7 +344,9 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
   ): Promise<any> => service.searchHybrid(options(queryOverrides, extra));
 
   beforeEach(async () => {
-    dedupeFlag = 'true';
+    DOCS = { ...BASE_DOCS };
+    foldFlag = undefined;
+    followersMode = 'ok';
     keyword = ['a', 'b', 'c'];
     vector = ['a', 'b'];
     crisis = [];
@@ -295,14 +357,14 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
 
   describe('gate off', () => {
     beforeEach(async () => {
-      dedupeFlag = undefined;
+      foldFlag = 'false';
       await build();
     });
 
-    it.each([undefined, 'false', 'no'])(
-      "sends today's requests with the flag %s",
+    it.each(['false', 'FALSE'])(
+      "sends today's requests with the fold switch %s",
       async (flag) => {
-        dedupeFlag = flag;
+        foldFlag = flag;
         const response = await run({ coords: COORDS });
 
         const lists = requests.filter(isList);
@@ -332,7 +394,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
 
   describe('group_by gate', () => {
     it.each([undefined, 'location'])(
-      'does not group with the flag on and group_by %s',
+      'does not group with the fold on and group_by %s',
       async (groupBy) => {
         const response = await run({ coords: COORDS }, { groupBy });
 
@@ -346,15 +408,15 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       },
     );
 
-    it('groups with the flag on and group_by service, and says so', async () => {
+    it('groups with the fold on and group_by service, and says so', async () => {
       const response = await run({ coords: COORDS });
 
       expect(requests.some(isCopies)).toBe(true);
       expect(response.groupedBy).toBe('service');
     });
 
-    it('does not group with the flag off, whatever group_by says', async () => {
-      dedupeFlag = undefined;
+    it('does not group with the fold off, whatever group_by says', async () => {
+      foldFlag = 'false';
       await build();
       const response = await run({ coords: COORDS });
 
@@ -379,7 +441,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
 
       expect(mainIds()).toEqual(['b', 'c']);
       expect(pinnedIds()).toEqual(['b', 'c']);
-      const hits = response.search.hits.hits;
+      const hits = leaders(response);
       expect(hits.map((h: any) => h.also_at_count)).toEqual([1, 0]);
       expect(response.search.hits.total.value).toBe(2);
       const copies = requests.filter(isCopies);
@@ -395,9 +457,9 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       expect(mainIds()).toEqual(['a', 'c']);
       const copies = requests.filter(isCopies);
       expect(copies[0].sort).toEqual(['_doc']);
-      expect(
-        response.search.hits.hits.map((h: any) => h.also_at_count),
-      ).toEqual([1, 0]);
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
     });
 
     it('folds docs with different service ids that share name, org and summary', async () => {
@@ -407,9 +469,9 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       const response = await run({ coords: COORDS });
 
       expect(mainIds()).toEqual(['w2', 'w3']);
-      expect(
-        response.search.hits.hits.map((h: any) => h.also_at_count),
-      ).toEqual([1, 0]);
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
     });
 
     it('does not count a copy outside the fetched lists', async () => {
@@ -447,9 +509,9 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       const response = await run({ coords: COORDS });
 
       expect(mainIds()).toEqual(['a', 'c']);
-      expect(
-        response.search.hits.hits.map((h: any) => h.also_at_count),
-      ).toEqual([1, 0]);
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('RRF copies failed or incomplete'),
       );
@@ -531,7 +593,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
 
   describe('map pins', () => {
     it('hold every copy of each kept service when the gate is on', async () => {
-      const request = await service.buildPinsRequest(
+      const { request } = await service.buildPinsRequest(
         options({ coords: COORDS }),
       );
 
@@ -541,15 +603,275 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
     });
 
     it('are the doc-level fused ids when the gate is off', async () => {
-      dedupeFlag = undefined;
+      foldFlag = 'false';
       await build();
-      const request = await service.buildPinsRequest(
+      const { request } = await service.buildPinsRequest(
         options({ coords: COORDS }),
       );
 
       expect(requests.some(isCopies)).toBe(false);
       const pinned = (request.query as any).pinned;
       expect(pinned.ids).toEqual(['a', 'b', 'c']);
+    });
+  });
+
+  describe('fold', () => {
+    const FIELDS = ['group_key', 'folded', 'group_size', 'group_total'];
+    const followerRequests = () => requests.filter(isFollowers);
+    const keyOf = (key: string) => publicGroupKey('tenant-a', key);
+
+    it('puts followers after their leader, then the next leader', async () => {
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(['b', 'a', 'c']);
+      const [b, a, c] = response.search.hits.hits;
+      expect(b.group_key).toBe(keyOf('S'));
+      expect(a.group_key).toBe(keyOf('S'));
+      expect(c.group_key).toBe(keyOf('T'));
+      expect(b.folded).toBeUndefined();
+      expect(a.folded).toBe(true);
+      expect(c.folded).toBeUndefined();
+      expect(b.group_size).toBe(2);
+      expect(b.also_at_count).toBe(1);
+      expect(b.group_total).toBeUndefined();
+      expect(c.group_size).toBe(1);
+      expect(c.also_at_count).toBe(0);
+      expect(a.group_size).toBeUndefined();
+      expect(response.search.hits.total.value).toBe(2);
+      expect(followerRequests()).toHaveLength(1);
+    });
+
+    it('sends the follower request without sort, aggs or total count', async () => {
+      await run({ coords: COORDS });
+
+      const [req] = followerRequests();
+      expect(req.size).toBe(1);
+      expect(req.query).toEqual({
+        bool: { filter: [{ ids: { values: ['a'] } }] },
+      });
+      expect('sort' in req).toBe(false);
+      expect('aggs' in req).toBe(false);
+      expect(req.track_total_hits).toBe(false);
+    });
+
+    it('caps followers per group and reports the group total', async () => {
+      universe = [];
+      const g = addGroup('G', 16, 100);
+      keyword = g;
+      vector = [];
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(g.slice(0, 1 + FOLLOWERS_PER_GROUP));
+      const [leader] = response.search.hits.hits;
+      expect(leader.group_size).toBe(11);
+      expect(leader.group_total).toBe(16);
+      expect(leader.also_at_count).toBe(10);
+    });
+
+    it('spends a page budget of followers in leader order', async () => {
+      universe = [];
+      const groups = Array.from({ length: 12 }, (_, i) =>
+        addGroup(`P${i}_`, 11, 100 + i * 1000),
+      );
+      keyword = groups.flat();
+      vector = [];
+      const response = await run({ coords: COORDS });
+
+      const hits = response.search.hits.hits;
+      expect(hits.filter((h: any) => h.folded)).toHaveLength(
+        FOLLOWERS_PER_PAGE,
+      );
+      const lead = leaders(response);
+      expect(lead).toHaveLength(12);
+      expect(lead[9].group_size).toBe(11);
+      for (const h of [lead[10], lead[11]]) {
+        expect(h.group_size).toBe(1);
+        expect(h.group_total).toBe(11);
+      }
+      expect(followerRequests()[0].size).toBe(FOLLOWERS_PER_PAGE);
+    });
+
+    describe('reach cap', () => {
+      const setup = () => {
+        universe = [];
+        const near = addGroup('R', 13, 100);
+        DOCS.Rfar = { service: 'R', meters: 100000 };
+        universe.push('Rfar');
+        keyword = [...near, 'Rfar'];
+        vector = [];
+        return near;
+      };
+
+      it('drops a copy past 50 miles with coords and no distance', async () => {
+        setup();
+        const response = await run({ coords: COORDS });
+
+        expect(ids(response)).not.toContain('Rfar');
+        expect(response.search.hits.hits[0].group_total).toBe(13);
+      });
+
+      it('leaves the copy to the filters when a distance is sent', async () => {
+        setup();
+        const response = await run({ coords: COORDS, distance: 25 });
+
+        expect(response.search.hits.hits[0].group_total).toBe(14);
+      });
+
+      it('does not apply without coords', async () => {
+        setup();
+        const response = await run();
+
+        expect(response.search.hits.hits[0].group_total).toBe(14);
+      });
+    });
+
+    it('orders followers by fused rank without coords', async () => {
+      universe = ['a', 'b', 'c1', 'c2'];
+      keyword = ['c2', 'a', 'b', 'c1'];
+      vector = ['b'];
+      const response = await run();
+
+      expect(ids(response)).toEqual(['b', 'c2', 'a', 'c1']);
+    });
+
+    it('returns leaders only when the follower read fails', async () => {
+      followersMode = 'reject';
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(['b', 'c']);
+      for (const h of response.search.hits.hits) {
+        expect(h.group_key).toBeDefined();
+        expect(h.group_size).toBeUndefined();
+        expect(h.group_total).toBeUndefined();
+        expect(h.also_at_count).toBeUndefined();
+        expect(h.folded).toBeUndefined();
+      }
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('RRF followers failed, leaders only'),
+      );
+      expect(noted).toHaveBeenCalled();
+      noted.mockRestore();
+    });
+
+    it('skips a follower the read did not return', async () => {
+      followersMode = 'missing';
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(['b', 'c']);
+      expect(response.search.hits.hits[0].group_size).toBe(1);
+    });
+
+    it('makes no follower call when the copy read failed', async () => {
+      copiesMode = 'reject';
+      const response = await run({ coords: COORDS });
+
+      expect(followerRequests()).toHaveLength(0);
+      for (const h of response.search.hits.hits) {
+        expect(h.group_key).toBeDefined();
+        expect(h.group_size).toBeUndefined();
+        expect(h.group_total).toBeUndefined();
+        expect(h.folded).toBeUndefined();
+      }
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
+    });
+
+    it.each([
+      ['group_by location', { groupBy: 'location' }, undefined],
+      ['the fold switched off', {}, 'false'],
+    ])('adds nothing with %s', async (_label, extra, flag) => {
+      foldFlag = flag;
+      await build();
+      const response = await run({ coords: COORDS }, extra);
+
+      expect(followerRequests()).toHaveLength(0);
+      for (const h of response.search.hits.hits) {
+        for (const field of [...FIELDS, 'also_at_count']) {
+          expect(h).not.toHaveProperty(field);
+        }
+      }
+    });
+
+    it('never repeats a follower that is also a leader', async () => {
+      DOCS.c3 = { service: 'S', meters: 500 };
+      universe = ['c1', 'c2', 'c3', 'x'];
+      crisis = ['c1', 'c2'];
+      keyword = ['c2', 'c3', 'x'];
+      vector = ['c2'];
+      const response = await run(
+        { coords: COORDS },
+        { crisisPins: { count: 2, preferSelfHarm: false } },
+      );
+
+      const all = ids(response);
+      expect(new Set(all).size).toBe(all.length);
+      expect(all).toEqual(expect.arrayContaining(['c1', 'c2']));
+    });
+
+    it('keeps a crisis pinned leader first', async () => {
+      crisis = ['c1'];
+      universe = ['c1', 'c2', 'x'];
+      keyword = ['c2', 'x'];
+      vector = ['c2'];
+      const response = await run(
+        { coords: COORDS },
+        { crisisPins: { count: 1, preferSelfHarm: false } },
+      );
+
+      expect(ids(response)[0]).toBe('c1');
+      expect(response.search.hits.hits[0].folded).toBeUndefined();
+    });
+
+    it('gives twin tenants different group keys', async () => {
+      const a = await run({ coords: COORDS });
+      const b = await run(
+        { coords: COORDS },
+        { headers: { ...headers, 'x-tenant-id': 'tenant-b' } },
+      );
+
+      expect(a.search.hits.hits[0].group_key).toBe(keyOf('S'));
+      expect(b.search.hits.hits[0].group_key).toBe(
+        publicGroupKey('tenant-b', 'S'),
+      );
+      expect(b.search.hits.hits[0].group_key).not.toBe(
+        a.search.hits.hits[0].group_key,
+      );
+    });
+
+    describe('pins', () => {
+      it('hold up to 11 copies of a group with one group key, leader first', async () => {
+        universe = [];
+        const g = addGroup('G', 20, 100);
+        DOCS.Gfar = { service: 'G', meters: 100000 };
+        universe.push('Gfar');
+        keyword = [...g, 'Gfar'];
+        vector = [];
+        const { request, groupKeyOfDoc } = await service.buildPinsRequest(
+          options({ coords: COORDS }),
+        );
+
+        const filter = (request.query as any).bool.filter;
+        const pinIds = filter.find((f: any) => f.ids).ids.values as string[];
+        expect(pinIds).toHaveLength(PINS_PER_GROUP);
+        expect(pinIds[0]).toBe('G0');
+        expect(pinIds).not.toContain('Gfar');
+        for (const id of pinIds) {
+          expect(groupKeyOfDoc!.get(id)).toBe(keyOf('G'));
+        }
+        expect(groupKeyOfDoc!.has('Gfar')).toBe(false);
+      });
+
+      it('return no group key map when the fold is off', async () => {
+        foldFlag = 'false';
+        await build();
+        const result = await service.buildPinsRequest(
+          options({ coords: COORDS }),
+        );
+
+        expect(result.groupKeyOfDoc).toBeUndefined();
+      });
     });
   });
 });

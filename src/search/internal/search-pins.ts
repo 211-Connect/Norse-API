@@ -43,6 +43,7 @@ export const toPinsRequest = (request: SearchRequest): SearchRequest => {
 
 export const toPinsResponse = (
   data: EsSearchResponse<SearchSource>,
+  groupKeyOfDoc?: ReadonlyMap<string, string>,
 ): SearchPinsResponseDto => {
   const { total: hitsTotal } = data.hits;
   const total =
@@ -58,6 +59,8 @@ export const toPinsResponse = (
     // `exists` passes values that don't parse, such as a malformed legacy point.
     if (!point) return [];
 
+    const groupKey = groupKeyOfDoc?.get(hit._id as string);
+
     return [
       {
         id: hit._id as string,
@@ -68,6 +71,7 @@ export const toPinsResponse = (
         name: hit._source?.name ?? null,
         physical_address: hit._source?.location?.physical_address ?? null,
         coordinates: [point.lon, point.lat],
+        ...(groupKey === undefined ? {} : { group_key: groupKey }),
       },
     ];
   });

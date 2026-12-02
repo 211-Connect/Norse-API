@@ -1,6 +1,7 @@
 import {
   contentKeyOf,
   pickShown,
+  publicGroupKey,
   serviceKeyOf,
   toServiceItemWeights,
   toServiceList,
@@ -162,5 +163,65 @@ describe('serviceKeyOf with a content key', () => {
     };
     expect(contentKeyOf(source)).toBeDefined();
     expect(serviceKeyOf('doc-1', source)).toBe(contentKeyOf(source));
+  });
+});
+
+describe('contentKeyOf with description', () => {
+  const source = (extra: Record<string, unknown>) => ({
+    organization: { name: 'Helpers Inc' },
+    ...extra,
+    service: { name: 'Food Help', ...(extra.service as object) },
+  });
+
+  it('uses the description when the summary is empty', () => {
+    const withDescription = contentKeyOf(
+      source({ service: { description: 'Free meals' } }),
+    );
+    expect(withDescription).toMatch(/^c:/);
+    const other = contentKeyOf(
+      source({ service: { description: 'Free rides' } }),
+    );
+    expect(other).not.toBe(withDescription);
+  });
+
+  it('lets the summary win over the description', () => {
+    const a = contentKeyOf(
+      source({ summary: 'Hot meals', service: { description: 'One' } }),
+    );
+    const b = contentKeyOf(
+      source({ summary: 'Hot meals', service: { description: 'Two' } }),
+    );
+    expect(a).toBeDefined();
+    expect(a).toBe(b);
+  });
+
+  it('stays undefined with no summary and no description', () => {
+    expect(contentKeyOf(source({}))).toBeUndefined();
+  });
+
+  it('stays undefined with an empty name or organization', () => {
+    expect(
+      contentKeyOf({
+        service: { name: '', description: 'x' },
+        organization: { name: 'Org' },
+      }),
+    ).toBeUndefined();
+    expect(
+      contentKeyOf({
+        service: { name: 'N', description: 'x' },
+        organization: { name: '' },
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe('publicGroupKey', () => {
+  it('is 12 hex characters and stable', () => {
+    expect(publicGroupKey('t1', 'k')).toMatch(/^[0-9a-f]{12}$/);
+    expect(publicGroupKey('t1', 'k')).toBe(publicGroupKey('t1', 'k'));
+  });
+
+  it('differs between tenants for the same key', () => {
+    expect(publicGroupKey('t1', 'k')).not.toBe(publicGroupKey('t2', 'k'));
   });
 });

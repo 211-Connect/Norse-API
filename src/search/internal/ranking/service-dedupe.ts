@@ -1,9 +1,15 @@
 import { createHash } from 'node:crypto';
 
+export const FOLLOWERS_PER_GROUP = 10;
+export const FOLLOWERS_PER_PAGE = 100;
+export const PINS_PER_GROUP = 11;
+export const FOLLOWER_MAX_METERS = 50 * 1609.344;
+
 export const SERVICE_KEY_SOURCE = [
   'service_id',
   'service.name',
   'service.summary',
+  'service.description',
   'summary',
   'organization.name',
 ];
@@ -50,7 +56,11 @@ function organizationCore(value: unknown): string {
 type KeySource = {
   service_id?: unknown;
   summary?: unknown;
-  service?: { name?: unknown; summary?: unknown } | null;
+  service?: {
+    name?: unknown;
+    summary?: unknown;
+    description?: unknown;
+  } | null;
   organization?: { name?: unknown } | null;
 };
 
@@ -59,17 +69,26 @@ export function contentKeyOf(source: unknown): string | undefined {
   const name = normalizeText(s?.service?.name);
   const org = organizationCore(s?.organization?.name);
   if (name === '' || org === '') return undefined;
-  const summary = normalizeText(
+  const summaryText = normalizeText(
     typeof s?.summary === 'string' && s.summary !== ''
       ? s.summary
       : s?.service?.summary,
   );
+  const summary =
+    summaryText !== '' ? summaryText : normalizeText(s?.service?.description);
   if (summary === '') return undefined;
   const summaryHash = createHash('sha1')
     .update(summary)
     .digest('hex')
     .slice(0, 12);
   return `c:${name}\u0001${org}\u0001${summaryHash}`;
+}
+
+export function publicGroupKey(tenantId: string, key: string): string {
+  return createHash('sha1')
+    .update(`${tenantId}\u0001${key}`)
+    .digest('hex')
+    .slice(0, 12);
 }
 
 export function serviceKeyOf(id: string, source: unknown): string {

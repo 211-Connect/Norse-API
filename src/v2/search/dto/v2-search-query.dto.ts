@@ -226,11 +226,11 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
 
   @ApiPropertyOptional({
     enum: V2_GROUP_BY_VALUES,
-    default: 'location',
+    default: 'service',
     description:
-      '`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.',
+      '`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.',
   })
   @IsOptional()
   @IsIn(V2_GROUP_BY_VALUES)
-  group_by: (typeof V2_GROUP_BY_VALUES)[number] = 'location';
+  group_by: (typeof V2_GROUP_BY_VALUES)[number] = 'service';
 }

@@ -523,9 +523,9 @@ export class V2SearchService {
     const key = answerCacheKey({
       ...args,
       ruleV1: this.ruleV1(),
-      serviceGrouping: envFlag(
-        this.configService.get<string>('V2_SERVICE_DEDUPE'),
-        false,
+      serviceFold: envFlag(
+        this.configService.get<string>('V2_SERVICE_FOLD'),
+        true,
       ),
     });
     const stored = await this.answerCache.read(key, args.query.query);

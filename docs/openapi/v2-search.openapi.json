@@ -249,9 +249,9 @@
             "name": "group_by",
             "required": false,
             "in": "query",
-            "description": "`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
             "schema": {
-              "default": "location",
+              "default": "service",
               "enum": [
                 "location",
                 "service"
@@ -552,9 +552,9 @@
             "name": "group_by",
             "required": false,
             "in": "query",
-            "description": "`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
             "schema": {
-              "default": "location",
+              "default": "service",
               "enum": [
                 "location",
                 "service"
@@ -873,9 +873,9 @@
             "name": "group_by",
             "required": false,
             "in": "query",
-            "description": "`location` returns one hit per service location. `service` asks for one hit per service, the nearest copy first, with `also_at_count` for the other copies. The server groups only when service grouping is switched on; `grouped_by` in the response says which unit came back.",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with its other locations as follower hits right after it (`folded: true`). `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
             "schema": {
-              "default": "location",
+              "default": "service",
               "enum": [
                 "location",
                 "service"
@@ -1502,7 +1502,27 @@
           },
           "also_at_count": {
             "type": "number",
-            "description": "Other locations of the same service among the top 100 matches (the \"and other locations\" link). Present only when `grouped_by` is `service`."
+            "deprecated": true,
+            "description": "Equal to `group_size` - 1. Use `group_size`."
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names."
+          },
+          "folded": {
+            "type": "number",
+            "enum": [
+              true
+            ],
+            "description": "Followers only: another location of the service of the leader hit before it. Absent on a leader."
+          },
+          "group_size": {
+            "type": "number",
+            "description": "Leaders only: locations of the group in this response (the leader and its followers)."
+          },
+          "group_total": {
+            "type": "number",
+            "description": "Leaders only, and only when a cap cut followers: locations of the group that passed the follower rules. Larger than `group_size`."
           }
         },
         "required": [
@@ -2129,6 +2149,10 @@
             "items": {
               "type": "number"
             }
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Present on a folded search. Pins and hits with the same `group_key` are locations of one service."
           }
         },
         "required": [

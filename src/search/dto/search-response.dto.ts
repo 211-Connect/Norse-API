@@ -200,6 +200,14 @@ export class SearchHit {
   matched_needs?: string[];
 
   also_at_count?: number;
+
+  group_key?: string;
+
+  folded?: true;
+
+  group_size?: number;
+
+  group_total?: number;
 }
 
 export class SearchHitsContainer {

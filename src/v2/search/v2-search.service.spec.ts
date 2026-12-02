@@ -3433,15 +3433,27 @@ describe('V2SearchService group_by', () => {
     expect(searchPins.mock.calls[0][0].query).not.toHaveProperty('group_by');
   });
 
-  it('defaults to location and echoes location', async () => {
-    const { service, searchHybrid } = build({});
+  it('defaults to service and echoes service when the search folded', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
     const res = await service.search({
       headers,
       query: dto({ query: 'food' }),
     });
+    expect(searchHybrid.mock.calls[0][0].groupBy).toBe('service');
+    expect(res.grouped_by).toBe('service');
+    expect(res).not.toHaveProperty('groupedBy');
+  });
+
+  it('group_by=location sends location and echoes location', async () => {
+    const { service, searchHybrid } = build({});
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'location' }),
+    });
     expect(searchHybrid.mock.calls[0][0].groupBy).toBe('location');
     expect(res.grouped_by).toBe('location');
-    expect(res).not.toHaveProperty('groupedBy');
   });
 
   it('echoes service when the search grouped, with the grouped total, facets and need counts', async () => {

@@ -206,10 +206,39 @@ export class V2SearchHitDto {
 
   @ApiPropertyOptional({
     type: Number,
-    description:
-      'Other locations of the same service among the top 100 matches (the "and other locations" link). Present only when `grouped_by` is `service`.',
+    deprecated: true,
+    description: 'Equal to `group_size` - 1. Use `group_size`.',
   })
   also_at_count?: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      'Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names.',
+  })
+  group_key?: string;
+
+  @ApiPropertyOptional({
+    type: 'boolean',
+    enum: [true],
+    description:
+      'Followers only: another location of the service of the leader hit before it. Absent on a leader.',
+  })
+  folded?: true;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Leaders only: locations of the group in this response (the leader and its followers).',
+  })
+  group_size?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Leaders only, and only when a cap cut followers: locations of the group that passed the follower rules. Larger than `group_size`.',
+  })
+  group_total?: number;
 }
 
 export class V2HitsTotalDto {

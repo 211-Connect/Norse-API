@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PhysicalAddressDto } from './search-response.dto';
 
 export class SearchPinDto {
@@ -30,6 +30,13 @@ export class SearchPinDto {
     example: [-77.43, 37.54],
   })
   coordinates: [number, number];
+
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      'Present on a folded search. Pins and hits with the same `group_key` are locations of one service.',
+  })
+  group_key?: string;
 }
 
 export class SearchPinsResponseDto {

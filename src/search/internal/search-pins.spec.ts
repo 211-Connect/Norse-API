@@ -76,6 +76,20 @@ describe('toPinsResponse', () => {
     });
   });
 
+  it('sets group_key only on a pin whose id has one', () => {
+    const { pins } = toPinsResponse(
+      response([hit('a', [-77.4, 37.5]), hit('b', [-77.4, 37.5])], 2),
+      new Map([['a', 'abc123abc123']]),
+    );
+    expect(pins[0].group_key).toBe('abc123abc123');
+    expect(pins[1]).not.toHaveProperty('group_key');
+  });
+
+  it('sets no group_key without a map', () => {
+    const { pins } = toPinsResponse(response([hit('a', [-77.4, 37.5])], 1));
+    expect(pins[0]).not.toHaveProperty('group_key');
+  });
+
   it('gives service_id null when the document has none', () => {
     const noService = hit('x', [-77.4, 37.5]);
     delete (noService._source as { service_id?: string }).service_id;

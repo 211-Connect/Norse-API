@@ -12,6 +12,7 @@ import {
   AggregationsStringTermsAggregate,
   QueryDslQueryContainer,
   QueryDslFunctionScoreContainer,
+  SearchHit as EsHit,
   SearchRequest,
   Sort,
   SortCombinations,
@@ -47,7 +48,12 @@ import {
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
 import { envFlag } from 'src/common/config/configuration';
 import {
+  FOLLOWER_MAX_METERS,
+  FOLLOWERS_PER_GROUP,
+  FOLLOWERS_PER_PAGE,
+  PINS_PER_GROUP,
   pickShown,
+  publicGroupKey,
   SERVICE_KEY_SOURCE,
   serviceKeyOf,
   toServiceItemWeights,
@@ -318,14 +324,17 @@ type RankedList = {
 
 type ServiceCopies = {
   docs: string[];
+  meters: Map<string, number>;
   nearestWithPoint?: string;
-  meters?: number;
+  nearestMeters?: number;
 };
 
 export type DedupeInfo = {
   alsoAtByKey: Map<string, number>;
   keyOfDoc: Map<string, string>;
   copiesByKey: Map<string, string[]>;
+  followersByKey: Map<string, string[]>;
+  degraded: boolean;
 };
 
 type HybridSearchOptions = {
@@ -334,7 +343,7 @@ type HybridSearchOptions = {
   body?: SearchResourcesBodyDto;
   /**
    * v2 only. `service` asks for one hit per service. It takes effect only
-   * together with a fused search and V2_SERVICE_DEDUPE.
+   * together with a fused search and V2_SERVICE_FOLD.
    */
   groupBy?: 'service' | 'location';
   needScores?: NeedScore[];
@@ -831,7 +840,7 @@ export class HybridSearchService {
       options.query.sort,
       options.query.coords,
     );
-    const hits: SearchHit[] = (data.hits.hits ?? []).map((hit) => {
+    const toHit = (hit: EsHit<SearchSource>): SearchHit => {
       const normalizedFacets = SearchUtilsService.normalizeDocFacets(
         hit._source,
         lang,
@@ -858,8 +867,15 @@ export class HybridSearchService {
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
-        ...this.alsoAtField(dedupeInfo, hit._id, hit._source),
       };
+    };
+    const leaderHits = (data.hits.hits ?? []).map(toHit);
+    const hits = await this.foldPage({
+      options,
+      request,
+      dedupeInfo,
+      leaderHits,
+      toHit,
     });
 
     const facets = SearchUtilsService.transformAggregations(
@@ -989,19 +1005,21 @@ export class HybridSearchService {
    * query and running exact cosine over the population would buy only the order
    * of a truncated set. `relevance_cutoff` does read scores, so it keeps them.
    */
-  async buildPinsRequest(options: HybridSearchOptions): Promise<SearchRequest> {
+  async buildPinsRequest(
+    options: HybridSearchOptions,
+  ): Promise<{ request: SearchRequest; groupKeyOfDoc?: Map<string, string> }> {
     // v2 with text: the pins use the same kept set as the search page, so the
     // map shows what the list shows (plan rule 7). Everything else is unranked.
     const sameKeptSet =
       options.rankingVersion === 'v2' &&
       String(options.query.query ?? '').trim().length > 0;
-    const { request } = await this.prepareHybridSearch(options, {
+    const { request, groupKeyOfDoc } = await this.prepareHybridSearch(options, {
       rank: sameKeptSet || options.query.relevance_cutoff === 'on',
       fuse: sameKeptSet,
       allCopies: true,
     });
 
-    return request;
+    return { request, ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}) };
   }
 
   /**
@@ -1125,7 +1143,7 @@ export class HybridSearchService {
     const dedupe =
       fuseEligible &&
       options.groupBy === 'service' &&
-      envFlag(this.configService.get<string>('V2_SERVICE_DEDUPE'), false);
+      envFlag(this.configService.get<string>('V2_SERVICE_FOLD'), true);
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -1556,6 +1574,7 @@ export class HybridSearchService {
           coords,
           nearYou,
           dedupe,
+          distance,
         }),
       );
       fusedIds = fusedOrder.ids;
@@ -1621,18 +1640,29 @@ export class HybridSearchService {
       ].slice(0, RRF_LIST_SIZE);
     }
     let pinsAtDocumentGrain = false;
+    let groupKeyOfDoc: Map<string, string> | undefined;
     if (allCopies && dedupeInfo && fusedIds !== undefined) {
       const info = dedupeInfo;
+      const publicKeys = new Map<string, string>();
       fusedIds = [
         ...new Set(
           fusedIds.flatMap((id) => {
             const key = info.keyOfDoc.get(id);
-            return key === undefined
-              ? [id]
-              : (info.copiesByKey.get(key) ?? [id]);
+            if (key === undefined) return [id];
+            const expanded = (info.copiesByKey.get(key) ?? [id]).slice(
+              0,
+              PINS_PER_GROUP,
+            );
+            const publicKey = publicGroupKey(
+              options.headers['x-tenant-id'],
+              key,
+            );
+            for (const doc of expanded) publicKeys.set(doc, publicKey);
+            return expanded;
           }),
         ),
       ];
+      groupKeyOfDoc = publicKeys;
       pinsAtDocumentGrain = true;
     }
 
@@ -1736,6 +1766,7 @@ export class HybridSearchService {
       ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
       ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
       ...(dedupeInfo ? { dedupeInfo } : {}),
+      ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}),
     };
   }
 
@@ -2038,6 +2069,7 @@ export class HybridSearchService {
     coords: number[] | undefined;
     nearYou: boolean;
     dedupe?: boolean;
+    distance?: number;
   }): Promise<{
     ids?: string[];
     claimIds?: string[];
@@ -2145,6 +2177,7 @@ export class HybridSearchService {
           weights,
           itemWeights,
           rankedLists,
+          distance: args.distance,
         });
         return { ...fused, judges, names };
       }
@@ -2218,8 +2251,17 @@ export class HybridSearchService {
     weights: number[];
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
+    distance: number | undefined;
   }): Promise<{ ids?: string[]; dedupe?: DedupeInfo }> {
-    const { args, filters, lists, weights, itemWeights, rankedLists } = input;
+    const {
+      args,
+      filters,
+      lists,
+      weights,
+      itemWeights,
+      rankedLists,
+      distance,
+    } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
     const docOrder = reciprocalRankFusion(lists, RRF_K, weights, itemWeights);
@@ -2276,7 +2318,8 @@ export class HybridSearchService {
             .filter((key) => copies!.get(key)?.nearestWithPoint !== undefined)
             .sort(
               (x, y) =>
-                copies!.get(x)!.meters! - copies!.get(y)!.meters! ||
+                copies!.get(x)!.nearestMeters! -
+                  copies!.get(y)!.nearestMeters! ||
                 position.get(x)! - position.get(y)!,
             );
         } else {
@@ -2305,6 +2348,9 @@ export class HybridSearchService {
     const alsoAtByKey = new Map<string, number>();
     const keyOfDoc = new Map<string, string>();
     const copiesByKey = new Map<string, string[]>();
+    const followersByKey = new Map<string, string[]>();
+    const capReach =
+      coords !== undefined && (distance === undefined || distance <= 0);
     const ids = orderedKeys.map((key) => {
       const found = copies?.get(key);
       const all = found?.docs ?? seenByKey.get(key) ?? [];
@@ -2317,25 +2363,168 @@ export class HybridSearchService {
         docRank,
         seenCopies: seenByKey.get(key) ?? [],
       });
-      const ordered = [...new Set([shown, ...all])];
+      let eligible = [...new Set(all)].filter((id) => id !== shown);
+      if (found === undefined) {
+        eligible = [...new Set(seenByKey.get(key) ?? [])].filter(
+          (id) => id !== shown,
+        );
+      } else if (!coords) {
+        const rank = (id: string) => docRank.get(id) ?? Number.MAX_SAFE_INTEGER;
+        eligible = eligible
+          .map((id, i) => ({ id, i }))
+          .sort((x, y) => rank(x.id) - rank(y.id) || x.i - y.i)
+          .map((entry) => entry.id);
+      }
+      if (found !== undefined && capReach) {
+        eligible = eligible.filter((id) => {
+          const meters = found.meters.get(id);
+          return meters === undefined || meters <= FOLLOWER_MAX_METERS;
+        });
+      }
+      const ordered = [shown, ...eligible];
       copiesByKey.set(key, ordered);
-      alsoAtByKey.set(key, Math.max(ordered.length - 1, 0));
+      followersByKey.set(key, eligible);
+      alsoAtByKey.set(key, eligible.length);
       for (const id of ordered) keyOfDoc.set(id, key);
       return shown;
     });
-    return { ids, dedupe: { alsoAtByKey, keyOfDoc, copiesByKey } };
+    return {
+      ids,
+      dedupe: {
+        alsoAtByKey,
+        keyOfDoc,
+        copiesByKey,
+        followersByKey,
+        degraded: copies === undefined,
+      },
+    };
   }
 
-  private alsoAtField(
-    info: DedupeInfo | undefined,
-    id: string | undefined,
-    source: unknown,
-  ): { also_at_count?: number } {
-    if (!info || id === undefined) return {};
-    const count = info.alsoAtByKey.get(
-      info.keyOfDoc.get(id) ?? serviceKeyOf(id, source),
+  private async foldPage(args: {
+    options: HybridSearchOptions;
+    request: SearchRequest;
+    dedupeInfo: DedupeInfo | undefined;
+    leaderHits: SearchHit[];
+    toHit: (hit: EsHit<SearchSource>) => SearchHit;
+  }): Promise<SearchHit[]> {
+    const { options, request, dedupeInfo, leaderHits, toHit } = args;
+    if (!dedupeInfo) return leaderHits;
+    const tenantId = options.headers['x-tenant-id'];
+    const keyOfHit = (hit: SearchHit) =>
+      dedupeInfo.keyOfDoc.get(hit._id as string) ??
+      serviceKeyOf(hit._id as string, hit._source);
+
+    if (dedupeInfo.degraded) {
+      return leaderHits.map((hit) => {
+        const key = keyOfHit(hit);
+        const count = dedupeInfo.alsoAtByKey.get(key);
+        return {
+          ...hit,
+          group_key: publicGroupKey(tenantId, key),
+          ...(count === undefined ? {} : { also_at_count: count }),
+        };
+      });
+    }
+
+    const leaderIds = new Set(leaderHits.map((hit) => hit._id as string));
+    const chosen = new Map<string, string[]>();
+    let budget = FOLLOWERS_PER_PAGE;
+    for (const hit of leaderHits) {
+      const key = keyOfHit(hit);
+      if (chosen.has(key)) continue;
+      const take = Math.min(FOLLOWERS_PER_GROUP, budget);
+      const ids = (dedupeInfo.followersByKey.get(key) ?? [])
+        .filter((id) => !leaderIds.has(id))
+        .slice(0, take);
+      budget -= ids.length;
+      chosen.set(key, ids);
+    }
+
+    const wanted = [...chosen.values()].flat();
+    let followerHits = new Map<string, SearchHit>();
+    let failed = false;
+    if (wanted.length > 0) {
+      try {
+        followerHits = await this.readFollowers(request, wanted, toHit);
+      } catch (error) {
+        failed = true;
+        this.logger.warn(
+          `RRF followers failed, leaders only: ${(error as Error).message}`,
+        );
+        noteDegraded();
+      }
+    }
+
+    const out: SearchHit[] = [];
+    const placed = new Set<string>();
+    for (const hit of leaderHits) {
+      const key = keyOfHit(hit);
+      const groupKey = publicGroupKey(tenantId, key);
+      if (failed) {
+        out.push({ ...hit, group_key: groupKey });
+        continue;
+      }
+      const followers = placed.has(key)
+        ? []
+        : (chosen.get(key) ?? [])
+            .map((id) => followerHits.get(id))
+            .filter(
+              (follower): follower is SearchHit => follower !== undefined,
+            );
+      placed.add(key);
+      const eligible = dedupeInfo.followersByKey.get(key) ?? [];
+      const size = 1 + followers.length;
+      const total = 1 + eligible.length;
+      out.push({
+        ...hit,
+        group_key: groupKey,
+        group_size: size,
+        ...(total > size ? { group_total: total } : {}),
+        also_at_count: size - 1,
+      });
+      for (const follower of followers) {
+        out.push({ ...follower, group_key: groupKey, folded: true });
+      }
+    }
+    return out;
+  }
+
+  private async readFollowers(
+    request: SearchRequest,
+    wanted: string[],
+    toHit: (hit: EsHit<SearchSource>) => SearchHit,
+  ): Promise<Map<string, SearchHit>> {
+    const followerRequest: SearchRequest = {
+      ...request,
+      from: 0,
+      size: wanted.length,
+      track_total_hits: false,
+      query: { bool: { filter: [{ ids: { values: wanted } }] } },
+    };
+    delete followerRequest.aggs;
+    delete followerRequest.aggregations;
+    delete followerRequest.sort;
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_rrf_followers',
+      () =>
+        this.elasticsearchService.search<
+          SearchSource,
+          Record<string, AggregationsStringTermsAggregate>
+        >(followerRequest),
     );
-    return count === undefined ? {} : { also_at_count: count };
+    if (response.timed_out || (response._shards?.failed ?? 0) > 0) {
+      throw new Error('partial response');
+    }
+    const byId = new Map<string, SearchHit>();
+    for (const hit of response.hits.hits) {
+      if (hit._id !== undefined) byId.set(hit._id, toHit(hit));
+    }
+    const missing = wanted.filter((id) => !byId.has(id)).length;
+    if (missing > 0) {
+      this.logger.warn(`RRF followers missing from the read: ${missing}`);
+    }
+    return byId;
   }
 
   private async fetchServiceCopies(
@@ -2378,20 +2567,22 @@ export class HybridSearchService {
       const key = serviceKeyOf(hit._id, hit._source);
       let entry = found.get(key);
       if (!entry) {
-        entry = { docs: [] };
+        entry = { docs: [], meters: new Map() };
         found.set(key, entry);
       }
       entry.docs.push(hit._id);
       const value = hit.sort?.[0];
       if (
         coords &&
-        entry.nearestWithPoint === undefined &&
         typeof value === 'number' &&
         Number.isFinite(value) &&
         value < NO_POINT_METERS
       ) {
-        entry.nearestWithPoint = hit._id;
-        entry.meters = value;
+        entry.meters.set(hit._id, value);
+        if (entry.nearestWithPoint === undefined) {
+          entry.nearestWithPoint = hit._id;
+          entry.nearestMeters = value;
+        }
       }
     }
     return found;

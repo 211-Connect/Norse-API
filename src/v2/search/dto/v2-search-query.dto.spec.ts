@@ -126,8 +126,9 @@ describe('V2SearchQueryDto', () => {
     expect(parse({ needs: 'N-HOU,,N-HOU,' }).dto.needs).toEqual(['N-HOU']);
   });
 
-  it('defaults group_by to location and accepts service', () => {
-    expect(parse({}).dto.group_by).toBe('location');
+  it('defaults group_by to service and accepts location', () => {
+    expect(parse({}).dto.group_by).toBe('service');
+    expect(parse({ group_by: 'location' }).dto.group_by).toBe('location');
     expect(parse({ group_by: 'service' }).errors).toEqual([]);
     expect(parse({ group_by: 'service' }).dto.group_by).toBe('service');
   });

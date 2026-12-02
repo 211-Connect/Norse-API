@@ -1,6 +1,10 @@
 import { HeadersDto } from '../../common/dto/headers.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
-import { AnswerCacheRequest, answerCacheKey } from './answer-cache-key';
+import {
+  ANSWER_CACHE_KEY_VERSION,
+  AnswerCacheRequest,
+  answerCacheKey,
+} from './answer-cache-key';
 
 const base = (): AnswerCacheRequest => ({
   headers: {
@@ -16,7 +20,7 @@ const base = (): AnswerCacheRequest => ({
     limit: 25,
   }),
   ruleV1: true,
-  serviceGrouping: false,
+  serviceFold: false,
 });
 
 const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
@@ -26,10 +30,20 @@ const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
 };
 
 describe('answerCacheKey', () => {
-  it('changes with the service grouping switch', () => {
-    expect(answerCacheKey({ ...base(), serviceGrouping: true })).not.toBe(
+  it('changes with the service fold switch', () => {
+    expect(answerCacheKey({ ...base(), serviceFold: true })).not.toBe(
       answerCacheKey(base()),
     );
+  });
+
+  it('changes between group_by service and location', () => {
+    expect(answerCacheKey(withQuery({ group_by: 'service' }))).not.toBe(
+      answerCacheKey(withQuery({ group_by: 'location' })),
+    );
+  });
+
+  it('uses key version 2', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(2);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -56,7 +70,7 @@ describe('answerCacheKey', () => {
     ['passed_needs', { passed_needs: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
     ['clarify', { clarify: 'never' }],
-    ['group_by', { group_by: 'service' }],
+    ['group_by', { group_by: 'location' }],
     ['page', { page: 2 }],
     ['limit', { limit: 26 }],
     ['sort', { sort: 'distance' }],
