@@ -376,7 +376,7 @@ export class V2SearchService {
   }): Promise<SearchPinsResponseDto> {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { needs, passed_needs, urgency, clarify, group_by, ...v1Fields } =
-      dto;
+      this.withCutoffDefault(dto);
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
@@ -399,7 +399,11 @@ export class V2SearchService {
     return this.searchService
       .searchPins({
         headers,
-        query: { ...v1Fields, query_type: 'hybrid' } as SearchResourcesQueryDto,
+        query: {
+          ...v1Fields,
+          query_type: 'hybrid',
+          ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
+        } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
         groupBy: dto.group_by,
         ...(needScores && { needScores }),
@@ -513,7 +517,23 @@ export class V2SearchService {
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
   }): Promise<V2SearchResponseDto> {
-    return withSpan('v2.search', (span) => this.runCached(args, span));
+    const query = this.withCutoffDefault(args.query);
+    return withSpan('v2.search', (span) =>
+      this.runCached({ ...args, query }, span),
+    );
+  }
+
+  private cutoffWindowEnabled(): boolean {
+    return envFlag(this.configService.get<string>('V2_CUTOFF_WINDOW'), true);
+  }
+
+  /** Absent `relevance_cutoff`: on with the fused cut, else off. An explicit value wins. */
+  private withCutoffDefault(query: V2SearchQueryDto): V2SearchQueryDto {
+    if (query.relevance_cutoff) return query;
+    return {
+      ...query,
+      relevance_cutoff: this.cutoffWindowEnabled() ? 'on' : 'off',
+    };
   }
 
   private async runCached(
@@ -527,6 +547,7 @@ export class V2SearchService {
         this.configService.get<string>('V2_SERVICE_FOLD'),
         true,
       ),
+      cutoffWindow: this.cutoffWindowEnabled(),
     });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
@@ -581,7 +602,7 @@ export class V2SearchService {
         // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
         ...(hasText && { query: modelText(text) }),
         query_type: 'hybrid',
-        // Off by default (DTO); a browse has nothing to trim, so it stays off.
+        // A browse has nothing to trim, so it stays off.
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,

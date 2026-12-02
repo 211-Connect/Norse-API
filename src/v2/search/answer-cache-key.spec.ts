@@ -21,6 +21,7 @@ const base = (): AnswerCacheRequest => ({
   }),
   ruleV1: true,
   serviceFold: false,
+  cutoffWindow: false,
 });
 
 const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
@@ -102,6 +103,7 @@ describe('answerCacheKey', () => {
       body(1),
       body(2),
       { ...base(), ruleV1: false },
+      { ...base(), cutoffWindow: true },
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
   });

@@ -235,6 +235,7 @@ export class SearchService {
     };
     // v1 never sets rankingVersion, so its request is unchanged.
 
+    const withServiceId = options.rankingVersion === 'v2';
     const isHybrid = q.query_type === 'hybrid';
     const built = isHybrid
       ? await this.hybridSearchService.buildPinsRequest(pinsOptions)
@@ -247,10 +248,12 @@ export class SearchService {
       'elasticsearch',
       isHybrid ? 'hybrid_pins' : 'resources_pins',
       () =>
-        this.elasticsearchService.search<SearchSource>(toPinsRequest(request)),
+        this.elasticsearchService.search<SearchSource>(
+          toPinsRequest(request, withServiceId),
+        ),
     );
 
-    return toPinsResponse(data, groupKeyOfDoc);
+    return toPinsResponse(data, groupKeyOfDoc, withServiceId);
   }
 
   private async buildClassicRequest(options: SearchOptions) {

@@ -15,7 +15,10 @@ export const SEARCH_PINS_LIMIT = 10_000;
  * Narrows a list request to what a pin needs: no facets, no full documents, and
  * only located resources, which would otherwise use up the limit without a pin.
  */
-export const toPinsRequest = (request: SearchRequest): SearchRequest => {
+export const toPinsRequest = (
+  request: SearchRequest,
+  withServiceId = false,
+): SearchRequest => {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { aggs, _source_excludes, ...rest } = request;
 
@@ -28,7 +31,7 @@ export const toPinsRequest = (request: SearchRequest): SearchRequest => {
       },
     },
     _source: [
-      'service_id',
+      ...(withServiceId ? ['service_id'] : []),
       'service_at_location_id',
       'name',
       'location.point',
@@ -44,6 +47,7 @@ export const toPinsRequest = (request: SearchRequest): SearchRequest => {
 export const toPinsResponse = (
   data: EsSearchResponse<SearchSource>,
   groupKeyOfDoc?: ReadonlyMap<string, string>,
+  withServiceId = false,
 ): SearchPinsResponseDto => {
   const { total: hitsTotal } = data.hits;
   const total =
@@ -64,9 +68,11 @@ export const toPinsResponse = (
     return [
       {
         id: hit._id as string,
-        service_id:
-          (hit._source as { service_id?: string } | undefined)?.service_id ??
-          null,
+        ...(withServiceId && {
+          service_id:
+            (hit._source as { service_id?: string } | undefined)?.service_id ??
+            null,
+        }),
         service_at_location_id: hit._source?.service_at_location_id ?? null,
         name: hit._source?.name ?? null,
         physical_address: hit._source?.location?.physical_address ?? null,
