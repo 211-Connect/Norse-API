@@ -391,8 +391,8 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     expect(mainRequest().query.pinned.ids).toEqual(['p1', 'b', 'a', 'c', 'd']);
   });
 
-  it('5c0. flag off (default), pin 120 mi away: the pin keeps rank 1 and no distance request is sent', async () => {
-    pinLocality = undefined;
+  it('5c0. flag false, pin 120 mi away: the pin keeps rank 1 and no distance request is sent', async () => {
+    pinLocality = 'false';
     await build();
     pinMeters = 120 * 1609.344;
     await run({ coords: SEA });
@@ -406,6 +406,14 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
           ),
       ),
     ).toBe(false);
+  });
+
+  it('5c1. flag unset (default on), pin 120 mi away: it ranks 3rd', async () => {
+    pinLocality = undefined;
+    await build();
+    pinMeters = 120 * 1609.344;
+    await run({ coords: SEA });
+    expect((mainRequest().query.pinned.ids as string[]).indexOf('p1')).toBe(2);
   });
 
   it('5c. v2 fused, pin 120 mi away: it ranks 3rd, behind two near results', async () => {

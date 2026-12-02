@@ -663,7 +663,7 @@ export class HybridSearchService {
     );
     this.pinLocalityEnabled = envFlag(
       this.configService.get<string>('V2_PIN_LOCALITY'),
-      false,
+      true,
     );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),
