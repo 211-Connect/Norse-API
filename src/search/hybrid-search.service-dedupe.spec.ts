@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import { SERVICE_KEY_SOURCE } from './internal/ranking/service-dedupe';
 import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -21,7 +22,7 @@ const taxonomyResponse = {
   },
 };
 
-type Doc = { service?: string; meters?: number };
+type Doc = { service?: string; meters?: number; content?: string };
 
 const DOCS: Record<string, Doc> = {
   a: { service: 'S', meters: 9000 },
@@ -31,6 +32,9 @@ const DOCS: Record<string, Doc> = {
   c2: { service: 'S', meters: 400 },
   x: { service: 'U', meters: 7000 },
   solo: {},
+  w1: { content: 'food', meters: 8000 },
+  w2: { content: 'food', meters: 200 },
+  w3: { content: 'rent', meters: 100 },
 };
 const DEFAULT_UNIVERSE = ['a', 'b', 'c', 'x', 'solo'];
 
@@ -48,7 +52,16 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
   let warn: jest.SpyInstance;
 
   const sourceOf = (id: string, withKey: boolean) =>
-    withKey && DOCS[id]?.service ? { service_id: DOCS[id].service } : {};
+    withKey && DOCS[id]?.content
+      ? {
+          service_id: `own-${id}`,
+          service: { name: 'Food Help' },
+          organization: { name: `Org of ${DOCS[id].content} in Town ${id}` },
+          summary: `Summary ${DOCS[id].content}`,
+        }
+      : withKey && DOCS[id]?.service
+        ? { service_id: DOCS[id].service }
+        : {};
   const isCopies = (r: any) => r.size === 1000;
   const isProximity = (r: any) =>
     r._source === false &&
@@ -99,13 +112,12 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
           return Promise.reject(new Error('copies down'));
         }
         const filter = req.query.bool.filter;
-        const should = filter[filter.length - 1].bool.should;
-        const wanted: string[] = should[0].terms['service_id.keyword'];
+        const wanted: string[] = filter[filter.length - 1].ids.values;
         const geo = req.sort?.[0]?._geo_distance !== undefined;
         const ids = universe.filter((id) => {
           const key = DOCS[id].service ?? id;
           if (copiesMode === 'miss-key' && key === 'T') return false;
-          return wanted.includes(key);
+          return wanted.includes(id);
         });
         if (geo) ids.sort((p, q) => distanceOf(p) - distanceOf(q));
         return Promise.resolve({
@@ -135,7 +147,12 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       }
       if (isCrisis(req)) {
         return Promise.resolve({
-          hits: { hits: crisis.map((id) => ({ _id: id })) },
+          hits: {
+            hits: crisis.map((id) => ({
+              _id: id,
+              ...(withKey && { _source: sourceOf(id, true) }),
+            })),
+          },
         });
       }
       if (isList(req)) {
@@ -353,7 +370,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       const lists = requests.filter(isList);
       expect(lists.length).toBeGreaterThanOrEqual(2);
       for (const list of lists) {
-        expect(list._source).toEqual(['service_id']);
+        expect(list._source).toEqual(SERVICE_KEY_SOURCE);
       }
     });
 
@@ -367,7 +384,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       expect(response.search.hits.total.value).toBe(2);
       const copies = requests.filter(isCopies);
       expect(copies).toHaveLength(1);
-      expect(copies[0]._source).toEqual(['service_id']);
+      expect(copies[0]._source).toEqual(SERVICE_KEY_SOURCE);
       expect(copies[0].track_total_hits).toBe(true);
       expect(copies[0].sort[0]._geo_distance).toBeDefined();
     });
@@ -381,6 +398,28 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
       expect(
         response.search.hits.hits.map((h: any) => h.also_at_count),
       ).toEqual([1, 0]);
+    });
+
+    it('folds docs with different service ids that share name, org and summary', async () => {
+      universe = ['w1', 'w2', 'w3'];
+      keyword = ['w1', 'w3', 'w2'];
+      vector = ['w1'];
+      const response = await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['w2', 'w3']);
+      expect(
+        response.search.hits.hits.map((h: any) => h.also_at_count),
+      ).toEqual([1, 0]);
+    });
+
+    it('does not count a copy outside the fetched lists', async () => {
+      universe = ['w1', 'w2'];
+      keyword = ['w1'];
+      vector = ['w1'];
+      const response = await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['w1']);
+      expect(response.search.hits.hits[0].also_at_count).toBe(0);
     });
 
     it('uses a service id for a doc with no service_id', async () => {
@@ -437,7 +476,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_DEDUPE)', () => {
     });
 
     it('ranks services by their nearest copy with nearYou', async () => {
-      keyword = ['c', 'a'];
+      keyword = ['c', 'a', 'b'];
       vector = ['a', 'c'];
       await run({ coords: COORDS });
 

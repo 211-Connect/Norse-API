@@ -47,6 +47,7 @@ import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-docume
 import { envFlag } from 'src/common/config/configuration';
 import {
   pickShown,
+  SERVICE_KEY_SOURCE,
   serviceKeyOf,
   toServiceItemWeights,
   toServiceList,
@@ -1494,6 +1495,7 @@ export class HybridSearchService {
       : Promise.resolve([]);
 
     const crisisPins = options.crisisPins;
+    const crisisKeys = new Map<string, string>();
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
         ? this.fetchCrisisPins({
@@ -1503,6 +1505,8 @@ export class HybridSearchService {
             queryVector,
             count: crisisPins.count,
             preferSelfHarm: crisisPins.preferSelfHarm,
+            dedupe,
+            keysOut: crisisKeys,
           })
         : Promise.resolve([]);
 
@@ -1581,6 +1585,11 @@ export class HybridSearchService {
     const namedIds =
       (sort ?? 'relevance') === 'relevance' ? (nameClaim?.pins ?? []) : [];
     const crisisRead = await crisisPromise;
+    if (dedupeInfo) {
+      for (const [id, key] of crisisKeys) {
+        if (!dedupeInfo.keyOfDoc.has(id)) dedupeInfo.keyOfDoc.set(id, key);
+      }
+    }
     const crisisIds = crisisRead ?? [];
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
@@ -1858,6 +1867,8 @@ export class HybridSearchService {
     queryVector: number[] | undefined;
     count: number;
     preferSelfHarm: boolean;
+    dedupe?: boolean;
+    keysOut?: Map<string, string>;
   }): Promise<string[] | null> {
     const { count, preferSelfHarm } = args;
     const crisisFilters = [
@@ -1889,6 +1900,7 @@ export class HybridSearchService {
             }
           : bool,
       );
+      for (const [id, key] of list.keys ?? []) args.keysOut?.set(id, key);
       return list.ids.slice(0, count);
     };
     try {
@@ -1917,10 +1929,10 @@ export class HybridSearchService {
     const dedupe = args.dedupe === true;
     const source = dedupe
       ? needTerms
-        ? { includes: [...NEED_LIST_SOURCE.includes, 'service_id'] }
+        ? { includes: [...NEED_LIST_SOURCE.includes, ...SERVICE_KEY_SOURCE] }
         : names
-          ? [...NAME_SOURCE, 'service_id']
-          : ['service_id']
+          ? [...NAME_SOURCE, ...SERVICE_KEY_SOURCE]
+          : SERVICE_KEY_SOURCE
       : needTerms
         ? NEED_LIST_SOURCE
         : names
@@ -2219,7 +2231,8 @@ export class HybridSearchService {
 
     let copies: Map<string, ServiceCopies> | undefined;
     try {
-      copies = await this.fetchServiceCopies(args, filters, keptKeys, coords);
+      const seenDocIds = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
+      copies = await this.fetchServiceCopies(args, filters, seenDocIds, coords);
       if (keptKeys.some((key) => !copies!.has(key))) {
         throw new Error('a kept service has no copy');
       }
@@ -2306,7 +2319,7 @@ export class HybridSearchService {
   private async fetchServiceCopies(
     args: { index: string; preference: string },
     filters: QueryDslQueryContainer[],
-    keptKeys: string[],
+    seenDocIds: string[],
     coords: number[] | undefined,
   ): Promise<Map<string, ServiceCopies>> {
     const response = await this.metrics.observeDownstream(
@@ -2317,22 +2330,11 @@ export class HybridSearchService {
           index: args.index,
           preference: args.preference,
           size: SERVICE_COPIES_LIMIT,
-          _source: ['service_id'],
+          _source: SERVICE_KEY_SOURCE,
           track_total_hits: true,
           query: {
             bool: {
-              filter: [
-                ...filters,
-                {
-                  bool: {
-                    should: [
-                      { terms: { 'service_id.keyword': keptKeys } },
-                      { ids: { values: keptKeys } },
-                    ],
-                    minimum_should_match: 1,
-                  },
-                },
-              ],
+              filter: [...filters, { ids: { values: seenDocIds } }],
             },
           },
           sort: coords

@@ -1,4 +1,5 @@
 import {
+  contentKeyOf,
   pickShown,
   serviceKeyOf,
   toServiceItemWeights,
@@ -89,5 +90,66 @@ describe('pickShown', () => {
 
   it('returns the key when nothing is known', () => {
     expect(pickShown({ key: 'S', docRank, seenCopies: [] })).toBe('S');
+  });
+});
+
+describe('contentKeyOf', () => {
+  const doc = (name: string, org: string, summary: string) => ({
+    service: { name },
+    organization: { name: org },
+    summary,
+  });
+
+  it('gives one key to location copies of the same service', () => {
+    expect(
+      contentKeyOf(doc('Food Bank', 'Sea Mar in Grays Harbor', 'Free food.')),
+    ).toBe(
+      contentKeyOf(doc('food bank', 'Sea Mar in North Sound', 'Free  food!')),
+    );
+  });
+
+  it('ignores case, punctuation, ampersands and org stop words', () => {
+    expect(contentKeyOf(doc('Rent & Aid', 'The Hope Center, Inc.', 'x'))).toBe(
+      contentKeyOf(doc('rent and aid', 'Hope Center', 'x')),
+    );
+  });
+
+  it('separates different summaries, services and orgs', () => {
+    const base = contentKeyOf(doc('Food Bank', 'Org A', 'Free food.'));
+    expect(
+      contentKeyOf(doc('Food Bank', 'Org A', 'Food for seniors.')),
+    ).not.toBe(base);
+    expect(contentKeyOf(doc('Pantry', 'Org A', 'Free food.'))).not.toBe(base);
+    expect(contentKeyOf(doc('Food Bank', 'Org B', 'Free food.'))).not.toBe(
+      base,
+    );
+  });
+
+  it('reads the summary from service.summary when the top level has none', () => {
+    expect(
+      contentKeyOf({
+        service: { name: 'A', summary: 'S' },
+        organization: { name: 'O' },
+      }),
+    ).toBe(contentKeyOf(doc('A', 'O', 'S')));
+  });
+
+  it.each([
+    ['no source', undefined],
+    ['no service name', { organization: { name: 'O' } }],
+    ['no org name', { service: { name: 'A' } }],
+  ])('has no key with %s', (_label, source) => {
+    expect(contentKeyOf(source)).toBeUndefined();
+  });
+});
+
+describe('serviceKeyOf with a content key', () => {
+  it('prefers the content key over service_id', () => {
+    const source = {
+      service_id: 'svc-1',
+      service: { name: 'A' },
+      organization: { name: 'O' },
+    };
+    expect(serviceKeyOf('doc-1', source)).toBe(contentKeyOf(source));
   });
 });
