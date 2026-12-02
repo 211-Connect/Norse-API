@@ -93,6 +93,7 @@ function build(opts: {
   searchPins?: jest.Mock;
   /** V2_QUESTION_RULE_V1. Default 'true': the suites below test question rule v1. Any other value (or 'off') runs development's engine. */
   ruleV1?: string;
+  cutoffWindow?: string;
   answerCache?: V2AnswerCache;
   crisisRanking?: string;
 }) {
@@ -119,6 +120,7 @@ function build(opts: {
       get: (k: string) => {
         if (k === 'V2_QUESTION_RULE_V1') return opts.ruleV1 ?? 'true';
         if (k === 'V2_CRISIS_RANKING') return opts.crisisRanking;
+        if (k === 'V2_CUTOFF_WINDOW') return opts.cutoffWindow;
         return undefined;
       },
     } as unknown as ConfigService,
@@ -275,23 +277,67 @@ describe('V2SearchService', () => {
     expect(final.rankingVersion).toBe(started.rankingVersion);
   });
 
-  describe('relevance_cutoff (off by default)', () => {
-    const cutoffOf = async (query: Partial<V2SearchQueryDto>) => {
-      const { service, searchHybrid } = build({});
+  describe('relevance_cutoff default follows V2_CUTOFF_WINDOW', () => {
+    const cutoffOf = async (
+      query: Partial<V2SearchQueryDto>,
+      cutoffWindow?: string,
+    ) => {
+      const { service, searchHybrid } = build({ cutoffWindow });
       await service.search({ headers, query: dto(query) });
       return searchHybrid.mock.calls[0][0].query.relevance_cutoff;
     };
-    it('text: the default off reaches the search', async () => {
-      expect(await cutoffOf({ query: 'rent help' })).toBe('off');
+    const on = 'true';
+    const off = 'false';
+    it('flag unset, absent: on (default)', async () => {
+      expect(await cutoffOf({ query: 'rent help' })).toBe('on');
     });
-    it('text: caller on reaches the search', async () => {
+    it('flag false, absent: off (explicit off switch)', async () => {
+      expect(await cutoffOf({ query: 'rent help' }, off)).toBe('off');
+    });
+    it('flag false, caller on: on', async () => {
       expect(
-        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }),
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }, off),
       ).toBe('on');
     });
-    it('empty query (browse): off', async () => {
-      expect(await cutoffOf({ query: '' })).toBe('off');
-      expect(await cutoffOf({ query: '   ' })).toBe('off');
+    it('flag unset, caller off: off', async () => {
+      expect(
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }),
+      ).toBe('off');
+    });
+    it('flag on, absent: on', async () => {
+      expect(await cutoffOf({ query: 'rent help' }, on)).toBe('on');
+    });
+    it('flag on, caller off: off', async () => {
+      expect(
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }, on),
+      ).toBe('off');
+    });
+    const pinsCutoff = async (
+      query: Partial<V2SearchQueryDto>,
+      cutoffWindow?: string,
+    ) => {
+      const searchPins = jest
+        .fn()
+        .mockResolvedValue({ total: 0, truncated: false, pins: [] });
+      const { service } = build({ cutoffWindow, searchPins });
+      await service.pins({ headers, query: dto(query) });
+      return searchPins.mock.calls[0][0].query.relevance_cutoff;
+    };
+    it('pins match the list: flag on, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, on)).toBe('on');
+    });
+    it('pins: flag unset, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' })).toBe('on');
+    });
+    it('pins: flag false, absent: off', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, off)).toBe('off');
+    });
+    it('pins: flag on, empty query: off', async () => {
+      expect(await pinsCutoff({ query: '' }, on)).toBe('off');
+    });
+    it('flag on, empty query (browse): off', async () => {
+      expect(await cutoffOf({ query: '' }, on)).toBe('off');
+      expect(await cutoffOf({ query: '   ' }, on)).toBe('off');
     });
   });
 

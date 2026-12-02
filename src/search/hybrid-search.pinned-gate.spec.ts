@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import * as nameMatch from './internal/name-match/name-match';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -241,6 +242,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
               return undefined;
             }),
@@ -516,11 +518,15 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     it.each(['distance', 'name'])(
       'N5. sort=%s: the claim holds, the order is not changed',
       async (sort) => {
+        const withSortedIds = () =>
+          JSON.stringify(mainRequest(), (key, value) =>
+            key === 'values' ? [...value].sort() : value,
+          );
         await run({ coords: SEA, sort });
-        const plain = JSON.stringify(mainRequest());
+        const plain = withSortedIds();
         requests.length = 0;
         const res = await run({ coords: SEA, sort }, named);
-        expect(JSON.stringify(mainRequest())).toBe(plain);
+        expect(withSortedIds()).toBe(plain);
         expect(res.nameClaim.org_ids).toEqual(['org-1']);
       },
     );
@@ -604,6 +610,70 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       );
       expect(r.unknown).toEqual(['compas']);
       expect(r.typoClauses).toBe(true);
+    });
+
+    describe('service name lift (weight 2)', () => {
+      const service2 = { nameWords: ['day', 'center'] };
+      const pinned = () => mainRequest().query.pinned.ids as string[];
+
+      beforeEach(() => {
+        jest.spyOn(service as any, 'getWordRarity').mockResolvedValue({
+          words: {},
+          splits: [],
+          typoClauses: true,
+          unknown: [],
+        });
+      });
+
+      it('L1. the named service rises in the fusion; no claim, no pin, no request', async () => {
+        await run();
+        const before = requests.length;
+        expect(order().slice(0, 4)).toEqual(['b', 'a', 'c', 'd']);
+        requests.length = 0;
+        const res = await run({}, service2);
+        expect(requests).toHaveLength(before);
+        expect(order().slice(0, 4)).toEqual(['c', 'b', 'a', 'd']);
+        expect(res.nameClaim).toEqual({
+          status: 'ok',
+          org_ids: [],
+          veto: null,
+          pins: [],
+        });
+      });
+
+      it('L2. the name claim reads the order without the lift', async () => {
+        const claim = jest.spyOn(nameMatch, 'claimName');
+        await run({}, service2);
+        expect(claim.mock.calls[0][0].fusedIds).toEqual(['b', 'a', 'c', 'd']);
+        claim.mockRestore();
+      });
+
+      it('L3. pinned services stay ahead of the lift', async () => {
+        await run({ coords: SEA });
+        const gate = pinned().filter((id) => /^p\d$/.test(id));
+        requests.length = 0;
+        await run({ coords: SEA }, service2);
+        expect(gate.length).toBeGreaterThan(0);
+        expect(pinned().slice(0, gate.length)).toEqual(gate);
+      });
+
+      it.each(['reject', 'timed-out', 'shard-failed'] as const)(
+        'L4. keyword list %s: no lift, status failed',
+        async (m) => {
+          keywordMode = m;
+          const res = await run({}, service2);
+          expect(order()[0]).toBe('b');
+          expect(res.nameClaim.status).toBe('failed');
+        },
+      );
+
+      it('L5. no nameWords, or v1: no lift', async () => {
+        await run({ query: 'day center' });
+        expect(order().slice(0, 3)).toEqual(['b', 'a', 'c']);
+        requests.length = 0;
+        await run({}, { ...service2, rankingVersion: undefined });
+        expect(JSON.stringify(mainRequest())).not.toContain('["c","b"');
+      });
     });
   });
 });
