@@ -330,14 +330,6 @@ function withTown(
   };
 }
 
-function townKey(resolution: TownOutcome): string {
-  if (resolution.kind === 'apply') return `apply:${resolution.region.id}`;
-  if (resolution.kind === 'offer') {
-    return `offer:${resolution.options.map((o) => o.region.id).join(',')}`;
-  }
-  return 'none';
-}
-
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
@@ -620,29 +612,28 @@ export class V2SearchService {
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
   ): Promise<V2SearchResponseDto> {
-    const resolution = await this.townOf(args.query, args.headers);
     const { town: _town, ...withoutTown } = args.query;
     void _town;
     const key = answerCacheKey({
       ...args,
-      query: resolution ? args.query : (withoutTown as V2SearchQueryDto),
+      query: withoutTown as V2SearchQueryDto,
       ruleV1: this.ruleV1(),
       cutoffWindow: this.cutoffWindowEnabled(),
       nearFirst: envFlag(this.configService.get<string>('V2_NEAR_FIRST'), true),
-      ...(resolution && { town: townKey(resolution) }),
+      ...(this.typedTownOn() && {
+        town: args.query.town === 'off' ? 'off' : 'auto',
+      }),
     });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const { result, degraded } = await runTrackingDegraded(() =>
-      this.run(args, span, resolution),
+      this.run(args, span),
     );
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
-    if (degraded || asksEmergency || resolution?.failed) {
-      return markNotStorable(result);
-    }
+    if (degraded || asksEmergency) return markNotStorable(result);
     if (!isMarkedNotStorable(result)) {
       void this.answerCache.write(key, result);
     }
@@ -660,7 +651,6 @@ export class V2SearchService {
       body?: SearchResourcesBodyDto;
     },
     span: Span,
-    resolution?: TownOutcome,
   ): Promise<V2SearchResponseDto> {
     // V2SearchQueryDto guarantees a string: an array or AND/OR object is a 400.
     const text = dto.query;
@@ -672,40 +662,41 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
-    const searchQuery = withTown(dto, resolution);
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, town, ...v1Fields } =
-      searchQuery;
+    const townPending = this.townOf(dto, headers);
     const orgWords = this.orgWordsOf(text, headers);
-    // What retrieval gets that does not depend on classify. It is built once:
-    // the early start and the final call use the same values.
-    const retrievalOptions = {
-      headers,
-      query: {
-        ...v1Fields,
-        // The keyword search and the embedding get the same text form as the
-        // classifier: extra spaces and a trailing ? changed the top 10 of 15 of
-        // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
-        ...(hasText && { query: modelText(text) }),
-        query_type: 'hybrid',
-        // A browse has nothing to trim, so it stays off.
-        ...(!hasText && { relevance_cutoff: 'off' }),
-      } as SearchResourcesQueryDto,
-      rankingVersion: 'v2' as const,
-      ...(selectedNeeds.length > 0 && { selectedNeeds }),
-      body,
-      ...(orgWords.length > 0 && { nameWords: orgWords }),
+    const retrievalOptionsFor = (query: V2SearchQueryDto) => {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { needs, passed_needs, urgency, clarify, town, ...v1Fields } =
+        query;
+      return {
+        headers,
+        query: {
+          ...v1Fields,
+          // The keyword search and the embedding get the same text form as the
+          // classifier: extra spaces and a trailing ? changed the top 10 of 15 of
+          // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
+          ...(hasText && { query: modelText(text) }),
+          query_type: 'hybrid',
+          // A browse has nothing to trim, so it stays off.
+          ...(!hasText && { relevance_cutoff: 'off' }),
+        } as SearchResourcesQueryDto,
+        rankingVersion: 'v2' as const,
+        ...(selectedNeeds.length > 0 && { selectedNeeds }),
+        body,
+        ...(orgWords.length > 0 && { nameWords: orgWords }),
+      };
     };
     // Everything in retrieval that does not read the classify result starts
-    // now, in parallel with the tenant config read and classify: the embedding,
-    // Redis reads, keyword and vector lists, stats and taxonomy lookup. A
-    // failure surfaces inside searchHybrid, where the catch below maps it.
-    // An area search resolves its Region after the tenant config read, and the
-    // early stage builds its filters without it, so an area search starts
-    // nothing early.
-    const early =
-      hasText && !searchQuery.region
-        ? this.hybridSearch.startEarlyRetrieval(retrievalOptions)
+    // now, in parallel with the tenant config read, classify and the typed
+    // town lookup: the embedding, Redis reads, keyword and vector lists, stats
+    // and taxonomy lookup. A failure surfaces inside searchHybrid, where the
+    // catch below maps it. An area search resolves its Region after the tenant
+    // config read, and the early stage builds its filters without it, so an
+    // area search starts nothing early; a typed town that applies drops it.
+    const requestOptions = retrievalOptionsFor(dto);
+    const earlyStart =
+      hasText && !dto.region
+        ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
 
     // `off`: one classify call still runs for the emergency check; the rules
@@ -738,6 +729,14 @@ export class V2SearchService {
 
     // An area search (`region`, PR #313): an unknown Region is a 400 before
     // the search runs. The tenant config read above gives the defaults.
+    const resolution = await townPending;
+    const searchQuery = withTown(dto, resolution);
+    const townApplied = resolution?.kind === 'apply';
+    const retrievalOptions = townApplied
+      ? retrievalOptionsFor(searchQuery)
+      : requestOptions;
+    const early = townApplied ? undefined : earlyStart;
+
     const { area, resolved } = await resolveArea(
       searchQuery,
       this.regionService,
@@ -1018,7 +1017,8 @@ export class V2SearchService {
       isMarkedNotStorable(searchConfig) ||
       nameFailed ||
       (ruleV1 && partial) ||
-      crisisPinsFailed === true;
+      crisisPinsFailed === true ||
+      resolution?.failed === true;
     return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
 }

@@ -132,7 +132,7 @@ function build(opts: {
             ? opts.cutoffWindow
             : k === 'V2_TYPED_TOWN'
               ? opts.typedTownFlag
-            : undefined,
+              : undefined,
     } as unknown as ConfigService,
     opts.answerCache ??
       ({
@@ -3686,27 +3686,88 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
       });
     });
 
-    it('keys the answer cache by the resolution', async () => {
-      const keyOf = async (resolution: object, flagOn = true) => {
+    it('keys the answer cache by the flag and town=off, not by a lookup', async () => {
+      const keyOf = async (resolution: object, flagOn = true, town?: 'off') => {
         const answerCache = withAnswerCache();
+        const typedTown = typed(resolution);
         const { service } = build({
           ...(flagOn && on),
           answerCache: answerCache as unknown as V2AnswerCache,
-          typedTown: typed(resolution),
+          typedTown,
+        });
+        let lookupsAtRead = -1;
+        answerCache.read.mockImplementation(() => {
+          lookupsAtRead = typedTown.resolve.mock.calls.length;
+          return Promise.resolve(undefined);
         });
         await service.search({
           headers,
-          query: dto({ query: 'food spokane' }),
+          query: dto({ query: 'food spokane', ...(town && { town }) }),
         });
+        expect(lookupsAtRead).toBe(0);
         return answerCache.read.mock.calls[0][0] as string;
       };
       const keys = [
         await keyOf(apply, false),
         await keyOf(apply),
-        await keyOf({ kind: 'none' }),
-        await keyOf({ ...apply, region: yakima }),
+        await keyOf(apply, true, 'off'),
       ];
       expect(new Set(keys).size).toBe(keys.length);
+      expect(await keyOf({ kind: 'none' })).toBe(keys[1]);
+    });
+
+    it('starts classify and the early retrieval while the lookup runs', async () => {
+      let endLookup: (v: unknown) => void = () => undefined;
+      const town = {
+        resolve: jest.fn(() => new Promise((resolve) => (endLookup = resolve))),
+      };
+      const { service, startEarlyRetrieval, classify } = build({
+        ...on,
+        typedTown: town,
+      });
+      const pending = service.search({
+        headers,
+        query: dto({ query: 'food spokane' }),
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(town.resolve).toHaveBeenCalledTimes(1);
+      expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
+      expect(classify).toHaveBeenCalledTimes(1);
+      endLookup({ kind: 'none' });
+      await pending;
+    });
+
+    it('an applied town drops the early retrieval built for the request location', async () => {
+      const { service, startEarlyRetrieval, searchHybrid } = build({
+        ...on,
+        typedTown: typed(apply),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'food spokane', coords: [-122.3, 47.6] }),
+      });
+      expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
+      const call = searchHybrid.mock.calls[0][0];
+      expect(call).not.toHaveProperty('early');
+      expect(call.query.coords).toEqual([-117.42, 47.65]);
+      expect(call.area).toBeDefined();
+    });
+
+    it('a town that does not apply keeps the early retrieval', async () => {
+      const early = { stage: Promise.resolve(undefined) };
+      const { service, searchHybrid } = build({
+        ...on,
+        typedTown: typed({ kind: 'none' }),
+        startEarlyRetrieval: jest.fn().mockReturnValue(early),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'food bank', coords: [-122.3, 47.6] }),
+      });
+      expect(searchHybrid.mock.calls[0][0].early).toBe(early);
+      expect(searchHybrid.mock.calls[0][0].query.coords).toEqual([
+        -122.3, 47.6,
+      ]);
     });
 
     it('a failed lookup answers without a town and is not storable', async () => {
