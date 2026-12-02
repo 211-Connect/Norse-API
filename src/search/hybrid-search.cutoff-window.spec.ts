@@ -231,6 +231,19 @@ describe('HybridSearchService, fused-window relevance cut', () => {
     });
   });
 
+  it('a2) flag unset (default on): no probe, the same fused cut as flag true', async () => {
+    flag = undefined;
+    await build();
+    const response = await run({ relevance_cutoff: 'on' });
+
+    expect(probeRequests()).toHaveLength(0);
+    expect(mainRequest().query.pinned.ids).toEqual(STRONG_IDS);
+    expect(response.relevance_cutoff).toMatchObject({
+      applied: true,
+      kept: STRONG,
+    });
+  });
+
   it('b) crisis pins outside the kept set stay in the page ids', async () => {
     await run(
       { relevance_cutoff: 'on' },
