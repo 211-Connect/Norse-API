@@ -207,7 +207,7 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     deprecated: true,
-    description: 'Equal to `group_size` - 1. Use `group_size`.',
+    description: 'Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back.',
   })
   also_at_count?: number;
 
@@ -228,7 +228,7 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
-      'Leaders only: locations of the group in this response (the leader and its followers).',
+      'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
   })
   group_size?: number;
 

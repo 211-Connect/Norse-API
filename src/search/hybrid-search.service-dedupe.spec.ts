@@ -754,12 +754,15 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
       noted.mockRestore();
     });
 
-    it('skips a follower the read did not return', async () => {
+    it('skips a follower the read did not return and marks the answer degraded', async () => {
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
       followersMode = 'missing';
       const response = await run({ coords: COORDS });
 
       expect(ids(response)).toEqual(['b', 'c']);
       expect(response.search.hits.hits[0].group_size).toBe(1);
+      expect(noted).toHaveBeenCalled();
+      noted.mockRestore();
     });
 
     it('makes no follower call when the copy read failed', async () => {

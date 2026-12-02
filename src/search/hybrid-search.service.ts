@@ -2523,6 +2523,7 @@ export class HybridSearchService {
     const missing = wanted.filter((id) => !byId.has(id)).length;
     if (missing > 0) {
       this.logger.warn(`RRF followers missing from the read: ${missing}`);
+      noteDegraded();
     }
     return byId;
   }
