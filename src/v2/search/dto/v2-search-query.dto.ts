@@ -34,6 +34,9 @@ export const V2_URGENCY_CODES = [
   'U-X',
 ] as const;
 export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
+const toCount = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
+
 export const V2_GROUP_BY_VALUES = ['location', 'service'] as const;
 
 /** Codes that are neither SUNE Tier 1, Tier 2 nor N-X, in request order. */
@@ -245,7 +248,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
       'Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. `0`: `limit` counts services, every hit is a leader, no hit is `folded`, and `group_total` still counts the other locations of the service. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400.',
   })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }) => toCount(value))
   @IsInt()
   @Min(0)
   @Max(10)

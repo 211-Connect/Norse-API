@@ -135,13 +135,14 @@ describe('V2SearchQueryDto', () => {
 
   it('followers_per_service takes 0 to 10 and is absent by default', () => {
     expect(parse({}).dto.followers_per_service).toBeUndefined();
+    expect(parse({}).props).not.toContain('followers_per_service');
     for (const value of ['0', '1', '10']) {
       expect(parse({ followers_per_service: value }).errors).toEqual([]);
     }
     expect(
       parse({ followers_per_service: '0' }).dto.followers_per_service,
     ).toBe(0);
-    for (const value of ['-1', '11', '1.5', 'abc']) {
+    for (const value of ['-1', '11', '1.5', 'abc', '', ' ']) {
       expect(parse({ followers_per_service: value }).props).toContain(
         'followers_per_service',
       );
