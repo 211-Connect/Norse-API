@@ -556,7 +556,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
 
   @ApiProperty({
     description:
-      'True when the text found no good match (ISS-2796). Without `needs` the results are empty and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
+      'True when the text found no good match (ISS-2796). Without `needs` the results are the closest services, ranked without the text (ISS-2890; empty when `V2_WEAK_FALLBACK` is off), and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
   @ApiProperty({

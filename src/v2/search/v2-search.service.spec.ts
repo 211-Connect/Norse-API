@@ -93,6 +93,8 @@ function build(opts: {
   searchPins?: jest.Mock;
   /** V2_QUESTION_RULE_V1. Default 'true': the suites below test question rule v1. Any other value (or 'off') runs development's engine. */
   ruleV1?: string;
+  /** V2_WEAK_FALLBACK. Default 'false' here so the older suites test the switch-off path. */
+  weakFallback?: string;
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
 }) {
@@ -119,9 +121,13 @@ function build(opts: {
       get: (k: string) =>
         k === 'V2_QUESTION_RULE_V1'
           ? (opts.ruleV1 ?? 'true')
-          : k === 'V2_CUTOFF_WINDOW'
-            ? opts.cutoffWindow
-            : undefined,
+          : k === 'V2_WEAK_FALLBACK'
+            ? 'weakFallback' in opts
+              ? opts.weakFallback
+              : 'false'
+            : k === 'V2_CUTOFF_WINDOW'
+              ? opts.cutoffWindow
+              : undefined,
     } as unknown as ConfigService,
     opts.answerCache ??
       ({
@@ -3502,6 +3508,178 @@ describe('V2SearchService finished-answer cache', () => {
       'boom',
     );
     expect(memory.store.size).toBe(0);
+  });
+});
+
+describe('V2SearchService weak-match closest results (V2_WEAK_FALLBACK)', () => {
+  const quiet = { keyword_top: 0.4, vector_top: 0.3 };
+  const named = (id: string) => ({ _id: id, _score: null, _source: {} });
+  const pageOf = (hits: unknown[], extra: Record<string, unknown> = {}) =>
+    ({
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: { total: { value: hits.length, relation: 'eq' }, hits },
+      },
+      facets: [],
+      ...extra,
+    }) as unknown as SearchResponse;
+  const firstPage = (hits: unknown[]) => pageOf(hits, { judges: quiet });
+  const classifyWith = (emergency?: number) =>
+    jest.fn().mockResolvedValue(
+      okResult(
+        { 'N-FOD': 0.1 },
+        emergency === undefined
+          ? undefined
+          : {
+              signals: {
+                needs: { status: 'ok', scores: { 'N-FOD': 0.1 } },
+                emergency: { status: 'ok', score: emergency, floor_hit: false },
+              },
+            },
+      ),
+    );
+  const counts = pageOf([], { needCounts: { 'N-HOU': 4, 'N-FOD': 2 } });
+
+  const scenario = (opts: {
+    first: SearchResponse;
+    fallback?: SearchResponse | Error;
+    flag?: string;
+    emergency?: number;
+    over?: Partial<V2SearchQueryDto>;
+  }) => {
+    let textCalls = 0;
+    const search = jest.fn((call: { query: { query: string } }) => {
+      if (call.query.query === '') return Promise.resolve(counts);
+      textCalls += 1;
+      if (textCalls === 1) return Promise.resolve(opts.first);
+      if (opts.fallback instanceof Error) return Promise.reject(opts.fallback);
+      return Promise.resolve(opts.fallback ?? pageOf([]));
+    });
+    const { service } = build({
+      classify: classifyWith(opts.emergency),
+      search: search as unknown as jest.Mock,
+      weakFallback: opts.flag,
+    });
+    const result = service.search({
+      headers,
+      query: dto({ query: 'dacare', ...opts.over }),
+    });
+    const textCallsOf = () =>
+      search.mock.calls
+        .map((c) => c[0] as any)
+        .filter((c) => c.query.query !== '');
+    return { search, result, textCallsOf };
+  };
+
+  it('unset: weak, no hits in the first search, runs a second search with no cutoff and returns its hits', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x'), named('y')]),
+      flag: undefined,
+    });
+    const res = await result;
+    const calls = textCallsOf();
+    expect(res.weak_match).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].query.relevance_cutoff).toBe('off');
+    expect(calls[1].needScores).toEqual([]);
+    expect(calls[1].countCodes).toBeUndefined();
+    expect(calls[1]).not.toHaveProperty('crisisPins');
+    expect(res.search.hits.hits).toHaveLength(2);
+    expect(res.search.hits.total).toEqual({ value: 2, relation: 'eq' });
+    expect(res.clarification.questions.map((q) => q.id)).toEqual(['no_match']);
+  });
+
+  it('the no_match question still counts options from the text-free call', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x')]),
+    });
+    const res = await result;
+    const q = res.clarification.questions[0];
+    expect(q.options.map((o) => [o.value, o.results_count])).toEqual([
+      ['N-HOU', 4],
+      ['N-FOD', 2],
+      ['N-MON', 0],
+    ]);
+  });
+
+  it('the first search has hits: keeps them, no second text search', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a'), named('b')]),
+    });
+    const res = await result;
+    expect(textCallsOf()).toHaveLength(1);
+    expect(res.search.hits.hits).toHaveLength(2);
+  });
+
+  it('switch off ("false"): weak match returns 0 results and no second text search', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      flag: 'false',
+    });
+    const res = await result;
+    expect(textCallsOf()).toHaveLength(1);
+    expect(res.search.hits.hits).toEqual([]);
+    expect(res.search.hits.total).toEqual({ value: 0, relation: 'eq' });
+  });
+
+  it('soft band: gets the closest results', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x')]),
+      emergency: 0.3,
+    });
+    const res = await result;
+    expect(res.search.hits.hits).toHaveLength(1);
+  });
+
+  it('caller urgency U-0: not weak, one text search, hits kept', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      over: { urgency: 'U-0' } as never,
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(false);
+    expect(textCallsOf()).toHaveLength(1);
+  });
+
+  it('popup band: not weak, one text search, hits kept', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      emergency: 0.9,
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(false);
+    expect(textCallsOf()).toHaveLength(1);
+  });
+
+  it('the second search fails: 0 results, no throw', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: new Error('es down'),
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toEqual([]);
+  });
+
+  it('caller sent needs: unchanged, no second text search', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      over: { needs: ['N-FOD'] } as never,
+    });
+    await result;
+    expect(textCallsOf().length).toBeLessThanOrEqual(2);
+    expect(
+      textCallsOf().filter((c) => c.query.relevance_cutoff === 'off'),
+    ).toHaveLength(0);
   });
 });
 
