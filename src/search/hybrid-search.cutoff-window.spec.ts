@@ -51,7 +51,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   let service: HybridSearchService;
   let requests: any[];
   let mode: Mode;
-  let flag: string | undefined;
+  let flag: boolean | undefined;
 
   const isList = (r: any) =>
     (r._source === false || Array.isArray(r._source?.includes)) &&
@@ -150,7 +150,6 @@ describe('HybridSearchService, fused-window relevance cut', () => {
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return 'false';
-              if (key === 'V2_CUTOFF_WINDOW') return flag;
               return undefined;
             }),
           },
@@ -198,6 +197,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
       headers,
       query: { ...baseQuery, ...queryOverrides },
       rankingVersion: 'v2',
+      ...(flag !== undefined && { fusedCutoff: flag }),
       ...extra,
     } as any);
 
@@ -208,11 +208,11 @@ describe('HybridSearchService, fused-window relevance cut', () => {
 
   beforeEach(async () => {
     mode = 'ok';
-    flag = 'true';
+    flag = true;
     await build();
   });
 
-  it('a) flag on: no probe, the weak tail leaves the page ids, the cut is reported', async () => {
+  it('a) fusedCutoff on: no probe, the weak tail leaves the page ids, the cut is reported', async () => {
     const response = await run({ relevance_cutoff: 'on' });
 
     expect(probeRequests()).toHaveLength(0);
@@ -231,7 +231,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
     });
   });
 
-  it('a2) flag unset (default on): no probe, the same fused cut as flag true', async () => {
+  it('a2) fusedCutoff absent (default on): no probe, the same fused cut as fusedCutoff true', async () => {
     flag = undefined;
     await build();
     const response = await run({ relevance_cutoff: 'on' });
@@ -254,8 +254,8 @@ describe('HybridSearchService, fused-window relevance cut', () => {
     expect(mainRequest().query.pinned.ids).toEqual(['x1', 'x2', ...STRONG_IDS]);
   });
 
-  it('c) flag false: the probe runs and nothing is cut by list scores', async () => {
-    flag = 'false';
+  it('c) fusedCutoff false: the probe runs and nothing is cut by list scores', async () => {
+    flag = false;
     await build();
     const response = await run({ relevance_cutoff: 'on' });
 
@@ -265,12 +265,12 @@ describe('HybridSearchService, fused-window relevance cut', () => {
     expect(idsFilter.ids.values).not.toEqual(STRONG_IDS);
   });
 
-  it('d) relevance_cutoff off: the requests are the same with the flag on or off', async () => {
+  it('d) relevance_cutoff off: the requests are the same with fusedCutoff true or false', async () => {
     await run({ relevance_cutoff: 'off' });
     const withFlag = sortedRequests();
     expect(probeRequests()).toHaveLength(0);
 
-    flag = 'false';
+    flag = false;
     await build();
     await run({ relevance_cutoff: 'off' });
 

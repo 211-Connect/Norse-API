@@ -157,7 +157,7 @@ Everything here is v2 with a text query. v1 and an empty query do not change.
   labelled searches this lifted P@10 from .265 to .421, with no search under
   10 results (median kept 39 of 100). The relevance sort has no distance
   bands: near-you stays a low-weight nudge. The cut also
-  needs `V2_CUTOFF_WINDOW` on and `relevance_cutoff` not `off`.
+  needs the tenant `cutoff_window` on and `relevance_cutoff` not `off`.
 - **`nearby` notice:** with a point and no region, in both sorts,
   `nearby` is `none` when no service of the kept (cut) set with a map point is
   under 25 miles (Norse shows "We didn't find good matches nearby."), else

@@ -426,6 +426,11 @@ type HybridSearchOptions = {
    * of embedding again. undefined result = lexical-only fallback.
    */
   queryVector?: Promise<number[] | undefined>;
+  /**
+   * v2 only. false: a requested cutoff uses the probe, not the fused cut (the
+   * tenant's cutoff setting is off). Absent: the fused cut.
+   */
+  fusedCutoff?: boolean;
   /** An area search, as `SearchService` settled it. */
   area?: AreaFilter;
   /**
@@ -692,7 +697,6 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
-  private readonly cutoffWindowEnabled: boolean;
   private readonly urgencyBoostEnabled: boolean;
   private wordRarityKeys = new BoundedKeyRegistry(
     MAX_WORD_RARITY_CACHE_ENTRIES,
@@ -720,10 +724,6 @@ export class HybridSearchService {
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
-      true,
-    );
-    this.cutoffWindowEnabled = envFlag(
-      this.configService.get<string>('V2_CUTOFF_WINDOW'),
       true,
     );
     this.urgencyBoostEnabled = envFlag(
@@ -1157,7 +1157,7 @@ export class HybridSearchService {
     // list, and the other lists still fuse.
     const fuseEligible = this.shouldFuse({ fuse, v2, rank, queryStr });
     const fusedCut =
-      cutoffRequested && this.cutoffWindowEnabled && fuseEligible;
+      cutoffRequested && options.fusedCutoff !== false && fuseEligible;
     const probeCut = cutoffRequested && !fusedCut;
     const startLists = fuseEligible && !probeCut;
     const dedupe =

@@ -69,6 +69,8 @@ type SearchOptions = {
   urgencyBoost?: { code: 'U-1' | 'U-2' | 'U-3' | 'U-4'; score: number };
   /** Set by the v2 pins route: the words of a named org of the kept set. Hybrid pins only. */
   nameWords?: string[];
+  /** Set by the v2 pins route: false when the tenant's cutoff setting is off. Hybrid pins only. */
+  fusedCutoff?: boolean;
 };
 
 @Injectable()

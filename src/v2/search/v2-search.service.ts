@@ -10,7 +10,6 @@ import {
   isBoostableUrgency,
   NeedScore,
 } from 'src/search/hybrid-search.service';
-import { envFlag } from '../../common/config/configuration';
 import * as rules from '../rules';
 import { MATCH, Match, matchOf } from '../rules/match';
 import { nameWords } from 'src/search/internal/name-match/name-match';
@@ -198,6 +197,17 @@ export function tenantAiClassification(
   return config?.ai_classification === 'off' ? 'off' : 'on';
 }
 
+/**
+ * Tenant setting "relevance cutoff default" (`cutoff_window` in the
+ * `search_config:<tenant>` Redis value). Only exactly `off` is off; missing,
+ * null or unknown is on, so a gap never turns the cut off.
+ */
+export function tenantCutoffWindow(
+  config: SearchConfigCache | null | undefined,
+): boolean {
+  return config?.cutoff_window !== 'off';
+}
+
 const MAX_HOTLINES = 4;
 
 /**
@@ -346,6 +356,10 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
+    // Read for an empty query too: the ranking below uses the same settings.
+    const searchConfig = await this.tenantConfig.getSearchConfig(
+      headers['x-tenant-id'],
+    );
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
@@ -355,16 +369,12 @@ export class V2SearchService {
       group_by,
       followers_per_service,
       ...v1Fields
-    } = this.withCutoffDefault(dto);
+    } = this.withCutoffDefault(dto, searchConfig);
     /* eslint-enable @typescript-eslint/no-unused-vars */
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
     let urgencyBoost: HybridCall['urgencyBoost'];
-    // Read for an empty query too: the ranking below uses the same settings.
-    const searchConfig = await this.tenantConfig.getSearchConfig(
-      headers['x-tenant-id'],
-    );
     if (text.trim().length > 0) {
       const decided = await this.classifyAndDecide({
         headers,
@@ -385,6 +395,7 @@ export class V2SearchService {
           ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
+        fusedCutoff: tenantCutoffWindow(searchConfig),
         groupBy: dto.group_by,
         ...(needScores && { needScores }),
         ...(urgencyBoost && { urgencyBoost }),
@@ -492,38 +503,45 @@ export class V2SearchService {
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
   }): Promise<V2SearchResponseDto> {
-    const query = this.withCutoffDefault(args.query);
-    return withSpan('v2.search', (span) =>
-      this.runCached({ ...args, query }, span),
-    );
+    return withSpan('v2.search', async (span) => {
+      const searchConfig = await this.tenantConfig.getSearchConfig(
+        args.headers['x-tenant-id'],
+      );
+      const query = this.withCutoffDefault(args.query, searchConfig);
+      const result = await this.runCached(
+        { ...args, query },
+        span,
+        tenantCutoffWindow(searchConfig),
+      );
+      return isMarkedNotStorable(searchConfig)
+        ? markNotStorable(result)
+        : result;
+    });
   }
 
-  private cutoffWindowEnabled(): boolean {
-    return envFlag(this.configService.get<string>('V2_CUTOFF_WINDOW'), true);
-  }
-
-  /** Absent `relevance_cutoff`: on with the fused cut, else off. An explicit value wins. */
-  private withCutoffDefault(query: V2SearchQueryDto): V2SearchQueryDto {
+  /** Absent `relevance_cutoff`: the tenant setting (default on). An explicit value wins. */
+  private withCutoffDefault(
+    query: V2SearchQueryDto,
+    searchConfig: SearchConfigCache,
+  ): V2SearchQueryDto {
     if (query.relevance_cutoff) return query;
     return {
       ...query,
-      relevance_cutoff: this.cutoffWindowEnabled() ? 'on' : 'off',
+      relevance_cutoff: tenantCutoffWindow(searchConfig) ? 'on' : 'off',
     };
   }
 
   private async runCached(
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
+    cutoffWindow: boolean,
   ): Promise<V2SearchResponseDto> {
-    const key = answerCacheKey({
-      ...args,
-      cutoffWindow: this.cutoffWindowEnabled(),
-    });
+    const key = answerCacheKey({ ...args, cutoffWindow });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const { result, degraded } = await runTrackingDegraded(() =>
-      this.run(args, span),
+      this.run(args, span, cutoffWindow),
     );
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
@@ -546,6 +564,7 @@ export class V2SearchService {
       body?: SearchResourcesBodyDto;
     },
     span: Span,
+    cutoffWindow: boolean,
   ): Promise<V2SearchResponseDto> {
     // V2SearchQueryDto guarantees a string: an array or AND/OR object is a 400.
     const text = dto.query;
@@ -584,6 +603,7 @@ export class V2SearchService {
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
+      fusedCutoff: cutoffWindow,
       groupBy: group_by,
       ...(followers_per_service !== undefined && {
         followersPerService: followers_per_service,

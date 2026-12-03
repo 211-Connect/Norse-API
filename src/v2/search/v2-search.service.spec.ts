@@ -99,7 +99,12 @@ function build(opts: {
     opts.search ?? jest.fn().mockResolvedValue(hybridResponse());
   const startEarlyRetrieval =
     opts.startEarlyRetrieval ?? jest.fn().mockReturnValue({ stage: undefined });
-  const getSearchConfig = jest.fn().mockResolvedValue(opts.searchConfig ?? {});
+  const getSearchConfig = jest
+    .fn()
+    .mockResolvedValue(
+      opts.searchConfig ??
+        (opts.cutoffWindow ? { cutoff_window: opts.cutoffWindow } : {}),
+    );
   const getSummaries = opts.getSummaries ?? jest.fn().mockResolvedValue([]);
   const searchPins =
     opts.searchPins ??
@@ -113,10 +118,7 @@ function build(opts: {
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
     { searchPins } as unknown as SearchService,
-    {
-      get: (k: string) =>
-        k === 'V2_CUTOFF_WINDOW' ? opts.cutoffWindow : undefined,
-    } as unknown as ConfigService,
+    { get: () => undefined } as unknown as ConfigService,
     opts.answerCache ??
       ({
         read: jest.fn().mockResolvedValue(undefined),
@@ -270,7 +272,7 @@ describe('V2SearchService', () => {
     expect(final.rankingVersion).toBe(started.rankingVersion);
   });
 
-  describe('relevance_cutoff default follows V2_CUTOFF_WINDOW', () => {
+  describe('relevance_cutoff default follows the tenant cutoff_window setting', () => {
     const cutoffOf = async (
       query: Partial<V2SearchQueryDto>,
       cutoffWindow?: string,
@@ -279,28 +281,71 @@ describe('V2SearchService', () => {
       await service.search({ headers, query: dto(query) });
       return searchHybrid.mock.calls[0][0].query.relevance_cutoff;
     };
-    const on = 'true';
-    const off = 'false';
-    it('flag unset, absent: on (default)', async () => {
+    const on = 'on';
+    const off = 'off';
+    it('tenant unset, absent: on (default)', async () => {
       expect(await cutoffOf({ query: 'rent help' })).toBe('on');
     });
-    it('flag false, absent: off (explicit off switch)', async () => {
+    it('tenant off, absent: off (tenant switch)', async () => {
       expect(await cutoffOf({ query: 'rent help' }, off)).toBe('off');
     });
-    it('flag false, caller on: on', async () => {
+    it('tenant off, caller on: on', async () => {
       expect(
         await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }, off),
       ).toBe('on');
     });
-    it('flag unset, caller off: off', async () => {
+    it('tenant unset, caller off: off', async () => {
       expect(
         await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }),
       ).toBe('off');
     });
-    it('flag on, absent: on', async () => {
+    it('tenant value null or unknown, absent: on', async () => {
+      const { service, searchHybrid } = build({
+        searchConfig: { cutoff_window: null },
+      });
+      await service.search({ headers, query: dto({ query: 'rent help' }) });
+      expect(searchHybrid.mock.calls[0][0].query.relevance_cutoff).toBe('on');
+      const other = build({
+        searchConfig: { cutoff_window: 'maybe' as never },
+      });
+      await other.service.search({
+        headers,
+        query: dto({ query: 'rent help' }),
+      });
+      expect(other.searchHybrid.mock.calls[0][0].query.relevance_cutoff).toBe(
+        'on',
+      );
+    });
+    it('tenant off, caller on: the probe, not the fused cut', async () => {
+      const { service, searchHybrid } = build({ cutoffWindow: off });
+      await service.search({
+        headers,
+        query: dto({ query: 'rent help', relevance_cutoff: 'on' }),
+      });
+      expect(searchHybrid.mock.calls[0][0].fusedCutoff).toBe(false);
+    });
+    it('tenant on or unset: the fused cut', async () => {
+      const { service, searchHybrid } = build({});
+      await service.search({ headers, query: dto({ query: 'rent help' }) });
+      expect(searchHybrid.mock.calls[0][0].fusedCutoff).toBe(true);
+    });
+    it('failed tenant config read: default on, and the answer is not stored', async () => {
+      const write = jest.fn().mockResolvedValue(undefined);
+      const { service, searchHybrid } = build({
+        searchConfig: markNotStorable({}),
+        answerCache: {
+          read: jest.fn().mockResolvedValue(undefined),
+          write,
+        } as unknown as V2AnswerCache,
+      });
+      await service.search({ headers, query: dto({ query: 'rent help' }) });
+      expect(searchHybrid.mock.calls[0][0].query.relevance_cutoff).toBe('on');
+      expect(write).not.toHaveBeenCalled();
+    });
+    it('tenant on, absent: on', async () => {
       expect(await cutoffOf({ query: 'rent help' }, on)).toBe('on');
     });
-    it('flag on, caller off: off', async () => {
+    it('tenant on, caller off: off', async () => {
       expect(
         await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }, on),
       ).toBe('off');
@@ -316,19 +361,19 @@ describe('V2SearchService', () => {
       await service.pins({ headers, query: dto(query) });
       return searchPins.mock.calls[0][0].query.relevance_cutoff;
     };
-    it('pins match the list: flag on, absent: on', async () => {
+    it('pins match the list: tenant on, absent: on', async () => {
       expect(await pinsCutoff({ query: 'rent help' }, on)).toBe('on');
     });
-    it('pins: flag unset, absent: on', async () => {
+    it('pins: tenant unset, absent: on', async () => {
       expect(await pinsCutoff({ query: 'rent help' })).toBe('on');
     });
-    it('pins: flag false, absent: off', async () => {
+    it('pins: tenant off, absent: off', async () => {
       expect(await pinsCutoff({ query: 'rent help' }, off)).toBe('off');
     });
-    it('pins: flag on, empty query: off', async () => {
+    it('pins: tenant on, empty query: off', async () => {
       expect(await pinsCutoff({ query: '' }, on)).toBe('off');
     });
-    it('flag on, empty query (browse): off', async () => {
+    it('tenant on, empty query (browse): off', async () => {
       expect(await cutoffOf({ query: '' }, on)).toBe('off');
       expect(await cutoffOf({ query: '   ' }, on)).toBe('off');
     });
@@ -2418,7 +2463,7 @@ describe('question contract v2 in the service', () => {
   });
 });
 
-describe('match in the service (flag on)', () => {
+describe('match in the service (tenant on)', () => {
   const page = (orgs: string[]) => ({
     ...hybridResponse(10),
     search: {
