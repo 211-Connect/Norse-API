@@ -133,6 +133,7 @@ function withoutLastWord(folded: string, drop: (word: string) => boolean) {
     : folded;
 }
 
+// Mirrors dagster-data-orchestration tests/test_census_places_normalization.py and tests/test_regions_seed_index.py. If those records change, change these and recheck toCandidate. Linked from architecture-docs INTEG-023.
 /**
  * A Candidate from a Region and its raw name and aliases: folded, with the
  * state code (`, WA`) removed, the census suffix (`city`, `town`, `cdp`,

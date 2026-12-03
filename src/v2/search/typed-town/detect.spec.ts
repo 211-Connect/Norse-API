@@ -245,3 +245,60 @@ describe('resolveTown', () => {
     expect(resolve('')).toEqual({ kind: 'none' });
   });
 });
+
+// Mirrors dagster-data-orchestration tests/test_census_places_normalization.py and tests/test_regions_seed_index.py. If those records change, change these and recheck toCandidate. Linked from architecture-docs INTEG-023.
+describe('Dagster region records', () => {
+  const record = (
+    id: string,
+    type: RegionSummaryDto['type'],
+    name: string,
+    aliases: string[],
+  ): Candidate =>
+    toCandidate({ id, type, name, state: 'WA' } as RegionSummaryDto, [
+      name,
+      ...aliases,
+    ]);
+  const outcome = (text: string, candidates: Candidate[]) =>
+    resolveTown(queryWords(text), candidates);
+
+  it('reads a place as Dagster writes it', () => {
+    const spokane = record('place:5367000', 'place', 'Spokane', [
+      'Spokane city',
+    ]);
+    expect(spokane.names).toEqual(['spokane']);
+    expect(outcome('food bank spokane', [spokane])).toMatchObject({
+      kind: 'apply',
+      region: { id: 'place:5367000' },
+    });
+  });
+
+  it('reads a county and ignores a boundary-cache key alias', () => {
+    const cacheKey = 'scope-county:us:wa:spokane:0.001:v2';
+    const spokane = record('county:53063', 'county', 'Spokane County, WA', [
+      cacheKey,
+    ]);
+    expect(spokane.names).toContain('spokane');
+    expect(outcome('food bank spokane county', [spokane])).toMatchObject({
+      kind: 'apply',
+      region: { id: 'county:53063' },
+    });
+    expect(outcome('food bank us wa 0 001', [spokane])).toEqual({
+      kind: 'none',
+    });
+  });
+
+  it('reads a ZIP from its id', () => {
+    expect(record('zip:98901', 'zip', '98901 — Yakima, WA', []).names).toEqual([
+      '98901',
+    ]);
+  });
+
+  it('needs the full name of a borough today', () => {
+    const borough = record('place:5300003', 'place', 'Example borough', []);
+    expect(outcome('food bank example', [borough])).toEqual({ kind: 'none' });
+    expect(outcome('food bank example borough', [borough])).toMatchObject({
+      kind: 'apply',
+      region: { id: 'place:5300003' },
+    });
+  });
+});
