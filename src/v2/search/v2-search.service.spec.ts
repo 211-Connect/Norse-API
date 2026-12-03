@@ -3472,6 +3472,29 @@ describe('V2SearchService group_by', () => {
     expect(arg.query).not.toHaveProperty('group_by');
   });
 
+  it('sends followers_per_service to searchHybrid as followersPerService and keeps it out of the v1 query', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    await service.search({
+      headers,
+      query: dto({ query: 'food', followers_per_service: 0 } as never),
+    });
+    const arg = searchHybrid.mock.calls[0][0];
+    expect(arg.followersPerService).toBe(0);
+    expect(arg.query).not.toHaveProperty('followers_per_service');
+  });
+
+  it('leaves followersPerService out of searchHybrid when the caller sends none', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    await service.search({ headers, query: dto({ query: 'food' }) });
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty(
+      'followersPerService',
+    );
+  });
+
   it('sends group_by to the pins search as groupBy', async () => {
     const { service, searchPins } = build({});
     await service.pins({

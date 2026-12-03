@@ -357,6 +357,8 @@ type HybridSearchOptions = {
    * together with a fused search and V2_SERVICE_FOLD.
    */
   groupBy?: 'service' | 'location';
+  /** v2 only. Follower hits per service in a folded page; the mode cap still applies. */
+  followersPerService?: number;
   needScores?: NeedScore[];
   crisisPins?: { count: number; preferSelfHarm: boolean };
   /**
@@ -1726,9 +1728,12 @@ export class HybridSearchService {
           key === undefined ? 0 : (info.followersByKey.get(key)?.length ?? 0),
         ),
         limit: limit || 25,
-        cap: options.area?.regionIds.length
-          ? FOLLOWERS_PER_GROUP_REGION
-          : FOLLOWERS_PER_GROUP_ADDRESS,
+        cap: Math.min(
+          options.followersPerService ?? Number.POSITIVE_INFINITY,
+          options.area?.regionIds.length
+            ? FOLLOWERS_PER_GROUP_REGION
+            : FOLLOWERS_PER_GROUP_ADDRESS,
+        ),
         page,
         pinnedLeaders: gatedPinnedIds.length,
       });

@@ -207,14 +207,15 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     deprecated: true,
-    description: 'Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back.',
+    description:
+      'Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back.',
   })
   also_at_count?: number;
 
   @ApiPropertyOptional({
     type: String,
     description:
-      'Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names.',
+      'Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names. One group can hold hits with different `service_id`s: copies with the same service name, organization and summary fold together. Do not group by `service_id` and expect the same groups.',
   })
   group_key?: string;
 

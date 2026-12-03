@@ -72,6 +72,7 @@ describe('answerCacheKey', () => {
     ['urgency', { urgency: 'U-2' }],
     ['clarify', { clarify: 'never' }],
     ['group_by', { group_by: 'location' }],
+    ['followers_per_service', { followers_per_service: 0 }],
     ['page', { page: 2 }],
     ['limit', { limit: 26 }],
     ['sort', { sort: 'distance' }],

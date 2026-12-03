@@ -317,4 +317,14 @@ describe('planFoldPage', () => {
     });
     expect(plan).toEqual({ start: 2, count: 1, takes: [0] });
   });
+
+  it('with cap 0 counts services: every take is 0 and page 2 starts at the limit', () => {
+    const available = many(40, 10);
+    const first = planFoldPage({ available, limit: 10, cap: 0, page: 1 });
+    const second = planFoldPage({ available, limit: 10, cap: 0, page: 2 });
+    expect(first).toEqual({ start: 0, count: 10, takes: many(10, 0) });
+    expect(second.start).toBe(10);
+    expect(second.count).toBe(10);
+    expect(second.takes.every((take) => take === 0)).toBe(true);
+  });
 });

@@ -722,6 +722,77 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
       expect(response.search.hits.total.value).toBe(12);
     });
 
+    describe('followersPerService', () => {
+      const twelveGroups = () => {
+        universe = [];
+        const groups = Array.from({ length: 12 }, (_, i) =>
+          addGroup(`P${i}_`, 11, 100 + i * 1000),
+        );
+        keyword = groups.flat();
+        vector = [];
+        return groups;
+      };
+
+      it('with 0 returns only leaders, no follower request, and counts services in limit', async () => {
+        twelveGroups();
+        const response = await run(
+          { coords: COORDS, limit: 10 },
+          { followersPerService: 0 },
+        );
+
+        const hits = response.search.hits.hits;
+        expect(hits).toHaveLength(10);
+        expect(leaders(response)).toHaveLength(10);
+        expect(hits.some((h: any) => h.folded)).toBe(false);
+        expect(followerRequests()).toHaveLength(0);
+        for (const hit of hits) {
+          expect(hit.group_size).toBe(1);
+          expect(hit.also_at_count).toBe(0);
+          expect(hit.group_total).toBe(11);
+        }
+        expect(response.search.hits.total.value).toBe(12);
+      });
+
+      it('with 0 puts the last 2 services on page 2', async () => {
+        twelveGroups();
+        const response = await run(
+          { coords: COORDS, limit: 10, page: 2 },
+          { followersPerService: 0 },
+        );
+
+        expect(leaders(response)).toHaveLength(2);
+        expect(response.search.hits.hits).toHaveLength(2);
+        expect(response.search.hits.total.value).toBe(12);
+      });
+
+      it('with 1 gives no leader more than one follower', async () => {
+        twelveGroups();
+        const response = await run(
+          { coords: COORDS },
+          { followersPerService: 1 },
+        );
+
+        const lead = leaders(response);
+        expect(lead.length).toBeGreaterThan(0);
+        for (const hit of lead) {
+          expect(hit.group_size).toBeLessThanOrEqual(2);
+        }
+        expect(lead).toHaveLength(12);
+        expect(response.search.hits.hits).toHaveLength(24);
+      });
+
+      it('with 7 on a coordinates search gives the same page as the cap of 3', async () => {
+        twelveGroups();
+        const absent = await run({ coords: COORDS });
+        const seven = await run({ coords: COORDS }, { followersPerService: 7 });
+
+        expect(ids(seven)).toEqual(ids(absent));
+        expect(leaders(seven).map((h: any) => h.group_size)).toEqual(
+          leaders(absent).map((h: any) => h.group_size),
+        );
+      });
+    });
+
     it('starts page 2 at the next unshown service and ends short when results run out', async () => {
       universe = [];
       const groups = Array.from({ length: 12 }, (_, i) =>
