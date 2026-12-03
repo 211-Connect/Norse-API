@@ -57,17 +57,33 @@ describe('HybridSearchService.earlyTownSignals', () => {
     });
   });
 
-  it('is ok with no names when the list has none', async () => {
+  it('fails when the keyword list has no names', async () => {
     const out = await signals(
       early({
-        wordRarity: null,
+        wordRarity: rarity,
         earlyLists: { keyword: Promise.resolve(undefined) },
       }),
       ['spokane', 'transit'],
     );
     expect(out).toEqual({
+      wordDocs: { transit: 40 },
+      claim: { status: 'failed', orgNames: [] },
+    });
+  });
+
+  it('fails when no keyword list ran', async () => {
+    const out = await signals(early({ wordRarity: rarity }), [
+      'spokane',
+      'transit',
+    ]);
+    expect(out.claim.status).toBe('failed');
+  });
+
+  it('fails when the word counts are missing', async () => {
+    const out = await signals(early({ wordRarity: null }), []);
+    expect(out).toEqual({
       wordDocs: null,
-      claim: { status: 'ok', orgNames: [] },
+      claim: { status: 'failed', orgNames: [] },
     });
   });
 

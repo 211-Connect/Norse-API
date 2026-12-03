@@ -1103,7 +1103,7 @@ export class HybridSearchService {
     return { stage };
   }
 
-  /** Never rejects. A failed stage or keyword list gives a failed claim. */
+  /** Never rejects. A failed or missing stage, word count or keyword list gives a failed claim. */
   async earlyTownSignals(
     early: EarlyRetrieval,
     nameWords: string[],
@@ -1119,13 +1119,14 @@ export class HybridSearchService {
       return failed;
     }
     const wordDocs = stage1.wordRarity?.docs ?? null;
+    if (!wordDocs) return failed;
     if (nameWords.length === 0) {
       return { wordDocs, claim: { status: 'ok', orgNames: [] } };
     }
     const [keyword] = await Promise.allSettled([stage1.earlyLists?.keyword]);
     if (keyword.status === 'rejected') return { ...failed, wordDocs };
     const names = keyword.value?.names;
-    if (!names) return { wordDocs, claim: { status: 'ok', orgNames: [] } };
+    if (!names) return { ...failed, wordDocs };
     const claim = claimName({
       words: nameWords,
       list: names,
