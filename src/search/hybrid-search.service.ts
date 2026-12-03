@@ -28,6 +28,7 @@ import {
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
 import { CUTOFFS } from 'src/v2/rules/config';
 import { CRISIS_LINE_CODES } from 'src/v2/search/crisis-pins';
+import { CRISIS_P_FIELD, gradePool } from 'src/v2/search/crisis-pool';
 import {
   NAME_SOURCE,
   NameClaim,
@@ -86,7 +87,10 @@ import {
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
-import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
+import {
+  reciprocalRankFusion,
+  reciprocalRankFusionScored,
+} from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   PINNED_GATE_TIER_BOOST,
@@ -327,6 +331,7 @@ type HybridSearchOptions = {
     lines?: true;
     nineEightEightFirst?: true;
     dropCodes?: string[];
+    pool?: { cutoff: number; grade: number };
   };
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
@@ -426,6 +431,8 @@ const RRF_K = 60;
 const RRF_LIST_SIZE = 100;
 
 const CRISIS_SCOPE = ['RP-1500'];
+const CRISIS_POOL_PIN_COUNT = 3;
+
 const NINE_EIGHT_EIGHT_FIELDS = [
   'name.clean',
   'service.name.clean',
@@ -1354,6 +1361,7 @@ export class HybridSearchService {
           }
         : undefined;
     if (crisisDropFilter) baseFilters.push(crisisDropFilter);
+    const crisisPoolBaseFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1511,18 +1519,34 @@ export class HybridSearchService {
       : Promise.resolve([]);
 
     const crisisPins = options.crisisPins;
+    const crisisArgs = {
+      index,
+      preference,
+      filters: [...baseFilters],
+      queryVector,
+      count: crisisPins?.count ?? 0,
+      preferSelfHarm: crisisPins?.preferSelfHarm ?? false,
+      lines: crisisPins?.lines === true,
+      nineEightEightFirst: crisisPins?.nineEightEightFirst === true,
+    };
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
-        ? this.fetchCrisisPins({
-            index,
-            preference,
-            filters: [...baseFilters],
-            queryVector,
-            count: crisisPins.count,
-            preferSelfHarm: crisisPins.preferSelfHarm,
-            lines: crisisPins.lines === true,
-            nineEightEightFirst: crisisPins.nineEightEightFirst === true,
-          })
+        ? crisisPins.pool
+          ? this.fetchCrisisPool({
+              index,
+              preference,
+              filters: crisisPoolBaseFilters,
+              queryStr,
+              queryVector,
+              predicted: predictedTaxonomies,
+              wordRarity,
+              keyword,
+              needs: boostActive ? boostTerms : [],
+              coords,
+              pool: crisisPins.pool,
+              fallback: crisisArgs,
+            })
+          : this.fetchCrisisPins(crisisArgs)
         : Promise.resolve([]);
 
     let needShould: QueryDslQueryContainer[] = [];
@@ -1857,6 +1881,129 @@ export class HybridSearchService {
     });
   }
 
+  private async rankedCrisisIds(
+    args: {
+      index: string;
+      preference: string;
+      queryVector: number[] | undefined;
+    },
+    bool: QueryDslQueryContainer,
+  ): Promise<string[]> {
+    const list = await this.runRankedList(
+      args,
+      'hybrid_rrf_crisis',
+      args.queryVector
+        ? {
+            script_score: {
+              query: bool,
+              script: {
+                source: "Math.max(0, cosineSimilarity(params.qv, 'embedding'))",
+                params: { qv: args.queryVector },
+              },
+            },
+          }
+        : bool,
+    );
+    return list.ids;
+  }
+
+  private async fetchNineEightEight(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryVector: number[] | undefined;
+  }): Promise<string[]> {
+    const ids = await this.rankedCrisisIds(args, {
+      bool: {
+        filter: [
+          ...args.filters,
+          this.buildHardTaxonomyScopeFilter(CRISIS_LINE_CODES),
+        ],
+        must: [
+          {
+            bool: {
+              should: NINE_EIGHT_EIGHT_FIELDS.map((field) => ({
+                match: { [field]: '988' },
+              })),
+              minimum_should_match: 1,
+            },
+          },
+        ],
+      },
+    });
+    return ids.slice(0, 1);
+  }
+
+  private async fetchCrisisPool(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryStr: string;
+    queryVector: number[] | undefined;
+    predicted: PredictedTaxonomy[];
+    wordRarity: WordRarity;
+    keyword: boolean;
+    needs: NeedScore[];
+    coords: number[] | undefined;
+    pool: { cutoff: number; grade: number };
+    fallback: Parameters<HybridSearchService['fetchCrisisPins']>[0];
+  }): Promise<string[] | null> {
+    const { index, preference, pool } = args;
+    try {
+      const [nineEightEight, fused] = await Promise.all([
+        this.fetchNineEightEight(args.fallback),
+        this.fetchFusedOrder({
+          ...args,
+          filters: [
+            ...args.filters,
+            { range: { [CRISIS_P_FIELD]: { gte: pool.cutoff } } },
+          ],
+          nearYou: false,
+        }),
+      ]);
+      if (fused.ids === undefined || fused.ids.length === 0) {
+        return await this.fetchCrisisPins(args.fallback);
+      }
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_rrf_crisis_p',
+        () =>
+          this.elasticsearchService.search({
+            index,
+            preference,
+            size: fused.ids!.length,
+            _source: [CRISIS_P_FIELD],
+            track_total_hits: false,
+            query: { bool: { filter: [{ ids: { values: fused.ids! } }] } },
+          }),
+      );
+      const crisisPOf = new Map(
+        response.hits.hits.map((h) => [
+          h._id,
+          (h._source as Record<string, unknown> | undefined)?.[CRISIS_P_FIELD],
+        ]),
+      );
+      const graded = gradePool(
+        fused.ids.map((id) => ({
+          id,
+          fused: fused.scores?.get(id) ?? 0,
+          crisisP: crisisPOf.get(id),
+        })),
+        pool.grade,
+      )
+        .filter((id) => !nineEightEight.includes(id))
+        .slice(0, CRISIS_POOL_PIN_COUNT);
+      if (graded.length === 0) {
+        return await this.fetchCrisisPins(args.fallback);
+      }
+      return [...nineEightEight, ...graded];
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(`crisis pool failed: ${(error as Error).message}`);
+      return this.fetchCrisisPins(args.fallback);
+    }
+  }
+
   private async fetchCrisisPins(args: {
     index: string;
     preference: string;
@@ -1874,25 +2021,8 @@ export class HybridSearchService {
         includeChildren: true,
       }),
     ];
-    const rankedIds = async (bool: QueryDslQueryContainer) => {
-      const list = await this.runRankedList(
-        args,
-        'hybrid_rrf_crisis',
-        args.queryVector
-          ? {
-              script_score: {
-                query: bool,
-                script: {
-                  source:
-                    "Math.max(0, cosineSimilarity(params.qv, 'embedding'))",
-                  params: { qv: args.queryVector },
-                },
-              },
-            }
-          : bool,
-      );
-      return list.ids;
-    };
+    const rankedIds = (bool: QueryDslQueryContainer) =>
+      this.rankedCrisisIds(args, bool);
     const idsFor = async (mustNot: QueryDslQueryContainer[]) =>
       (
         await rankedIds({
@@ -1920,24 +2050,7 @@ export class HybridSearchService {
           .slice(0, count - picked.length),
       );
     };
-    const nineEightEight = async () =>
-      (
-        await rankedIds({
-          bool: {
-            filter: lineFilters,
-            must: [
-              {
-                bool: {
-                  should: NINE_EIGHT_EIGHT_FIELDS.map((field) => ({
-                    match: { [field]: '988' },
-                  })),
-                  minimum_should_match: 1,
-                },
-              },
-            ],
-          },
-        })
-      ).slice(0, 1);
+    const nineEightEight = () => this.fetchNineEightEight(args);
     const linesFirst = async () => {
       const picked = await nineEightEight();
       await topUp(picked, (exclude) =>
@@ -2105,6 +2218,7 @@ export class HybridSearchService {
     names: NameHits;
     relevanceIds?: string[];
     cutScores?: FusedCutScores;
+    scores?: ReadonlyMap<string, number>;
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
@@ -2204,9 +2318,20 @@ export class HybridSearchService {
         lift.length > 0 ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT] : weights;
       const liftedItemWeights =
         lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
+      const fuseKeptScored = (
+        ls: string[][],
+        ws: number[],
+        iw: typeof itemWeights,
+      ) =>
+        reciprocalRankFusionScored(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
       const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
-        reciprocalRankFusion(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
-      const kept = fuseKept(liftedLists, liftedWeights, liftedItemWeights);
+        fuseKeptScored(ls, ws, iw).map((e) => e.id);
+      const keptScored = fuseKeptScored(
+        liftedLists,
+        liftedWeights,
+        liftedItemWeights,
+      );
+      const kept = keptScored.map((e) => e.id);
       const cutScores: FusedCutScores | undefined =
         keywordRes.status === 'fulfilled' && vectorList !== undefined
           ? {
@@ -2258,6 +2383,7 @@ export class HybridSearchService {
         names,
         relevanceIds: kept,
         cutScores,
+        scores: new Map(keptScored.map((e) => [e.id, e.score])),
       };
     } catch (error) {
       noteDegraded();

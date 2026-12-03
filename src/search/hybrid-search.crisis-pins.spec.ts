@@ -1,3 +1,4 @@
+import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -51,6 +52,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let crisisFails: boolean;
   let nineEightEightIds: string[];
   let lineIds: string[];
+  let poolList: string[];
+  let poolFails: boolean;
+  let poolCrisisP: Record<string, unknown>;
+  let windowOff: boolean;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -59,6 +64,12 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     (r._source === false || Array.isArray(r._source)) &&
     r.size === 100 &&
     r.min_score == null;
+  const isPoolRead = (r: any) =>
+    Array.isArray(r._source) &&
+    r._source.length === 1 &&
+    r._source[0] === 'crisis_p';
+  const isPoolList = (r: any) =>
+    !isPoolRead(r) && isList(r) && JSON.stringify(r.query).includes('crisis_p');
   const isCrisis = (r: any) =>
     isList(r) && JSON.stringify(r.query).includes('"RP-1500"');
   const LINE_CODE = 'RP-1500.1400-500';
@@ -85,6 +96,22 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (isPoolRead(req)) {
+        return Promise.resolve({
+          hits: {
+            hits: req.query.bool.filter
+              .find((f: any) => f.ids)
+              .ids.values.map((id: string) => ({
+                _id: id,
+                _source: { crisis_p: poolCrisisP[id] },
+              })),
+          },
+        });
+      }
+      if (isPoolList(req)) {
+        if (poolFails) return Promise.reject(new Error('pool down'));
+        return Promise.resolve(hitsOf(poolList));
+      }
       if (isNineEightEight(req)) {
         return Promise.resolve(hitsOf(nineEightEightIds));
       }
@@ -148,6 +175,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'V2_CUTOFF_WINDOW') return windowOff ? 'false' : '';
               return undefined;
             }),
           },
@@ -212,6 +240,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     crisisFails = false;
     nineEightEightIds = [];
     lineIds = [];
+    poolList = [];
+    poolFails = false;
+    poolCrisisP = {};
+    windowOff = false;
     await build();
   });
 
@@ -417,6 +449,83 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       await run({ crisisPins: { count: 3, preferSelfHarm: true } });
       expect(linesRequests()).toHaveLength(0);
       expect(JSON.stringify(requests)).not.toContain(LINE_CODE);
+    });
+  });
+
+  describe('graded crisis pool', () => {
+    const pool = { cutoff: 0.2, grade: 1 };
+    const poolPins = { count: 3, preferSelfHarm: true, lines: true as const };
+    const poolLists = () => requests.filter(isPoolList);
+    const idsFilterIn = (r: any) =>
+      JSON.stringify(r.query).includes('"ids":{"values"');
+
+    beforeEach(() => {
+      nineEightEightIds = ['n1'];
+      lineIds = ['n1', 'l1'];
+      selfHarmCrisisIds = ['x1', 'x2', 'x3'];
+      poolList = ['n1', 'a', 'b', 'c', 'd'];
+      poolCrisisP = { n1: 0.9, a: 0.5, b: 0.9, c: 0.1, d: 0.8 };
+    });
+
+    it('pins 988 first, then the top graded pool ids, without repeating 988', async () => {
+      const result = await run({ crisisPins: { ...poolPins, pool } });
+      expect(result.crisisPinned).toEqual(['n1', 'b', 'd', 'a']);
+      expect(mainRequest().query.pinned.ids.slice(0, 4)).toEqual([
+        'n1',
+        'b',
+        'd',
+        'a',
+      ]);
+    });
+
+    it('sends the pool lists with the crisis_p range filter and no relevance-cutoff ids filter', async () => {
+      windowOff = true;
+      await build();
+      jest.spyOn(service as any, 'probeRelevanceCutoff').mockResolvedValue({
+        keptIds: ['k1', 'k2'],
+        cutoff: {},
+      });
+      jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
+      await run(
+        { crisisPins: { ...poolPins, pool: { cutoff: 0.3, grade: 1 } } },
+        { relevance_cutoff: 'on' },
+      );
+      expect(poolLists().length).toBeGreaterThan(0);
+      for (const r of poolLists()) {
+        expect(JSON.stringify(r.query)).toContain(
+          '"range":{"crisis_p":{"gte":0.3}}',
+        );
+        expect(idsFilterIn(r)).toBe(false);
+      }
+      const ordinary = requests.filter(
+        (r) => isList(r) && !isPoolList(r) && !isCrisis(r) && !isLinesQuery(r),
+      );
+      expect(ordinary.some(idsFilterIn)).toBe(true);
+    });
+
+    it('falls back to the plain crisis pins when the pool has no hits', async () => {
+      const plain = await run({ crisisPins: poolPins });
+      poolList = [];
+      const result = await run({ crisisPins: { ...poolPins, pool } });
+      expect(result.crisisPinned).toEqual(plain.crisisPinned);
+      expect(result.crisisPinsFailed).toBeUndefined();
+    });
+
+    it('falls back to the plain crisis pins and marks the response degraded when a pool list throws', async () => {
+      const plain = await run({ crisisPins: poolPins });
+      poolFails = true;
+      const tracked = await runTrackingDegraded(() =>
+        run({ crisisPins: { ...poolPins, pool } }),
+      );
+      expect(tracked.result.crisisPinned).toEqual(plain.crisisPinned);
+      expect(tracked.degraded).toBe(true);
+    });
+
+    it('sends the same requests without pool as before', async () => {
+      await run({ crisisPins: poolPins });
+      expect(poolLists()).toHaveLength(0);
+      expect(requests.some(isPoolRead)).toBe(false);
+      expect(JSON.stringify(requests)).not.toContain('crisis_p');
     });
   });
 });

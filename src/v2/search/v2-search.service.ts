@@ -40,6 +40,7 @@ import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
+import { crisisPoolSettingsOf } from './crisis-pool';
 import { RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -311,6 +312,8 @@ function urgencyBoostOf(
 
 @Injectable()
 export class V2SearchService {
+  private readonly logger = new Logger(V2SearchService.name);
+
   constructor(
     private readonly classifier: SearchClassificationClient,
     private readonly hybridSearch: HybridSearchService,
@@ -648,6 +651,9 @@ export class V2SearchService {
       rulesRequest,
       signals,
       this.crisisRanking() ? { text } : undefined,
+      this.crisisRanking()
+        ? crisisPoolSettingsOf(searchConfig, (m) => this.logger.warn(m))
+        : undefined,
     );
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).

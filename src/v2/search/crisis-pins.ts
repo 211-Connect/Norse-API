@@ -1,4 +1,5 @@
 import { scoreOf } from '../rules/scores';
+import type { CrisisPoolSettings } from './crisis-pool';
 import type { Decision, RulesRequest, RulesSignals } from '../rules/types';
 
 const CRISIS_PIN_COUNT = 3;
@@ -106,6 +107,7 @@ export type CrisisPins = {
   lines?: true;
   nineEightEightFirst?: true;
   dropCodes?: string[];
+  pool?: CrisisPoolSettings;
 };
 
 export function crisisDropCodesFor(text: string): string[] {
@@ -128,6 +130,7 @@ export function crisisPinsFor(
   rulesRequest: Pick<RulesRequest, 'urgency'>,
   signals: RulesSignals,
   ranking?: { text: string },
+  pool?: CrisisPoolSettings,
 ): CrisisPins | undefined {
   const crisis =
     decision.emergency_band === 'popup' || rulesRequest.urgency === 'U-0';
@@ -149,5 +152,6 @@ export function crisisPinsFor(
     lines: true,
     ...(selfHarm && { nineEightEightFirst: true as const }),
     ...(dropCodes.length > 0 && { dropCodes }),
+    ...(pool && { pool }),
   };
 }

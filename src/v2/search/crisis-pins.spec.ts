@@ -371,6 +371,20 @@ describe('crisisPinsFor when the text names 988 or self-harm', () => {
     expect(pinsFor(text)).not.toHaveProperty('nineEightEightFirst');
   });
 
+  it('passes pool settings through only with ranking', () => {
+    const pool = { cutoff: 0.3, grade: 1 };
+    const withPool = (ranked: boolean) =>
+      crisisPinsFor(
+        decisionWith('popup'),
+        request(),
+        abuseRead(),
+        ranked ? { text: 'self harm' } : undefined,
+        pool,
+      );
+    expect(withPool(true)?.pool).toEqual(pool);
+    expect(withPool(false)).not.toHaveProperty('pool');
+  });
+
   it('adds nothing without ranking', () => {
     expect(pinsFor('self harm', false)).toEqual({
       count: 3,
