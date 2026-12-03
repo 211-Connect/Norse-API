@@ -8,13 +8,34 @@ import {
   TaxonomyDto,
 } from '../../../search/dto/search-response.dto';
 import { ShardsInfo } from '../../../search/types';
-import { RegionSummaryDto } from '../../../region/internal/dto/region-response.dto';
+import { LatLngDto } from 'src/region/internal';
 import { CONTRACT_TYPES, Placement, PLACEMENTS } from '../../rules/contract';
 
 // The v1 response DTOs describe the v1 document and feed the frontend SDK, so
 // they stay as they are. The classes below describe what /v2/search returns,
 // checked against real answers. They feed the standalone v2 OpenAPI document
 // (`npm run openapi:v2-search`) only.
+
+export const V2_REGION_TYPES = ['place', 'county', 'zip'] as const;
+export type V2RegionType = (typeof V2_REGION_TYPES)[number];
+
+export class V2RegionDto {
+  @ApiProperty({ example: 'place:5367000' }) id: string;
+  @ApiProperty({ enum: V2_REGION_TYPES }) type: V2RegionType;
+  @ApiProperty({ example: 'Spokane' }) name: string;
+  @ApiProperty({
+    example: 'WA',
+    description: 'Postal code of the state.',
+  })
+  state: string;
+
+  @ApiPropertyOptional({
+    type: LatLngDto,
+    description:
+      'A representative point. When the Region applies, the search uses it as `coords`.',
+  })
+  centroid?: LatLngDto;
+}
 
 export class V2TaxonomyDto extends TaxonomyDto {
   @ApiProperty({ type: [String], description: 'Earlier AIRS/211 codes.' })
@@ -498,10 +519,10 @@ export class V2LocationUsedDto {
   source: 'query' | 'request' | 'none';
 
   @ApiPropertyOptional({
-    type: RegionSummaryDto,
+    type: V2RegionDto,
     description: 'The Region applied. Only with source `query`.',
   })
-  region?: RegionSummaryDto;
+  region?: V2RegionDto;
 
   @ApiPropertyOptional({
     description: 'The words of the query that named the place.',
@@ -517,7 +538,7 @@ export class V2LocationUsedDto {
 }
 
 export class V2LocationOptionDto {
-  @ApiProperty({ type: RegionSummaryDto }) region: RegionSummaryDto;
+  @ApiProperty({ type: V2RegionDto }) region: V2RegionDto;
   @ApiProperty({ description: 'The words of the query that named it.' })
   matched_text: string;
 }

@@ -34,6 +34,7 @@ import {
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { V2SearchResponseDto } from './dto/v2-search-response.dto';
+import { toV2Region } from './typed-town/to-v2-region';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
@@ -339,7 +340,7 @@ function locationFields(
     return {
       location_used: {
         source: 'query',
-        region: resolution.region,
+        region: toV2Region(resolution.region),
         matched_text: resolution.matched_text,
       },
     };
@@ -354,7 +355,10 @@ function locationFields(
         location_note: {
           type: 'offer',
           reason: resolution.reason,
-          options: resolution.options,
+          options: resolution.options.map((option) => ({
+            ...option,
+            region: toV2Region(option.region),
+          })),
         },
       }
     : { location_used };

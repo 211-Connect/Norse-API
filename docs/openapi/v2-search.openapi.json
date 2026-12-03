@@ -1942,6 +1942,46 @@
           "questions"
         ]
       },
+      "V2RegionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "place:5367000"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "place",
+              "county",
+              "zip"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "example": "Spokane"
+          },
+          "state": {
+            "type": "string",
+            "example": "WA",
+            "description": "Postal code of the state."
+          },
+          "centroid": {
+            "description": "A representative point. When the Region applies, the search uses it as `coords`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LatLngDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "state"
+        ]
+      },
       "V2LocationUsedDto": {
         "type": "object",
         "properties": {
@@ -1958,7 +1998,7 @@
             "description": "The Region applied. Only with source `query`.",
             "allOf": [
               {
-                "$ref": "#/components/schemas/RegionSummaryDto"
+                "$ref": "#/components/schemas/V2RegionDto"
               }
             ]
           },
@@ -1982,7 +2022,7 @@
         "type": "object",
         "properties": {
           "region": {
-            "$ref": "#/components/schemas/RegionSummaryDto"
+            "$ref": "#/components/schemas/V2RegionDto"
           },
           "matched_text": {
             "type": "string",
