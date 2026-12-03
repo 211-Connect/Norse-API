@@ -1702,6 +1702,24 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(questionIds(res)).not.toContain('no_match');
     });
 
+    it('keeps grouped_by service when the pick search returns folded hits', async () => {
+      const folded = {
+        ...secondResponse(1, { 'N-FOD-01': 1 }, [hit('x')]),
+        groupedBy: 'service',
+      };
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(firstResponse())
+        .mockResolvedValueOnce(folded);
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text, needs: ['N-FOD'], group_by: 'service' }),
+      });
+      expect(res.grouped_by).toBe('service');
+      expect(res).not.toHaveProperty('groupedBy');
+    });
+
     it('keeps the caller page and limit; countCodes follow the decision', async () => {
       const search = jest
         .fn()

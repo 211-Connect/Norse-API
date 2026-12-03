@@ -864,10 +864,11 @@ export class V2SearchService {
         serviceTotal: _st2,
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         needCountsFailed: _cf2,
+        groupedBy: pickGroupedBy,
         ...secondResponse
       } = second;
       response = secondResponse;
-      groupedBy = undefined;
+      groupedBy = pickGroupedBy;
       partial ||= isPartial(second);
       counts = { total: countedTotal(second), by_code: secondCounts ?? null };
     }
