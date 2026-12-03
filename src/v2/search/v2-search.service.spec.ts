@@ -3548,8 +3548,13 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
       void _town;
       const old = answerCacheKey({
         headers,
-        query: Object.assign(new V2SearchQueryDto(), rest),
+        query: Object.assign(new V2SearchQueryDto(), {
+          ...rest,
+          relevance_cutoff: 'on',
+        }),
         ruleV1: true,
+        cutoffWindow: true,
+        nearFirst: true,
       });
       expect(answerCache.read.mock.calls[0][0]).toBe(old);
     });
