@@ -765,6 +765,7 @@ export class V2SearchService {
         weakRanked = true;
         if ((firstResponse.search.hits.hits ?? []).length > 0) {
           response = firstResponse;
+          groupedBy = firstGroupedBy;
           counts = { total: countedTotal(first), by_code: null };
         } else {
           try {
@@ -797,6 +798,7 @@ export class V2SearchService {
             void _fc;
             void _fnc;
             response = fallbackResponse;
+            groupedBy = fallback.groupedBy;
             partial ||= isPartial(fallback);
             counts = { total: countedTotal(fallback), by_code: null };
           } catch (error) {

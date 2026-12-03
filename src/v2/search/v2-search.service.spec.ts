@@ -3508,6 +3508,31 @@ describe('V2SearchService weak-match closest results ', () => {
     expect(res.clarification.questions.map((q) => q.id)).toEqual(['no_match']);
   });
 
+  it('keeps grouped_by service when the first search hits are kept as the closest results', async () => {
+    const { result } = scenario({
+      first: pageOf([named('x'), named('y')], {
+        judges: quiet,
+        groupedBy: 'service',
+      }),
+      over: { group_by: 'service' },
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toHaveLength(2);
+    expect(res.grouped_by).toBe('service');
+  });
+
+  it('keeps grouped_by service when the fallback search returns folded hits', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x')], { groupedBy: 'service' }),
+      over: { group_by: 'service' },
+    });
+    const res = await result;
+    expect(res.search.hits.hits).toHaveLength(1);
+    expect(res.grouped_by).toBe('service');
+  });
+
   it('the no_match question still counts options from the text-free call', async () => {
     const { result } = scenario({
       first: firstPage([]),
