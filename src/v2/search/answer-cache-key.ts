@@ -13,6 +13,7 @@ export interface AnswerCacheRequest {
   ruleV1: boolean;
   serviceFold: boolean;
   cutoffWindow: boolean;
+  nearFirst: boolean;
 }
 
 const sortedKeys = (_key: string, value: unknown): unknown =>
@@ -29,6 +30,7 @@ export const answerCacheKey = ({
   ruleV1,
   serviceFold,
   cutoffWindow,
+  nearFirst,
 }: AnswerCacheRequest): string => {
   const request = JSON.stringify(
     {
@@ -37,6 +39,7 @@ export const answerCacheKey = ({
       ruleV1,
       serviceFold,
       cutoffWindow,
+      nearFirst,
       locale: headers['accept-language'],
       query,
       body,

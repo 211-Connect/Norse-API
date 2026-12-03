@@ -46,6 +46,7 @@ export default () => ({
   URGENCY_BOOST_ENABLED: process.env.URGENCY_BOOST_ENABLED,
   // One switch for all /v2/search routes (ISS-2499); on only for the exact string `true`.
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
+  V2_NEAR_FIRST: process.env.V2_NEAR_FIRST,
   // Question rule v1 for /v2/search; on only for `true` (any case, no spaces; read by envFlag).
   V2_QUESTION_RULE_V1: process.env.V2_QUESTION_RULE_V1,
   // Service fold in the /v2/search fusion; on unless `false` (any case, no spaces; read by envFlag).

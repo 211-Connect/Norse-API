@@ -177,6 +177,39 @@ describe('cutFused', () => {
   });
 });
 
+describe('cutFused fraction and floor', () => {
+  const scores = (ids: string[], strong: number) =>
+    Object.fromEntries(ids.map((id, i) => [id, i < strong ? 10 : 4]));
+
+  it('a higher fraction cuts what the default fraction keeps', () => {
+    const ids = idsOf(60);
+    const keyword = list(scores(ids, 30));
+    expect(cutFused({ ids, keyword, vectorWeight: 100 }).kept).toHaveLength(60);
+    const strict = cutFused({ ids, keyword, vectorWeight: 100, fraction: 0.5 });
+    expect(strict.kept).toEqual(ids.slice(0, 30));
+    expect(strict.cutoff.cutoff_score).toBe(5);
+  });
+
+  it('a smaller floor cuts where a larger floor still keeps the weak rows', () => {
+    const ids = idsOf(40);
+    const keyword = list(scores(ids, 15));
+    const base = { ids, keyword, vectorWeight: 100, fraction: 0.5 };
+    expect(cutFused({ ...base, floor: 20 }).kept).toHaveLength(40);
+    expect(cutFused({ ...base, floor: 10 }).kept).toEqual(ids.slice(0, 15));
+  });
+
+  it('with 10 ids or fewer and floor 10 nothing is cut', () => {
+    const ids = idsOf(10);
+    const { cutoff } = cutFused({
+      ids,
+      keyword: list({ s0: 10 }),
+      vectorWeight: 100,
+      floor: 10,
+    });
+    expect(cutoff.reason).toBe('below_min_keep');
+  });
+});
+
 describe('scoredHits', () => {
   it('drops hits with a missing or non-finite score and takes the floor from the rest', () => {
     const scores = scoredHits(
