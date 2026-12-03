@@ -11,6 +11,7 @@ export interface AnswerCacheRequest {
   query: V2SearchQueryDto;
   body?: SearchResourcesBodyDto;
   ruleV1: boolean;
+  serviceFold: boolean;
   cutoffWindow: boolean;
   nearFirst: boolean;
   town?: string;
@@ -28,6 +29,7 @@ export const answerCacheKey = ({
   query,
   body,
   ruleV1,
+  serviceFold,
   cutoffWindow,
   nearFirst,
   town,
@@ -37,6 +39,7 @@ export const answerCacheKey = ({
       keyVersion: ANSWER_CACHE_KEY_VERSION,
       rulesVersion: RULES_VERSION,
       ruleV1,
+      serviceFold,
       cutoffWindow,
       nearFirst,
       locale: headers['accept-language'],

@@ -96,6 +96,8 @@ function build(opts: {
   searchPins?: jest.Mock;
   /** V2_QUESTION_RULE_V1. Default 'true': the suites below test question rule v1. Any other value (or 'off') runs development's engine. */
   ruleV1?: string;
+  /** V2_WEAK_FALLBACK. Default 'false' here so the older suites test the switch-off path. */
+  weakFallback?: string;
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
   typedTown?: { resolve: jest.Mock };
@@ -128,10 +130,14 @@ function build(opts: {
       get: (k: string) =>
         k === 'V2_QUESTION_RULE_V1'
           ? (opts.ruleV1 ?? 'true')
-          : k === 'V2_CUTOFF_WINDOW'
-            ? opts.cutoffWindow
-            : k === 'V2_TYPED_TOWN'
-              ? opts.typedTownFlag
+          : k === 'V2_WEAK_FALLBACK'
+            ? 'weakFallback' in opts
+              ? opts.weakFallback
+              : 'false'
+            : k === 'V2_CUTOFF_WINDOW'
+              ? opts.cutoffWindow
+              : k === 'V2_TYPED_TOWN'
+                ? opts.typedTownFlag
               : undefined,
     } as unknown as ConfigService,
     opts.answerCache ??
@@ -822,6 +828,30 @@ describe('V2SearchService', () => {
     }
   });
 
+  it('compares need counts with the service total when hits.total counts folded entries, and leaks no serviceTotal', async () => {
+    const scores = { 'N-HOU-02': 0.5, 'N-HOU-03': 0.4 };
+    const run = async (extra: Record<string, unknown>) => {
+      const t = build({
+        classify: jest.fn().mockResolvedValue(okResult(scores)),
+        search: jest.fn().mockImplementation(async (arg: any) => ({
+          ...hybridResponse(40),
+          needCounts: Object.fromEntries(
+            (arg.countCodes as string[]).map((c) => [c, 10]),
+          ),
+          ...extra,
+        })),
+      });
+      return t.service.search({ headers, query: dto({ query: 'x' }) });
+    };
+    const needsQ = (r: Awaited<ReturnType<typeof run>>) =>
+      r.clarification.questions.filter((q) => q.type === 'need');
+    const entries = await run({});
+    const services = await run({ serviceTotal: 10 });
+    expect(needsQ(entries).length).toBeGreaterThan(0);
+    expect(needsQ(services)).toEqual([]);
+    expect('serviceTotal' in services).toBe(false);
+  });
+
   it('feeds a golden row through the service: at most 3 questions, snake_case keys', async () => {
     let sawQuestionWithOptions = false;
     for (const r of golden.rows) {
@@ -1040,6 +1070,7 @@ describe('V2SearchService', () => {
       expect(Object.keys(res).sort()).toEqual([
         'clarification',
         'facets',
+        'grouped_by',
         'intent',
         'model_version',
         'rules_version',
@@ -3553,6 +3584,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
           relevance_cutoff: 'on',
         }),
         ruleV1: true,
+        serviceFold: true,
         cutoffWindow: true,
         nearFirst: true,
       });
@@ -3878,5 +3910,333 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
       });
       expect(isMarkedNotStorable(res)).toBe(true);
     });
+  });
+});
+
+describe('V2SearchService weak-match closest results (V2_WEAK_FALLBACK)', () => {
+  const quiet = { keyword_top: 0.4, vector_top: 0.3 };
+  const named = (id: string) => ({ _id: id, _score: null, _source: {} });
+  const pageOf = (hits: unknown[], extra: Record<string, unknown> = {}) =>
+    ({
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: { total: { value: hits.length, relation: 'eq' }, hits },
+      },
+      facets: [],
+      ...extra,
+    }) as unknown as SearchResponse;
+  const firstPage = (hits: unknown[]) => pageOf(hits, { judges: quiet });
+  const classifyWith = (emergency?: number) =>
+    jest.fn().mockResolvedValue(
+      okResult(
+        { 'N-FOD': 0.1 },
+        emergency === undefined
+          ? undefined
+          : {
+              signals: {
+                needs: { status: 'ok', scores: { 'N-FOD': 0.1 } },
+                emergency: { status: 'ok', score: emergency, floor_hit: false },
+              },
+            },
+      ),
+    );
+  const counts = pageOf([], { needCounts: { 'N-HOU': 4, 'N-FOD': 2 } });
+
+  const scenario = (opts: {
+    first: SearchResponse;
+    fallback?: SearchResponse | Error;
+    flag?: string;
+    emergency?: number;
+    over?: Partial<V2SearchQueryDto>;
+  }) => {
+    let textCalls = 0;
+    const search = jest.fn((call: { query: { query: string } }) => {
+      if (call.query.query === '') return Promise.resolve(counts);
+      textCalls += 1;
+      if (textCalls === 1) return Promise.resolve(opts.first);
+      if (opts.fallback instanceof Error) return Promise.reject(opts.fallback);
+      return Promise.resolve(opts.fallback ?? pageOf([]));
+    });
+    const { service } = build({
+      classify: classifyWith(opts.emergency),
+      search: search as unknown as jest.Mock,
+      weakFallback: opts.flag,
+    });
+    const result = service.search({
+      headers,
+      query: dto({ query: 'dacare', ...opts.over }),
+    });
+    const textCallsOf = () =>
+      search.mock.calls
+        .map((c) => c[0] as any)
+        .filter((c) => c.query.query !== '');
+    return { search, result, textCallsOf };
+  };
+
+  it('unset: weak, no hits in the first search, runs a second search with no cutoff and returns its hits', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x'), named('y')]),
+      flag: undefined,
+    });
+    const res = await result;
+    const calls = textCallsOf();
+    expect(res.weak_match).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].query.relevance_cutoff).toBe('off');
+    expect(calls[1].needScores).toEqual([]);
+    expect(calls[1].countCodes).toBeUndefined();
+    expect(calls[1]).not.toHaveProperty('crisisPins');
+    expect(res.search.hits.hits).toHaveLength(2);
+    expect(res.search.hits.total).toEqual({ value: 2, relation: 'eq' });
+    expect(res.clarification.questions.map((q) => q.id)).toEqual(['no_match']);
+  });
+
+  it('the no_match question still counts options from the text-free call', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x')]),
+    });
+    const res = await result;
+    const q = res.clarification.questions[0];
+    expect(q.options.map((o) => [o.value, o.results_count])).toEqual([
+      ['N-HOU', 4],
+      ['N-FOD', 2],
+      ['N-MON', 0],
+    ]);
+  });
+
+  it('the first search has hits: keeps them, no second text search', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a'), named('b')]),
+    });
+    const res = await result;
+    expect(textCallsOf()).toHaveLength(1);
+    expect(res.search.hits.hits).toHaveLength(2);
+  });
+
+  it('switch off ("false"): weak match returns 0 results and no second text search', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      flag: 'false',
+    });
+    const res = await result;
+    expect(textCallsOf()).toHaveLength(1);
+    expect(res.search.hits.hits).toEqual([]);
+    expect(res.search.hits.total).toEqual({ value: 0, relation: 'eq' });
+  });
+
+  it('soft band: gets the closest results', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x')]),
+      emergency: 0.3,
+    });
+    const res = await result;
+    expect(res.search.hits.hits).toHaveLength(1);
+  });
+
+  it('caller urgency U-0: not weak, one text search, hits kept', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      over: { urgency: 'U-0' } as never,
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(false);
+    expect(textCallsOf()).toHaveLength(1);
+  });
+
+  it('popup band: not weak, one text search, hits kept', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      emergency: 0.9,
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(false);
+    expect(textCallsOf()).toHaveLength(1);
+  });
+
+  it('the second search fails: 0 results, no throw', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: new Error('es down'),
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toEqual([]);
+  });
+
+  it('caller sent needs: unchanged, no second text search', async () => {
+    const { result, textCallsOf } = scenario({
+      first: firstPage([named('a')]),
+      fallback: pageOf([named('x')]),
+      over: { needs: ['N-FOD'] } as never,
+    });
+    await result;
+    expect(textCallsOf().length).toBeLessThanOrEqual(2);
+    expect(
+      textCallsOf().filter((c) => c.query.relevance_cutoff === 'off'),
+    ).toHaveLength(0);
+  });
+});
+
+describe('V2SearchService group_by', () => {
+  const facets = [
+    {
+      key: 'languages',
+      name: { en: 'Languages', locale: 'Languages' },
+      values: [{ en: 'Spanish', locale: 'Spanish', doc_count: 2 }],
+    },
+  ];
+  const grouped = (over: Record<string, unknown> = {}) =>
+    ({
+      ...hybridResponse({ value: 3 }),
+      facets,
+      needCounts: { 'N-FOD': 2, 'N-HOU': 1 },
+      groupedBy: 'service',
+      ...over,
+    }) as unknown as SearchResponse;
+  const foodClassify = () =>
+    jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.9, 'N-HOU': 0.8 }));
+
+  it('sends group_by to searchHybrid as groupBy and keeps it out of the v1 query', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    const arg = searchHybrid.mock.calls[0][0];
+    expect(arg.groupBy).toBe('service');
+    expect(arg.query).not.toHaveProperty('group_by');
+  });
+
+  it('sends followers_per_service to searchHybrid as followersPerService and keeps it out of the v1 query', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    await service.search({
+      headers,
+      query: dto({ query: 'food', followers_per_service: 0 } as never),
+    });
+    const arg = searchHybrid.mock.calls[0][0];
+    expect(arg.followersPerService).toBe(0);
+    expect(arg.query).not.toHaveProperty('followers_per_service');
+  });
+
+  it('leaves followersPerService out of searchHybrid when the caller sends none', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    await service.search({ headers, query: dto({ query: 'food' }) });
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty(
+      'followersPerService',
+    );
+  });
+
+  it('sends group_by to the pins search as groupBy', async () => {
+    const { service, searchPins } = build({});
+    await service.pins({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    expect(searchPins.mock.calls[0][0].groupBy).toBe('service');
+    expect(searchPins.mock.calls[0][0].query).not.toHaveProperty('group_by');
+  });
+
+  it('defaults to service and echoes service when the search folded', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(searchHybrid.mock.calls[0][0].groupBy).toBe('service');
+    expect(res.grouped_by).toBe('service');
+    expect(res).not.toHaveProperty('groupedBy');
+  });
+
+  it('group_by=location sends location and echoes location', async () => {
+    const { service, searchHybrid } = build({});
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'location' }),
+    });
+    expect(searchHybrid.mock.calls[0][0].groupBy).toBe('location');
+    expect(res.grouped_by).toBe('location');
+  });
+
+  it('echoes service when the search grouped, with the grouped total, facets and need counts', async () => {
+    const { service } = build({
+      classify: foodClassify(),
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    expect(res.grouped_by).toBe('service');
+    expect(res.search.hits.total).toEqual({ value: 3 });
+    expect(res.facets).toEqual(facets);
+    expect(res).not.toHaveProperty('groupedBy');
+    expect(res).not.toHaveProperty('needCounts');
+  });
+
+  it('echoes location when group_by=service was asked but the search did not group', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue(grouped({ groupedBy: undefined })),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    expect(res.grouped_by).toBe('location');
+  });
+
+  it('clarify results_count come from the grouped need counts', async () => {
+    const { service } = build({
+      classify: foodClassify(),
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    const counts = res.clarification.questions
+      .flatMap((q) => q.options)
+      .filter((o) => o.results_count !== undefined)
+      .map((o) => [o.value, o.results_count]);
+    expect(res.grouped_by).toBe('service');
+    for (const [value, count] of counts) {
+      expect(count).toBe({ 'N-FOD': 2, 'N-HOU': 1 }[value as string] ?? 0);
+    }
+  });
+
+  it('a weak match with no pick returns location: no hits, counts count locations', async () => {
+    const weak = jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(
+        grouped({ judges: { keyword_top: 0.4, vector_top: 0.3 } }),
+      )
+      .mockResolvedValueOnce({
+        ...hybridResponse({ value: 40 }),
+        needCounts: { 'N-FOD': 10 },
+      });
+    const { service } = build({ classify: weak, search });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'blorptastic zzz', group_by: 'service' }),
+    });
+    expect(res.weak_match).toBe(true);
+    expect(res.grouped_by).toBe('location');
+    expect(res.search.hits.hits).toEqual([]);
   });
 });
