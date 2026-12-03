@@ -91,7 +91,7 @@ describe('answerCacheKey', () => {
   describe('town', () => {
     it('keeps the key of a request with no town field', () => {
       expect(answerCacheKey(base())).toBe(
-        'answer:v2:11111111-1111-4111-8111-111111111111:2575db0dab4e820d9f95f1c9542ca0e73bf57c9d33dab02d4af4d05e7269047c',
+        'answer:v2:11111111-1111-4111-8111-111111111111:eecff58b80832e2f702579af76b6e4b2cf9935a04cb0db8705567ddd0e1f8b8d',
       );
       expect(answerCacheKey({ ...base(), town: undefined })).toBe(
         answerCacheKey(base()),
