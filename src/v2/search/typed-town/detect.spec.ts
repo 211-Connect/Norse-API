@@ -1,7 +1,10 @@
 import type { RegionSummaryDto } from 'src/region/internal';
 import {
   Candidate,
+  COMMON_CITY_SHARE_MAX,
+  COMMON_MIN_TEXT_DOCS,
   foldName,
+  isCommonName,
   queryWords,
   resolveTown,
   toCandidate,
@@ -65,8 +68,11 @@ const CANDIDATES: Candidate[] = [
   zip('98901'),
 ];
 
+const COMMON = new Set(['home', 'union', 'pacific']);
+const isCommon = (slice: string) => COMMON.has(slice);
+
 const resolve = (text: string, candidates = CANDIDATES): TownResolution =>
-  resolveTown(queryWords(text), candidates);
+  resolveTown(queryWords(text), candidates, isCommon);
 
 const applied = (text: string): string | undefined => {
   const out = resolve(text);
@@ -83,6 +89,71 @@ describe('townInOrg', () => {
     expect(townInOrg('spokane', ['Spokanew Services'])).toBe(false);
     expect(townInOrg('spokane', ['Catholic Charities'])).toBe(false);
     expect(townInOrg('spokane', [])).toBe(false);
+  });
+});
+
+describe('isCommonName', () => {
+  const none = new Map<string, number>();
+
+  it('is false without word counts', () => {
+    expect(isCommonName('union', none, null)).toBe(false);
+  });
+
+  it('is true for a word that is not a content word', () => {
+    expect(isCommonName('in union', none, { union: 500 })).toBe(true);
+  });
+
+  it('is false below the minimum document count', () => {
+    const docs = { union: COMMON_MIN_TEXT_DOCS - 1 };
+    expect(isCommonName('union', none, docs)).toBe(false);
+  });
+
+  it('is true when few of the documents hold the name as a city', () => {
+    const city = new Map([['union', 1]]);
+    expect(isCommonName('union', city, { union: 500 })).toBe(true);
+    expect(isCommonName('union', none, { union: COMMON_MIN_TEXT_DOCS })).toBe(
+      true,
+    );
+  });
+
+  it('is false when the city share reaches the maximum', () => {
+    const text = 100;
+    const city = Math.ceil(
+      (text * COMMON_CITY_SHARE_MAX) / (1 - COMMON_CITY_SHARE_MAX),
+    );
+    expect(
+      isCommonName('union', new Map([['union', city]]), { union: text }),
+    ).toBe(false);
+  });
+
+  it('uses the rarest word of a multi-word slice', () => {
+    const docs = { five: 900, corners: 10 };
+    expect(isCommonName('five corners', none, docs)).toBe(false);
+  });
+});
+
+describe('town with real counts', () => {
+  const counts = (
+    cityDocs: [string, number][],
+    wordDocs: Record<string, number>,
+  ) =>
+    resolveTown(queryWords('spokane jobs'), CANDIDATES, (slice) =>
+      isCommonName(slice, new Map(cityDocs), wordDocs),
+    );
+
+  it('applies a town that is mostly a city in the documents', () => {
+    expect(
+      counts([['spokane', 900]], { spokane: 500, jobs: 800 }),
+    ).toMatchObject({
+      kind: 'apply',
+      region: { id: 'place:5367000' },
+    });
+  });
+
+  it('finds no town when the word is mostly plain text', () => {
+    expect(counts([['spokane', 1]], { spokane: 500, jobs: 800 })).toEqual({
+      kind: 'none',
+    });
   });
 });
 
@@ -260,7 +331,7 @@ describe('resolveTown', () => {
     expect(out).toMatchObject({ kind: 'offer', reason: 'weak_match' });
   });
 
-  it('treats a pacific county query as the county, not the stop-listed place', () => {
+  it('treats a pacific county query as the county, not the common-word place', () => {
     expect(applied('pacific county food bank')).toBe('county:53049');
   });
 
@@ -283,7 +354,7 @@ describe('Dagster region records', () => {
       ...aliases,
     ]);
   const outcome = (text: string, candidates: Candidate[]) =>
-    resolveTown(queryWords(text), candidates);
+    resolveTown(queryWords(text), candidates, () => false);
 
   it('reads a place as Dagster writes it', () => {
     const spokane = record('place:5367000', 'place', 'Spokane', [

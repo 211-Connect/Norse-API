@@ -14,9 +14,10 @@ const TENANT = '11111111-1111-4111-8111-111111111111';
 const statesResponse = (
   total: number,
   buckets: { key: string; doc_count: number }[],
+  cities: { key: string; doc_count: number }[] = [],
 ) => ({
   hits: { total: { value: total, relation: 'eq' } },
-  aggregations: { states: { buckets } },
+  aggregations: { states: { buckets }, cities: { buckets: cities } },
 });
 
 const SPOKANE = {
@@ -60,7 +61,7 @@ describe('TypedTownService', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  describe('tenantStates', () => {
+  describe('tenantPlaces', () => {
     it('counts states on the tenant documents of the hybrid index', async () => {
       const { service, search } = build();
       search.mockResolvedValue(
@@ -70,7 +71,7 @@ describe('TypedTownService', () => {
         ]),
       );
 
-      await service.tenantStates(TENANT, 'en');
+      await service.tenantPlaces(TENANT, 'en');
 
       expect(search).toHaveBeenCalledTimes(1);
       expect(search.mock.calls[0][0]).toEqual({
@@ -82,8 +83,29 @@ describe('TypedTownService', () => {
           states: {
             terms: { field: 'location.physical_address.state', size: 10 },
           },
+          cities: {
+            terms: { field: 'location.physical_address.city', size: 5000 },
+          },
         },
       });
+    });
+
+    it('folds the city names and sums duplicates', async () => {
+      const { service, search } = build();
+      search.mockResolvedValue(
+        statesResponse(
+          1000,
+          [{ key: 'WA', doc_count: 1000 }],
+          [
+            { key: 'Spokane', doc_count: 700 },
+            { key: 'SPOKANE ', doc_count: 50 },
+            { key: 'Coeur d’Alene', doc_count: 9 },
+          ],
+        ),
+      );
+      const { cityDocs } = await service.tenantPlaces(TENANT, 'en');
+      expect(cityDocs.get('spokane')).toBe(750);
+      expect(cityDocs.get('coeur dalene')).toBe(9);
     });
 
     it('keeps the states that hold at least 1% of the documents', async () => {
@@ -95,7 +117,10 @@ describe('TypedTownService', () => {
           { key: 'ID', doc_count: 5 },
         ]),
       );
-      expect(await service.tenantStates(TENANT, 'en')).toEqual(['WA', 'OR']);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
+        'WA',
+        'OR',
+      ]);
     });
 
     it('answers from the cache for an hour', async () => {
@@ -103,23 +128,23 @@ describe('TypedTownService', () => {
       search.mockResolvedValue(
         statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
       );
-      await service.tenantStates(TENANT, 'en');
+      await service.tenantPlaces(TENANT, 'en');
       now += 59 * 60 * 1000;
-      await service.tenantStates(TENANT, 'es');
+      await service.tenantPlaces(TENANT, 'es');
       expect(search).toHaveBeenCalledTimes(1);
       now += 2 * 60 * 1000;
-      await service.tenantStates(TENANT, 'en');
+      await service.tenantPlaces(TENANT, 'en');
       expect(search).toHaveBeenCalledTimes(2);
     });
 
     it('throws on failure and does not cache it', async () => {
       const { service, search } = build();
       search.mockRejectedValueOnce(new Error('boom'));
-      await expect(service.tenantStates(TENANT, 'en')).rejects.toThrow('boom');
+      await expect(service.tenantPlaces(TENANT, 'en')).rejects.toThrow('boom');
       search.mockResolvedValue(
         statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
       );
-      expect(await service.tenantStates(TENANT, 'en')).toEqual(['WA']);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual(['WA']);
       expect(search).toHaveBeenCalledTimes(2);
     });
   });
@@ -235,6 +260,13 @@ describe('TypedTownService', () => {
         {
           ...statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
           _shards: { failed: 1 },
+        },
+      ],
+      [
+        'no cities aggregation',
+        {
+          hits: { total: { value: 10, relation: 'eq' } },
+          aggregations: { states: { buckets: [{ key: 'WA', doc_count: 10 }] } },
         },
       ],
       ['zero documents', statesResponse(0, [])],
