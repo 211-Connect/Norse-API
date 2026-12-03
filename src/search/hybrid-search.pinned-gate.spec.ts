@@ -546,12 +546,6 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       },
     );
 
-    it('N7. keyword leg off for the locale: no name, not a failure', async () => {
-      (service as any).keywordLocales = new Set(['es']);
-      const res = await run({}, named);
-      expect(res.nameClaim).toMatchObject({ status: 'ok', org_ids: [] });
-    });
-
     it('N8. a word no document holds adds one name clause with one edit; other queries add none', async () => {
       const should = () => keywordRequest().query.bool.should as any[];
       const rarity = (unknown: string[]) =>

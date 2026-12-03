@@ -6,7 +6,6 @@ import {
   HybridSearchService,
   VIRTUAL_DISTANCE_IN_SCALES,
   virtualDistanceWeight,
-  parseKeywordLocales,
 } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { SearchUtilsService } from './search-utils.service';
@@ -1139,7 +1138,7 @@ describe('HybridSearchService', () => {
     });
   });
 
-  describe('V2_KEYWORD_LOCALES switch (keyword leg per locale, v2 only)', () => {
+  describe('keyword leg per locale (v2 only)', () => {
     const isKeywordList = (req: any) =>
       req.query?.bool?.minimum_should_match === 1 &&
       Array.isArray(req.query?.bool?.should);
@@ -1158,7 +1157,7 @@ describe('HybridSearchService', () => {
       return esSearch.mock.calls.map(([r]) => r);
     };
 
-    it('unset: fused v2 search runs the keyword and the vector list for every locale', async () => {
+    it('fused v2 search runs the keyword and the vector list for every locale', async () => {
       for (const lang of ['en', 'vi']) {
         const calls = await run(lang);
         expect(calls.some(isKeywordList)).toBe(true);
@@ -1166,105 +1165,20 @@ describe('HybridSearchService', () => {
       }
     });
 
-    it('parseKeywordLocales: a malformed entry is ignored; no valid entry means all', () => {
-      expect([...parseKeywordLocales('en es, fr')!]).toEqual(['fr']);
-      expect(parseKeywordLocales('en es;ru')).toBeNull();
-    });
-
-    it('parseKeywordLocales: unset or blank means all locales', () => {
-      expect(parseKeywordLocales(undefined)).toBeNull();
-      expect(parseKeywordLocales('  , ')).toBeNull();
-      expect([...parseKeywordLocales('en, ES')!]).toEqual(['en', 'es']);
-    });
-
-    it('parseKeywordLocales: an underscore entry matches the dashed tag', () => {
-      (service as any).keywordLocales = parseKeywordLocales('zh_hans');
-      expect((service as any).keywordEnabledForLocale('zh-Hans')).toBe(true);
-      expect((service as any).keywordEnabledForLocale('zh_Hans')).toBe(true);
-    });
-
-    it('a full tag matches before the primary subtag (zh-hans, es-MX)', () => {
-      (service as any).keywordLocales = parseKeywordLocales('zh-hans,es');
-      const on = (l: string) => (service as any).keywordEnabledForLocale(l);
-      expect(on('zh-hans')).toBe(true);
-      expect(on('ZH_Hans')).toBe(true);
-      expect(on('es-MX')).toBe(true);
-      expect(on('zh-hant')).toBe(false);
-      expect(on('ru')).toBe(false);
-    });
-
-    describe('set to en,es,ru', () => {
-      beforeEach(() => {
-        (service as any).keywordLocales = parseKeywordLocales('en, ES ,ru');
-      });
-
-      it('keeps the keyword leg for listed locales, including a regional tag', async () => {
-        for (const lang of ['en', 'es', 'ru', 'es-MX']) {
-          const calls = await run(lang);
-          expect(calls.some(isKeywordList)).toBe(true);
-        }
-      });
-
-      it('drops the keyword list for other locales and keeps the vector list', async () => {
-        for (const lang of ['vi', 'am']) {
-          const calls = await run(lang);
-          expect(calls.some(isKeywordList)).toBe(false);
-          expect(calls.some(isVectorList)).toBe(true);
-        }
-      });
-
-      it('summed path (coords given): lexical clauses are gone for vi, present for en', async () => {
-        await run('en', { coords: [-122.3, 47.6] });
+    it('summed path (coords given): the lexical clauses are in for every locale', async () => {
+      for (const lang of ['en', 'vi']) {
+        await run(lang, { coords: [-122.3, 47.6] });
         expect(mainHasLexical()).toBe(true);
-        await run('vi', { coords: [-122.3, 47.6] });
-        expect(mainHasLexical()).toBe(false);
-      });
+      }
+    });
 
-      it('embedding failed for vi: the keyword leg runs after all', async () => {
-        jest
-          .spyOn(service, 'embedQuery')
-          .mockRejectedValue(new Error('embedding down'));
-        await run('vi', { coords: [-122.3, 47.6] });
-        expect(mainHasLexical()).toBe(true);
-      });
-
-      it('embedding failed for vi on the fused path (no coords): the keyword list runs after all', async () => {
-        jest
-          .spyOn(service, 'embedQuery')
-          .mockRejectedValue(new Error('embedding down'));
-        const calls = await run('vi');
-        expect(calls.some(isKeywordList)).toBe(true);
-        expect(calls.some(isVectorList)).toBe(false);
-      });
-
-      it('returns no weak-match judges when the keyword leg is off', async () => {
-        // The ranked lists are off in this spec (see the esSearch mock), so
-        // the fused order is stubbed with judges; the gate under test is the
-        // keyword leg switch.
-        jest.spyOn(service as any, 'fetchFusedOrder').mockResolvedValue({
-          ids: undefined,
-          judges: { keyword_top: 1, vector_top: 1 },
-        });
-        const off = await service.searchHybrid({
-          headers: { ...headers, 'accept-language': 'vi' },
-          query: { ...baseQuery },
-          rankingVersion: 'v2' as const,
-        });
-        expect(off.judges).toBeUndefined();
-        (service as any).keywordLocales = null;
-        cacheStore.clear();
-        const on = await service.searchHybrid({
-          headers: { ...headers, 'accept-language': 'vi' },
-          query: { ...baseQuery },
-          rankingVersion: 'v2' as const,
-        });
-        expect(on.judges).toBeDefined();
-      });
-
-      it('v1 is unchanged: keyword stays on for vi without rankingVersion', async () => {
-        await run('vi', {}, false);
-        expect(mainHasLexical()).toBe(true);
-      });
+    it('embedding failed: the keyword list still runs', async () => {
+      jest
+        .spyOn(service, 'embedQuery')
+        .mockRejectedValue(new Error('embedding down'));
+      const calls = await run('vi');
+      expect(calls.some(isKeywordList)).toBe(true);
+      expect(calls.some(isVectorList)).toBe(false);
     });
   });
 

@@ -426,7 +426,7 @@ export class V2QuestionOptionDto {
     type: Number,
     nullable: true,
     description:
-      'Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included (V2_QUESTION_RULE_V1 off: an option with count 0 is never offered).',
+      'Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included.',
   })
   // Optional in TS only: the rules engine's finalize always sets it (null when not counted).
   results_count?: number | null;
@@ -447,29 +447,16 @@ export class V2QuestionDto {
   })
   id: string;
   @ApiProperty({
-    enum: [...CONTRACT_TYPES, 'confirm_urgency', 'find_need', 'narrow'],
-    description:
-      'What it asks about: `emergency`, `urgency` or `need`. The legacy names (`confirm_urgency`, `find_need`, `narrow`) come only when V2_QUESTION_RULE_V1 is off.',
+    enum: CONTRACT_TYPES,
+    description: 'What it asks about: `emergency`, `urgency` or `need`.',
   })
   type: string;
-  @ApiPropertyOptional({
+  @ApiProperty({
     enum: PLACEMENTS,
     description:
-      'Where it shows: popup over everything; the find page before results; the refine card beside results. Absent when V2_QUESTION_RULE_V1 is off (legacy shape).',
+      'Where it shows: popup over everything; the find page before results; the refine card beside results.',
   })
-  placement?: Placement;
-  @ApiPropertyOptional({
-    enum: ['critical', 'high', 'medium', 'low'],
-    description:
-      'Legacy shape only (V2_QUESTION_RULE_V1 off). Removed from the new shape: read `placement`.',
-  })
-  importance?: string;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) value?: number;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) priority?: number;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' })
-  uncertainty?: number;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) reason?: string;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) step?: number;
+  placement: Placement;
   @ApiProperty() stem: string;
   @ApiProperty({
     type: [V2QuestionOptionDto],
@@ -556,7 +543,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
 
   @ApiProperty({
     description:
-      'True when the text found no good match (ISS-2796). Without `needs` the results are the closest services, ranked without the text (ISS-2890; empty when `V2_WEAK_FALLBACK` is off), and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
+      'True when the text found no good match (ISS-2796). Without `needs` the results are the closest services, ranked without the text (ISS-2890), and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
   @ApiProperty({

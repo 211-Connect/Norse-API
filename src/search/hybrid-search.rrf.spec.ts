@@ -74,7 +74,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let requests: any[];
   let mode: Mode;
   let enabled: string | undefined;
-  let nearFirstSwitch: string | undefined;
   let proximityMeters: Record<string, number> | undefined;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
@@ -260,7 +259,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
-              if (key === 'V2_NEAR_FIRST') return nearFirstSwitch;
               return undefined;
             }),
           },
@@ -318,7 +316,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     mode = 'ok';
     overrides = {};
     enabled = 'false';
-    nearFirstSwitch = undefined;
     proximityMeters = undefined;
     taxonomyGate = undefined;
     searchConfig = {};
@@ -419,16 +416,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     const near = () => run({ ...COORDS_Q, sort: 'relevance' });
     const nearest = () => run({ ...COORDS_Q, sort: 'distance' });
 
-    it('NF1. relevance sort: no distance band, the order is the same with the switch on and off, nearby is some', async () => {
-      nearFirstSwitch = 'false';
+    it('NF1. relevance sort: no distance band, nearby is some', async () => {
       proximityMeters = FAR_TOP;
-      await near();
-      const switchedOff: string[] = mainRequest().query.pinned.ids;
-
-      nearFirstSwitch = undefined;
-      await build();
       const result = await near();
-      expect(mainRequest().query.pinned.ids).toEqual(switchedOff);
       expect(result.nearby).toBe('some');
     });
 
@@ -454,14 +444,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         d: 33 * MILE,
       };
       expect((await nearest()).nearby).toBe('none');
-    });
-
-    it('NF8. distance sort, switch off: no nearby and no proximity request', async () => {
-      nearFirstSwitch = 'false';
-      proximityMeters = FAR_TOP;
-      const result = await nearest();
-      expect(result.nearby).toBeUndefined();
-      expect(requests.filter(isProximity)).toHaveLength(0);
     });
 
     it('NF10. distance sort, an unreadable distance value: no nearby, never none', async () => {
@@ -497,13 +479,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           .find((f: any) => f.ids)
           .ids.values.sort(),
       ).toEqual([...FUSED].sort());
-      expect(result.nearby).toBeUndefined();
-    });
-
-    it('NF2. the switch off: no nearby', async () => {
-      nearFirstSwitch = 'false';
-      proximityMeters = FAR_TOP;
-      const result = await near();
       expect(result.nearby).toBeUndefined();
     });
 

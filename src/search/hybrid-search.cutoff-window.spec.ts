@@ -52,7 +52,6 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   let requests: any[];
   let mode: Mode;
   let flag: string | undefined;
-  let nearFirst: string | undefined;
 
   const isList = (r: any) =>
     (r._source === false || Array.isArray(r._source?.includes)) &&
@@ -152,7 +151,6 @@ describe('HybridSearchService, fused-window relevance cut', () => {
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return 'false';
               if (key === 'V2_CUTOFF_WINDOW') return flag;
-              if (key === 'V2_NEAR_FIRST') return nearFirst;
               return undefined;
             }),
           },
@@ -211,7 +209,6 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   beforeEach(async () => {
     mode = 'ok';
     flag = 'true';
-    nearFirst = undefined;
     await build();
   });
 
@@ -323,13 +320,6 @@ describe('HybridSearchService, fused-window relevance cut', () => {
     it('n2) sort distance without a point keeps the relevance cut', async () => {
       const relevance = await cutScoreOf({ sort: 'relevance' });
       expect(await cutScoreOf({ sort: 'distance' })).toBe(relevance);
-    });
-
-    it('n3) V2_NEAR_FIRST=false: sort distance keeps the relevance cut', async () => {
-      const relevance = await cutScoreOf({ ...POINT, sort: 'relevance' });
-      nearFirst = 'false';
-      await build();
-      expect(await cutScoreOf({ ...POINT, sort: 'distance' })).toBe(relevance);
     });
   });
 });
