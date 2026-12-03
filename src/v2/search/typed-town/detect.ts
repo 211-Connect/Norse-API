@@ -1,5 +1,5 @@
-import type { RegionSummaryDto } from '../../../region/internal/dto/region-response.dto';
-import { STATE_NAMES } from '../../../region/internal/state-names';
+import { STATE_NAMES } from 'src/region/internal';
+import type { RegionSummaryDto } from 'src/region/internal';
 
 export interface Candidate {
   region: RegionSummaryDto;

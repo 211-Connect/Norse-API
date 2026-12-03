@@ -20,5 +20,7 @@ export {
   StateRegionsQueryDto,
   StateRegionsResponseDto,
 } from './dto';
+export { LatLngDto } from './dto';
 export type { RegionType } from './dto';
+export { STATE_NAMES } from './state-names';
 export { RegionInternalModule, RegionServiceModule } from './region.module';
