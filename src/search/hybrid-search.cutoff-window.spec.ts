@@ -52,6 +52,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   let requests: any[];
   let mode: Mode;
   let flag: string | undefined;
+  let nearFirst: string | undefined;
 
   const isList = (r: any) =>
     (r._source === false || Array.isArray(r._source?.includes)) &&
@@ -151,6 +152,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return 'false';
               if (key === 'V2_CUTOFF_WINDOW') return flag;
+              if (key === 'V2_NEAR_FIRST') return nearFirst;
               return undefined;
             }),
           },
@@ -209,6 +211,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   beforeEach(async () => {
     mode = 'ok';
     flag = 'true';
+    nearFirst = undefined;
     await build();
   });
 
@@ -302,6 +305,31 @@ describe('HybridSearchService, fused-window relevance cut', () => {
       applied: false,
       reason: 'below_min_keep',
       kept: 0,
+    });
+  });
+
+  describe('nearest first uses the strict cut', () => {
+    const POINT = { coords: [-93.1, 44.9], distance: 25 };
+    const cutScoreOf = async (q: Record<string, unknown>) =>
+      (await run({ relevance_cutoff: 'on', ...q })).relevance_cutoff
+        .cutoff_score;
+
+    it('n1) sort distance with a point cuts at 0.5 of the top score, relevance at 0.2', async () => {
+      const relevance = await cutScoreOf({ ...POINT, sort: 'relevance' });
+      const nearest = await cutScoreOf({ ...POINT, sort: 'distance' });
+      expect(nearest / relevance).toBeCloseTo(2.5, 5);
+    });
+
+    it('n2) sort distance without a point keeps the relevance cut', async () => {
+      const relevance = await cutScoreOf({ sort: 'relevance' });
+      expect(await cutScoreOf({ sort: 'distance' })).toBe(relevance);
+    });
+
+    it('n3) V2_NEAR_FIRST=false: sort distance keeps the relevance cut', async () => {
+      const relevance = await cutScoreOf({ ...POINT, sort: 'relevance' });
+      nearFirst = 'false';
+      await build();
+      expect(await cutScoreOf({ ...POINT, sort: 'distance' })).toBe(relevance);
     });
   });
 });

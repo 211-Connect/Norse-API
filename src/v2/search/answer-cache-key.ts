@@ -4,7 +4,7 @@ import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import { RULES_VERSION } from '../rules';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 
-export const ANSWER_CACHE_KEY_VERSION = 1;
+export const ANSWER_CACHE_KEY_VERSION = 2;
 
 export interface AnswerCacheRequest {
   headers: HeadersDto;
@@ -12,6 +12,7 @@ export interface AnswerCacheRequest {
   body?: SearchResourcesBodyDto;
   ruleV1: boolean;
   cutoffWindow: boolean;
+  nearFirst: boolean;
 }
 
 const sortedKeys = (_key: string, value: unknown): unknown =>
@@ -27,6 +28,7 @@ export const answerCacheKey = ({
   body,
   ruleV1,
   cutoffWindow,
+  nearFirst,
 }: AnswerCacheRequest): string => {
   const request = JSON.stringify(
     {
@@ -34,6 +36,7 @@ export const answerCacheKey = ({
       rulesVersion: RULES_VERSION,
       ruleV1,
       cutoffWindow,
+      nearFirst,
       locale: headers['accept-language'],
       query,
       body,
