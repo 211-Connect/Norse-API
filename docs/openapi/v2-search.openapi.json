@@ -117,7 +117,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
-            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`. With `followers_per_service=0`, `limit` counts services and the number of pages is `ceil(hits.total / limit)`.",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts every hit the pages show, leaders and followers, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -263,7 +263,7 @@
             "name": "followers_per_service",
             "required": false,
             "in": "query",
-            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
             "schema": {
               "minimum": 0,
               "maximum": 10,
@@ -431,7 +431,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
-            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`. With `followers_per_service=0`, `limit` counts services and the number of pages is `ceil(hits.total / limit)`.",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts every hit the pages show, leaders and followers, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -577,7 +577,7 @@
             "name": "followers_per_service",
             "required": false,
             "in": "query",
-            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
             "schema": {
               "minimum": 0,
               "maximum": 10,
@@ -763,7 +763,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
-            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`. With `followers_per_service=0`, `limit` counts services and the number of pages is `ceil(hits.total / limit)`.",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts every hit the pages show, leaders and followers, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -909,7 +909,7 @@
             "name": "followers_per_service",
             "required": false,
             "in": "query",
-            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
             "schema": {
               "minimum": 0,
               "maximum": 10,
@@ -2029,7 +2029,7 @@
               "service",
               "location"
             ],
-            "description": "The unit of `search.hits`, `search.hits.total`, `facets` and the need counts in `clarification`. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations."
+            "description": "The unit of `search.hits`, `facets` and the need counts in `clarification`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations."
           },
           "weak_match": {
             "type": "boolean",

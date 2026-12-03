@@ -225,3 +225,22 @@ export function planFoldPage(args: {
   }
   return plan;
 }
+
+export function countFoldEntries(args: {
+  available: number[];
+  limit: number;
+  cap: number;
+  pinnedLeaders?: number;
+}): number {
+  const { available, limit, cap, pinnedLeaders = 0 } = args;
+  let total = 0;
+  let start = 0;
+  let minLeaders = pinnedLeaders;
+  while (start < available.length) {
+    const plan = planOnePage(available, start, limit, cap, minLeaders);
+    total += plan.count + plan.takes.reduce((sum, take) => sum + take, 0);
+    start += plan.count;
+    minLeaders = 0;
+  }
+  return total;
+}

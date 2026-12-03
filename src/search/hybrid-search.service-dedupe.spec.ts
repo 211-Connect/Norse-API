@@ -476,7 +476,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
       expect(pinnedIds()).toEqual(['b', 'c']);
       const hits = leaders(response);
       expect(hits.map((h: any) => h.also_at_count)).toEqual([1, 0]);
-      expect(response.search.hits.total.value).toBe(2);
+      expect(response.search.hits.total.value).toBe(3);
       const copies = requests.filter(isCopies);
       expect(copies).toHaveLength(1);
       expect(copies[0]._source).toEqual(SERVICE_KEY_SOURCE);
@@ -670,7 +670,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
       expect(c.group_size).toBe(1);
       expect(c.also_at_count).toBe(0);
       expect(a.group_size).toBeUndefined();
-      expect(response.search.hits.total.value).toBe(2);
+      expect(response.search.hits.total.value).toBe(3);
       expect(followerRequests()).toHaveLength(1);
     });
 
@@ -719,7 +719,7 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
       expect(lead.map((h: any) => h.group_size)).toEqual([4, 4, 4, 4, 3, 3, 3]);
       expect(lead[0].group_total).toBe(11);
       expect(followerRequests()[0].size).toBe(18);
-      expect(response.search.hits.total.value).toBe(12);
+      expect(response.search.hits.total.value).toBe(45);
     });
 
     describe('followersPerService', () => {
@@ -763,6 +763,33 @@ describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
         expect(leaders(response)).toHaveLength(2);
         expect(response.search.hits.hits).toHaveLength(2);
         expect(response.search.hits.total.value).toBe(12);
+      });
+
+      it('with absent counts every leader and follower, so the last page is reachable and none is empty', async () => {
+        twelveGroups();
+        const first = await run({ coords: COORDS, limit: 10 });
+        const total = first.search.hits.total.value;
+        const pages = Math.ceil(total / 10);
+        expect(total).toBe(40);
+        expect(pages).toBe(4);
+        let shown = 0;
+        for (let page = 1; page <= pages; page++) {
+          const response = await run({ coords: COORDS, limit: 10, page });
+          const size = response.search.hits.hits.length;
+          expect(size).toBeGreaterThan(0);
+          if (page < pages) expect(size).toBe(10);
+          shown += size;
+        }
+        expect(shown).toBe(total);
+      });
+
+      it('with 1 counts leaders plus one follower each', async () => {
+        twelveGroups();
+        const response = await run(
+          { coords: COORDS, limit: 10 },
+          { followersPerService: 1 },
+        );
+        expect(response.search.hits.total.value).toBe(24);
       });
 
       it('with 1 gives no leader more than one follower', async () => {

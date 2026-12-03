@@ -51,6 +51,7 @@ import {
   FOLLOWER_MAX_METERS,
   FOLLOWERS_PER_GROUP_ADDRESS,
   FOLLOWERS_PER_GROUP_REGION,
+  countFoldEntries,
   planFoldPage,
   PINS_PER_GROUP,
   pickShown,
@@ -367,6 +368,7 @@ export type DedupeInfo = {
   copiesByKey: Map<string, string[]>;
   followersByKey: Map<string, string[]>;
   takeByKey?: Map<string, number>;
+  foldTotal?: number;
   degraded: boolean;
 };
 
@@ -934,7 +936,8 @@ export class HybridSearchService {
               'number' && Number.isFinite((rawTotal as { value: number }).value)
           ? (rawTotal as { value: number }).value
           : null;
-    const totalHits = readTotal ?? 0;
+    const totalHits =
+      readTotal === null ? 0 : (dedupeInfo?.foldTotal ?? readTotal);
     // v2 reads 0 as "no results" and drops needs questions, so an unreadable
     // total is flagged. The shape type is logged, never the value or query.
     const totalUnreadable =
@@ -1773,7 +1776,7 @@ export class HybridSearchService {
     ) {
       const info = dedupeInfo;
       const keys = fusedIds.map((id) => info.keyOfDoc.get(id));
-      const plan = planFoldPage({
+      const foldArgs = {
         available: keys.map((key) =>
           key === undefined ? 0 : (info.followersByKey.get(key)?.length ?? 0),
         ),
@@ -1784,9 +1787,10 @@ export class HybridSearchService {
             ? FOLLOWERS_PER_GROUP_REGION
             : FOLLOWERS_PER_GROUP_ADDRESS,
         ),
-        page,
         pinnedLeaders: gatedPinnedIds.length,
-      });
+      };
+      const plan = planFoldPage({ ...foldArgs, page });
+      info.foldTotal = countFoldEntries(foldArgs);
       window = { from: plan.start, size: plan.count };
       info.takeByKey = new Map();
       plan.takes.forEach((take, i) => {
