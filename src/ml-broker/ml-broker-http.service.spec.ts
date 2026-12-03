@@ -280,6 +280,18 @@ describe('MlBrokerHttpService', () => {
     );
   });
 
+  it.each([
+    [{ status: 'skipped', groups: 'VET' }],
+    [{ status: 'ok', groups: ['VETERAN'] }],
+    ['text'],
+  ])('accepts a body with a bad eligibility field: %j', async (eligibility) => {
+    const body = wireBody({ eligibility } as Record<string, unknown>);
+    fetchMock.mockResolvedValue(jsonResponse(body));
+    await expect(build(fullConfig).classifySearch(request)).resolves.toEqual(
+      body,
+    );
+  });
+
   it('aborts at V2_CLASSIFY_TIMEOUT_MS and throws timeout', async () => {
     fetchMock.mockImplementation(
       (_url: string, init: { signal: AbortSignal }) =>

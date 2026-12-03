@@ -13,6 +13,7 @@ import {
   nameTypoClauses,
   nameWords,
   serviceLift,
+  nameMatchStrength,
 } from './name-match';
 import { contentWords } from '../text-matching/word-rarity';
 
@@ -838,5 +839,37 @@ describe('serviceLift (P1 + typo, a fusion lift, never a claim)', () => {
     ])('%s: no name rule lifts it', (q, target) => {
       expect(lift(q, [target])).toEqual([]);
     });
+  });
+});
+
+describe('nameMatchStrength', () => {
+  const strength = (
+    q: string,
+    hits: NameHit[],
+    state: NameHits['state'] = 'ok',
+  ) => nameMatchStrength(nameWords(contentWords(q, 'en')), { state, hits });
+
+  it('is about 1 for the words of an org name', () => {
+    const hit = svc('Bailey-Boushay House', 'HIV Housing', {
+      taxonomy_names: ['Housing'],
+    });
+    const other = svc('Other Org', 'Food', { taxonomy_names: ['Food'] });
+    const result = strength('bailey boushay house', [hit, other]);
+    expect(result.get(hit.id)).toBeGreaterThan(0.9);
+    expect(result.get(other.id) ?? 0).toBe(0);
+  });
+
+  it('is 0 for a category word', () => {
+    const hit = svc('Some Org', 'Housing help', {
+      taxonomy_names: ['Housing'],
+    });
+    const result = strength('housing', [hit]);
+    expect(result.get(hit.id) ?? 0).toBe(0);
+  });
+
+  it('is empty when the list failed or has no words', () => {
+    const hit = svc('Bailey-Boushay House');
+    expect(strength('bailey boushay house', [hit], 'failed').size).toBe(0);
+    expect(nameMatchStrength([], { state: 'ok', hits: [hit] }).size).toBe(0);
   });
 });

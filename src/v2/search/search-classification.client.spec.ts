@@ -9,6 +9,7 @@ const ERROR_RESULT = {
   signals: { needs: { status: 'error' }, emergency: { status: 'error' } },
   scores: {},
   modelVersion: null,
+  eligibility: { status: 'unknown', cause: 'failed' },
 };
 
 const brokerBody = (over: Record<string, unknown> = {}) => ({
@@ -160,6 +161,7 @@ describe('SearchClassificationClient', () => {
 
     expect(result).toEqual({
       modelVersion: 'mv-1',
+      eligibility: { status: 'unknown', cause: 'missing' },
       scores: { 'N-HOU-02': 0.98, 'N-HOU': 0.9, 'N-X': 0.01 },
       signals: {
         needs: {

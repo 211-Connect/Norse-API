@@ -1,5 +1,6 @@
 import { SearchClassificationResponse } from 'src/ml-broker/ml-broker-http.service';
 import { toRulesSignals } from './to-rules-signals';
+import { classifyOutcomeOf } from './classify-outcome';
 
 const body = (
   over: Partial<SearchClassificationResponse> = {},
@@ -27,6 +28,7 @@ describe('toRulesSignals', () => {
   it('maps the score list to a map, null to undefined, urgency at the top level', () => {
     expect(toRulesSignals(body())).toEqual({
       modelVersion: 'mv-1',
+      eligibility: { status: 'unknown', cause: 'missing' },
       scores: { 'N-HOU-02': 0.98, 'N-HOU': 0.9, 'N-X': 0.01 },
       signals: {
         needs: {
@@ -171,5 +173,60 @@ describe('toRulesSignals', () => {
     const result = toRulesSignals(body({ needs: { scores: [] } }));
     expect(result.scores).toEqual({});
     expect(result.signals.needs.scores).toEqual({});
+  });
+});
+
+describe('toRulesSignals eligibility', () => {
+  const withElig = (eligibility: unknown) =>
+    toRulesSignals(
+      body({ eligibility } as Partial<SearchClassificationResponse>),
+    );
+
+  it('reads ok with two groups', () => {
+    expect(
+      withElig({ status: 'ok', groups: ['VET', 'HIV'] }).eligibility,
+    ).toEqual({ status: 'ok', groups: ['VET', 'HIV'] });
+  });
+
+  it('reads ok with no groups and drops duplicates', () => {
+    expect(withElig({ status: 'ok', groups: [] }).eligibility).toEqual({
+      status: 'ok',
+      groups: [],
+    });
+    expect(
+      withElig({ status: 'ok', groups: ['VET', 'VET'] }).eligibility,
+    ).toEqual({ status: 'ok', groups: ['VET'] });
+  });
+
+  it('reads status error as unknown with cause error', () => {
+    expect(withElig({ status: 'error', groups: [] }).eligibility).toEqual({
+      status: 'unknown',
+      cause: 'error',
+    });
+  });
+
+  it('reads a missing field as unknown and leaves needs and emergency alone', () => {
+    const plain = toRulesSignals(body());
+    expect(plain.eligibility).toEqual({ status: 'unknown', cause: 'missing' });
+    expect(plain.signals.needs.status).toBe('ok');
+    expect(plain.signals.emergency?.status).toBe('ok');
+  });
+
+  it.each([
+    [{ status: 'skipped', groups: [] }],
+    [{ status: 'ok', groups: 'VET' }],
+    [{ status: 'ok', groups: ['VETERAN'] }],
+    [{ status: 'ok' }],
+    ['text'],
+  ])('reads %j as malformed without throwing', (value) => {
+    expect(withElig(value).eligibility).toEqual({
+      status: 'unknown',
+      cause: 'malformed',
+    });
+  });
+
+  it('keeps the outcome ok when only eligibility failed', () => {
+    const result = withElig({ status: 'error', groups: [] });
+    expect(classifyOutcomeOf(result.signals)).toBe('ok');
   });
 });

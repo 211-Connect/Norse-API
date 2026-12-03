@@ -21,6 +21,14 @@ export type { ClassifyResult } from './to-rules-signals';
 // Lucas, 2026-11-18: 24 h. A model deploy switches the key (see classify-cache-key.ts).
 const CLASSIFY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
+const eligibilityUnstorable = (e: ClassifyResult['eligibility'] | undefined) =>
+  e?.status === 'unknown' && (e.cause === 'error' || e.cause === 'malformed');
+
+const withEligibility = (r: ClassifyResult): ClassifyResult =>
+  r.eligibility
+    ? r
+    : { ...r, eligibility: { status: 'unknown', cause: 'missing' } };
+
 /** A result that may be stored: both signals ok and a scores object. */
 const isCacheable = (r: unknown): r is ClassifyResult => {
   const x = r as Partial<ClassifyResult> | null | undefined;
@@ -29,6 +37,7 @@ const isCacheable = (r: unknown): r is ClassifyResult => {
     x !== null &&
     x.signals?.needs?.status === 'ok' &&
     x.signals?.emergency?.status === 'ok' &&
+    !eligibilityUnstorable(x.eligibility) &&
     typeof x.scores === 'object' &&
     x.scores !== null
   );
@@ -48,7 +57,7 @@ class UncacheableResult extends Error {
  * carry the query text, which can hold personal data.
  *
  * Cache: a result with both signals ok is stored in Redis (RequestCacheService)
- * for 24 h under `classify:v2:{tenant}:{ai}:{model version}:{sha256 of normalized text}`; see
+ * for 24 h under `classify:v3:{tenant}:{ai}:{model version}:{sha256 of normalized text}`; see
  * classify-cache-key.ts. Error results are never stored. Off only when
  * CLASSIFY_CACHE_ENABLED is exactly `false`. The hit flag goes on the active
  * span as `v2.classify.cache_hit`.
@@ -134,7 +143,7 @@ export class SearchClassificationClient {
       );
       if (isCacheable(result)) {
         setHit(!called);
-        return result;
+        return withEligibility(result);
       }
       // A stored value with the wrong shape counts as a miss: call again and
       // overwrite it when the fresh result is storable.

@@ -15,6 +15,7 @@ import {
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
   hasContentWord,
+  tenantEligibilityDemote,
   V2SearchService,
   tenantHotlines,
   topTexts,
@@ -75,6 +76,7 @@ const okResult = (
   },
   scores,
   modelVersion: 'mv-1',
+  eligibility: { status: 'unknown', cause: 'missing' },
   ...over,
 });
 
@@ -82,6 +84,7 @@ const errorResult = (): ClassifyResult => ({
   signals: { needs: { status: 'error' }, emergency: { status: 'error' } },
   scores: {},
   modelVersion: null,
+  eligibility: { status: 'unknown', cause: 'failed' },
 });
 
 function build(opts: {
@@ -2095,6 +2098,7 @@ describe('tenant context (hotlines, top areas)', () => {
     },
     scores: {},
     modelVersion: 'mv-1',
+    eligibility: { status: 'unknown', cause: 'missing' },
   } as ClassifyResult;
 
   const emergencyHotlines = async (searchConfig: unknown) => {
@@ -3477,5 +3481,127 @@ describe('V2SearchService finished-answer cache', () => {
       'boom',
     );
     expect(memory.store.size).toBe(0);
+  });
+});
+
+describe('V2SearchService eligibility demote', () => {
+  const eligible = (groups: ClassifyResult['eligibility']) =>
+    okResult({}, { eligibility: groups });
+  const VET_OK: ClassifyResult['eligibility'] = {
+    status: 'ok',
+    groups: ['VET', 'HIV'],
+  };
+  const ON: SearchConfigCache = { eligibility_demote: 'on' };
+
+  const run = async (
+    classified: ClassifyResult,
+    searchConfig: SearchConfigCache,
+    query = 'help',
+    lang = 'en',
+  ) => {
+    const built = build({
+      classify: jest.fn().mockResolvedValue(classified),
+      searchConfig,
+    });
+    let degraded = false;
+    const res = await built.service.search({
+      headers: { ...headers, 'accept-language': lang } as HeadersDto,
+      query: dto({ query }),
+    });
+    degraded = isMarkedNotStorable(res);
+    return { ...built, res, degraded };
+  };
+
+  it('reads the tenant switch: only exactly on is on', () => {
+    expect(tenantEligibilityDemote({ eligibility_demote: 'on' })).toBe(true);
+    for (const v of [undefined, null, 'off', 'ON', 'yes']) {
+      expect(
+        tenantEligibilityDemote({
+          eligibility_demote: v,
+        } as unknown as SearchConfigCache),
+      ).toBe(false);
+    }
+    expect(tenantEligibilityDemote(null)).toBe(false);
+  });
+
+  it('sends no eligibility when the tenant switch is off', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), {});
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+  });
+
+  it('sends the setting values of the groups when on and ok', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), ON);
+    expect(searchHybrid.mock.calls[0][0].eligibility).toEqual({
+      values: ['E-VET', 'E-DIS-05:hiv'],
+    });
+  });
+
+  it('sends an empty values list when on and ok with no groups', async () => {
+    const { searchHybrid } = await run(
+      eligible({ status: 'ok', groups: [] }),
+      ON,
+    );
+    expect(searchHybrid.mock.calls[0][0].eligibility).toEqual({ values: [] });
+  });
+
+  it('sends no eligibility when AI is off, even with an ok VET', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), {
+      ...ON,
+      ai_classification: 'off',
+    });
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+  });
+
+  it('sends no eligibility for a limited locale', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), ON, 'help', 'fr');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+  });
+
+  it('sends no eligibility and no demote call when there is no text', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), ON, '');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+  });
+
+  it.each(['error', 'malformed', 'failed'] as const)(
+    'marks the response degraded when on and the cause is %s',
+    async (cause) => {
+      const { searchHybrid, degraded } = await run(
+        eligible({ status: 'unknown', cause }),
+        ON,
+      );
+      expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+      expect(degraded).toBe(true);
+    },
+  );
+
+  it('does not mark degraded for a missing field or when the switch is off', async () => {
+    const missing = await run(
+      eligible({ status: 'unknown', cause: 'missing' }),
+      ON,
+    );
+    expect(missing.degraded).toBe(false);
+    const off = await run(eligible({ status: 'unknown', cause: 'error' }), {});
+    expect(off.degraded).toBe(false);
+  });
+
+  it('puts the eligibility attributes on the span, never group names', async () => {
+    const attrs: Record<string, unknown> = {};
+    const span = {
+      setAttribute: (k: string, v: unknown) => void (attrs[k] = v),
+      setAttributes: (o: Record<string, unknown>) => Object.assign(attrs, o),
+      end: jest.fn(),
+    };
+    const spy = jest.spyOn(trace, 'getTracer').mockReturnValue({
+      startActiveSpan: (_n: string, _o: object, fn: (s: object) => unknown) =>
+        fn(span),
+    } as any);
+    try {
+      await run(eligible(VET_OK), ON);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(attrs['v2.eligibility.status']).toBe('ok');
+    expect(attrs['v2.eligibility.cause']).toBe('none');
+    expect(attrs['v2.eligibility.group_count']).toBe(2);
   });
 });

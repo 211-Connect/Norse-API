@@ -2,10 +2,10 @@ import { createHash } from 'crypto';
 import { normalizeQueryText } from '../../search/internal/query-text';
 import { AiClassificationSetting } from '../rules/types';
 
-export const CLASSIFY_CACHE_KEY_VERSION = 'v2';
+export const CLASSIFY_CACHE_KEY_VERSION = 'v3';
 
 /**
- * classify:v2:{tenant}:{ai on|off}:{model version}:{sha256 of normalized text}
+ * classify:v3:{tenant}:{ai on|off}:{model version}:{sha256 of normalized text}
  * - tenant: ml-broker gets tenant_id, and a key without it could hand one
  *   tenant's result to another (ADR 0039 Question 11).
  * - ai: the 'off' request may carry emergency_only, so it is a different request.

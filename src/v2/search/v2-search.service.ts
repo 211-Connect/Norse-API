@@ -12,6 +12,7 @@ import {
 } from 'src/search/hybrid-search.service';
 import { envFlag } from '../../common/config/configuration';
 import * as rules from '../rules';
+import { ELIGIBILITY_GROUP_VALUE } from '../rules/config';
 import * as legacyRules from '../rules/legacy';
 import { MATCH, Match, matchOf } from '../rules/match';
 import { nameWords } from 'src/search/internal/name-match/name-match';
@@ -50,6 +51,7 @@ import {
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
 import { classifyOutcomeOf } from './classify-outcome';
+import { EligibilitySignal } from './eligibility-signal';
 import { V2AnswerCache } from './v2-answer-cache';
 import {
   isMarkedNotStorable,
@@ -194,6 +196,17 @@ export function tenantAiClassification(
   config: SearchConfigCache | null | undefined,
 ): AiClassificationSetting {
   return config?.ai_classification === 'off' ? 'off' : 'on';
+}
+
+/**
+ * Tenant setting "eligibility demote on", read from the `eligibility_demote`
+ * field of the `search_config:<tenant>` Redis value. Only exactly `on` is on;
+ * missing, null or unknown is off, so a gap never changes the ranking.
+ */
+export function tenantEligibilityDemote(
+  config: SearchConfigCache | null | undefined,
+): boolean {
+  return config?.eligibility_demote === 'on';
 }
 
 const MAX_HOTLINES = 4;
@@ -464,6 +477,11 @@ export class V2SearchService {
           return result;
         })
       : null;
+    const eligibility: EligibilitySignal = !classified
+      ? { status: 'unknown', cause: 'missing' }
+      : aiClassification === 'off'
+        ? { status: 'unknown', cause: 'ai_off' }
+        : classified.eligibility;
     const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
@@ -510,6 +528,7 @@ export class V2SearchService {
       aiClassification,
       tenantContext,
       ruleV1,
+      eligibility,
     };
   }
 
@@ -635,6 +654,7 @@ export class V2SearchService {
       aiClassification,
       tenantContext,
       ruleV1,
+      eligibility,
     } = await this.classifyAndDecide({
       headers,
       dto,
@@ -668,6 +688,24 @@ export class V2SearchService {
       'v2.count_codes': countCodes.length,
     });
 
+    const eligibilityOn = tenantEligibilityDemote(searchConfig);
+    if (
+      eligibilityOn &&
+      eligibility.status === 'unknown' &&
+      (eligibility.cause === 'error' ||
+        eligibility.cause === 'malformed' ||
+        eligibility.cause === 'failed')
+    ) {
+      noteDegraded();
+    }
+    span.setAttributes({
+      'v2.eligibility.status': eligibility.status,
+      'v2.eligibility.cause':
+        eligibility.status === 'unknown' ? eligibility.cause : 'none',
+      'v2.eligibility.group_count':
+        eligibility.status === 'ok' ? eligibility.groups.length : 0,
+    });
+
     const hybridCall: HybridCall = {
       ...retrievalOptions,
       ...(early && { early }),
@@ -676,6 +714,12 @@ export class V2SearchService {
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
+      ...(eligibilityOn &&
+        eligibility.status === 'ok' && {
+          eligibility: {
+            values: eligibility.groups.map((g) => ELIGIBILITY_GROUP_VALUE[g]),
+          },
+        }),
       // Question rule v1 only: a tenant with no need tags counts as "not
       // counted".
       ...(ruleV1 && { nullCountsWithoutNeedTags: true }),
@@ -689,12 +733,14 @@ export class V2SearchService {
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
+      eligibility: _eligibility,
       ...withoutEarly
     } = hybridCall;
     void _early;
     void _urgencyBoost;
     void _crisisPins;
     void _nameWords;
+    void _eligibility;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
     );

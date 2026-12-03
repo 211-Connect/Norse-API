@@ -415,6 +415,36 @@ export function serviceLift(words: string[], list: NameHits): string[] {
   return fits.slice(0, LIFT.max).map((h) => h.id);
 }
 
+/**
+ * Per hit id, the share of the query's non-category words that the org name,
+ * alternate names or service name hold, from 0 to 1. Hits with no share are
+ * left out. A failed or skipped list gives no entries.
+ */
+export function nameMatchStrength(
+  words: string[],
+  list: NameHits,
+): Map<string, number> {
+  const strength = new Map<string, number>();
+  if (list.state !== 'ok') return strength;
+  const categories = new Set(
+    list.hits.flatMap((h) => h.taxonomy_names).flatMap(stems),
+  );
+  const asked = queryTokens(words)
+    .map(stem)
+    .filter((q) => !categories.has(q));
+  if (asked.length === 0) return strength;
+  for (const h of list.hits) {
+    const held = stems(
+      [h.org_name ?? '', ...h.alternate_names, h.service_name].join(' '),
+    );
+    const share =
+      asked.filter((q) => held.some((w) => sameWord(q, w))).length /
+      asked.length;
+    if (share > 0) strength.set(h.id, share);
+  }
+  return strength;
+}
+
 /** The query words a name match reads; empty: there is no name to look for. */
 export const nameWords = (words: string[]): string[] =>
   queryTokens(words).length > 0 ? words : [];

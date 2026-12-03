@@ -62,6 +62,13 @@ export interface SearchConfigCache {
   ai_classification?: 'on' | 'off' | null;
 
   /**
+   * v2 only: the tenant's switch for the graded eligibility demote in
+   * `/v2/search`. Only exactly `on` turns it on; absent, null or any other
+   * value is off. Payload does not write this field yet.
+   */
+  eligibility_demote?: 'on' | 'off' | null;
+
+  /**
    * Tenant emergency hotlines, an ordered array written by Payload. Shown only
    * in the emergency question (ADR 0039). Empty or absent: the rules engine's
    * default hotlines (988 and 911).

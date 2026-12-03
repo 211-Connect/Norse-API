@@ -26,13 +26,19 @@ import {
   SearchSource,
 } from './dto/search-response.dto';
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
-import { CUTOFFS } from 'src/v2/rules/config';
+import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
+import {
+  ELIGIBILITY_SOURCE_FIELDS,
+  EligibilityFields,
+  eligibilityWeights,
+} from './internal/eligibility-demote';
 import {
   NAME_SOURCE,
   NameClaim,
   NameHits,
   claimName,
   nameHit,
+  nameMatchStrength,
   nameTypoClauses,
   serviceLift,
 } from './internal/name-match/name-match';
@@ -399,6 +405,12 @@ type HybridSearchOptions = {
    * changes.
    */
   nameWords?: string[];
+  /**
+   * v2 only. The setting values of the eligibility groups the query named
+   * (an empty list: named none). Present: services that serve only an unnamed
+   * group lose vote in the taxonomy and need lists. Absent: no demote.
+   */
+  eligibility?: { values: string[] };
 };
 
 /**
@@ -1564,6 +1576,7 @@ export class HybridSearchService {
           keyword,
           needs: boostActive ? boostTerms : [],
           nameWords: options.nameWords,
+          eligibility: options.eligibility,
           earlyLists,
           coords,
           nearYou,
@@ -2022,6 +2035,7 @@ export class HybridSearchService {
     keyword: boolean;
     needs: NeedScore[];
     nameWords?: string[];
+    eligibility?: { values: string[] };
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
     nearYou: boolean;
@@ -2094,8 +2108,21 @@ export class HybridSearchService {
       if (keywordRes.status === 'fulfilled') {
         names = keywordList?.names ?? { state: 'skipped', hits: [] };
       }
-      const taxonomyList = valueOf(taxonomyRes);
-      const needList = valueOf(needRes);
+      const rawTaxonomyList = valueOf(taxonomyRes);
+      const rawNeedList = valueOf(needRes);
+      const eligibilityById = await this.eligibilityWeightsFor(
+        args,
+        [...(rawTaxonomyList?.ids ?? []), ...(rawNeedList?.ids ?? [])],
+        names,
+      );
+      const taxonomyList = this.withEligibilityWeights(
+        rawTaxonomyList,
+        eligibilityById,
+      );
+      const needList = this.withEligibilityWeights(
+        rawNeedList,
+        eligibilityById,
+      );
 
       // Judges only when the keyword and the vector list both succeeded. No
       // lexical clause sends no keyword list: that is a success with top 0.
@@ -2204,6 +2231,73 @@ export class HybridSearchService {
       );
       return { names: { state: 'failed', hits: [] } };
     }
+  }
+
+  /**
+   * The eligibility vote weights (tenant `eligibility_demote`, ADR 0042) of
+   * the services in the taxonomy and need lists. Only when the call carries
+   * `eligibility`. Unknown stays safe: no ids, or a failed read, gives no
+   * weights (a failed read also marks the response degraded).
+   */
+  private async eligibilityWeightsFor(
+    args: {
+      index: string;
+      preference: string;
+      nameWords?: string[];
+      eligibility?: { values: string[] };
+    },
+    candidates: string[],
+    names: NameHits,
+  ): Promise<ReadonlyMap<string, number>> {
+    const ids = [...new Set(candidates)];
+    if (!args.eligibility || ids.length === 0) return new Map();
+    try {
+      const res = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_eligibility_fields',
+        () =>
+          this.elasticsearchService.search<EligibilityFields>({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            track_total_hits: false,
+            _source: [...ELIGIBILITY_SOURCE_FIELDS],
+            query: { ids: { values: ids } },
+          }),
+      );
+      const fields = new Map<string, EligibilityFields | undefined>(
+        res.hits.hits.map((h) => [h._id as string, h._source]),
+      );
+      const weights = eligibilityWeights(
+        fields,
+        args.eligibility.values,
+        ELIGIBILITY_DEMOTE,
+        nameMatchStrength(args.nameWords ?? [], names),
+      );
+      this.logger.debug(`eligibility demoted: ${weights.size}`);
+      return weights;
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(
+        `Eligibility fields read failed, lists unchanged: ${(error as Error).message}`,
+      );
+      return new Map();
+    }
+  }
+
+  private withEligibilityWeights(
+    list: RankedList | undefined,
+    weights: ReadonlyMap<string, number>,
+  ): RankedList | undefined {
+    if (!list || weights.size === 0) return list;
+    const itemWeights = new Map(list.itemWeights);
+    for (const id of list.ids) {
+      const demote = weights.get(id);
+      if (demote !== undefined) {
+        itemWeights.set(id, (itemWeights.get(id) ?? 1) * demote);
+      }
+    }
+    return { ...list, itemWeights };
   }
 
   /**

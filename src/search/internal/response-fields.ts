@@ -1,3 +1,4 @@
+import { ELIGIBILITY_PRIVATE_FIELDS } from './eligibility-demote';
 import { SUNE_ENRICHMENT_FIELDS } from './enrichment-fields';
 
 /**
@@ -17,4 +18,5 @@ export const SEARCH_SOURCE_EXCLUDES: string[] = [
   'service_area',
   ...SEARCH_EXCLUDED_TAXONOMY_FIELDS,
   ...SUNE_ENRICHMENT_FIELDS,
+  ...ELIGIBILITY_PRIVATE_FIELDS,
 ];
