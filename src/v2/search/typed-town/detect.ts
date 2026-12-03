@@ -46,13 +46,6 @@ const STOP_LIST_CUES = CUES.filter(
 
 const WA_WORDS = [['wa'], ['washington'], ['wa', 'state']];
 
-const NEAR_ME_WORDS = [
-  ['near', 'me'],
-  ['cerca', 'de', 'mi'],
-  ['nearby'],
-  ['near', 'by'],
-];
-
 const ORG_WORDS = [
   ['transit'],
   ['gospel'],
@@ -222,7 +215,7 @@ function isEdge(
   end: number,
   state: string,
 ): boolean {
-  const last = contentEnd(words, [...NEAR_ME_WORDS, ...stateWords(state)]);
+  const last = contentEnd(words, stateWords(state));
   return start === 0 || end === last;
 }
 
@@ -238,7 +231,7 @@ function stopListStrength(
   const placeCueBefore = STOP_LIST_CUES.some((cue) =>
     endsWith(words, start, cue),
   );
-  const last = contentEnd(words, [...NEAR_ME_WORDS, ...stateWords(state)]);
+  const last = contentEnd(words, stateWords(state));
   return placeCueBefore && (stateAfter || end === last) ? 'weak' : 'ignored';
 }
 

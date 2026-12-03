@@ -176,6 +176,13 @@ describe('resolveTown', () => {
     expect(applied('grandview jobs near me')).toBe('place:5330220');
   });
 
+  it('offers a town before near me, which is not a query edge', () => {
+    expect(resolve('food bank spokane near me')).toMatchObject({
+      kind: 'offer',
+      reason: 'weak_match',
+    });
+  });
+
   it('applies the town in a Spanish query with a state', () => {
     expect(applied('trabajos en grandview wa')).toBe('place:5330220');
   });
