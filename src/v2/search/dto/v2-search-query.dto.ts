@@ -147,7 +147,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     maximum: 300,
     default: 25,
     description:
-      'Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.',
+      'Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`. With `followers_per_service=0`, `limit` counts services and the number of pages is `ceil(hits.total / limit)`.',
   })
   @IsOptional()
   @Type(() => Number)
@@ -245,7 +245,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     maximum: 10,
     type: Number,
     description:
-      'Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. `0`: `limit` counts services, every hit is a leader, no hit is `folded`, and `group_total` still counts the other locations of the service. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400.',
+      'Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer "which service" first and "which location" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.',
   })
   @IsOptional()
   @Transform(({ value }) => toCount(value))
