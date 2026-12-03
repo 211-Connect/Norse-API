@@ -48,7 +48,18 @@ const danger = (scores: Record<string, number>): RulesSignals =>
 
 describe('question rule v1: version and constants', () => {
   it('rules version is bumped', () => {
-    expect(RULES_VERSION).toBe('rules-2026-11-24.2');
+    expect(RULES_VERSION).toBe('rules-2026-12-01.1');
+  });
+  it('the tier 1 use gate and the tier 1 area gate are one value', () => {
+    expect(CUTOFFS.area.tier1Min).toBe(CUTOFFS.needs.tier1Use);
+    expect(CUTOFFS.needs.tier1Use).toBe(0.8);
+  });
+  it('need tag bands', () => {
+    expect(CUTOFFS.needTags).toEqual({
+      label: 0.9,
+      vote: 0.7,
+      midVoteFactor: 1.0,
+    });
   });
   it('phone line and notice text', () => {
     expect(PHONE_LINE).toEqual({ label: 'Call 211', number: '211' });

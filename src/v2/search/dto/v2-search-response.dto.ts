@@ -516,6 +516,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
       'True when the text found no good match (ISS-2796). Without `needs` the results are empty and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
+  @ApiProperty({
+    required: false,
+    enum: ['some', 'none'],
+    description:
+      'Sort relevance or distance with a search point. "none": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show "We didn\'t find good matches nearby." Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed).',
+  })
+  nearby?: 'some' | 'none';
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({

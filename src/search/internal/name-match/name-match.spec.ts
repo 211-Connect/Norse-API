@@ -12,7 +12,9 @@ import {
   nameHit,
   nameTypoClauses,
   nameWords,
+  serviceLift,
 } from './name-match';
+import { contentWords } from '../text-matching/word-rarity';
 
 let n = 0;
 const svc = (
@@ -568,5 +570,273 @@ describe('topicPhrase', () => {
     expect(topicPhrase(['i', 'need'], terms)).toBe(false);
     expect(topicPhrase(['food'], [])).toBe(false);
     expect(topicPhrase(['food'], [' / '])).toBe(false);
+  });
+});
+
+describe('serviceLift (P1 + typo, a fusion lift, never a claim)', () => {
+  const lift = (q: string, hits: NameHit[], state: NameHits['state'] = 'ok') =>
+    serviceLift(nameWords(contentWords(q, 'en')), { state, hits });
+  const hit = (
+    org: string,
+    service: string,
+    text = '',
+    over: Partial<NameHit> = {},
+  ) =>
+    svc(org, service, {
+      text: [service, text, ...(over.taxonomy_names ?? [])].join(' '),
+      ...over,
+    });
+  const ids = (...hits: NameHit[]) => hits.map((h) => h.id);
+
+  describe('one org means one org id', () => {
+    it('two orgs with the same name do not lift as one org', () => {
+      const a = hit('Hope Center', 'Alpha', 'jobs', { org_id: '1' });
+      const b = hit('Hope Center', 'Beta', 'jobs', { org_id: '2' });
+      expect(lift('hope jobs', [a, b])).toEqual([]);
+    });
+    it('one org id lifts when the name is spelled two ways', () => {
+      const a = hit('Hope Center', 'Alpha', 'jobs', { org_id: '1' });
+      const b = hit('HOPE CENTER INC', 'Beta', 'jobs', { org_id: '1' });
+      expect(lift('hope jobs', [a, b])).toEqual(ids(a, b));
+    });
+  });
+
+  describe('plurals match', () => {
+    it.each([
+      ['food donations', 'Food Donation'],
+      ['food donation', 'Food Donations'],
+      ['family pantry', 'Family Pantries'],
+    ])('%s finds %s', (q, name) => {
+      const a = hit('Org', name);
+      expect(lift(q, [a])).toEqual(ids(a));
+    });
+  });
+
+  describe('typos match', () => {
+    it.each([
+      ['one letter, 5 letters', 'hause repair', 'House Repair'],
+      ['swapped letters', 'huose repair', 'House Repair'],
+      [
+        'one letter, long word',
+        'practioner complaints',
+        'Practitioner Complaints',
+      ],
+      [
+        'two letters, 8+ letters',
+        'homebyuer asistanse programs',
+        'Homebuyer Assistance Programs',
+      ],
+    ])('%s', (_, q, name) => {
+      const a = hit('Org', name);
+      expect(lift(q, [a])).toEqual(ids(a));
+    });
+    it.each([
+      ['a 4-letter word', 'fod pantry', 'Food Pantry'],
+      ['two letters in a 7-letter word', 'kitchxx repair', 'Kitchen Repair'],
+      ['three letters', 'practxxxner complaints', 'Practitioner Complaints'],
+    ])('not %s', (_, q, name) => {
+      expect(lift(q, [hit('Org', name)])).toEqual([]);
+    });
+    it('in an org name, for way 1', () => {
+      const a = hit('Crouse Hospital', 'Support Group', 'breast cancer');
+      expect(lift('crouze breast cancer', [a])).toEqual(ids(a));
+    });
+  });
+
+  describe('2 or more content words', () => {
+    it.each(['pantry', 'i need a pantry', 'financial assistance', ''])(
+      '%j: no lift',
+      (q) => {
+        const a = hit('Pantry Org', 'Financial Assistance Pantry');
+        expect(lift(q, [a])).toEqual([]);
+      },
+    );
+  });
+
+  describe('way 1: an org word, and every word in the service text', () => {
+    const jobs = () => hit('AccessCNY', 'Employment', 'jobs for adults');
+    it('lifts the service', () => {
+      const a = jobs();
+      expect(lift('accesscny jobs', [a, hit('Other', 'Jobs')])).toEqual(ids(a));
+    });
+    it('reads an alternate org name', () => {
+      const a = hit('Big Agency', 'Employment', 'jobs', {
+        alternate_names: ['ACR'],
+      });
+      expect(lift('acr jobs', [a])).toEqual(ids(a));
+    });
+    it('every word must be in the text', () => {
+      expect(lift('accesscny rides', [jobs()])).toEqual([]);
+    });
+    it('two orgs: no way 1', () => {
+      const hits = [
+        hit('Liberty Resources', 'Living', 'liberty rides'),
+        hit('Liberty House', 'Living', 'liberty rides'),
+      ];
+      expect(lift('liberty rides', hits)).toEqual([]);
+    });
+    it.each([
+      [10, 10],
+      [11, 0],
+    ])('%i services of the org lift %i', (n, expected) => {
+      const hits = Array.from({ length: n }, (_, i) =>
+        hit('AccessCNY', `Program ${i}`, 'jobs'),
+      );
+      expect(lift('accesscny jobs', hits)).toHaveLength(expected);
+    });
+    it.each(['night shelter', 'night sheltor'])(
+      'a category word is no org word: %s',
+      (q) => {
+        const a = hit('The Shelter Ministry', 'Outreach', 'night', {
+          taxonomy_names: ['Community Shelter'],
+        });
+        expect(lift(q, [a])).toEqual([]);
+      },
+    );
+    it('no org name: no way 1', () => {
+      const a = hit('x', 'Employment', 'accesscny jobs', { org_name: null });
+      expect(lift('accesscny jobs', [a])).toEqual([]);
+    });
+  });
+
+  describe('way 2: every word in the service name', () => {
+    it('lifts the services of any org, in keyword order, 10 at most', () => {
+      const hits = Array.from({ length: 12 }, (_, i) =>
+        hit(`Org ${i}`, 'Food Pantry'),
+      );
+      expect(lift('food pantry', hits)).toEqual(ids(...hits.slice(0, 10)));
+    });
+    it.each([
+      'Pantry offered by Ballard Food Bank',
+      'Pantry offered at Ballard Food Bank',
+      'Pantry | Ballard Food Bank',
+    ])('the org tail of %j is no part of the name', (name) => {
+      expect(lift('ballard pantry', [hit('Org', name)])).toEqual([]);
+    });
+    it('words in the description do not count', () => {
+      const a = hit('Org', 'Pantry', 'food');
+      expect(lift('food pantry', [a])).toEqual([]);
+    });
+    it('way 1 goes first', () => {
+      const a = hit('AccessCNY', 'Employment', 'jobs');
+      const b = hit('Other', 'AccessCNY Jobs');
+      expect(lift('accesscny jobs', [b, a])).toEqual(ids(a));
+    });
+  });
+
+  it.each(['failed', 'skipped'] as const)('keyword list %s: no lift', (s) => {
+    expect(lift('food pantry', [hit('Org', 'Food Pantry')], s)).toEqual([]);
+  });
+
+  it('names no org and no service in the claim', () => {
+    const a = hit('Org', 'Independent Housing Program');
+    expect(
+      claimName({
+        words: ['independent', 'housing', 'program'],
+        list: { state: 'ok', hits: [a] },
+        unknownWords: [],
+        fusedIds: undefined,
+      }),
+    ).toEqual({ status: 'ok', org_ids: [], veto: null, pins: [] });
+  });
+
+  describe('the 15 missed queries of 2026-12-01', () => {
+    const acr = hit(
+      'ACR Health',
+      'Adolescent Health Initiative | ACR Health',
+      'rides to appointments',
+      { taxonomy_names: ['Confidential HIV Testing'] },
+    );
+    const residential = hit(
+      'AccessCNY',
+      'Mental Health Residential Programs | AccessCNY',
+      'help finding jobs',
+      { taxonomy_names: ['Chronic/Severe Mental Illness'] },
+    );
+    const independent = hit('AccessCNY', 'Independent Housing Program', '', {
+      taxonomy_names: ['Housing Search Assistance'],
+    });
+    const crouse = hit(
+      'Crouse Hospital',
+      'Breast Cancer Support Group | Crouse Hospital',
+      '',
+      { alternate_names: ['Crouse Health'], taxonomy_names: ['Breast Cancer'] },
+    );
+    const closing = hit(
+      'Home HeadQuarters',
+      'Closing Costs Assistance Program',
+      '',
+      { taxonomy_names: ['Housing Down Payment Loans/Grants'] },
+    );
+    const liberty = hit(
+      'Liberty Resources',
+      'Mental Health Supportive Living',
+      '',
+      { taxonomy_names: ['Housing Search Assistance'] },
+    );
+    const dehs = hit(
+      'PEACE, Inc',
+      'Department of Energy and Housing Services (DEHS)',
+      '',
+      { taxonomy_names: ['Weatherization Programs'] },
+    );
+    const samaritan = hit('Samaritan Center', 'Food Donation Programs', '', {
+      taxonomy_names: ['Food Donation Programs'],
+    });
+    const behavioral = hit(
+      "St. Joseph's Health",
+      'Behavioral Health Residential Services',
+      '',
+      { taxonomy_names: ['Mental Health Halfway Houses'] },
+    );
+    const mobile = hit(
+      "Mary's Place",
+      "Mobile Outreach offered by Mary's Place at Allen Family Center",
+      '',
+      { taxonomy_names: ['Rental Deposit Assistance'] },
+    );
+    const financial = hit(
+      'Cancer Lifeline',
+      'Financial Assistance offered at Cancer Lifeline',
+      '',
+      { taxonomy_names: ['Food Vouchers'] },
+    );
+    const shower = hit(
+      'Chief Seattle Club',
+      'Hygiene Services offered at Chief Seattle Club',
+      'shower for homeless native people',
+      { taxonomy_names: ['Laundry Facilities'] },
+    );
+    const night = hit(
+      "YWCA Seattle King Snohomish's Angeline's Center",
+      'Enhanced Night Shelter Program offered by YWCA',
+      'for women',
+      { taxonomy_names: ['Community Shelters'] },
+    );
+
+    it.each([
+      ['acr rides', acr],
+      ['accesscny jobs', residential],
+      ['Independent Housing Program', independent],
+      ['accesscny housing', independent],
+      ['crouse breast cancer group', crouse],
+      ['home headquarters closing costs', closing],
+      ['liberty supportive living', liberty],
+      ['Department of Energy and Housing Services (DEHS)', dehs],
+      ['peace inc energy', dehs],
+      ['samaritan center donations', samaritan],
+      ['Behavioral Health Residential Services', behavioral],
+      ['Mobile Outreach', mobile],
+    ])('%s lifts its target', (q, target) => {
+      expect(lift(q, [target])).toEqual(ids(target));
+    });
+
+    it.each([
+      ['Financial Assistance', financial],
+      ['shower for homeless native', shower],
+      ['night shelter for women', night],
+    ])('%s: no name rule lifts it', (q, target) => {
+      expect(lift(q, [target])).toEqual([]);
+    });
   });
 });

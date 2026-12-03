@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { languageIndexSuffix } from 'src/common/locales';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { MetricsService } from 'src/metrics/metrics.service';
@@ -63,6 +64,7 @@ export async function resolveHybridIndex(
     );
     return exists ? alias : shared;
   } catch (error) {
+    noteDegraded();
     deps.logger.warn(
       `Hybrid alias check failed for ${alias}, reading ${shared}: ${(error as Error).message}`,
     );

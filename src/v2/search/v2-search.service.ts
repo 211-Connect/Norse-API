@@ -39,10 +39,18 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
+import { crisisPinsFor } from './crisis-pins';
 import { RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
+import {
+  noteDegraded,
+  runTrackingDegraded,
+} from 'src/common/degraded/degraded-scope';
+import { answerCacheKey } from './answer-cache-key';
+import { classifyOutcomeOf } from './classify-outcome';
+import { V2AnswerCache } from './v2-answer-cache';
 import {
   isMarkedNotStorable,
   markNotStorable,
@@ -250,9 +258,12 @@ export function topTexts(response: {
 /** A weak match shows no results, no facets and no relevance cut (Lucas 2026-11-18). */
 function emptyResults<T extends HybridSearchResult>(
   response: Omit<T, 'needCounts' | 'judges'>,
-): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff'> {
+): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff' | 'nearby'> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { relevance_cutoff, ...rest } = response as Record<string, unknown>;
+  const { relevance_cutoff, nearby, ...rest } = response as Record<
+    string,
+    unknown
+  >;
   return {
     ...rest,
     search: {
@@ -310,6 +321,7 @@ export class V2SearchService {
     private readonly regionService: RegionService,
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
+    private readonly answerCache: V2AnswerCache,
   ) {}
 
   /** Question rule v1 switch, read per request (off = development's engine). */
@@ -348,7 +360,17 @@ export class V2SearchService {
    * `SearchService.searchPins`, the same `resolveArea` as `search`. Weak match
    * is not checked on pins (known limit).
    */
-  async pins({
+  async pins(args: {
+    headers: HeadersDto;
+    query: V2SearchQueryDto;
+  }): Promise<SearchPinsResponseDto> {
+    const { result, degraded } = await runTrackingDegraded(() =>
+      this.runPins(args),
+    );
+    return degraded ? markNotStorable(result) : result;
+  }
+
+  private async runPins({
     headers,
     query: dto,
   }: {
@@ -356,7 +378,8 @@ export class V2SearchService {
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } = dto;
+    const { needs, passed_needs, urgency, clarify, ...v1Fields } =
+      this.withCutoffDefault(dto);
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
@@ -379,7 +402,11 @@ export class V2SearchService {
     return this.searchService
       .searchPins({
         headers,
-        query: { ...v1Fields, query_type: 'hybrid' } as SearchResourcesQueryDto,
+        query: {
+          ...v1Fields,
+          query_type: 'hybrid',
+          ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
+        } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
         ...(needScores && { needScores }),
         ...(urgencyBoost && { urgencyBoost }),
@@ -438,6 +465,7 @@ export class V2SearchService {
         })
       : null;
     const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
+    if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
       ? floorOnlyEmergency(classifiedSignals)
       : classifiedSignals;
@@ -491,7 +519,49 @@ export class V2SearchService {
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
   }): Promise<V2SearchResponseDto> {
-    return withSpan('v2.search', (span) => this.run(args, span));
+    const query = this.withCutoffDefault(args.query);
+    return withSpan('v2.search', (span) =>
+      this.runCached({ ...args, query }, span),
+    );
+  }
+
+  private cutoffWindowEnabled(): boolean {
+    return envFlag(this.configService.get<string>('V2_CUTOFF_WINDOW'), true);
+  }
+
+  /** Absent `relevance_cutoff`: on with the fused cut, else off. An explicit value wins. */
+  private withCutoffDefault(query: V2SearchQueryDto): V2SearchQueryDto {
+    if (query.relevance_cutoff) return query;
+    return {
+      ...query,
+      relevance_cutoff: this.cutoffWindowEnabled() ? 'on' : 'off',
+    };
+  }
+
+  private async runCached(
+    args: Parameters<V2SearchService['search']>[0],
+    span: Span,
+  ): Promise<V2SearchResponseDto> {
+    const key = answerCacheKey({
+      ...args,
+      ruleV1: this.ruleV1(),
+      cutoffWindow: this.cutoffWindowEnabled(),
+      nearFirst: envFlag(this.configService.get<string>('V2_NEAR_FIRST'), true),
+    });
+    const stored = await this.answerCache.read(key, args.query.query);
+    span.setAttribute('v2.answer_cache_hit', stored !== undefined);
+    if (stored) return stored;
+    const { result, degraded } = await runTrackingDegraded(() =>
+      this.run(args, span),
+    );
+    const asksEmergency = result.clarification.questions.some(
+      (q) => q.type === 'emergency',
+    );
+    if (degraded || asksEmergency) return markNotStorable(result);
+    if (!isMarkedNotStorable(result)) {
+      void this.answerCache.write(key, result);
+    }
+    return result;
   }
 
   private async run(
@@ -530,7 +600,7 @@ export class V2SearchService {
         // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
         ...(hasText && { query: modelText(text) }),
         query_type: 'hybrid',
-        // Off by default (DTO); a browse has nothing to trim, so it stays off.
+        // A browse has nothing to trim, so it stays off.
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
@@ -573,6 +643,7 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
+    const crisisPins = crisisPinsFor(decision, rulesRequest, signals);
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
@@ -602,6 +673,7 @@ export class V2SearchService {
       ...(early && { early }),
       ...(area && { area }),
       needScores,
+      ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
       // Question rule v1 only: a tenant with no need tags counts as "not
@@ -615,11 +687,13 @@ export class V2SearchService {
     const {
       early: _early,
       urgencyBoost: _urgencyBoost,
+      crisisPins: _crisisPins,
       nameWords: _nameWords,
       ...withoutEarly
     } = hybridCall;
     void _early;
     void _urgencyBoost;
+    void _crisisPins;
     void _nameWords;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
@@ -632,6 +706,8 @@ export class V2SearchService {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       needCountsFailed: _cf1,
       nameClaim,
+      crisisPinned,
+      crisisPinsFailed,
       ...firstResponse
     } = first;
 
@@ -640,13 +716,16 @@ export class V2SearchService {
     const { finalize, isWeakMatch, weakMatchDecision } = ruleV1
       ? NEW_ENGINE
       : LEGACY_ENGINE;
-    const weak = isWeakMatch({
-      req: rulesRequest,
-      signals,
-      ai: aiClassification,
-      judges: judges ?? null,
-      has_content_word_raw: contentWords(text, lang).length > 0,
-    });
+    const crisisPinsApplied = (crisisPinned ?? []).length > 0;
+    span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
+    const weak =
+      isWeakMatch({
+        req: rulesRequest,
+        signals,
+        ai: aiClassification,
+        judges: judges ?? null,
+        has_content_word_raw: contentWords(text, lang).length > 0,
+      }) && !(crisisPinsApplied && callerNeeds.length === 0);
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
@@ -844,8 +923,12 @@ export class V2SearchService {
     // Never cache a degraded result: a failed tenant config read (default
     // settings), a failed name match, or a page or count read that
     // Elasticsearch cut short (the match and the options come from it).
+    if (partial) noteDegraded();
     const degraded =
-      isMarkedNotStorable(searchConfig) || nameFailed || (ruleV1 && partial);
+      isMarkedNotStorable(searchConfig) ||
+      nameFailed ||
+      (ruleV1 && partial) ||
+      crisisPinsFailed === true;
     return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
 }

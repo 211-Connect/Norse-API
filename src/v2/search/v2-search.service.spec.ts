@@ -19,6 +19,10 @@ import {
   tenantHotlines,
   topTexts,
 } from './v2-search.service';
+import { V2AnswerCache } from './v2-answer-cache';
+import { noteDegraded } from 'src/common/degraded/degraded-scope';
+import { MetricsService } from 'src/metrics/metrics.service';
+import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { DEFAULT_HOTLINES, DEFAULT_TOP_AREAS } from '../rules/config';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
@@ -89,6 +93,8 @@ function build(opts: {
   searchPins?: jest.Mock;
   /** V2_QUESTION_RULE_V1. Default 'true': the suites below test question rule v1. Any other value (or 'off') runs development's engine. */
   ruleV1?: string;
+  cutoffWindow?: string;
+  answerCache?: V2AnswerCache;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -111,8 +117,17 @@ function build(opts: {
     { searchPins } as unknown as SearchService,
     {
       get: (k: string) =>
-        k === 'V2_QUESTION_RULE_V1' ? (opts.ruleV1 ?? 'true') : undefined,
+        k === 'V2_QUESTION_RULE_V1'
+          ? (opts.ruleV1 ?? 'true')
+          : k === 'V2_CUTOFF_WINDOW'
+            ? opts.cutoffWindow
+            : undefined,
     } as unknown as ConfigService,
+    opts.answerCache ??
+      ({
+        read: jest.fn().mockResolvedValue(undefined),
+        write: jest.fn().mockResolvedValue(undefined),
+      } as unknown as V2AnswerCache),
   );
   return {
     searchPins,
@@ -261,23 +276,67 @@ describe('V2SearchService', () => {
     expect(final.rankingVersion).toBe(started.rankingVersion);
   });
 
-  describe('relevance_cutoff (off by default)', () => {
-    const cutoffOf = async (query: Partial<V2SearchQueryDto>) => {
-      const { service, searchHybrid } = build({});
+  describe('relevance_cutoff default follows V2_CUTOFF_WINDOW', () => {
+    const cutoffOf = async (
+      query: Partial<V2SearchQueryDto>,
+      cutoffWindow?: string,
+    ) => {
+      const { service, searchHybrid } = build({ cutoffWindow });
       await service.search({ headers, query: dto(query) });
       return searchHybrid.mock.calls[0][0].query.relevance_cutoff;
     };
-    it('text: the default off reaches the search', async () => {
-      expect(await cutoffOf({ query: 'rent help' })).toBe('off');
+    const on = 'true';
+    const off = 'false';
+    it('flag unset, absent: on (default)', async () => {
+      expect(await cutoffOf({ query: 'rent help' })).toBe('on');
     });
-    it('text: caller on reaches the search', async () => {
+    it('flag false, absent: off (explicit off switch)', async () => {
+      expect(await cutoffOf({ query: 'rent help' }, off)).toBe('off');
+    });
+    it('flag false, caller on: on', async () => {
       expect(
-        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }),
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'on' }, off),
       ).toBe('on');
     });
-    it('empty query (browse): off', async () => {
-      expect(await cutoffOf({ query: '' })).toBe('off');
-      expect(await cutoffOf({ query: '   ' })).toBe('off');
+    it('flag unset, caller off: off', async () => {
+      expect(
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }),
+      ).toBe('off');
+    });
+    it('flag on, absent: on', async () => {
+      expect(await cutoffOf({ query: 'rent help' }, on)).toBe('on');
+    });
+    it('flag on, caller off: off', async () => {
+      expect(
+        await cutoffOf({ query: 'rent help', relevance_cutoff: 'off' }, on),
+      ).toBe('off');
+    });
+    const pinsCutoff = async (
+      query: Partial<V2SearchQueryDto>,
+      cutoffWindow?: string,
+    ) => {
+      const searchPins = jest
+        .fn()
+        .mockResolvedValue({ total: 0, truncated: false, pins: [] });
+      const { service } = build({ cutoffWindow, searchPins });
+      await service.pins({ headers, query: dto(query) });
+      return searchPins.mock.calls[0][0].query.relevance_cutoff;
+    };
+    it('pins match the list: flag on, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, on)).toBe('on');
+    });
+    it('pins: flag unset, absent: on', async () => {
+      expect(await pinsCutoff({ query: 'rent help' })).toBe('on');
+    });
+    it('pins: flag false, absent: off', async () => {
+      expect(await pinsCutoff({ query: 'rent help' }, off)).toBe('off');
+    });
+    it('pins: flag on, empty query: off', async () => {
+      expect(await pinsCutoff({ query: '' }, on)).toBe('off');
+    });
+    it('flag on, empty query (browse): off', async () => {
+      expect(await cutoffOf({ query: '' }, on)).toBe('off');
+      expect(await cutoffOf({ query: '   ' }, on)).toBe('off');
     });
   });
 
@@ -1989,6 +2048,34 @@ describe('V2SearchService.pins', () => {
     expect(searchPins.mock.calls[1][0]).not.toHaveProperty('urgencyBoost');
   });
 
+  const freshPins = () => jest.fn(async () => ({ ...pinsResponse }));
+
+  it('lets a shared cache store complete pins', async () => {
+    const { service } = build({ searchPins: freshPins() });
+    const res = await service.pins({ headers, query: dto({ query: 'food' }) });
+    expect(isMarkedNotStorable(res)).toBe(false);
+  });
+
+  it('marks pins not storable when a fallback ran (embedding, a list)', async () => {
+    const { service } = build({
+      searchPins: jest.fn(async () => {
+        noteDegraded();
+        return { ...pinsResponse };
+      }),
+    });
+    const res = await service.pins({ headers, query: dto({ query: 'food' }) });
+    expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
+  it('marks pins not storable when classify failed', async () => {
+    const { service } = build({
+      classify: jest.fn().mockResolvedValue(errorResult()),
+      searchPins: freshPins(),
+    });
+    const res = await service.pins({ headers, query: dto({ query: 'food' }) });
+    expect(isMarkedNotStorable(res)).toBe(true);
+  });
+
   it('turns a missing index into a 400', async () => {
     const searchPins = jest.fn().mockRejectedValue({
       meta: { body: { error: { type: 'index_not_found_exception' } } },
@@ -2314,6 +2401,47 @@ describe('question contract v2 in the service', () => {
       }),
     ]);
     expect(res.clarification.phone_line.number).toBe('211');
+  });
+
+  it('nearby from the search passes into the response', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue({
+        ...hybridResponse(5),
+        nearby: 'none',
+      }),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(res.nearby).toBe('none');
+  });
+
+  it('no nearby from the search: no nearby in the response', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue(hybridResponse(5)),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(res).not.toHaveProperty('nearby');
+  });
+
+  it('weak match: no nearby, the results are empty', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue({
+        ...hybridResponse(5),
+        judges: { keyword_top: 0.4, vector_top: 0.3 },
+        nearby: 'some',
+      }),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'qzxv blorp' }),
+    });
+    expect(res.weak_match).toBe(true);
+    expect(res).not.toHaveProperty('nearby');
   });
 
   it('the trace holds what the response leaves out; nothing new when off', async () => {
@@ -2891,7 +3019,7 @@ describe('V2SearchService name match (question rule v1)', () => {
     ['a failed shard', { _shards: { failed: 1 } }, true],
     ['complete', { _shards: { failed: 0 } }, false],
   ])(
-    'the page the question reads: %s; stored only when complete; off: stored',
+    'the page the question reads: %s; stored only when complete, on and off',
     async (_n, over, notStored) => {
       for (const ruleV1 of ['true', 'off']) {
         const base = page({ nameClaim: claim() });
@@ -2904,13 +3032,13 @@ describe('V2SearchService name match (question rule v1)', () => {
           headers,
           query: dto({ query: 'compass housing' }),
         });
-        expect(isMarkedNotStorable(res)).toBe(ruleV1 === 'true' && notStored);
+        expect(isMarkedNotStorable(res)).toBe(notStored);
       }
     },
   );
 
   it.each(['true', 'off'])(
-    'an unreadable total (%s): not stored with the rule on; off as before',
+    'an unreadable total (%s): not stored',
     async (ruleV1) => {
       const r = page({ nameClaim: claim(), totalCounted: false });
       const b = build({ ruleV1, search: jest.fn().mockResolvedValue(r) });
@@ -2918,12 +3046,12 @@ describe('V2SearchService name match (question rule v1)', () => {
         headers,
         query: dto({ query: 'compass housing' }),
       });
-      expect(isMarkedNotStorable(res)).toBe(ruleV1 === 'true');
+      expect(isMarkedNotStorable(res)).toBe(true);
     },
   );
 
   it.each(['true', 'off'])(
-    'a failed count read (%s): not stored with the rule on; never in the response',
+    'a failed count read (%s): not stored; never in the response',
     async (ruleV1) => {
       const b = build({
         ruleV1,
@@ -2937,7 +3065,7 @@ describe('V2SearchService name match (question rule v1)', () => {
         headers,
         query: dto({ query: 'compass housing' }),
       });
-      expect(isMarkedNotStorable(res)).toBe(ruleV1 === 'true');
+      expect(isMarkedNotStorable(res)).toBe(true);
       expect(res).not.toHaveProperty('needCountsFailed');
     },
   );
@@ -3022,5 +3150,332 @@ describe('V2SearchService name match (question rule v1)', () => {
     expect(search).toHaveBeenCalledTimes(2);
     expect(search.mock.calls[0][0]).toHaveProperty('nameWords');
     expect(search.mock.calls[1][0]).not.toHaveProperty('nameWords');
+  });
+});
+
+describe('V2SearchService crisis pins (ISS-2890)', () => {
+  const withEmergency = (score: number) =>
+    okResult(
+      {},
+      {
+        signals: {
+          needs: { status: 'ok', scores: {} },
+          emergency: { status: 'ok', score, floor_hit: false },
+        },
+      },
+    );
+  const judged = (extra: Record<string, unknown> = {}) =>
+    ({
+      ...hybridResponse(),
+      judges: { keyword_top: 0.4, vector_top: 0.3 },
+      ...extra,
+    }) as unknown as SearchResponse;
+  const run = (
+    classifyResult: ClassifyResult,
+    over: Partial<V2SearchQueryDto> = {},
+    search?: jest.Mock,
+  ) => {
+    const built = build({
+      classify: jest.fn().mockResolvedValue(classifyResult),
+      search,
+    });
+    return {
+      ...built,
+      result: built.service.search({
+        headers,
+        query: dto({ query: 'i dont want to be here anymore', ...over }),
+      }),
+    };
+  };
+
+  it('popup band: searchHybrid gets crisisPins count 3 preferring self-harm', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.9));
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+    });
+  });
+
+  it('soft band: no crisisPins', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.3));
+    await result;
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
+  });
+
+  it('caller urgency U-0: crisisPins', async () => {
+    const { searchHybrid, result } = run(okResult({}), { urgency: 'U-0' });
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+    });
+  });
+
+  it('the response body never holds crisisPinned', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1', 'x2'] }));
+    const { result } = run(withEmergency(0.9), {}, search);
+    const res = await result;
+    expect(JSON.stringify(res)).not.toContain('crisisPinned');
+  });
+
+  it('a failed crisis read makes the answer not storable and never reaches the body', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinsFailed: true }));
+    const { result } = run(okResult({ 'N-FOD': 0.99 }), {}, search);
+    const res = await result;
+    expect(isMarkedNotStorable(res)).toBe(true);
+    expect(JSON.stringify(res)).not.toContain('crisisPinsFailed');
+  });
+
+  it('weak match with crisis pins applied: the results are not emptied', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1', 'x2'] }));
+    const { result } = run(okResult({ 'N-FOD': 0.1 }), {}, search);
+    const res = await result;
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(res.search.hits.hits).toHaveLength(1);
+    expect(res.weak_match).not.toBe(true);
+  });
+
+  it('weak match without crisis pins: the results are emptied as before', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(judged())
+      .mockResolvedValueOnce(hybridResponse(0));
+    const { result } = run(okResult({ 'N-FOD': 0.1 }), {}, search);
+    const res = await result;
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toEqual([]);
+  });
+});
+
+describe('V2SearchService finished-answer cache', () => {
+  const memoryCache = () => {
+    const store = new Map<string, string>();
+    const recordCacheAccess = jest.fn();
+    const answerCache = new V2AnswerCache(
+      {
+        getMany: async (keys: string[]) =>
+          keys.map((k) =>
+            store.has(k) ? JSON.parse(store.get(k)!) : undefined,
+          ),
+        setMany: async (entries: Record<string, unknown>) => {
+          for (const [k, v] of Object.entries(entries)) {
+            store.set(k, JSON.stringify(v));
+          }
+        },
+      } as unknown as RequestCacheService,
+      { recordCacheAccess } as unknown as MetricsService,
+      { get: () => undefined } as unknown as ConfigService,
+    );
+    return { store, answerCache, recordCacheAccess };
+  };
+
+  const food = () => dto({ query: 'food', page: 1, limit: 25 });
+
+  const completePage = () => ({
+    ...hybridResponse(),
+    nameClaim: { status: 'ok', org_ids: [], veto: null, pins: [] },
+  });
+  const cacheable = (opts: Parameters<typeof build>[0] = {}) =>
+    build({ search: jest.fn(async () => completePage()), ...opts });
+
+  const searchTwice = async (
+    opts: Parameters<typeof build>[0] = {},
+    query: () => V2SearchQueryDto = food,
+    requestHeaders: HeadersDto = headers,
+  ) => {
+    const memory = memoryCache();
+    const built = cacheable({ ...opts, answerCache: memory.answerCache });
+    const run = () =>
+      built.service.search({ headers: requestHeaders, query: query() });
+    const first = await run();
+    const second = await run();
+    return { ...built, ...memory, first, second };
+  };
+
+  it.each(['true', 'off'])(
+    'answers the second equal request from the cache (rule v1 %s)',
+    async (ruleV1) => {
+      const r = await searchTwice({ ruleV1 });
+      expect(r.searchHybrid).toHaveBeenCalledTimes(1);
+      expect(r.classify).toHaveBeenCalledTimes(1);
+      expect(r.startEarlyRetrieval).toHaveBeenCalledTimes(1);
+      expect(r.second).toEqual(JSON.parse(JSON.stringify(r.first)));
+      expect(isMarkedNotStorable(r.second)).toBe(false);
+      expect(r.recordCacheAccess.mock.calls).toEqual([
+        ['v2-answer', 'miss'],
+        ['v2-answer', 'hit'],
+      ]);
+    },
+  );
+
+  it('does not share an answer between two requests that differ', async () => {
+    const memory = memoryCache();
+    const { service, searchHybrid } = cacheable({
+      answerCache: memory.answerCache,
+    });
+    await service.search({ headers, query: food() });
+    await service.search({ headers, query: dto({ query: 'food', page: 2 }) });
+    expect(searchHybrid).toHaveBeenCalledTimes(2);
+  });
+
+  const notStored = async (
+    opts: Parameters<typeof build>[0],
+    query?: () => V2SearchQueryDto,
+    requestHeaders?: HeadersDto,
+  ) => {
+    const r = await searchTwice(opts, query, requestHeaders);
+    expect(r.store.size).toBe(0);
+    expect(r.searchHybrid.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(isMarkedNotStorable(r.first)).toBe(true);
+    expect(isMarkedNotStorable(r.second)).toBe(true);
+    return r;
+  };
+
+  const emergency = (score: number, floorHit = false): ClassifyResult =>
+    okResult(
+      {},
+      {
+        signals: {
+          needs: { status: 'ok', scores: {} },
+          emergency: { status: 'ok', score, floor_hit: floorHit },
+        },
+      },
+    );
+
+  describe.each(['true', 'off'])('never stores (rule v1 %s)', (ruleV1) => {
+    it.each<[string, ClassifyResult]>([
+      ['the emergency popup', emergency(0.95)],
+      ['a keyword floor hit', emergency(0.001, true)],
+      ['a soft emergency band', emergency(0.4)],
+      ['a failed classify', errorResult()],
+      [
+        'a failed needs model',
+        okResult(
+          {},
+          {
+            signals: {
+              needs: { status: 'error' },
+              emergency: { status: 'ok', score: 0.001, floor_hit: false },
+            },
+          },
+        ),
+      ],
+      [
+        'a failed emergency check',
+        okResult(
+          {},
+          {
+            signals: {
+              needs: { status: 'ok', scores: {} },
+              emergency: { status: 'error' },
+            },
+          },
+        ),
+      ],
+    ])('%s', async (_name, result) => {
+      await notStored({
+        ruleV1,
+        classify: jest.fn().mockResolvedValue(result),
+      });
+    });
+
+    it('an answer to a caller-sent U-0', async () => {
+      const r = await notStored({ ruleV1 }, () =>
+        dto({ query: 'food', urgency: 'U-0' }),
+      );
+      expect(
+        r.first.clarification.questions.some((q) => q.type === 'emergency'),
+      ).toBe(true);
+    });
+
+    it('a failed classify in a limited locale', async () => {
+      await notStored(
+        { ruleV1, classify: jest.fn().mockResolvedValue(errorResult()) },
+        food,
+        { ...headers, 'accept-language': 'vi' },
+      );
+    });
+
+    it('a search where a fallback ran (embedding, a list, a boost)', async () => {
+      await notStored({
+        ruleV1,
+        search: jest.fn(async () => {
+          noteDegraded();
+          return completePage();
+        }),
+      });
+    });
+
+    it('an answer where the early retrieval fell back', async () => {
+      await notStored({
+        ruleV1,
+        startEarlyRetrieval: jest.fn(() => {
+          void Promise.resolve().then(() => noteDegraded());
+          return { stage: undefined };
+        }),
+      });
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['a timed out page', { search: { timed_out: true } }],
+      ['a failed shard', { search: { _shards: { failed: 1 } } }],
+      ['an unreadable total', { totalCounted: false }],
+      ['failed need counts', { needCountsFailed: true }],
+    ])('%s', async (_name, over) => {
+      const page = completePage() as unknown as {
+        search: Record<string, unknown>;
+      };
+      await notStored({
+        ruleV1,
+        search: jest.fn().mockResolvedValue({
+          ...page,
+          ...over,
+          search: { ...page.search, ...(over.search as object) },
+        }),
+      });
+    });
+
+    it('an answer built on a failed tenant config read', async () => {
+      await notStored({
+        ruleV1,
+        searchConfig: markNotStorable({}) as SearchConfigCache,
+      });
+    });
+  });
+
+  it('serves the next request fresh after a degraded one, then stores it', async () => {
+    const memory = memoryCache();
+    const classify = jest
+      .fn()
+      .mockResolvedValueOnce(errorResult())
+      .mockResolvedValue(okResult({}));
+    const { service, searchHybrid } = cacheable({
+      classify,
+      answerCache: memory.answerCache,
+    });
+    for (let i = 0; i < 3; i++) {
+      await service.search({ headers, query: food() });
+    }
+    expect(searchHybrid).toHaveBeenCalledTimes(2);
+    expect(memory.store.size).toBe(1);
+  });
+
+  it('stores nothing when the search throws', async () => {
+    const memory = memoryCache();
+    const { service } = build({
+      search: jest.fn().mockRejectedValue(new Error('boom')),
+      answerCache: memory.answerCache,
+    });
+    await expect(service.search({ headers, query: food() })).rejects.toThrow(
+      'boom',
+    );
+    expect(memory.store.size).toBe(0);
   });
 });

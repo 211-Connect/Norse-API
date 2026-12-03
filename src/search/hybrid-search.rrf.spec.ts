@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { HYBRID_SORT_FIELDS } from './search-utils.service';
 
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -44,6 +45,8 @@ const mainResponse = {
   aggregations: {},
 };
 
+type NeedHit = { id: string; source?: Record<string, unknown> };
+
 type Mode =
   | 'ok'
   | 'reject-vector'
@@ -61,15 +64,26 @@ const KEYWORD = ['a', 'b', 'c'];
 const VECTOR = ['b', 'd', 'a'];
 const TAXONOMY = ['c'];
 const FUSED = ['b', 'a', 'c', 'd'];
-const NEED = ['n1'];
+const NEED_WEIGHTS = { 'N-FOD-01': 0.95, 'N-HOU-01': 0.95 };
+const NEED_HITS: NeedHit[] = [
+  { id: 'n1', source: { sune_need_weights: NEED_WEIGHTS } },
+];
 
 describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let service: HybridSearchService;
   let requests: any[];
   let mode: Mode;
   let enabled: string | undefined;
+  let nearFirstSwitch: string | undefined;
+  let proximityMeters: Record<string, number> | undefined;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
+  let overrides: {
+    keyword?: string[];
+    vector?: string[];
+    taxonomy?: string[];
+    need?: NeedHit[];
+  };
 
   // The first hit of the keyword list scores 12.5, of the vector list 0.61
   // (the weak-match judges, ISS-2796).
@@ -87,7 +101,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     !r.query?.bool?.should &&
     r.query?.bool?.filter?.some?.((f: any) => f.ids);
   const isList = (r: any) =>
-    r._source === false && r.size === 100 && !Array.isArray(r.sort);
+    (r._source === false || Array.isArray(r._source?.includes)) &&
+    r.size === 100 &&
+    !Array.isArray(r.sort);
   // The filter of the main page request, whatever the sort made of the query.
   const mainFilterOf = (r: any) =>
     r.query.pinned ? r.query.pinned.organic.bool.filter : r.query.bool.filter;
@@ -125,7 +141,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           hits: {
             hits: [...pool].reverse().map((id, i) => ({
               _id: id,
-              sort: [1000 * (i + 1)],
+              sort: [proximityMeters?.[id] ?? 1000 * (i + 1)],
             })),
           },
         });
@@ -153,12 +169,22 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         ) {
           return Promise.resolve(hitsOf([]));
         }
+        if (kind === 'need') {
+          return Promise.resolve({
+            hits: {
+              hits: (overrides.need ?? NEED_HITS).map((h) => ({
+                _id: h.id,
+                ...(h.source && { _source: h.source }),
+              })),
+            },
+          });
+        }
         return Promise.resolve(
           kind === 'keyword'
-            ? hitsOf(KEYWORD, 12.5)
+            ? hitsOf(overrides.keyword ?? KEYWORD, 12.5)
             : kind === 'vector'
-              ? hitsOf(VECTOR, 0.61)
-              : hitsOf(kind === 'need' ? NEED : TAXONOMY),
+              ? hitsOf(overrides.vector ?? VECTOR, 0.61)
+              : hitsOf(overrides.taxonomy ?? TAXONOMY),
         );
       }
       // relevance cutoff probe: head (size 21), count, survivors
@@ -232,7 +258,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
+              if (key === 'V2_NEAR_FIRST') return nearFirstSwitch;
               return undefined;
             }),
           },
@@ -288,7 +316,10 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
   beforeEach(async () => {
     mode = 'ok';
+    overrides = {};
     enabled = 'false';
+    nearFirstSwitch = undefined;
+    proximityMeters = undefined;
     taxonomyGate = undefined;
     searchConfig = {};
     await build();
@@ -382,6 +413,125 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     );
   });
 
+  describe('nearby notice over the kept set', () => {
+    const MILE = 1609.344;
+    const FAR_TOP = { b: 40 * MILE, a: 2 * MILE, c: 3 * MILE, d: 4 * MILE };
+    const near = () => run({ ...COORDS_Q, sort: 'relevance' });
+    const nearest = () => run({ ...COORDS_Q, sort: 'distance' });
+
+    it('NF1. relevance sort: no distance band, the order is the same with the switch on and off, nearby is some', async () => {
+      nearFirstSwitch = 'false';
+      proximityMeters = FAR_TOP;
+      await near();
+      const switchedOff: string[] = mainRequest().query.pinned.ids;
+
+      nearFirstSwitch = undefined;
+      await build();
+      const result = await near();
+      expect(mainRequest().query.pinned.ids).toEqual(switchedOff);
+      expect(result.nearby).toBe('some');
+    });
+
+    it('NF6. distance sort with a point: pure ES distance sort over the fused ids, nearby is some', async () => {
+      proximityMeters = FAR_TOP;
+      const result = await nearest();
+      const main = mainRequest();
+      expect(main.sort[0]).toHaveProperty('_geo_distance');
+      expect(main.query.pinned).toBeUndefined();
+      expect(
+        mainFilterOf(main)
+          .find((f: any) => f.ids)
+          .ids.values.sort(),
+      ).toEqual([...FUSED].sort());
+      expect(result.nearby).toBe('some');
+    });
+
+    it('NF7. distance sort: every kept service past 25 miles is none', async () => {
+      proximityMeters = {
+        a: 30 * MILE,
+        b: 31 * MILE,
+        c: 32 * MILE,
+        d: 33 * MILE,
+      };
+      expect((await nearest()).nearby).toBe('none');
+    });
+
+    it('NF8. distance sort, switch off: no nearby and no proximity request', async () => {
+      nearFirstSwitch = 'false';
+      proximityMeters = FAR_TOP;
+      const result = await nearest();
+      expect(result.nearby).toBeUndefined();
+      expect(requests.filter(isProximity)).toHaveLength(0);
+    });
+
+    it('NF10. distance sort, an unreadable distance value: no nearby, never none', async () => {
+      proximityMeters = { a: NaN, b: NaN, c: NaN, d: NaN };
+      expect((await nearest()).nearby).toBeUndefined();
+    });
+
+    const HEALTHY_DEGRADED_NOTES = 1;
+    const degradedNotes = async (proximityFails: boolean) => {
+      const spy = jest.spyOn(degradedScope, 'noteDegraded');
+      mode = proximityFails ? 'reject-proximity' : 'ok';
+      await near();
+      const count = spy.mock.calls.length;
+      spy.mockRestore();
+      return count;
+    };
+
+    it('NF11. relevance sort, one unreadable distance value: no extra degraded mark', async () => {
+      proximityMeters = { a: NaN };
+      expect(await degradedNotes(false)).toBe(HEALTHY_DEGRADED_NOTES);
+      expect(proximityRequests()).toHaveLength(1);
+    });
+
+    it('NF12. relevance sort, the proximity request fails: one more degraded mark', async () => {
+      expect(await degradedNotes(true)).toBe(HEALTHY_DEGRADED_NOTES + 1);
+    });
+
+    it('NF9. distance sort, the proximity request fails: same order, no nearby', async () => {
+      mode = 'reject-proximity';
+      const result = await nearest();
+      expect(
+        mainFilterOf(mainRequest())
+          .find((f: any) => f.ids)
+          .ids.values.sort(),
+      ).toEqual([...FUSED].sort());
+      expect(result.nearby).toBeUndefined();
+    });
+
+    it('NF2. the switch off: no nearby', async () => {
+      nearFirstSwitch = 'false';
+      proximityMeters = FAR_TOP;
+      const result = await near();
+      expect(result.nearby).toBeUndefined();
+    });
+
+    it('NF3. every kept service past 25 miles: nearby is none', async () => {
+      proximityMeters = {
+        a: 30 * MILE,
+        b: 31 * MILE,
+        c: 32 * MILE,
+        d: 33 * MILE,
+      };
+      const result = await near();
+      expect(result.nearby).toBe('none');
+      expect(mainRequest().query.pinned.ids).toHaveLength(4);
+    });
+
+    it('NF4. the proximity request fails: today order and no nearby', async () => {
+      mode = 'reject-proximity';
+      const result = await near();
+      expect(mainRequest().query.pinned.ids).toEqual(FUSED);
+      expect(result.nearby).toBeUndefined();
+    });
+
+    it('NF5. no coords: no nearby', async () => {
+      const result = await run({});
+      expect(result.nearby).toBeUndefined();
+    });
+  });
+
   it('T2. v2 text + region + coords: no proximity request', async () => {
     await run(
       { ...COORDS_Q, sort: 'relevance' },
@@ -399,14 +549,14 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(mainRequest().query.pinned.ids).toEqual(FUSED);
   });
 
-  it('T3. v2 text + sort distance + coords: fusion runs; ids filter only (no map-point filter, nothing hidden), count has ids only', async () => {
+  it('T3. v2 text + sort distance + coords: fusion runs, one distance read for nearby; ids filter only (no map-point filter, nothing hidden), count has ids only', async () => {
     const response = await run(
       { ...COORDS_Q, sort: 'distance' },
       { countCodes: ['N-HOU'] },
     );
 
     expect(lists()).toHaveLength(3);
-    expect(proximityRequests()).toHaveLength(0);
+    expect(proximityRequests()).toHaveLength(1);
     expect(response.judges).toEqual({ keyword_top: 12.5, vector_top: 0.61 });
 
     const main = mainRequest();
@@ -506,6 +656,95 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(JSON.stringify(main.query.pinned.organic)).not.toContain(
       'rank_feature',
     );
+  });
+
+  describe('need tag bands (ISS-2891)', () => {
+    const FOD = (w: number): NeedHit['source'] => ({
+      sune_need_weights: { 'N-FOD-01': w },
+    });
+    const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }];
+    const fusedIds = () => mainRequest().query.pinned.ids;
+
+    beforeEach(async () => {
+      enabled = 'true';
+      await build();
+    });
+
+    it('B1. the need list asks for the need and urgency weights in _source', async () => {
+      await run({}, { needScores: FOD_NEED });
+      const need = lists().find((r: any) => kindOf(r) === 'need');
+      expect(need._source).toEqual({
+        includes: ['sune_need_weights', 'sune_urgency_weights'],
+      });
+      const keyword = lists().find((r: any) => kindOf(r) === 'keyword');
+      expect(keyword._source).toBe(false);
+    });
+
+    it('B2. a need tag under 0.70 is out: the id gets no vote from the need list', async () => {
+      overrides = {
+        keyword: [],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'hi', source: FOD(0.95) },
+          { id: 'mid', source: FOD(0.8) },
+          { id: 'low', source: FOD(0.6) },
+          { id: 'none' },
+        ],
+      };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(['hi', 'mid']);
+    });
+
+    it('B3. a need tag from 0.70 to 0.90 votes in full', async () => {
+      overrides = {
+        keyword: ['k1', 'k2', 'k3'],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'm', source: FOD(0.95) },
+          { id: 'n', source: FOD(0.8) },
+        ],
+      };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'n', 'k3']);
+    });
+
+    it('B4. a need tag at 0.90 and at 0.70 votes in full', async () => {
+      overrides = {
+        keyword: ['k1', 'k2', 'k3'],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'm', source: FOD(0.9) },
+          { id: 'n', source: FOD(0.7) },
+        ],
+      };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(['k1', 'm', 'k2', 'n', 'k3']);
+    });
+
+    it('B5. every need hit dropped: an empty need list, the other lists still fuse', async () => {
+      overrides = { need: [{ id: 'low', source: FOD(0.5) }] };
+      await run({}, { needScores: FOD_NEED });
+      expect(fusedIds()).toEqual(FUSED);
+    });
+
+    it('B6. the proximity re-fusion keeps the need item weights', async () => {
+      overrides = {
+        keyword: ['k1', 'k2', 'k3'],
+        vector: [],
+        taxonomy: [],
+        need: [
+          { id: 'm', source: FOD(0.95) },
+          { id: 'n', source: FOD(0.8) },
+          { id: 'low', source: FOD(0.1) },
+        ],
+      };
+      await run({ ...COORDS_Q }, { needScores: FOD_NEED });
+      expect(proximityRequests()).toHaveLength(1);
+      expect(fusedIds()).toEqual(['m', 'n', 'k1', 'k3', 'k2']);
+    });
   });
 
   it('5b. v2 fused with an active need boost, cutoff on: need list sent; every kept doc is pinned, so no scoring clauses', async () => {
@@ -838,6 +1077,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       ['relevance', { coords: [-93.1, 44.9], distance: 25, sort: 'relevance' }],
       ['distance', { coords: [-93.1, 44.9], distance: 25, sort: 'distance' }],
       ['no-coords', { sort: 'relevance' }],
+      ['name', { coords: [-93.1, 44.9], distance: 25, sort: 'name' }],
+      [
+        'organization',
+        { coords: [-93.1, 44.9], distance: 25, sort: 'organization' },
+      ],
     ] as const;
     it.each(cases)('v1 text + %s', async (name, q) => {
       await run({ ...q }, { rankingVersion: undefined });

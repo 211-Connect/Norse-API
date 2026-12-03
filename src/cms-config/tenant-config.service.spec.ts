@@ -6,6 +6,7 @@ import { TenantConfigService } from './tenant-config.service';
 import { CmsRedisService } from './cms-redis.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
+import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
 import { isMarkedNotStorable } from 'src/common/interceptors/cdn-cache-control.interceptor';
 
 describe('TenantConfigService cache metrics', () => {
@@ -70,6 +71,24 @@ describe('TenantConfigService cache metrics', () => {
       'tenant-config-redis:miss',
     ]);
   });
+
+  it.each(['getFacets', 'getSearchConfig'] as const)(
+    '%s: a failed redis read marks the request degraded; a missing key does not',
+    async (read) => {
+      await expect(
+        runTrackingDegraded(
+          () => service[read]('tenant-1') as Promise<unknown>,
+        ),
+      ).resolves.toMatchObject({ degraded: false });
+
+      cmsRedisService.get.mockRejectedValue(new Error('redis down'));
+      await expect(
+        runTrackingDegraded(
+          () => service[read]('tenant-2') as Promise<unknown>,
+        ),
+      ).resolves.toMatchObject({ degraded: true });
+    },
+  );
 
   it('getTenantLocales: redis throw records get-error then miss and returns []', async () => {
     cmsRedisService.get.mockRejectedValue(new Error('redis down'));

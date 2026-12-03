@@ -34,6 +34,7 @@ import {
   claimName,
   nameHit,
   nameTypoClauses,
+  serviceLift,
 } from './internal/name-match/name-match';
 import { EmbeddingResponse, Aggregations } from './types';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -53,6 +54,14 @@ import {
 } from './internal/search-fingerprint';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-cache-key';
+import {
+  cutFused,
+  FusedCutScores,
+  NEAREST_CUT_FLOOR,
+  NEAREST_CUT_FRACTION,
+  NO_LEXICAL_LIST_SCORES,
+  scoredHits,
+} from './internal/relevance-cutoff/fused-cut';
 import { RelevanceCutoffDto } from './dto/search-response.dto';
 import {
   fuzzyFallbackFor,
@@ -63,6 +72,11 @@ import {
   stripEnrichment,
 } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
+import {
+  getOrSetComplete,
+  isPartialElasticsearchResult,
+  noteDegraded,
+} from 'src/common/degraded/degraded-scope';
 import {
   contentWords,
   idf,
@@ -119,9 +133,8 @@ const GEO_DEFAULT_SCALE_MI = 5;
 export const VIRTUAL_DISTANCE_IN_SCALES = 1;
 // Need boost (ISS-2745). Start values from the 2026-11-11 boost test: each need
 // clause adds FRACTION x the top base score x the need score (K = fraction x top
-// base score). The gate (0.97, Lucas's pick) is owned by the v2 rules config. Tier 1 needs boost at a smaller factor.
+// base score). The gates (0.97 for tier 2, 0.8 for tier 1) are owned by the v2 rules config. Tier 1 needs boost at a smaller factor.
 const NEED_BOOST_FRACTION = 0.1;
-const NEED_BOOST_GATE = CUTOFFS.needs.use;
 const NEED_BOOST_TIER1_FACTOR = 0.5;
 // Urgency boost (ISS-2867): a used urgency lifts like one tier 2 need.
 const URGENCY_BOOST_FACTOR = 1;
@@ -164,6 +177,40 @@ const boostGroupOf = (n: NeedScore) =>
   n.tier === 'urgency' ? 'sune_urgency_weights' : 'sune_need_weights';
 const boostFeatureField = (n: NeedScore): string =>
   `${boostGroupOf(n)}.${n.code}`;
+type NeedTagSource =
+  | {
+      sune_need_weights?: Record<string, unknown>;
+      sune_urgency_weights?: Record<string, unknown>;
+    }
+  | undefined;
+
+const needTagBandOf = (weight: unknown): number => {
+  if (typeof weight !== 'number') return 0;
+  if (weight >= CUTOFFS.needTags.label) return 1;
+  if (weight >= CUTOFFS.needTags.vote) return CUTOFFS.needTags.midVoteFactor;
+  return 0;
+};
+
+export function needTagMultiplier(
+  source: NeedTagSource,
+  terms: NeedScore[],
+): number {
+  let best = 0;
+  for (const term of terms) {
+    const weight = source?.[boostGroupOf(term)]?.[term.code];
+    const value =
+      term.tier === 'urgency'
+        ? typeof weight === 'number' && weight > 0
+          ? 1
+          : 0
+        : needTagBandOf(weight);
+    if (value > best) best = value;
+  }
+  return best;
+}
+
+export const needBoostGateOf = (tier: NeedScore['tier']): number =>
+  tier === 'tier1' ? CUTOFFS.needs.tier1Use : CUTOFFS.needs.use;
 const boostFactor = (n: NeedScore): number =>
   n.tier === 'tier1'
     ? NEED_BOOST_TIER1_FACTOR
@@ -183,18 +230,27 @@ const NEED_MATCH_PAINLESS =
   "if (doc.containsKey('sune_needs')) { def have = doc['sune_needs']; " +
   'for (def c : params.codes) { if (have.contains(c)) { m.add(c); } } }';
 
+const NEED_LABEL_PAINLESS =
+  NEED_MATCH_PAINLESS +
+  " def w = params['_source']['sune_need_weights']; def r = new ArrayList(); " +
+  'if (w != null) { for (def c : m) { def v = w.get(c); ' +
+  'if (v instanceof Number && ((Number) v).doubleValue() >= params.labelMin) { r.add(c); } } }';
+
 /** Painless: 2 = carries every sent need, 1 = some, 0 = none. */
 export const NEED_BLOCK_SCRIPT =
   NEED_MATCH_PAINLESS +
   ' return m.size() == params.codes.size() ? 2 : (m.size() > 0 ? 1 : 0);';
 
-/** Painless: the sent codes this service carries, in sent order. */
-export const MATCHED_NEEDS_SCRIPT = NEED_MATCH_PAINLESS + ' return m;';
+/** Painless: the sent codes this service carries with a tag weight from `params.labelMin`, in sent order. */
+export const MATCHED_NEEDS_SCRIPT = NEED_LABEL_PAINLESS + ' return r;';
 
-/** Script field: reads doc values, so no `_source` tag is returned and scores do not change. */
+/** Script field: reads `_source` weights, returns no tag and does not change scores. */
 export function buildMatchedNeedsField(codes: string[]) {
   return {
-    script: { source: MATCHED_NEEDS_SCRIPT, params: { codes } },
+    script: {
+      source: MATCHED_NEEDS_SCRIPT,
+      params: { codes, labelMin: CUTOFFS.needTags.label },
+    },
   };
 }
 
@@ -238,12 +294,34 @@ export type HybridSearchResult = SearchResponse & {
    * The v1 /search never fuses, so it never gets this field.
    */
   judges?: Judges;
+  /** v2 only: whether the kept result set has a service near the search point; absent when the distance read did not run. */
+  nearby?: 'some' | 'none';
   /**
    * v2 only, internal (never sent to callers). Present only with `nameWords`
    * and a fused order: the org the keyword list names.
    */
   nameClaim?: NameClaim;
+  crisisPinned?: string[];
+  crisisPinsFailed?: true;
 };
+
+/**
+ * `some` when one id of the kept set is under `edgeMiles` from the search
+ * point, else `none`. An id with no map point or no distance read is not near.
+ */
+export function nearbyOf(
+  ids: readonly string[],
+  meters: ReadonlyMap<string, number>,
+  edgeMiles: number,
+): 'some' | 'none' {
+  const edge = edgeMiles * METERS_PER_MILE;
+  return ids.some((id) => {
+    const m = meters.get(id);
+    return m !== undefined && m < edge;
+  })
+    ? 'some'
+    : 'none';
+}
 
 /** Raw top `_score` of the RRF keyword list and of the RRF vector list; 0 when a list has no hit. */
 export type Judges = { keyword_top: number; vector_top: number };
@@ -251,8 +329,12 @@ export type Judges = { keyword_top: number; vector_top: number };
 type RankedList = {
   ids: string[];
   top: number;
+  scores: ReadonlyMap<string, number>;
+  complete: boolean;
+  floor: number;
   /** Only with a `_source`: the hits for the name match. */
   names?: NameHits;
+  itemWeights?: Map<string, number>;
 };
 
 type HybridSearchOptions = {
@@ -260,6 +342,7 @@ type HybridSearchOptions = {
   query: SearchResourcesQueryDto;
   body?: SearchResourcesBodyDto;
   needScores?: NeedScore[];
+  crisisPins?: { count: number; preferSelfHarm: boolean };
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
    * with that level. Ignored unless URGENCY_BOOST_ENABLED is true (any case, no spaces).
@@ -356,14 +439,31 @@ const PRIORITY_SCORE_WEIGHT = 1;
  */
 const RRF_K = 60;
 const RRF_LIST_SIZE = 100;
+
+const CRISIS_SCOPE = ['RP-1500'];
+const ABUSE_HOTLINE_CODES = [
+  'RP-1500.1400-150',
+  'RP-1500.1400-190',
+  'RP-1500.1400-200',
+  'RP-1500.1400-210',
+  'RP-1500.1400-300',
+  'RP-1500.1400-740',
+  'RP-1500.1400-750',
+];
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
 // services on 2026-11-16.
 const RRF_NEED_LIST_WEIGHT = 1;
+const RRF_SERVICE_NAME_LIST_WEIGHT = 2;
+const NEED_LIST_SOURCE = {
+  includes: ['sune_need_weights', 'sune_urgency_weights'],
+};
 // RRF weight of the near-you (proximity) list. Low on purpose: it restores
 // locality without hiding a strong match that is far away (ISS-2796).
 const RRF_PROXIMITY_RELEVANCE_WEIGHT = 0.5;
+const NEARBY_EDGE_MILES = 25;
+const METERS_PER_MILE = 1609.344;
 // Any sort value at or above this means the doc has no `location.point`.
 const NO_POINT_METERS = 1e12;
 
@@ -563,6 +663,7 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
+  private readonly cutoffWindowEnabled: boolean;
   /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
   private readonly keywordLocales: Set<string> | null;
   private readonly urgencyBoostEnabled: boolean;
@@ -592,6 +693,10 @@ export class HybridSearchService {
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
+      true,
+    );
+    this.cutoffWindowEnabled = envFlag(
+      this.configService.get<string>('V2_CUTOFF_WINDOW'),
       true,
     );
     this.urgencyBoostEnabled = envFlag(
@@ -686,8 +791,11 @@ export class HybridSearchService {
       lang,
       fused,
       judges,
+      nearby,
       fusedOrder,
       nameClaim,
+      crisisPinned,
+      crisisPinsFailed,
     } = await withSpan('hybrid.prepare', async (span) => {
       const prepared = await this.prepareHybridSearch(options, {
         rank: true,
@@ -817,7 +925,10 @@ export class HybridSearchService {
         : {}),
       ...(totalUnreadable ? { totalCounted: false as const } : {}),
       ...(judges ? { judges } : {}),
+      ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),
+      ...(crisisPinned ? { crisisPinned } : {}),
+      ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
     };
   }
 
@@ -1012,13 +1123,16 @@ export class HybridSearchService {
       );
     }
 
-    // Known before any await. With the cutoff on the lists wait for the cut's
-    // `ids` filter, so nothing starts early.
+    // Known before any await. With the probe cut (cut on, no fusion) the lists
+    // wait for the cut's `ids` filter, so nothing starts early.
     const cutoffRequested = (q.relevance_cutoff ?? 'off') === 'on';
     // The embedding is not a condition: a missing vector is a failed vector
     // list, and the other lists still fuse.
     const fuseEligible = this.shouldFuse({ fuse, v2, rank, queryStr });
-    const startLists = fuseEligible && !cutoffRequested;
+    const fusedCut =
+      cutoffRequested && this.cutoffWindowEnabled && fuseEligible;
+    const probeCut = cutoffRequested && !fusedCut;
+    const startLists = fuseEligible && !probeCut;
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -1141,7 +1255,7 @@ export class HybridSearchService {
     // Handed to fetchFusedOrder, which awaits the original promises: a failed
     // list is logged and the surviving lists fuse.
     const earlyLists: EarlyLists | undefined =
-      fuseEligible && !cutoffRequested
+      fuseEligible && !probeCut
         ? {
             // The early keyword list honored the locale switch; when the
             // embedding then failed, the keyword leg runs after all here too.
@@ -1189,6 +1303,8 @@ export class HybridSearchService {
       wordRarity,
       keyword,
       cutoffRequested,
+      probeCut,
+      fusedCut,
       fuseEligible,
       baseFilters,
       earlyLists,
@@ -1221,7 +1337,8 @@ export class HybridSearchService {
       gateActive,
       wordRarity,
       keyword,
-      cutoffRequested,
+      probeCut,
+      fusedCut,
       fuseEligible,
       earlyLists,
       aggs,
@@ -1237,7 +1354,7 @@ export class HybridSearchService {
       (n) =>
         (n.tier === 'tier1' || n.tier === 'tier2') &&
         n.code !== 'N-X' &&
-        n.score >= NEED_BOOST_GATE,
+        n.score >= needBoostGateOf(n.tier),
     );
     const { urgencyBoost } = options;
     const urgencyTerms: NeedScore[] =
@@ -1288,16 +1405,13 @@ export class HybridSearchService {
     // search's top-score call no longer needs the cut's ids and starts now, in
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
-      cutoffRequested && v2 && boostActive ? needBoostTopScore() : undefined;
-    const probeNeeds =
-      boostTopScorePromise !== undefined ? boostTerms : undefined;
-
-    if (cutoffRequested) {
+      probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
+    const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
         pinnedMode,
         rankingVersion: v2 ? 'v2' : 'v1',
-        needs: probeNeeds,
+        needs,
       });
 
       const runProbe = () =>
@@ -1312,7 +1426,7 @@ export class HybridSearchService {
             pinnedMode,
             wordRarity,
             keyword,
-            needs: probeNeeds,
+            needs,
           }),
         );
 
@@ -1321,13 +1435,17 @@ export class HybridSearchService {
       // probe scored after a failed rarity lookup (null) is flat; caching it
       // would cut later pages, whose lookup succeeds, with that flat probe.
       const rarityFailed = v2 && wantsVector && wordRarity === null;
+      const cachedProbe = (compute: typeof runProbe) =>
+        this.requestCacheService.getOrSet(
+          cacheKey,
+          compute,
+          CUTOFF_PROBE_TTL_MS,
+        );
       const probed = rarityFailed
         ? await runProbe()
-        : await this.requestCacheService.getOrSet(
-            cacheKey,
-            runProbe,
-            CUTOFF_PROBE_TTL_MS,
-          );
+        : v2
+          ? await getOrSetComplete(cachedProbe, runProbe)
+          : await cachedProbe(runProbe);
 
       cutoff = probed.cutoff;
 
@@ -1338,6 +1456,13 @@ export class HybridSearchService {
         // where the returned hits are not in score order at all.
         baseFilters.push({ ids: { values: probed.keptIds } });
       }
+    };
+
+    const probeNeeds =
+      boostTopScorePromise !== undefined ? boostTerms : undefined;
+
+    if (probeCut) {
+      await runCutoffProbe(probeNeeds);
     }
 
     // v2 sort=distance with a search point: nearest first. A service with no
@@ -1359,6 +1484,15 @@ export class HybridSearchService {
       coords !== undefined &&
       coords.length === 2 &&
       !options.area?.regionIds.length;
+    const nearFirstOn = envFlag(
+      this.configService.get<string>('V2_NEAR_FIRST'),
+      true,
+    );
+    const nearestStrict = nearFirstOn && distanceWithPoint === true;
+    const wantsMeters =
+      nearFirstOn &&
+      (nearYou || distanceWithPoint === true) &&
+      !options.area?.regionIds.length;
 
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
     // parallel with the need-boost top score and the fused order.
@@ -1375,6 +1509,19 @@ export class HybridSearchService {
         })
       : Promise.resolve([]);
 
+    const crisisPins = options.crisisPins;
+    const crisisPromise: Promise<string[] | null> =
+      v2 && crisisPins && crisisPins.count > 0
+        ? this.fetchCrisisPins({
+            index,
+            preference,
+            filters: [...baseFilters],
+            queryVector,
+            count: crisisPins.count,
+            preferSelfHarm: crisisPins.preferSelfHarm,
+          })
+        : Promise.resolve([]);
+
     let needShould: QueryDslQueryContainer[] = [];
 
     if (boostTopScorePromise) {
@@ -1383,11 +1530,12 @@ export class HybridSearchService {
       if (topScore > 0) {
         needShould = this.buildNeedBoostClauses(boostTerms, topScore);
       }
-    } else if (boostActive && !(fuseEligible && !cutoffRequested)) {
-      // Fused with the cutoff off: the need list replaces the boost and the
-      // top-score request is not sent. The organic tail after the fused top
-      // 100 then has no need boost. If the fusion fails, the block after the
-      // fusion call restores today's boost.
+    } else if (boostActive && !(fuseEligible && !probeCut)) {
+      // Not fused, or the probe cut is on: the top-score request is sent here.
+      // A fused request (fusedCut or no cut) skips it: the need list replaces
+      // the boost, so the organic tail after the fused top 100 has no need
+      // boost. If the fusion fails, the block after the fusion call restores
+      // today's boost.
       const topScore = await needBoostTopScore();
       if (topScore > 0) {
         needShould = this.buildNeedBoostClauses(boostTerms, topScore);
@@ -1396,7 +1544,10 @@ export class HybridSearchService {
 
     let fusedIds: string[] | undefined;
     let judges: Judges | undefined;
+    let nearby: 'some' | 'none' | undefined;
+    let probeFallback = false;
     let nameHits: NameHits | undefined;
+    let claimOrder: string[] | undefined;
     if (fuseEligible) {
       // `baseFilters` already holds the relevance-cutoff `ids` filter when the
       // cutoff ran, so the lists only see kept services. The cutoff decides
@@ -1416,14 +1567,46 @@ export class HybridSearchService {
           earlyLists,
           coords,
           nearYou,
+          wantsMeters,
+          strictDistance: nearestStrict,
         }),
       );
       fusedIds = fusedOrder.ids;
       nameHits = fusedOrder.names;
+      claimOrder = fusedOrder.claimIds;
+      if (fusedCut) {
+        if (fusedOrder.cutScores === undefined) {
+          probeFallback = true;
+          await runCutoffProbe(boostActive ? boostTerms : undefined);
+        } else {
+          const cut = cutFused({
+            ids: fusedOrder.relevanceIds ?? fusedOrder.ids ?? [],
+            ...fusedOrder.cutScores,
+            vectorWeight: VECTOR_SCORE_WEIGHT,
+            ...(nearestStrict && {
+              fraction: NEAREST_CUT_FRACTION,
+              floor: NEAREST_CUT_FLOOR,
+            }),
+          });
+          cutoff = cut.cutoff;
+          if (fusedOrder.ids !== undefined) {
+            const keep = new Set(cut.kept);
+            fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
+            claimOrder = claimOrder?.filter((id) => keep.has(id));
+          }
+        }
+      }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
+      if (
+        !probeFallback &&
+        fusedIds !== undefined &&
+        fusedOrder.meters !== undefined
+      ) {
+        nearby = nearbyOf(fusedIds, fusedOrder.meters, NEARBY_EDGE_MILES);
+      }
 
-      if (fusedIds === undefined && boostActive && !cutoffRequested) {
+      if (fusedIds === undefined && boostActive && !probeCut) {
         // Fusion failed after the top-score request was skipped: fall back
         // to today's summed ranking, need boost included.
         const topScore = await needBoostTopScore();
@@ -1440,17 +1623,21 @@ export class HybridSearchService {
             words: options.nameWords!,
             list: nameHits,
             unknownWords: wordRarity?.unknown ?? null,
-            fusedIds,
+            fusedIds: claimOrder ?? fusedIds,
           })
         : undefined;
     // The claim holds on every sort; only a relevance order is changed by it.
     const namedIds =
       (sort ?? 'relevance') === 'relevance' ? (nameClaim?.pins ?? []) : [];
-    const namedSet = new Set(namedIds);
+    const crisisRead = await crisisPromise;
+    const crisisIds = crisisRead ?? [];
+    const crisisSet = new Set(crisisIds);
+    const earlierPinned = new Set([...crisisIds, ...namedIds]);
     const gatedPinnedIds = [
-      ...namedIds,
-      ...gatedOnlyIds.filter((id) => !namedSet.has(id)),
-    ];
+      ...crisisIds,
+      ...namedIds.filter((id) => !crisisSet.has(id)),
+      ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+    ].slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);
       fusedIds = [
@@ -1554,7 +1741,10 @@ export class HybridSearchService {
       // The page is in the fused order (pinned query): no sort values to show.
       fusedOrder: fusedIds !== undefined && orderedByFusion,
       judges,
+      ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),
+      ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
+      ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
     };
   }
 
@@ -1680,11 +1870,68 @@ export class HybridSearchService {
     });
   }
 
+  private async fetchCrisisPins(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryVector: number[] | undefined;
+    count: number;
+    preferSelfHarm: boolean;
+  }): Promise<string[] | null> {
+    const { count, preferSelfHarm } = args;
+    const crisisFilters = [
+      ...args.filters,
+      this.buildHardTaxonomyScopeFilter(CRISIS_SCOPE, {
+        includeChildren: true,
+      }),
+    ];
+    const idsFor = async (mustNot: QueryDslQueryContainer[]) => {
+      const bool: QueryDslQueryContainer = {
+        bool: {
+          filter: crisisFilters,
+          ...(mustNot.length > 0 && { must_not: mustNot }),
+        },
+      };
+      const list = await this.runRankedList(
+        args,
+        'hybrid_rrf_crisis',
+        args.queryVector
+          ? {
+              script_score: {
+                query: bool,
+                script: {
+                  source:
+                    "Math.max(0, cosineSimilarity(params.qv, 'embedding'))",
+                  params: { qv: args.queryVector },
+                },
+              },
+            }
+          : bool,
+      );
+      return list.ids.slice(0, count);
+    };
+    try {
+      const first = await idsFor(
+        preferSelfHarm
+          ? [this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES)]
+          : [],
+      );
+      if (!preferSelfHarm || first.length >= count) return first;
+      const taken = new Set(first);
+      const rest = (await idsFor([])).filter((id) => !taken.has(id));
+      return [...first, ...rest].slice(0, count);
+    } catch (error) {
+      this.logger.warn(`crisis pins failed: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
   private runRankedList(
     args: { index: string; preference: string },
     name: string,
     query: QueryDslQueryContainer,
     names = false,
+    needTerms?: NeedScore[],
   ): Promise<RankedList> {
     return this.metrics
       .observeDownstream('elasticsearch', name, () =>
@@ -1692,30 +1939,58 @@ export class HybridSearchService {
           index: args.index,
           preference: args.preference,
           size: RRF_LIST_SIZE,
-          _source: names ? NAME_SOURCE : false,
+          _source: needTerms ? NEED_LIST_SOURCE : names ? NAME_SOURCE : false,
           track_total_hits: false,
           query,
         }),
       )
-      .then((response) => ({
-        ids: response.hits.hits
-          .map((h) => h._id)
-          .filter((id): id is string => id !== undefined),
-        // Raw score of the first hit: the weak-match judge (ISS-2796).
-        top: response.hits.hits[0]?._score ?? 0,
-        // A timeout inside ES is a 200 with partial hits: not "no org named".
-        ...(names && {
-          names: {
-            state:
-              response.timed_out || (response._shards?.failed ?? 0) > 0
-                ? ('failed' as const)
-                : ('ok' as const),
-            hits: response.hits.hits.flatMap((h) =>
-              h._id === undefined ? [] : [nameHit(h._id, h._source)],
-            ),
-          },
-        }),
-      }));
+      .then((response) => {
+        const itemWeights = new Map<string, number>();
+        const hits = response.hits.hits.filter((h) => {
+          if (!needTerms) return true;
+          if (h._id === undefined) return false;
+          const multiplier = needTagMultiplier(
+            h._source as NeedTagSource,
+            needTerms,
+          );
+          if (multiplier > 0) itemWeights.set(h._id, multiplier);
+          return multiplier > 0;
+        });
+        if (
+          needTerms &&
+          response.hits.hits.length > 0 &&
+          response.hits.hits.every((h) => h._source === undefined)
+        ) {
+          this.logger.warn(
+            'RRF need list: no hit carried need weights in _source; need votes dropped',
+          );
+        }
+        return {
+          ...(needTerms && { itemWeights }),
+          ids: hits
+            .map((h) => h._id)
+            .filter((id): id is string => id !== undefined),
+          // Raw score of the first hit: the weak-match judge (ISS-2796).
+          top: response.hits.hits[0]?._score ?? 0,
+          ...scoredHits(
+            response.hits.hits,
+            RRF_LIST_SIZE,
+            isPartialElasticsearchResult(response),
+          ),
+          // A timeout inside ES is a 200 with partial hits: not "no org named".
+          ...(names && {
+            names: {
+              state:
+                response.timed_out || (response._shards?.failed ?? 0) > 0
+                  ? ('failed' as const)
+                  : ('ok' as const),
+              hits: response.hits.hits.flatMap((h) =>
+                h._id === undefined ? [] : [nameHit(h._id, h._source)],
+              ),
+            },
+          }),
+        };
+      });
   }
 
   /**
@@ -1750,7 +2025,17 @@ export class HybridSearchService {
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
     nearYou: boolean;
-  }): Promise<{ ids?: string[]; judges?: Judges; names: NameHits }> {
+    wantsMeters: boolean;
+    strictDistance: boolean;
+  }): Promise<{
+    ids?: string[];
+    claimIds?: string[];
+    judges?: Judges;
+    names: NameHits;
+    meters?: ReadonlyMap<string, number>;
+    relevanceIds?: string[];
+    cutScores?: FusedCutScores;
+  }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
 
@@ -1770,21 +2055,29 @@ export class HybridSearchService {
           : undefined;
       const need =
         needs.length > 0
-          ? this.runRankedList(args, 'hybrid_rrf_need', {
-              bool: {
-                filter: filters,
-                should: this.needRankFeatureClauses(needs, 1),
-                minimum_should_match: 1,
+          ? this.runRankedList(
+              args,
+              'hybrid_rrf_need',
+              {
+                bool: {
+                  filter: filters,
+                  should: this.needRankFeatureClauses(needs, 1),
+                  minimum_should_match: 1,
+                },
               },
-            })
+              false,
+              needs,
+            )
           : undefined;
 
       const [keywordRes, vectorRes, taxonomyRes, needRes] =
         await Promise.allSettled([keyword, vector, taxonomy, need]);
-      const failed = (name: string, res: PromiseRejectedResult) =>
+      const failed = (name: string, res: PromiseRejectedResult) => {
+        noteDegraded();
         this.logger.warn(
           `RRF ${name} list failed: ${(res.reason as Error)?.message}`,
         );
+      };
       if (keywordRes.status === 'rejected') failed('keyword', keywordRes);
       if (vectorRes.status === 'rejected') failed('vector', vectorRes);
       if (taxonomyRes.status === 'rejected') failed('taxonomy', taxonomyRes);
@@ -1817,49 +2110,95 @@ export class HybridSearchService {
       // Order: keyword, vector, taxonomy, need. The weights follow the lists.
       const lists: string[][] = [];
       const weights: number[] = [];
-      for (const [ids, weight] of [
-        [keywordList?.ids, 1],
-        [vectorList?.ids, 1],
-        [taxonomyList?.ids, 1],
-        [needList?.ids, RRF_NEED_LIST_WEIGHT],
+      const itemWeights: (ReadonlyMap<string, number> | undefined)[] = [];
+      for (const [list, weight] of [
+        [keywordList, 1],
+        [vectorList, 1],
+        [taxonomyList, 1],
+        [needList, RRF_NEED_LIST_WEIGHT],
       ] as const) {
-        if (ids === undefined) continue;
-        lists.push(ids);
+        if (list === undefined) continue;
+        lists.push(list.ids);
         weights.push(weight);
+        itemWeights.push(list.itemWeights);
       }
       if (lists.length === 0) {
         this.logger.warn('RRF every list failed, using summed ranking');
         return { names };
       }
-      const kept = reciprocalRankFusion(lists, RRF_K, weights).slice(
-        0,
-        RRF_LIST_SIZE,
-      );
-      if (kept.length === 0) return { judges, names };
+      const lift = args.nameWords?.length
+        ? serviceLift(args.nameWords, names)
+        : [];
+      const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
+      const liftedWeights =
+        lift.length > 0 ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT] : weights;
+      const liftedItemWeights =
+        lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
+      const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
+        reciprocalRankFusion(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
+      const kept = fuseKept(liftedLists, liftedWeights, liftedItemWeights);
+      const cutScores: FusedCutScores | undefined =
+        keywordRes.status === 'fulfilled' && vectorList !== undefined
+          ? {
+              keyword: keywordList ?? NO_LEXICAL_LIST_SCORES,
+              vector: vectorList,
+            }
+          : undefined;
+      if (kept.length === 0) return { judges, names, cutScores };
 
       let ordered = kept;
-      if (args.nearYou && args.coords?.length === 2) {
+      let meters: ReadonlyMap<string, number> | undefined;
+      let claimOrder =
+        lift.length > 0 ? fuseKept(lists, weights, itemWeights) : undefined;
+      if ((args.nearYou || args.wantsMeters) && args.coords?.length === 2) {
         const proximity = await this.runProximityList(
           args,
           filters,
           kept,
           args.coords,
+          args.strictDistance,
         ).catch((error: Error) => {
+          noteDegraded();
           this.logger.warn(
             `RRF proximity list failed, using relevance fusion: ${error.message}`,
           );
-          return [] as string[];
+          return undefined;
         });
-        if (proximity.length > 0) {
-          const inKept = new Set(kept);
-          ordered = reciprocalRankFusion([...lists, proximity], RRF_K, [
-            ...weights,
-            RRF_PROXIMITY_RELEVANCE_WEIGHT,
-          ]).filter((id) => inKept.has(id));
+        if (proximity !== undefined) {
+          meters = new Map(proximity.map((p) => [p.id, p.meters]));
+        }
+        if (args.nearYou && proximity !== undefined && proximity.length > 0) {
+          const proximityIds = proximity.map((p) => p.id);
+          const nearer = (
+            ls: string[][],
+            ws: number[],
+            iw: typeof itemWeights,
+            pool: string[],
+          ) => {
+            const inPool = new Set(pool);
+            return reciprocalRankFusion(
+              [...ls, proximityIds],
+              RRF_K,
+              [...ws, RRF_PROXIMITY_RELEVANCE_WEIGHT],
+              [...iw, undefined],
+            ).filter((id) => inPool.has(id));
+          };
+          ordered = nearer(liftedLists, liftedWeights, liftedItemWeights, kept);
+          claimOrder =
+            claimOrder && nearer(lists, weights, itemWeights, claimOrder);
         }
       }
-      return { ids: ordered, judges, names };
+      return {
+        ids: ordered,
+        claimIds: claimOrder,
+        judges,
+        names,
+        ...(args.wantsMeters && meters && { meters }),
+        relevanceIds: kept,
+        cutScores,
+      };
     } catch (error) {
+      noteDegraded();
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
@@ -1880,7 +2219,8 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[],
     pool: string[],
     coords: number[],
-  ): Promise<string[]> {
+    strict: boolean,
+  ): Promise<{ id: string; meters: number }[]> {
     const response = await this.metrics.observeDownstream(
       'elasticsearch',
       'hybrid_rrf_proximity',
@@ -1904,10 +2244,12 @@ export class HybridSearchService {
       .filter((h): h is typeof h & { _id: string } => h._id !== undefined)
       .flatMap((h) => {
         const value = h.sort?.[0];
+        const readable = typeof value === 'number' && Number.isFinite(value);
+        if (!readable && strict) {
+          throw new Error('proximity sort value unreadable');
+        }
         // Elasticsearch sorts a doc with no point last, with a huge value.
-        return typeof value === 'number' &&
-          Number.isFinite(value) &&
-          value < NO_POINT_METERS
+        return readable && value < NO_POINT_METERS
           ? [{ id: h._id, meters: value }]
           : [];
       })
@@ -1915,8 +2257,7 @@ export class HybridSearchService {
         (x, y) =>
           x.meters - y.meters ||
           (position.get(x.id) ?? 0) - (position.get(y.id) ?? 0),
-      )
-      .map((h) => h.id);
+      );
   }
 
   /**
@@ -1994,6 +2335,7 @@ export class HybridSearchService {
       rarity.typoClauses = needsTypoClauses(docs, words.length);
       return rarity;
     } catch (error) {
+      noteDegraded();
       this.logger.warn(
         `Word rarity lookup failed, keeping flat name match: ${(error as Error).message}`,
       );
@@ -2007,6 +2349,7 @@ export class HybridSearchService {
     rankingVersion?: RankingVersion,
   ): Promise<number[] | undefined> {
     return this.embedQuery(query, rankingVersion).catch((err: Error) => {
+      noteDegraded();
       this.logger.warn(
         `Embedding failed, falling back to lexical-only: ${err.message}`,
       );
@@ -2095,6 +2438,7 @@ export class HybridSearchService {
       throw new Error('malformed word rarity response');
     }
 
+    const partial = isPartialElasticsearchResult(response);
     const out = new Map<
       string,
       { entry: WordRarityEntry; complete: boolean }
@@ -2129,7 +2473,7 @@ export class HybridSearchService {
               ? { phrase: top.phrase, idf: idf(n, top.df) }
               : null,
         },
-        complete: complete[i],
+        complete: complete[i] && !partial,
       });
     });
     return out;
@@ -2769,6 +3113,7 @@ export class HybridSearchService {
     return withSpan(`elasticsearch ${operation}`, async (span) => {
       const response =
         await this.elasticsearchService.search<TDocument>(request);
+      if (isPartialElasticsearchResult(response)) noteDegraded();
       span.setAttribute('downstream.took_ms', response.took);
       return response;
     });

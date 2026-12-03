@@ -40,8 +40,8 @@ describe('V2SearchQueryDto', () => {
     expect(v1.map((e) => e.property)).toContain('limit');
   });
 
-  it('relevance_cutoff defaults to off; the caller can send on', () => {
-    expect(parse({ query: 'rent' }).dto.relevance_cutoff).toBe('off');
+  it('relevance_cutoff stays absent without a value; the caller can send on', () => {
+    expect(parse({ query: 'rent' }).dto.relevance_cutoff).toBeUndefined();
     expect(
       parse({ query: 'rent', relevance_cutoff: 'on' }).dto.relevance_cutoff,
     ).toBe('on');

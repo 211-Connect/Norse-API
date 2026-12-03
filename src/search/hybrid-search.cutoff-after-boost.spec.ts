@@ -141,7 +141,10 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
       }
       // The fused lists are not under test here: they fail, so the search keeps
       // the summed request this spec reads. They are not recorded.
-      if (req._source === false && req.size === 100) {
+      if (
+        req.size === 100 &&
+        (req._source === false || Array.isArray(req._source?.includes))
+      ) {
         return Promise.reject(new Error('lists not under test'));
       }
       requests.push(req);
@@ -229,6 +232,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
               return undefined;
             }),
