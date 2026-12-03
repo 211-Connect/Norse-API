@@ -38,7 +38,6 @@ import {
   NameHits,
   claimName,
   nameHit,
-  nameMatchStrength,
   nameTypoClauses,
   serviceLift,
 } from './internal/name-match/name-match';
@@ -2110,11 +2109,10 @@ export class HybridSearchService {
       }
       const rawTaxonomyList = valueOf(taxonomyRes);
       const rawNeedList = valueOf(needRes);
-      const eligibilityById = await this.eligibilityWeightsFor(
-        args,
-        [...(rawTaxonomyList?.ids ?? []), ...(rawNeedList?.ids ?? [])],
-        names,
-      );
+      const eligibilityById = await this.eligibilityWeightsFor(args, [
+        ...(rawTaxonomyList?.ids ?? []),
+        ...(rawNeedList?.ids ?? []),
+      ]);
       const taxonomyList = this.withEligibilityWeights(
         rawTaxonomyList,
         eligibilityById,
@@ -2243,11 +2241,9 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
-      nameWords?: string[];
       eligibility?: { values: string[] };
     },
     candidates: string[],
-    names: NameHits,
   ): Promise<ReadonlyMap<string, number>> {
     const ids = [...new Set(candidates)];
     if (!args.eligibility || ids.length === 0) return new Map();
@@ -2272,7 +2268,6 @@ export class HybridSearchService {
         fields,
         args.eligibility.values,
         ELIGIBILITY_DEMOTE,
-        nameMatchStrength(args.nameWords ?? [], names),
       );
       this.logger.debug(`eligibility demoted: ${weights.size}`);
       return weights;

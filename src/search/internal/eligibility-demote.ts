@@ -79,13 +79,13 @@ const demoteStrength = (
 
 /**
  * The vote weight of each service that a restriction demotes: keptVote =
- * 1 - D * (1 - nameStrength). Only ids with weight under 1 are returned.
+ * 1 - D. Names are never read here: the name lists keep their full vote.
+ * Only ids with weight under 1 are returned.
  */
 export function eligibilityWeights(
   fieldsById: ReadonlyMap<string, EligibilityFields | undefined>,
   values: readonly string[],
   settings: EligibilityDemoteSettings,
-  nameStrength: ReadonlyMap<string, number>,
 ): Map<string, number> {
   const named = new Set(values);
   const groups = new Set(settings.groups);
@@ -93,8 +93,7 @@ export function eligibilityWeights(
   for (const [id, fields] of fieldsById) {
     const d = demoteStrength(fields, named, settings, groups);
     if (d <= 0) continue;
-    const n = Math.min(1, Math.max(0, nameStrength.get(id) ?? 0));
-    const weight = 1 - d * (1 - n);
+    const weight = 1 - d;
     if (weight < 1) weights.set(id, weight);
   }
   return weights;

@@ -884,31 +884,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         };
       });
 
-      it('keeps a service the query names at its place', async () => {
-        await run(
-          { query: 'bailey' },
-          {
-            needScores: FOD_NEED,
-            eligibility: { values: [] },
-            nameWords: ['bailey'],
-          },
-        );
-        expect(fusedIds()[0]).toBe('e');
-      });
-
-      it('demotes the same service when the words do not name it', async () => {
-        await run(
-          { query: 'bailey' },
-          {
-            needScores: FOD_NEED,
-            eligibility: { values: [] },
-            nameWords: ['zzzzzzzz'],
-          },
-        );
-        expect(fusedIds()[0]).not.toBe('e');
-      });
-
-      it('keeps a full name query at rank 3 or better', async () => {
+      it('keeps a full name query at rank 3 or better through the name lists', async () => {
         await run(
           { query: 'bailey boushay house' },
           {

@@ -23,17 +23,8 @@ const labelled = (...restrictions: string[]): EligibilityFields => ({
   elig_restrictions: restrictions,
 });
 
-const weightOf = (
-  fields: EligibilityFields,
-  values: string[] = [],
-  strength = 0,
-): number => {
-  const w = eligibilityWeights(
-    new Map([['a', fields]]),
-    values,
-    SETTINGS,
-    new Map([['a', strength]]),
-  );
+const weightOf = (fields: EligibilityFields, values: string[] = []): number => {
+  const w = eligibilityWeights(new Map([['a', fields]]), values, SETTINGS);
   return w.get('a') ?? 1;
 };
 
@@ -84,12 +75,10 @@ describe('eligibilityWeights', () => {
   });
 
   it('does not demote a code outside the configured groups', () => {
-    const w = eligibilityWeights(
-      new Map([['a', labelled('E-VET-01')]]),
-      [],
-      { ...SETTINGS, groups: ['E-DIS'] },
-      new Map(),
-    );
+    const w = eligibilityWeights(new Map([['a', labelled('E-VET-01')]]), [], {
+      ...SETTINGS,
+      groups: ['E-DIS'],
+    });
     expect(w.size).toBe(0);
   });
 
@@ -111,11 +100,6 @@ describe('eligibilityWeights', () => {
     ).toBe(1);
   });
 
-  it('keeps the full vote at name strength 1 and scales between', () => {
-    expect(weightOf(labelled('E-DIS-05:hiv'), [], 1)).toBe(1);
-    expect(weightOf(labelled('E-DIS-05:hiv'), [], 0.5)).toBeCloseTo(0.7);
-  });
-
   it('returns only ids with weight under 1', () => {
     const w = eligibilityWeights(
       new Map<string, EligibilityFields>([
@@ -124,7 +108,6 @@ describe('eligibilityWeights', () => {
       ]),
       [],
       SETTINGS,
-      new Map(),
     );
     expect([...w.keys()]).toEqual(['a']);
   });
