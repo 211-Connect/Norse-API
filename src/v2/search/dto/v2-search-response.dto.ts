@@ -207,14 +207,15 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     deprecated: true,
-    description: 'Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back.',
+    description:
+      'Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back.',
   })
   also_at_count?: number;
 
   @ApiPropertyOptional({
     type: String,
     description:
-      'Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names.',
+      'Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names. One group can hold hits with different `service_id`s: copies with the same service name, organization and summary fold together. Do not group by `service_id` and expect the same groups.',
   })
   group_key?: string;
 
@@ -235,7 +236,7 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
-      'Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules. Larger than `group_size`.',
+      'Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules, the leader included. Larger than `group_size`. So the service is also offered at `group_total - 1` other locations; with `followers_per_service=0` none of them is in the response. It is not every location of the service: with `coords` and no `distance`, only locations within 50 miles of `coords` (and locations with no map point) count, and every request filter applies. Absent with `group_size` present: every location that passed is in the response, and `group_size` counts them (with `followers_per_service=0`, `group_size` 1 means no other location passed). Absent with the answer marked partial: the other locations could not be read, which never means none.',
   })
   group_total?: number;
 }
@@ -549,7 +550,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiProperty({
     enum: ['service', 'location'],
     description:
-      'The unit of `search.hits`, `search.hits.total`, `facets` and the need counts in `clarification`. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
+      'The unit of `search.hits`, `facets` and the need counts in `clarification`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
   })
   grouped_by: 'service' | 'location';
 

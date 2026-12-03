@@ -51,6 +51,7 @@ import {
   FOLLOWER_MAX_METERS,
   FOLLOWERS_PER_GROUP_ADDRESS,
   FOLLOWERS_PER_GROUP_REGION,
+  countFoldEntries,
   planFoldPage,
   PINS_PER_GROUP,
   pickShown,
@@ -302,6 +303,8 @@ export type HybridSearchResult = SearchResponse & {
   needCountsFailed?: true;
   /** v2 only, internal (never sent to callers). Present, and false, only when Elasticsearch sent a hits.total that cannot be read; hits.total.value is then 0. */
   totalCounted?: false;
+  /** v2 only, internal (never sent to callers). Present only when hits.total counts folded entries; the service count that need counts compare against. */
+  serviceTotal?: number;
   /**
    * v2 only: raw top scores of the RRF keyword and vector lists, the
    * weak-match judges (ISS-2796). Absent when the fused path did not run.
@@ -367,6 +370,7 @@ export type DedupeInfo = {
   copiesByKey: Map<string, string[]>;
   followersByKey: Map<string, string[]>;
   takeByKey?: Map<string, number>;
+  foldTotal?: number;
   degraded: boolean;
 };
 
@@ -379,6 +383,7 @@ type HybridSearchOptions = {
    * together with a fused search and V2_SERVICE_FOLD.
    */
   groupBy?: 'service' | 'location';
+  followersPerService?: number;
   needScores?: NeedScore[];
   crisisPins?: { count: number; preferSelfHarm: boolean };
   /**
@@ -933,7 +938,8 @@ export class HybridSearchService {
               'number' && Number.isFinite((rawTotal as { value: number }).value)
           ? (rawTotal as { value: number }).value
           : null;
-    const totalHits = readTotal ?? 0;
+    const totalHits =
+      readTotal === null ? 0 : (dedupeInfo?.foldTotal ?? readTotal);
     // v2 reads 0 as "no results" and drops needs questions, so an unreadable
     // total is flagged. The shape type is logged, never the value or query.
     const totalUnreadable =
@@ -972,6 +978,9 @@ export class HybridSearchService {
         ? { needCountsFailed: true as const }
         : {}),
       ...(totalUnreadable ? { totalCounted: false as const } : {}),
+      ...(readTotal !== null && dedupeInfo?.foldTotal !== undefined
+        ? { serviceTotal: readTotal }
+        : {}),
       ...(judges ? { judges } : {}),
       ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),
@@ -1772,17 +1781,21 @@ export class HybridSearchService {
     ) {
       const info = dedupeInfo;
       const keys = fusedIds.map((id) => info.keyOfDoc.get(id));
-      const plan = planFoldPage({
+      const foldArgs = {
         available: keys.map((key) =>
           key === undefined ? 0 : (info.followersByKey.get(key)?.length ?? 0),
         ),
         limit: limit || 25,
-        cap: options.area?.regionIds.length
-          ? FOLLOWERS_PER_GROUP_REGION
-          : FOLLOWERS_PER_GROUP_ADDRESS,
-        page,
+        cap: Math.min(
+          options.followersPerService ?? Number.POSITIVE_INFINITY,
+          options.area?.regionIds.length
+            ? FOLLOWERS_PER_GROUP_REGION
+            : FOLLOWERS_PER_GROUP_ADDRESS,
+        ),
         pinnedLeaders: gatedPinnedIds.length,
-      });
+      };
+      const plan = planFoldPage({ ...foldArgs, page });
+      info.foldTotal = countFoldEntries(foldArgs);
       window = { from: plan.start, size: plan.count };
       info.takeByKey = new Map();
       plan.takes.forEach((take, i) => {

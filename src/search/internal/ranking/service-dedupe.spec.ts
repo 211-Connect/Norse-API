@@ -1,5 +1,6 @@
 import {
   contentKeyOf,
+  countFoldEntries,
   planFoldPage,
   pickShown,
   publicGroupKey,
@@ -316,5 +317,64 @@ describe('planFoldPage', () => {
       page: 3,
     });
     expect(plan).toEqual({ start: 2, count: 1, takes: [0] });
+  });
+
+  it('with cap 0 counts services: every take is 0 and page 2 starts at the limit', () => {
+    const available = many(40, 10);
+    const first = planFoldPage({ available, limit: 10, cap: 0, page: 1 });
+    const second = planFoldPage({ available, limit: 10, cap: 0, page: 2 });
+    expect(first).toEqual({ start: 0, count: 10, takes: many(10, 0) });
+    expect(second.start).toBe(10);
+    expect(second.count).toBe(10);
+    expect(second.takes.every((take) => take === 0)).toBe(true);
+  });
+});
+
+describe('countFoldEntries', () => {
+  const many = (n: number, followers: number) =>
+    Array.from({ length: n }, () => followers);
+
+  it('counts every leader and follower the pages deal', () => {
+    const available = [...many(12, 5), 0, 2];
+    const args = { available, limit: 10, cap: 3 };
+    const total = countFoldEntries(args);
+    const sum = (plan: ReturnType<typeof planFoldPage>) =>
+      plan.count + plan.takes.reduce((a, b) => a + b, 0);
+    let shown = 0;
+    for (let page = 1; page <= 20; page++) {
+      shown += sum(planFoldPage({ ...args, page }));
+      if (shown >= total) break;
+    }
+    expect(shown).toBe(total);
+  });
+
+  it('makes pages = ceil(total / limit) with a full last page reachable and no empty page', () => {
+    const limit = 10;
+    const args = { available: many(23, 4), limit, cap: 3 };
+    const total = countFoldEntries(args);
+    const pages = Math.ceil(total / limit);
+    const sizes = Array.from({ length: pages + 1 }, (_, i) => {
+      const plan = planFoldPage({ ...args, page: i + 1 });
+      return plan.count + plan.takes.reduce((a, b) => a + b, 0);
+    });
+    expect(sizes.slice(0, pages - 1).every((n) => n === limit)).toBe(true);
+    expect(sizes[pages - 1]).toBeGreaterThan(0);
+    expect(sizes[pages - 1]).toBe(total - limit * (pages - 1));
+  });
+
+  it('equals the service count when the cap is 0', () => {
+    expect(
+      countFoldEntries({ available: many(23, 4), limit: 10, cap: 0 }),
+    ).toBe(23);
+  });
+
+  it('counts the pinned leaders on page 1', () => {
+    const total = countFoldEntries({
+      available: many(40, 10),
+      limit: 8,
+      cap: 3,
+      pinnedLeaders: 3,
+    });
+    expect(total).toBeGreaterThan(40);
   });
 });

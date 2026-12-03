@@ -89,9 +89,12 @@ const hitsTotal = (response: {
  */
 const countedTotal = (response: {
   totalCounted?: false;
+  serviceTotal?: number;
   search?: { hits?: { total?: unknown } };
 }): number | null =>
-  response.totalCounted === false ? null : hitsTotal(response);
+  response.totalCounted === false
+    ? null
+    : (response.serviceTotal ?? hitsTotal(response));
 
 /** The page is cut short (timeout, failed shard), or its total or the count read failed. */
 const isPartial = ({
@@ -382,9 +385,17 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, group_by, ...v1Fields } =
-      this.withCutoffDefault(dto);
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    const {
+      needs,
+      passed_needs,
+      urgency,
+      clarify,
+      group_by,
+      followers_per_service,
+      ...v1Fields
+    } = this.withCutoffDefault(dto);
+    /* eslint-enable @typescript-eslint/no-unused-vars */
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
@@ -596,9 +607,17 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, group_by, ...v1Fields } =
-      dto;
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    const {
+      needs,
+      passed_needs,
+      urgency,
+      clarify,
+      group_by,
+      followers_per_service,
+      ...v1Fields
+    } = dto;
+    /* eslint-enable @typescript-eslint/no-unused-vars */
     const orgWords = this.orgWordsOf(text, headers);
     // What retrieval gets that does not depend on classify. It is built once:
     // the early start and the final call use the same values.
@@ -616,6 +635,9 @@ export class V2SearchService {
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
       groupBy: group_by,
+      ...(followers_per_service !== undefined && {
+        followersPerService: followers_per_service,
+      }),
       ...(selectedNeeds.length > 0 && { selectedNeeds }),
       body,
       ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -716,6 +738,8 @@ export class V2SearchService {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       totalCounted: _tc1,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      serviceTotal: _st1,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       needCountsFailed: _cf1,
       nameClaim,
       crisisPinned,
@@ -743,7 +767,7 @@ export class V2SearchService {
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
       HybridSearchResult,
-      'needCounts' | 'judges' | 'totalCounted'
+      'needCounts' | 'judges' | 'totalCounted' | 'serviceTotal'
     > = firstResponse;
     let clarifyDecision = decision;
     let partial = isPartial(first);
@@ -871,6 +895,8 @@ export class V2SearchService {
         judges: _j,
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         totalCounted: _tc2,
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        serviceTotal: _st2,
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         needCountsFailed: _cf2,
         ...secondResponse
