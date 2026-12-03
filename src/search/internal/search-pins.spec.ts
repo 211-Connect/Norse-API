@@ -8,6 +8,7 @@ const hit = (id: string, point: unknown) => ({
   _index: 'resources',
   _id: id,
   _source: {
+    service_id: `svc-${id}`,
     service_at_location_id: `sal-${id}`,
     name: `Resource ${id}`,
     location: { point, physical_address: { city: 'Richmond' } },
@@ -67,11 +68,44 @@ describe('toPinsResponse', () => {
 
     expect(result.total).toBe(2);
     expect(result.pins.map((pin) => pin.id)).toEqual(['located']);
+    expect(result.pins[0]).not.toHaveProperty('service_id');
     expect(result.pins[0]).toMatchObject({
       service_at_location_id: 'sal-located',
       name: 'Resource located',
       physical_address: { city: 'Richmond' },
     });
+  });
+
+  it('sets group_key only on a pin whose id has one', () => {
+    const { pins } = toPinsResponse(
+      response([hit('a', [-77.4, 37.5]), hit('b', [-77.4, 37.5])], 2),
+      new Map([['a', 'abc123abc123']]),
+    );
+    expect(pins[0].group_key).toBe('abc123abc123');
+    expect(pins[1]).not.toHaveProperty('group_key');
+  });
+
+  it('sets no group_key without a map', () => {
+    const { pins } = toPinsResponse(response([hit('a', [-77.4, 37.5])], 1));
+    expect(pins[0]).not.toHaveProperty('group_key');
+  });
+
+  it('gives service_id null when the document has none', () => {
+    const noService = hit('x', [-77.4, 37.5]);
+    delete (noService._source as { service_id?: string }).service_id;
+    expect(
+      toPinsResponse(response([noService], 1), undefined, true).pins[0]
+        .service_id,
+    ).toBeNull();
+  });
+
+  it('asks Elasticsearch for service_id', () => {
+    expect(
+      toPinsRequest({ index: 'resources', size: 1 }, true)._source,
+    ).toContain('service_id');
+    expect(
+      toPinsRequest({ index: 'resources', size: 1 })._source,
+    ).not.toContain('service_id');
   });
 
   it('reports truncation only past the limit', () => {

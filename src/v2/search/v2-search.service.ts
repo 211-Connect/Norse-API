@@ -258,9 +258,12 @@ export function topTexts(response: {
 /** A weak match shows no results, no facets and no relevance cut (Lucas 2026-11-18). */
 function emptyResults<T extends HybridSearchResult>(
   response: Omit<T, 'needCounts' | 'judges'>,
-): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff'> {
+): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff' | 'nearby'> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { relevance_cutoff, ...rest } = response as Record<string, unknown>;
+  const { relevance_cutoff, nearby, ...rest } = response as Record<
+    string,
+    unknown
+  >;
   return {
     ...rest,
     search: {
@@ -380,7 +383,7 @@ export class V2SearchService {
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } =
+    const { needs, passed_needs, urgency, clarify, group_by, ...v1Fields } =
       this.withCutoffDefault(dto);
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
@@ -410,6 +413,7 @@ export class V2SearchService {
           ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
+        groupBy: dto.group_by,
         ...(needScores && { needScores }),
         ...(urgencyBoost && { urgencyBoost }),
         ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -547,7 +551,12 @@ export class V2SearchService {
     const key = answerCacheKey({
       ...args,
       ruleV1: this.ruleV1(),
+      serviceFold: envFlag(
+        this.configService.get<string>('V2_SERVICE_FOLD'),
+        true,
+      ),
       cutoffWindow: this.cutoffWindowEnabled(),
+      nearFirst: envFlag(this.configService.get<string>('V2_NEAR_FIRST'), true),
     });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
@@ -588,7 +597,8 @@ export class V2SearchService {
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } = dto;
+    const { needs, passed_needs, urgency, clarify, group_by, ...v1Fields } =
+      dto;
     const orgWords = this.orgWordsOf(text, headers);
     // What retrieval gets that does not depend on classify. It is built once:
     // the early start and the final call use the same values.
@@ -605,6 +615,7 @@ export class V2SearchService {
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
+      groupBy: group_by,
       ...(selectedNeeds.length > 0 && { selectedNeeds }),
       body,
       ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -709,6 +720,7 @@ export class V2SearchService {
       nameClaim,
       crisisPinned,
       crisisPinsFailed,
+      groupedBy: firstGroupedBy,
       ...firstResponse
     } = first;
 
@@ -735,6 +747,7 @@ export class V2SearchService {
     > = firstResponse;
     let clarifyDecision = decision;
     let partial = isPartial(first);
+    let groupedBy = firstGroupedBy;
     let counts: {
       total: number | null;
       by_code: Record<string, number> | null;
@@ -760,6 +773,7 @@ export class V2SearchService {
         decision.emergency_band !== 'popup' &&
         rulesRequest.urgency !== 'U-0';
       response = emptyResults(firstResponse);
+      groupedBy = undefined;
       counts = { total: 0, by_code: null };
       if (closest) {
         weakRanked = true;
@@ -862,6 +876,7 @@ export class V2SearchService {
         ...secondResponse
       } = second;
       response = secondResponse;
+      groupedBy = undefined;
       partial ||= isPartial(second);
       counts = { total: countedTotal(second), by_code: secondCounts ?? null };
     }
@@ -939,6 +954,7 @@ export class V2SearchService {
 
     const result: V2SearchResponseDto = {
       ...response,
+      grouped_by: groupedBy ?? 'location',
       weak_match: weak,
       ...(resolved && { resolved_location: resolved }),
       intent: {

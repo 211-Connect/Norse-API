@@ -203,6 +203,41 @@ export class V2SearchHitDto {
       'Need codes sent in `needs` that this service matches, in sent order. Present only when the request sent `needs`.',
   })
   matched_needs?: string[];
+
+  @ApiPropertyOptional({
+    type: Number,
+    deprecated: true,
+    description: 'Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back.',
+  })
+  also_at_count?: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      'Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names.',
+  })
+  group_key?: string;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader.',
+  })
+  folded?: true;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
+  })
+  group_size?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules. Larger than `group_size`.',
+  })
+  group_total?: number;
 }
 
 export class V2HitsTotalDto {
@@ -512,10 +547,24 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   facets: V2FacetDto[];
 
   @ApiProperty({
+    enum: ['service', 'location'],
+    description:
+      'The unit of `search.hits`, `search.hits.total`, `facets` and the need counts in `clarification`. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
+  })
+  grouped_by: 'service' | 'location';
+
+  @ApiProperty({
     description:
       'True when the text found no good match (ISS-2796). Without `needs` the results are the closest services, ranked without the text (ISS-2890; empty when `V2_WEAK_FALLBACK` is off), and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
+  @ApiProperty({
+    required: false,
+    enum: ['some', 'none'],
+    description:
+      'Sort relevance or distance with a search point. "none": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show "We didn\'t find good matches nearby." Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed).',
+  })
+  nearby?: 'some' | 'none';
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({

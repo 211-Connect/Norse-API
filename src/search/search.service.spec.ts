@@ -183,6 +183,71 @@ describe('SearchService', () => {
       expect(request._source).toContain('location.point');
     });
 
+    const pinsQuery = {
+      query: 'food',
+      query_type: 'text',
+      page: 1,
+      limit: 25,
+      filters: {},
+    } as any;
+    const headers = {
+      'x-tenant-id': 'tenant-a',
+      'accept-language': 'en',
+    } as any;
+    const locatedHit = {
+      _index: 'resources',
+      _id: 'a',
+      _source: {
+        service_id: 'svc-a',
+        service_at_location_id: 'sal-a',
+        name: 'A',
+        location: { point: [-77.4, 37.5], physical_address: null },
+      },
+    };
+
+    it('v1 pins: no service_id in the ES _source and the pin keys are fixed', async () => {
+      (elasticsearchService.search as jest.Mock).mockResolvedValueOnce({
+        hits: { total: { value: 1, relation: 'eq' }, hits: [locatedHit] },
+      });
+      const result = await service.searchPins({ headers, query: pinsQuery });
+      const request = (elasticsearchService.search as jest.Mock).mock
+        .calls[0][0];
+
+      expect(request._source).toEqual([
+        'service_at_location_id',
+        'name',
+        'location.point',
+        'location.physical_address.address_1',
+        'location.physical_address.address_2',
+        'location.physical_address.city',
+        'location.physical_address.state',
+        'location.physical_address.postal_code',
+      ]);
+      expect(Object.keys(result.pins[0]).sort()).toEqual([
+        'coordinates',
+        'id',
+        'name',
+        'physical_address',
+        'service_at_location_id',
+      ]);
+    });
+
+    it('v2 pins: service_id is requested and returned', async () => {
+      (elasticsearchService.search as jest.Mock).mockResolvedValueOnce({
+        hits: { total: { value: 1, relation: 'eq' }, hits: [locatedHit] },
+      });
+      const result = await service.searchPins({
+        headers,
+        query: pinsQuery,
+        rankingVersion: 'v2',
+      });
+      const request = (elasticsearchService.search as jest.Mock).mock
+        .calls[0][0];
+
+      expect(request._source).toContain('service_id');
+      expect(result.pins[0].service_id).toBe('svc-a');
+    });
+
     it('rejects the queries GET /search rejects', async () => {
       await expect(
         service.searchPins({

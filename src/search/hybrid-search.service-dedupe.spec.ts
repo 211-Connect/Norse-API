@@ -1,0 +1,926 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { HybridSearchService } from './hybrid-search.service';
+import {
+  FOLLOWERS_PER_GROUP_ADDRESS,
+  PINS_PER_GROUP,
+  SERVICE_KEY_SOURCE,
+  publicGroupKey,
+} from './internal/ranking/service-dedupe';
+import * as degradedScope from 'src/common/degraded/degraded-scope';
+import { TenantConfigService } from '../cms-config/tenant-config.service';
+import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
+import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
+import { MetricsService } from 'src/metrics/metrics.service';
+
+const mockServiceLift = jest.fn((): string[] => []);
+jest.mock('./internal/name-match/name-match', () => ({
+  ...jest.requireActual('./internal/name-match/name-match'),
+  serviceLift: (...args: unknown[]) =>
+    (mockServiceLift as (...a: unknown[]) => string[])(...args),
+}));
+
+const headers = {
+  'x-tenant-id': 'tenant-a',
+  'accept-language': 'en',
+} as any;
+
+const taxonomyResponse = {
+  hits: {
+    hits: [
+      { _id: 't1', _score: 0.9, _source: { code: 'BH-1800', name: 'Housing' } },
+    ],
+  },
+};
+
+type Doc = { service?: string; meters?: number; content?: string };
+
+const BASE_DOCS: Record<string, Doc> = {
+  a: { service: 'S', meters: 9000 },
+  b: { service: 'S', meters: 100 },
+  c: { service: 'T', meters: 5000 },
+  c1: { service: 'S', meters: 300 },
+  c2: { service: 'S', meters: 400 },
+  x: { service: 'U', meters: 7000 },
+  solo: {},
+  w1: { content: 'food', meters: 8000 },
+  w2: { content: 'food', meters: 200 },
+  w3: { content: 'rent', meters: 100 },
+};
+let DOCS: Record<string, Doc> = BASE_DOCS;
+const DEFAULT_UNIVERSE = ['a', 'b', 'c', 'x', 'solo'];
+
+const COORDS = [-87.6, 41.9];
+
+describe('HybridSearchService - service dedupe (V2_SERVICE_FOLD)', () => {
+  let service: HybridSearchService;
+  let requests: any[];
+  let foldFlag: string | undefined;
+  let followersMode: 'ok' | 'reject' | 'missing';
+  let keyword: string[];
+  let vector: string[];
+  let crisis: string[];
+  let universe: string[];
+  let copiesMode: 'ok' | 'reject' | 'miss-key' | 'truncated';
+  let warn: jest.SpyInstance;
+
+  const sourceOf = (id: string, withKey: boolean) =>
+    withKey && DOCS[id]?.content
+      ? {
+          service_id: `own-${id}`,
+          service: { name: 'Food Help' },
+          organization: { name: `Org of ${DOCS[id].content} in Town ${id}` },
+          summary: `Summary ${DOCS[id].content}`,
+        }
+      : withKey && DOCS[id]?.service
+        ? { service_id: DOCS[id].service }
+        : {};
+  const isCopies = (r: any) => r.size === 1000;
+  const isProximity = (r: any) =>
+    r._source === false &&
+    Array.isArray(r.sort) &&
+    r.query?.bool?.filter?.some?.((f: any) => f.ids);
+  const isFollowers = (r: any) =>
+    r.from === 0 &&
+    !('sort' in r) &&
+    !('aggs' in r) &&
+    r.track_total_hits === false &&
+    r.query?.bool?.filter?.length === 1 &&
+    r.query.bool.filter[0].ids !== undefined;
+  const isCount = (r: any) => r.size === 0 && r.aggs?.need_counts;
+  const isCrisis = (r: any) =>
+    r.size === 100 && JSON.stringify(r.query).includes('"RP-1500"');
+  const isList = (r: any) =>
+    r.size === 100 &&
+    !Array.isArray(r.sort) &&
+    !isCrisis(r) &&
+    (r._source === false ||
+      Array.isArray(r._source) ||
+      Array.isArray(r._source?.includes));
+  const kindOf = (r: any) =>
+    r.query.script_score
+      ? r.query.script_score.query.bool.should
+        ? 'taxonomy'
+        : 'vector'
+      : 'keyword';
+  const mainRequest = () =>
+    requests.find(
+      (r) => r.size === 25 || (r.query?.pinned && r.track_total_hits === true),
+    );
+  const mainIds = () => {
+    const r = mainRequest();
+    const filter = r.query.pinned
+      ? r.query.pinned.organic.bool.filter
+      : r.query.bool.filter;
+    return filter.find((f: any) => f.ids).ids.values as string[];
+  };
+  const pinnedIds = () => mainRequest().query.pinned.ids as string[];
+
+  const distanceOf = (id: string) => DOCS[id]?.meters ?? 1e13;
+
+  const build = async () => {
+    requests = [];
+    const esSearch = jest.fn((req: any) => {
+      if (req.index === 'hybrid_taxonomies') {
+        return Promise.resolve(taxonomyResponse);
+      }
+      requests.push(req);
+      const withKey = Array.isArray(req._source)
+        ? req._source.includes('service_id')
+        : Array.isArray(req._source?.includes) &&
+          req._source.includes.includes('service_id');
+
+      if (isCopies(req)) {
+        if (copiesMode === 'reject') {
+          return Promise.reject(new Error('copies down'));
+        }
+        const filter = req.query.bool.filter;
+        const wanted: string[] = filter[filter.length - 1].ids.values;
+        const geo = req.sort?.[0]?._geo_distance !== undefined;
+        const ids = universe.filter((id) => {
+          const key = DOCS[id].service ?? id;
+          if (copiesMode === 'miss-key' && key === 'T') return false;
+          return wanted.includes(id);
+        });
+        if (geo) ids.sort((p, q) => distanceOf(p) - distanceOf(q));
+        return Promise.resolve({
+          hits: {
+            total: {
+              value: ids.length + (copiesMode === 'truncated' ? 1 : 0),
+              relation: 'eq',
+            },
+            hits: ids.map((id) => ({
+              _id: id,
+              _source: sourceOf(id, true),
+              ...(geo && { sort: [distanceOf(id)] }),
+            })),
+          },
+        });
+      }
+      if (isFollowers(req)) {
+        if (followersMode === 'reject') {
+          return Promise.reject(new Error('followers down'));
+        }
+        const wanted: string[] = req.query.bool.filter[0].ids.values;
+        const returned = (
+          followersMode === 'missing' ? wanted.slice(1) : wanted
+        )
+          .slice()
+          .reverse();
+        return Promise.resolve({
+          took: 1,
+          timed_out: false,
+          _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+          hits: {
+            hits: returned.map((id) => ({
+              _index: 'hybrid_search_resources_en',
+              _id: id,
+              _score: 1,
+              _source: { name: id, ...sourceOf(id, true), facets: {} },
+            })),
+          },
+        });
+      }
+      if (isProximity(req)) {
+        const pool: string[] = req.query.bool.filter.find((f: any) => f.ids).ids
+          .values;
+        return Promise.resolve({
+          hits: {
+            hits: [...pool]
+              .sort((p, q) => distanceOf(p) - distanceOf(q))
+              .map((id) => ({ _id: id, sort: [distanceOf(id)] })),
+          },
+        });
+      }
+      if (isCrisis(req)) {
+        return Promise.resolve({
+          hits: {
+            hits: crisis.map((id) => ({
+              _id: id,
+              ...(withKey && { _source: sourceOf(id, true) }),
+            })),
+          },
+        });
+      }
+      if (isList(req)) {
+        const kind = kindOf(req);
+        const ids =
+          kind === 'keyword' ? keyword : kind === 'vector' ? vector : [];
+        return Promise.resolve({
+          hits: {
+            hits: ids.map((id, i) => ({
+              _id: id,
+              ...(i === 0 && { _score: 5 }),
+              ...(withKey && { _source: sourceOf(id, true) }),
+            })),
+          },
+        });
+      }
+      if (isCount(req)) {
+        return Promise.resolve({
+          hits: { hits: [] },
+          aggregations: { need_counts: { buckets: [] } },
+        });
+      }
+      if (
+        req.size === 25 ||
+        (req.query?.pinned && req.track_total_hits === true)
+      ) {
+        const all: string[] = req.query.pinned
+          ? req.query.pinned.ids
+          : req.query.bool.filter.find((f: any) => f.ids).ids.values;
+        const ids = all.slice(req.from ?? 0, (req.from ?? 0) + req.size);
+        return Promise.resolve({
+          took: 1,
+          timed_out: false,
+          _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+          hits: {
+            total: { value: all.length, relation: 'eq' },
+            hits: ids.map((id) => ({
+              _index: 'hybrid_search_resources_en',
+              _id: id,
+              _score: 1,
+              sort: [1.7e38],
+              _source: { name: id, ...sourceOf(id, true), facets: {} },
+            })),
+          },
+          aggregations: {},
+        });
+      }
+      return Promise.resolve({
+        took: 1,
+        timed_out: false,
+        _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+        hits: { total: { value: 0, relation: 'eq' }, hits: [] },
+        aggregations: {},
+      });
+    });
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        HybridSearchService,
+        {
+          provide: ElasticsearchService,
+          useValue: {
+            search: esSearch,
+            count: jest.fn(),
+            indices: { existsAlias: jest.fn().mockResolvedValue(false) },
+          },
+        },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
+              if (key === 'EMBEDDING_MODEL') return 'model-x';
+              if (key === 'RUNPOD_API_KEY') return 'key';
+              if (key === 'NEED_BOOST_ENABLED') return 'false';
+              if (key === 'V2_SERVICE_FOLD') return foldFlag;
+              return undefined;
+            }),
+          },
+        },
+        {
+          provide: TenantConfigService,
+          useValue: {
+            getFacets: jest.fn().mockResolvedValue([]),
+            getSearchConfig: jest.fn().mockResolvedValue({}),
+          },
+        },
+        {
+          provide: RequestCacheService,
+          useValue: {
+            getOrSet: jest.fn((_k: any, f: any) => f()),
+            getMany: jest.fn((keys: string[]) =>
+              Promise.resolve(keys.map(() => undefined)),
+            ),
+            setMany: jest.fn().mockResolvedValue(undefined),
+            deleteMany: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        { provide: MetricsService, useValue: createMetricsServiceMock() },
+      ],
+    }).compile();
+
+    service = module.get<HybridSearchService>(HybridSearchService);
+    jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
+    warn = jest
+      .spyOn((service as any).logger, 'warn')
+      .mockImplementation(() => undefined);
+  };
+
+  const leaders = (response: any): any[] =>
+    response.search.hits.hits.filter((h: any) => !h.folded);
+  const ids = (response: any): string[] =>
+    response.search.hits.hits.map((h: any) => h._id);
+
+  const addGroup = (
+    prefix: string,
+    count: number,
+    metersFrom: number,
+    step = 10,
+  ): string[] => {
+    const added: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = `${prefix}${i}`;
+      DOCS[id] = { service: prefix, meters: metersFrom + i * step };
+      added.push(id);
+    }
+    universe = [...universe, ...added];
+    return added;
+  };
+
+  const baseQuery = {
+    query: 'food shelf',
+    page: 1,
+    limit: 25,
+    filters: {},
+    distance: 0,
+    taxonomy: [] as string[],
+  } as any;
+
+  const options = (
+    queryOverrides: Record<string, unknown> = {},
+    extra: Record<string, unknown> = {},
+  ) =>
+    ({
+      headers,
+      query: { ...baseQuery, ...queryOverrides },
+      rankingVersion: 'v2',
+      groupBy: 'service',
+      ...extra,
+    }) as any;
+  const run = (
+    queryOverrides: Record<string, unknown> = {},
+    extra: Record<string, unknown> = {},
+  ): Promise<any> => service.searchHybrid(options(queryOverrides, extra));
+
+  beforeEach(async () => {
+    DOCS = { ...BASE_DOCS };
+    mockServiceLift.mockReset();
+    mockServiceLift.mockReturnValue([]);
+    foldFlag = undefined;
+    followersMode = 'ok';
+    keyword = ['a', 'b', 'c'];
+    vector = ['a', 'b'];
+    crisis = [];
+    universe = DEFAULT_UNIVERSE;
+    copiesMode = 'ok';
+    await build();
+  });
+
+  describe('gate off', () => {
+    beforeEach(async () => {
+      foldFlag = 'false';
+      await build();
+    });
+
+    it.each(['false', 'FALSE'])(
+      "sends today's requests with the fold switch %s",
+      async (flag) => {
+        foldFlag = flag;
+        const response = await run({ coords: COORDS });
+
+        const lists = requests.filter(isList);
+        expect(lists.length).toBeGreaterThanOrEqual(2);
+        for (const list of lists) {
+          expect(list._source).toBe(false);
+        }
+        expect(requests.some(isCopies)).toBe(false);
+        expect(JSON.stringify(requests)).not.toContain('service_id');
+        expect(mainIds()).toEqual(['a', 'b', 'c']);
+        expect(
+          response.search.hits.hits.every((h: any) => !('also_at_count' in h)),
+        ).toBe(true);
+      },
+    );
+
+    it('keeps the name list source as it is today', async () => {
+      await run({}, { nameWords: ['shelter'] });
+
+      const named = requests.filter(
+        (r) => isList(r) && Array.isArray(r._source),
+      );
+      expect(named).toHaveLength(1);
+      expect(named[0]._source).not.toContain('service_id');
+    });
+  });
+
+  describe('group_by gate', () => {
+    it.each([undefined, 'location'])(
+      'does not group with the fold on and group_by %s',
+      async (groupBy) => {
+        const response = await run({ coords: COORDS }, { groupBy });
+
+        expect(requests.some(isCopies)).toBe(false);
+        expect(JSON.stringify(requests)).not.toContain('service_id');
+        expect(mainIds()).toEqual(['a', 'b', 'c']);
+        expect(response.groupedBy).toBeUndefined();
+        expect(
+          response.search.hits.hits.every((h: any) => !('also_at_count' in h)),
+        ).toBe(true);
+      },
+    );
+
+    it('groups with the fold on and group_by service, and says so', async () => {
+      const response = await run({ coords: COORDS });
+
+      expect(requests.some(isCopies)).toBe(true);
+      expect(response.groupedBy).toBe('service');
+    });
+
+    it.each(['name', 'distance'])(
+      'does not group under sort=%s',
+      async (sort) => {
+        const response = await run({ coords: COORDS, sort });
+
+        expect(requests.some(isCopies)).toBe(false);
+        expect(response.groupedBy).toBeUndefined();
+      },
+    );
+
+    it('lifts a service named in the query into the folded result', async () => {
+      mockServiceLift.mockReturnValueOnce(['x']);
+      const response = await run({}, { nameWords: ['shelter', 'army'] });
+
+      expect(response.groupedBy).toBe('service');
+      expect(mainIds()).toContain('x');
+    });
+
+    it('does not group with the fold off, whatever group_by says', async () => {
+      foldFlag = 'false';
+      await build();
+      const response = await run({ coords: COORDS });
+
+      expect(requests.some(isCopies)).toBe(false);
+      expect(response.groupedBy).toBeUndefined();
+    });
+  });
+
+  describe('gate on', () => {
+    it('adds service_id to every list source', async () => {
+      await run({ coords: COORDS });
+
+      const lists = requests.filter(isList);
+      expect(lists.length).toBeGreaterThanOrEqual(2);
+      for (const list of lists) {
+        expect(list._source).toEqual(SERVICE_KEY_SOURCE);
+      }
+    });
+
+    it('with coords shows the nearest copy and counts the others', async () => {
+      const response = await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['b', 'c']);
+      expect(pinnedIds()).toEqual(['b', 'c']);
+      const hits = leaders(response);
+      expect(hits.map((h: any) => h.also_at_count)).toEqual([1, 0]);
+      expect(response.search.hits.total.value).toBe(2);
+      const copies = requests.filter(isCopies);
+      expect(copies).toHaveLength(1);
+      expect(copies[0]._source).toEqual(SERVICE_KEY_SOURCE);
+      expect(copies[0].track_total_hits).toBe(true);
+      expect(copies[0].sort[0]._geo_distance).toBeDefined();
+    });
+
+    it('without coords shows the best fused copy', async () => {
+      const response = await run();
+
+      expect(mainIds()).toEqual(['a', 'c']);
+      const copies = requests.filter(isCopies);
+      expect(copies[0].sort).toEqual(['_doc']);
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
+    });
+
+    it('folds docs with different service ids that share name, org and summary', async () => {
+      universe = ['w1', 'w2', 'w3'];
+      keyword = ['w1', 'w3', 'w2'];
+      vector = ['w1'];
+      const response = await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['w2', 'w3']);
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
+    });
+
+    it('does not count a copy outside the fetched lists', async () => {
+      universe = ['w1', 'w2'];
+      keyword = ['w1'];
+      vector = ['w1'];
+      const response = await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['w1']);
+      expect(response.search.hits.hits[0].also_at_count).toBe(0);
+    });
+
+    it('uses a service id for a doc with no service_id', async () => {
+      keyword = ['solo', 'a'];
+      vector = ['solo'];
+      await run();
+
+      expect(mainIds()).toEqual(['solo', 'a']);
+    });
+
+    it('marks the answer degraded when the copies read fails and not otherwise', async () => {
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
+      await run({ coords: COORDS });
+      const okCalls = noted.mock.calls.length;
+      noted.mockClear();
+      copiesMode = 'reject';
+      await run({ coords: COORDS });
+
+      expect(noted.mock.calls.length).toBe(okCalls + 1);
+      noted.mockRestore();
+    });
+
+    it('falls back to seen copies when the copies request rejects', async () => {
+      copiesMode = 'reject';
+      const response = await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['a', 'c']);
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('RRF copies failed or incomplete'),
+      );
+    });
+
+    it('falls back to seen copies when a kept service has no copy', async () => {
+      copiesMode = 'miss-key';
+      await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['a', 'c']);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('RRF copies failed or incomplete'),
+      );
+    });
+
+    it('falls back to seen copies when the copies request is cut short', async () => {
+      copiesMode = 'truncated';
+      await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['a', 'c']);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('RRF copies failed or incomplete'),
+      );
+    });
+
+    it('ranks services by their nearest copy with nearYou', async () => {
+      keyword = ['c', 'a', 'b'];
+      vector = ['a', 'c'];
+      await run({ coords: COORDS });
+
+      expect(mainIds()).toEqual(['b', 'c']);
+      expect(pinnedIds()).toEqual(['b', 'c']);
+      expect(requests.some(isProximity)).toBe(false);
+    });
+
+    it('keeps relevance order without coords for the same lists', async () => {
+      keyword = ['c', 'a'];
+      vector = ['a', 'c'];
+      await run();
+
+      expect(pinnedIds()).toEqual(['c', 'a']);
+    });
+
+    it('uses the proximity request when copies fell back', async () => {
+      copiesMode = 'reject';
+      keyword = ['a', 'c'];
+      vector = ['c', 'a'];
+      await run({ coords: COORDS });
+
+      expect(requests.some(isProximity)).toBe(true);
+      expect(pinnedIds()).toEqual(['c', 'a']);
+    });
+
+    it('filters the need count request to the shown docs', async () => {
+      await run({ coords: COORDS }, { countCodes: ['N-FOD-01'] });
+
+      const count = requests.find(isCount);
+      const countIds = count.query.bool.filter.find((f: any) => f.ids).ids
+        .values;
+      expect(countIds).toEqual(['b', 'c']);
+      expect(countIds).toEqual(mainIds());
+    });
+
+    it('drops a list copy of a crisis pinned service', async () => {
+      crisis = ['c1'];
+      universe = ['c1', 'c2', 'x'];
+      keyword = ['c2', 'x'];
+      vector = ['c2'];
+      const response = await run(
+        { coords: COORDS },
+        { crisisPins: { count: 1, preferSelfHarm: false } },
+      );
+
+      expect(pinnedIds()).toEqual(['c1', 'x']);
+      expect(response.crisisPinned).toEqual(['c1']);
+      expect(pinnedIds()).not.toContain('c2');
+    });
+  });
+
+  describe('map pins', () => {
+    it('hold every copy of each kept service when the gate is on', async () => {
+      const { request } = await service.buildPinsRequest(
+        options({ coords: COORDS }),
+      );
+
+      const filter = (request.query as any).bool.filter;
+      const ids = filter.find((f: any) => f.ids).ids.values as string[];
+      expect([...ids].sort()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('are the doc-level fused ids when the gate is off', async () => {
+      foldFlag = 'false';
+      await build();
+      const { request } = await service.buildPinsRequest(
+        options({ coords: COORDS }),
+      );
+
+      expect(requests.some(isCopies)).toBe(false);
+      const pinned = (request.query as any).pinned;
+      expect(pinned.ids).toEqual(['a', 'b', 'c']);
+    });
+  });
+
+  describe('fold', () => {
+    const FIELDS = ['group_key', 'folded', 'group_size', 'group_total'];
+    const followerRequests = () => requests.filter(isFollowers);
+    const keyOf = (key: string) => publicGroupKey('tenant-a', key);
+
+    it('puts followers after their leader, then the next leader', async () => {
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(['b', 'a', 'c']);
+      const [b, a, c] = response.search.hits.hits;
+      expect(b.group_key).toBe(keyOf('S'));
+      expect(a.group_key).toBe(keyOf('S'));
+      expect(c.group_key).toBe(keyOf('T'));
+      expect(b.folded).toBeUndefined();
+      expect(a.folded).toBe(true);
+      expect(c.folded).toBeUndefined();
+      expect(b.group_size).toBe(2);
+      expect(b.also_at_count).toBe(1);
+      expect(b.group_total).toBeUndefined();
+      expect(c.group_size).toBe(1);
+      expect(c.also_at_count).toBe(0);
+      expect(a.group_size).toBeUndefined();
+      expect(response.search.hits.total.value).toBe(2);
+      expect(followerRequests()).toHaveLength(1);
+    });
+
+    it('sends the follower request without sort, aggs or total count', async () => {
+      await run({ coords: COORDS });
+
+      const [req] = followerRequests();
+      expect(req.size).toBe(1);
+      expect(req.query).toEqual({
+        bool: { filter: [{ ids: { values: ['a'] } }] },
+      });
+      expect('sort' in req).toBe(false);
+      expect('aggs' in req).toBe(false);
+      expect(req.track_total_hits).toBe(false);
+    });
+
+    it('caps followers per group and reports the group total', async () => {
+      universe = [];
+      const g = addGroup('G', 16, 100);
+      keyword = g;
+      vector = [];
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(
+        g.slice(0, 1 + FOLLOWERS_PER_GROUP_ADDRESS),
+      );
+      const [leader] = response.search.hits.hits;
+      expect(leader.group_size).toBe(4);
+      expect(leader.group_total).toBe(16);
+      expect(leader.also_at_count).toBe(3);
+    });
+
+    it('fills the page with a quarter leaders, then followers dealt evenly', async () => {
+      universe = [];
+      const groups = Array.from({ length: 12 }, (_, i) =>
+        addGroup(`P${i}_`, 11, 100 + i * 1000),
+      );
+      keyword = groups.flat();
+      vector = [];
+      const response = await run({ coords: COORDS });
+
+      const hits = response.search.hits.hits;
+      expect(hits).toHaveLength(25);
+      const lead = leaders(response);
+      expect(lead).toHaveLength(7);
+      expect(lead.map((h: any) => h.group_size)).toEqual([4, 4, 4, 4, 3, 3, 3]);
+      expect(lead[0].group_total).toBe(11);
+      expect(followerRequests()[0].size).toBe(18);
+      expect(response.search.hits.total.value).toBe(12);
+    });
+
+    it('starts page 2 at the next unshown service and ends short when results run out', async () => {
+      universe = [];
+      const groups = Array.from({ length: 12 }, (_, i) =>
+        addGroup(`P${i}_`, 11, 100 + i * 1000),
+      );
+      keyword = groups.flat();
+      vector = [];
+      const response = await run({ coords: COORDS, page: 2 });
+
+      const lead = leaders(response);
+      expect(lead[0].group_key).toBe(keyOf('P7_'));
+      expect(lead).toHaveLength(5);
+      expect(response.search.hits.hits).toHaveLength(20);
+    });
+
+    describe('reach cap', () => {
+      const setup = () => {
+        universe = [];
+        const near = addGroup('R', 13, 100);
+        DOCS.Rfar = { service: 'R', meters: 100000 };
+        universe.push('Rfar');
+        keyword = [...near, 'Rfar'];
+        vector = [];
+        return near;
+      };
+
+      it('drops a copy past 50 miles with coords and no distance', async () => {
+        setup();
+        const response = await run({ coords: COORDS });
+
+        expect(ids(response)).not.toContain('Rfar');
+        expect(response.search.hits.hits[0].group_total).toBe(13);
+      });
+
+      it('leaves the copy to the filters when a distance is sent', async () => {
+        setup();
+        const response = await run({ coords: COORDS, distance: 25 });
+
+        expect(response.search.hits.hits[0].group_total).toBe(14);
+      });
+
+      it('does not apply without coords', async () => {
+        setup();
+        const response = await run();
+
+        expect(response.search.hits.hits[0].group_total).toBe(14);
+      });
+    });
+
+    it('orders followers by fused rank without coords', async () => {
+      universe = ['a', 'b', 'c1', 'c2'];
+      keyword = ['c2', 'a', 'b', 'c1'];
+      vector = ['b'];
+      const response = await run();
+
+      expect(ids(response)).toEqual(['b', 'c2', 'a', 'c1']);
+    });
+
+    it('returns leaders only when the follower read fails', async () => {
+      followersMode = 'reject';
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(['b', 'c']);
+      for (const h of response.search.hits.hits) {
+        expect(h.group_key).toBeDefined();
+        expect(h.group_size).toBeUndefined();
+        expect(h.group_total).toBeUndefined();
+        expect(h.also_at_count).toBeUndefined();
+        expect(h.folded).toBeUndefined();
+      }
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('RRF followers failed, leaders only'),
+      );
+      expect(noted).toHaveBeenCalled();
+      noted.mockRestore();
+    });
+
+    it('skips a follower the read did not return and marks the answer degraded', async () => {
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
+      followersMode = 'missing';
+      const response = await run({ coords: COORDS });
+
+      expect(ids(response)).toEqual(['b', 'c']);
+      expect(response.search.hits.hits[0].group_size).toBe(1);
+      expect(noted).toHaveBeenCalled();
+      noted.mockRestore();
+    });
+
+    it('makes no follower call when the copy read failed', async () => {
+      copiesMode = 'reject';
+      const response = await run({ coords: COORDS });
+
+      expect(followerRequests()).toHaveLength(0);
+      for (const h of response.search.hits.hits) {
+        expect(h.group_key).toBeDefined();
+        expect(h.group_size).toBeUndefined();
+        expect(h.group_total).toBeUndefined();
+        expect(h.folded).toBeUndefined();
+      }
+      expect(leaders(response).map((h: any) => h.also_at_count)).toEqual([
+        1, 0,
+      ]);
+    });
+
+    it.each([
+      ['group_by location', { groupBy: 'location' }, undefined],
+      ['the fold switched off', {}, 'false'],
+    ])('adds nothing with %s', async (_label, extra, flag) => {
+      foldFlag = flag;
+      await build();
+      const response = await run({ coords: COORDS }, extra);
+
+      expect(followerRequests()).toHaveLength(0);
+      for (const h of response.search.hits.hits) {
+        for (const field of [...FIELDS, 'also_at_count']) {
+          expect(h).not.toHaveProperty(field);
+        }
+      }
+    });
+
+    it('never repeats a follower that is also a leader', async () => {
+      DOCS.c3 = { service: 'S', meters: 500 };
+      universe = ['c1', 'c2', 'c3', 'x'];
+      crisis = ['c1', 'c2'];
+      keyword = ['c2', 'c3', 'x'];
+      vector = ['c2'];
+      const response = await run(
+        { coords: COORDS },
+        { crisisPins: { count: 2, preferSelfHarm: false } },
+      );
+
+      const all = ids(response);
+      expect(new Set(all).size).toBe(all.length);
+      expect(all).toEqual(expect.arrayContaining(['c1', 'c2']));
+    });
+
+    it('keeps a crisis pinned leader first', async () => {
+      crisis = ['c1'];
+      universe = ['c1', 'c2', 'x'];
+      keyword = ['c2', 'x'];
+      vector = ['c2'];
+      const response = await run(
+        { coords: COORDS },
+        { crisisPins: { count: 1, preferSelfHarm: false } },
+      );
+
+      expect(ids(response)[0]).toBe('c1');
+      expect(response.search.hits.hits[0].folded).toBeUndefined();
+    });
+
+    it('gives twin tenants different group keys', async () => {
+      const a = await run({ coords: COORDS });
+      const b = await run(
+        { coords: COORDS },
+        { headers: { ...headers, 'x-tenant-id': 'tenant-b' } },
+      );
+
+      expect(a.search.hits.hits[0].group_key).toBe(keyOf('S'));
+      expect(b.search.hits.hits[0].group_key).toBe(
+        publicGroupKey('tenant-b', 'S'),
+      );
+      expect(b.search.hits.hits[0].group_key).not.toBe(
+        a.search.hits.hits[0].group_key,
+      );
+    });
+
+    describe('pins', () => {
+      it('hold up to 11 copies of a group with one group key, leader first', async () => {
+        universe = [];
+        const g = addGroup('G', 20, 100);
+        DOCS.Gfar = { service: 'G', meters: 100000 };
+        universe.push('Gfar');
+        keyword = [...g, 'Gfar'];
+        vector = [];
+        const { request, groupKeyOfDoc } = await service.buildPinsRequest(
+          options({ coords: COORDS }),
+        );
+
+        const filter = (request.query as any).bool.filter;
+        const pinIds = filter.find((f: any) => f.ids).ids.values as string[];
+        expect(pinIds).toHaveLength(PINS_PER_GROUP);
+        expect(pinIds[0]).toBe('G0');
+        expect(pinIds).not.toContain('Gfar');
+        for (const id of pinIds) {
+          expect(groupKeyOfDoc!.get(id)).toBe(keyOf('G'));
+        }
+        expect(groupKeyOfDoc!.has('Gfar')).toBe(false);
+      });
+
+      it('return no group key map when the fold is off', async () => {
+        foldFlag = 'false';
+        await build();
+        const result = await service.buildPinsRequest(
+          options({ coords: COORDS }),
+        );
+
+        expect(result.groupKeyOfDoc).toBeUndefined();
+      });
+    });
+  });
+});

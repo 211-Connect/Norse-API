@@ -1033,6 +1033,7 @@ describe('V2SearchService', () => {
       expect(Object.keys(res).sort()).toEqual([
         'clarification',
         'facets',
+        'grouped_by',
         'intent',
         'model_version',
         'rules_version',
@@ -2409,6 +2410,47 @@ describe('question contract v2 in the service', () => {
     expect(res.clarification.phone_line.number).toBe('211');
   });
 
+  it('nearby from the search passes into the response', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue({
+        ...hybridResponse(5),
+        nearby: 'none',
+      }),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(res.nearby).toBe('none');
+  });
+
+  it('no nearby from the search: no nearby in the response', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue(hybridResponse(5)),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(res).not.toHaveProperty('nearby');
+  });
+
+  it('weak match: no nearby, the results are empty', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue({
+        ...hybridResponse(5),
+        judges: { keyword_top: 0.4, vector_top: 0.3 },
+        nearby: 'some',
+      }),
+    });
+    const res: any = await service.search({
+      headers,
+      query: dto({ query: 'qzxv blorp' }),
+    });
+    expect(res.weak_match).toBe(true);
+    expect(res).not.toHaveProperty('nearby');
+  });
+
   it('the trace holds what the response leaves out; nothing new when off', async () => {
     const setAttribute = jest.fn();
     const span = { setAttribute, setAttributes: jest.fn(), end: jest.fn() };
@@ -3614,5 +3656,138 @@ describe('V2SearchService weak-match closest results (V2_WEAK_FALLBACK)', () => 
     expect(
       textCallsOf().filter((c) => c.query.relevance_cutoff === 'off'),
     ).toHaveLength(0);
+  });
+});
+
+describe('V2SearchService group_by', () => {
+  const facets = [
+    {
+      key: 'languages',
+      name: { en: 'Languages', locale: 'Languages' },
+      values: [{ en: 'Spanish', locale: 'Spanish', doc_count: 2 }],
+    },
+  ];
+  const grouped = (over: Record<string, unknown> = {}) =>
+    ({
+      ...hybridResponse({ value: 3 }),
+      facets,
+      needCounts: { 'N-FOD': 2, 'N-HOU': 1 },
+      groupedBy: 'service',
+      ...over,
+    }) as unknown as SearchResponse;
+  const foodClassify = () =>
+    jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.9, 'N-HOU': 0.8 }));
+
+  it('sends group_by to searchHybrid as groupBy and keeps it out of the v1 query', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    const arg = searchHybrid.mock.calls[0][0];
+    expect(arg.groupBy).toBe('service');
+    expect(arg.query).not.toHaveProperty('group_by');
+  });
+
+  it('sends group_by to the pins search as groupBy', async () => {
+    const { service, searchPins } = build({});
+    await service.pins({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    expect(searchPins.mock.calls[0][0].groupBy).toBe('service');
+    expect(searchPins.mock.calls[0][0].query).not.toHaveProperty('group_by');
+  });
+
+  it('defaults to service and echoes service when the search folded', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(searchHybrid.mock.calls[0][0].groupBy).toBe('service');
+    expect(res.grouped_by).toBe('service');
+    expect(res).not.toHaveProperty('groupedBy');
+  });
+
+  it('group_by=location sends location and echoes location', async () => {
+    const { service, searchHybrid } = build({});
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'location' }),
+    });
+    expect(searchHybrid.mock.calls[0][0].groupBy).toBe('location');
+    expect(res.grouped_by).toBe('location');
+  });
+
+  it('echoes service when the search grouped, with the grouped total, facets and need counts', async () => {
+    const { service } = build({
+      classify: foodClassify(),
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    expect(res.grouped_by).toBe('service');
+    expect(res.search.hits.total).toEqual({ value: 3 });
+    expect(res.facets).toEqual(facets);
+    expect(res).not.toHaveProperty('groupedBy');
+    expect(res).not.toHaveProperty('needCounts');
+  });
+
+  it('echoes location when group_by=service was asked but the search did not group', async () => {
+    const { service } = build({
+      search: jest.fn().mockResolvedValue(grouped({ groupedBy: undefined })),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    expect(res.grouped_by).toBe('location');
+  });
+
+  it('clarify results_count come from the grouped need counts', async () => {
+    const { service } = build({
+      classify: foodClassify(),
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    const counts = res.clarification.questions
+      .flatMap((q) => q.options)
+      .filter((o) => o.results_count !== undefined)
+      .map((o) => [o.value, o.results_count]);
+    expect(res.grouped_by).toBe('service');
+    for (const [value, count] of counts) {
+      expect(count).toBe({ 'N-FOD': 2, 'N-HOU': 1 }[value as string] ?? 0);
+    }
+  });
+
+  it('a weak match with no pick returns location: no hits, counts count locations', async () => {
+    const weak = jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(
+        grouped({ judges: { keyword_top: 0.4, vector_top: 0.3 } }),
+      )
+      .mockResolvedValueOnce({
+        ...hybridResponse({ value: 40 }),
+        needCounts: { 'N-FOD': 10 },
+      });
+    const { service } = build({ classify: weak, search });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'blorptastic zzz', group_by: 'service' }),
+    });
+    expect(res.weak_match).toBe(true);
+    expect(res.grouped_by).toBe('location');
+    expect(res.search.hits.hits).toEqual([]);
   });
 });

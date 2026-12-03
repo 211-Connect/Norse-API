@@ -331,7 +331,7 @@ describe('HybridSearchService', () => {
     });
 
     it('pins request', async () => {
-      const request: any = await service.buildPinsRequest({
+      const { request }: any = await service.buildPinsRequest({
         headers,
         query: { ...proximity, limit: 10000 },
       });
@@ -817,7 +817,7 @@ describe('HybridSearchService', () => {
     it('skips the embedding and taxonomy lookup, keeping the same filters', async () => {
       const embed = jest.spyOn(service, 'embedQuery');
 
-      const request: any = await service.buildPinsRequest({
+      const { request }: any = await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, filters: { language: 'en' } },
       });
@@ -830,11 +830,11 @@ describe('HybridSearchService', () => {
     });
 
     it('v2 pins match taxonomy child codes; v1 pins match the exact code only', async () => {
-      const v1: any = await service.buildPinsRequest({
+      const { request: v1 }: any = await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, taxonomy: ['BH-1800'] },
       });
-      const v2: any = await service.buildPinsRequest({
+      const { request: v2 }: any = await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, taxonomy: ['BH-1800'] },
         rankingVersion: 'v2',
