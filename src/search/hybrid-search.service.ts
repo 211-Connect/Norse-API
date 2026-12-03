@@ -1951,7 +1951,7 @@ export class HybridSearchService {
     const { index, preference, pool } = args;
     try {
       const [nineEightEight, fused] = await Promise.all([
-        this.fetchNineEightEight(args.fallback),
+        this.fetchNineEightEight({ ...args.fallback, filters: args.filters }),
         this.fetchFusedOrder({
           ...args,
           filters: [
