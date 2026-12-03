@@ -46,26 +46,6 @@ const STOP_LIST_CUES = CUES.filter(
 
 const WA_WORDS = [['wa'], ['washington'], ['wa', 'state']];
 
-const ORG_WORDS = [
-  ['transit'],
-  ['gospel'],
-  ['housing', 'authority'],
-  ['rescue'],
-  ['school', 'district'],
-  ['community', 'college'],
-  ['college'],
-  ['tribe'],
-  ['tribal'],
-  ['indian'],
-  ['public', 'utility'],
-  ['pud'],
-  ['mall'],
-  ['clinic'],
-  ['hospital'],
-  ['general'],
-  ['county'],
-];
-
 const STOP_LIST = new Set([
   'home',
   'union',
@@ -269,7 +249,7 @@ function named(
 
 /**
  * Finds the town a query names. Slices go longest first, left to right,
- * without overlap. A stop-listed or organization-like name is no town; a weak
+ * without overlap. A stop-listed name is no town; a weak
  * or ambiguous match is offered, never applied.
  */
 export function resolveTown(
@@ -291,8 +271,6 @@ export function resolveTown(
       if (matches.length === 0) continue;
 
       const end = start + length + (isCounty ? 1 : 0);
-      if (!isZip && startsWithAny(words, end, ORG_WORDS)) continue;
-
       const text = words.slice(start, end).join(' ');
       let kept = false;
       for (const { region } of matches) {
@@ -333,4 +311,13 @@ export function resolveTown(
   return only.strength === 'strong'
     ? { kind: 'apply', ...toMatch(only) }
     : { kind: 'offer', reason: 'weak_match', options: [toMatch(only)] };
+}
+
+/** True when a named org holds the matched text as whole words. */
+export function townInOrg(
+  matchedText: string,
+  orgNames: readonly string[],
+): boolean {
+  const needle = ` ${foldName(matchedText)} `;
+  return orgNames.some((name) => ` ${foldName(name)} `.includes(needle));
 }

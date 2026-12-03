@@ -5,6 +5,7 @@ import { withSpan, withSpanSync } from 'src/common/tracing/with-span';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import {
+  EarlyTownSignals,
   HybridSearchResult,
   HybridSearchService,
   isBoostableUrgency,
@@ -227,6 +228,11 @@ export function tenantHotlines(
   return out;
 }
 
+const NO_TOWN_SIGNALS: EarlyTownSignals = {
+  wordDocs: null,
+  claim: { status: 'failed', orgNames: [] },
+};
+
 type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
 /**
@@ -388,6 +394,7 @@ export class V2SearchService {
   private townOf(
     dto: V2SearchQueryDto,
     headers: HeadersDto,
+    signals: Promise<EarlyTownSignals>,
   ): Promise<TownOutcome | undefined> | undefined {
     if (!this.typedTownOn()) return undefined;
     if (dto.town === 'off' || dto.query.trim().length === 0) {
@@ -397,6 +404,7 @@ export class V2SearchService {
       dto.query,
       headers['x-tenant-id'],
       headers['accept-language'] || 'en',
+      signals,
     );
   }
 
@@ -458,7 +466,11 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    const resolution = await this.townOf(dto, headers);
+    const resolution = await this.townOf(
+      dto,
+      headers,
+      Promise.resolve(NO_TOWN_SIGNALS),
+    );
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
@@ -688,7 +700,6 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
-    const townPending = this.townOf(dto, headers);
     const orgWords = this.orgWordsOf(text, headers);
     const retrievalOptionsFor = (query: V2SearchQueryDto) => {
       /* eslint-disable @typescript-eslint/no-unused-vars */
@@ -737,6 +748,13 @@ export class V2SearchService {
       hasText && !dto.region
         ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
+    const townPending = this.townOf(
+      dto,
+      headers,
+      earlyStart
+        ? this.hybridSearch.earlyTownSignals(earlyStart, orgWords)
+        : Promise.resolve(NO_TOWN_SIGNALS),
+    );
 
     // `off`: one classify call still runs for the emergency check; the rules
     // engine drops its need and urgency guesses (question 14). getSearchConfig

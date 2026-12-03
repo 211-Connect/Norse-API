@@ -5,6 +5,7 @@ import {
   queryWords,
   resolveTown,
   toCandidate,
+  townInOrg,
   townSlices,
   TownResolution,
 } from './detect';
@@ -71,6 +72,19 @@ const applied = (text: string): string | undefined => {
   const out = resolve(text);
   return out.kind === 'apply' ? out.region.id : undefined;
 };
+
+describe('townInOrg', () => {
+  it('is true when an org name holds the text as whole words', () => {
+    expect(townInOrg('spokane', ['Spokane Transit Authority'])).toBe(true);
+    expect(townInOrg('port angeles', ['City of Port Angeles'])).toBe(true);
+  });
+
+  it('is false for part of a word, another name or no names', () => {
+    expect(townInOrg('spokane', ['Spokanew Services'])).toBe(false);
+    expect(townInOrg('spokane', ['Catholic Charities'])).toBe(false);
+    expect(townInOrg('spokane', [])).toBe(false);
+  });
+});
 
 describe('foldName', () => {
   it('drops accents, case, apostrophes and punctuation, and writes saint as st', () => {
@@ -152,8 +166,6 @@ describe('resolveTown', () => {
     'work from home',
     'union jobs',
     'pacific transit',
-    'tacoma rescue mission',
-    'seattle housing authority',
     'stay at home jobs for moms',
     'in home cna jobs',
     'at home jobs near me',
@@ -174,6 +186,11 @@ describe('resolveTown', () => {
 
   it('applies a first-position town before near me', () => {
     expect(applied('grandview jobs near me')).toBe('place:5330220');
+  });
+
+  it('applies a town before an organization word', () => {
+    expect(applied('tacoma rescue mission')).toBe('place:5370000');
+    expect(applied('seattle housing authority')).toBe('place:5363000');
   });
 
   it('offers a town before near me, which is not a query edge', () => {

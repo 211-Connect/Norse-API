@@ -122,6 +122,10 @@ function build(opts: {
     {
       searchHybrid,
       startEarlyRetrieval,
+      earlyTownSignals: jest.fn().mockResolvedValue({
+        wordDocs: null,
+        claim: { status: 'ok', orgNames: [] },
+      }),
     } as unknown as HybridSearchService,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
@@ -3624,6 +3628,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
         'Food bank  Spokane?',
         headers['x-tenant-id'],
         'en',
+        expect.any(Promise),
       );
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg.area.regionIds).toEqual(['place:5367000']);

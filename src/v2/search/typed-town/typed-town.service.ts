@@ -4,10 +4,12 @@ import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionService } from 'src/region/internal';
+import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
   queryWords,
   resolveTown,
+  townInOrg,
   toCandidate,
   townSlices,
   TownResolution,
@@ -97,16 +99,31 @@ export class TypedTownService {
     text: string,
     tenantId: string,
     lang: string,
+    signals: Promise<EarlyTownSignals>,
   ): Promise<TownResolution & { failed?: true }> {
     const words = queryWords(text);
     if (words.length === 0) return { kind: 'none' };
     try {
       const states = await this.tenantStates(tenantId, lang);
       const found = await this.regions.namedIn(townSlices(words), states);
-      return resolveTown(
+      const resolved = resolveTown(
         words,
         found.map(({ region, names }) => toCandidate(region, names)),
       );
+      const { claim } = await signals;
+      if (
+        resolved.kind === 'apply' &&
+        (claim.status === 'failed' ||
+          townInOrg(resolved.matched_text, claim.orgNames))
+      ) {
+        const { region, matched_text } = resolved;
+        return {
+          kind: 'offer',
+          reason: 'weak_match',
+          options: [{ region, matched_text }],
+        };
+      }
+      return resolved;
     } catch (error) {
       this.logger.warn(
         `Typed town lookup failed: ${(error as Error)?.name ?? 'error'}`,

@@ -453,6 +453,15 @@ export interface EarlyRetrieval {
 }
 
 /**
+ * What the early stage already knows that the typed town needs: tenant
+ * document counts per content word, and the orgs the name claim names.
+ */
+export interface EarlyTownSignals {
+  wordDocs: Record<string, number> | null;
+  claim: { status: 'ok' | 'failed'; orgNames: string[] };
+}
+
+/**
  * The ranked lists stage 1 starts before classify. `undefined` in a promise
  * means the request is not sent: no lexical clauses, no taxonomy clauses, or
  * (vector) no query vector, which counts as a failed vector list.
@@ -667,6 +676,8 @@ type WordRarity = {
   typoClauses: boolean;
   /** Content words with 0 documents (general recall fields). */
   unknown: string[];
+  /** Tenant documents per content word. */
+  docs: Record<string, number>;
 } | null;
 
 /** What one word contributes: its idf and its best split, if any. Cached per word. */
@@ -1090,6 +1101,47 @@ export class HybridSearchService {
     // if the request ends before it gets there.
     stage.catch(() => undefined);
     return { stage };
+  }
+
+  /** Never rejects. A failed stage or keyword list gives a failed claim. */
+  async earlyTownSignals(
+    early: EarlyRetrieval,
+    nameWords: string[],
+  ): Promise<EarlyTownSignals> {
+    const failed: EarlyTownSignals = {
+      wordDocs: null,
+      claim: { status: 'failed', orgNames: [] },
+    };
+    let stage1: Awaited<ReturnType<typeof this.runClassifyIndependentStage>>;
+    try {
+      stage1 = (await early.stage) as typeof stage1;
+    } catch {
+      return failed;
+    }
+    const wordDocs = stage1.wordRarity?.docs ?? null;
+    if (nameWords.length === 0) {
+      return { wordDocs, claim: { status: 'ok', orgNames: [] } };
+    }
+    const [keyword] = await Promise.allSettled([stage1.earlyLists?.keyword]);
+    if (keyword.status === 'rejected') return { ...failed, wordDocs };
+    const names = keyword.value?.names;
+    if (!names) return { wordDocs, claim: { status: 'ok', orgNames: [] } };
+    const claim = claimName({
+      words: nameWords,
+      list: names,
+      unknownWords: stage1.wordRarity?.unknown ?? null,
+      fusedIds: undefined,
+    });
+    if (claim.status === 'failed') return { ...failed, wordDocs };
+    const claimed = new Set(claim.org_ids);
+    const orgNames = new Set<string>();
+    for (const hit of names.hits) {
+      if (!hit.org_id || !claimed.has(hit.org_id)) continue;
+      for (const name of [hit.org_name, ...hit.alternate_names]) {
+        if (name) orgNames.add(name);
+      }
+    }
+    return { wordDocs, claim: { status: 'ok', orgNames: [...orgNames] } };
   }
 
   /**
@@ -2854,7 +2906,13 @@ export class HybridSearchService {
     if (queryStr.trim().length === 0) return null;
     const words = contentWords(queryStr, lang);
     if (words.length === 0) {
-      return { words: {}, splits: [], typoClauses: true, unknown: [] };
+      return {
+        words: {},
+        splits: [],
+        typoClauses: true,
+        unknown: [],
+        docs: {},
+      };
     }
 
     try {
@@ -2900,11 +2958,13 @@ export class HybridSearchService {
         splits: [],
         typoClauses: true,
         unknown: [],
+        docs: {},
       };
       const docs: number[] = [];
       for (const w of words) {
         const entry = entries.get(w)!;
         docs.push(entry.docs);
+        rarity.docs[w] = entry.docs;
         if (entry.docs === 0) rarity.unknown.push(w);
         rarity.words[w] = entry.idf;
         if (entry.split) rarity.splits.push({ word: w, ...entry.split });
