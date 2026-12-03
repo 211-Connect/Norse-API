@@ -89,9 +89,12 @@ const hitsTotal = (response: {
  */
 const countedTotal = (response: {
   totalCounted?: false;
+  serviceTotal?: number;
   search?: { hits?: { total?: unknown } };
 }): number | null =>
-  response.totalCounted === false ? null : hitsTotal(response);
+  response.totalCounted === false
+    ? null
+    : (response.serviceTotal ?? hitsTotal(response));
 
 /** The page is cut short (timeout, failed shard), or its total or the count read failed. */
 const isPartial = ({
@@ -730,6 +733,8 @@ export class V2SearchService {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       totalCounted: _tc1,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      serviceTotal: _st1,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       needCountsFailed: _cf1,
       nameClaim,
       crisisPinned,
@@ -757,7 +762,7 @@ export class V2SearchService {
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
       HybridSearchResult,
-      'needCounts' | 'judges' | 'totalCounted'
+      'needCounts' | 'judges' | 'totalCounted' | 'serviceTotal'
     > = firstResponse;
     let clarifyDecision = decision;
     let partial = isPartial(first);
@@ -833,6 +838,8 @@ export class V2SearchService {
         judges: _j,
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         totalCounted: _tc2,
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        serviceTotal: _st2,
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         needCountsFailed: _cf2,
         ...secondResponse

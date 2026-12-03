@@ -303,6 +303,8 @@ export type HybridSearchResult = SearchResponse & {
   needCountsFailed?: true;
   /** v2 only, internal (never sent to callers). Present, and false, only when Elasticsearch sent a hits.total that cannot be read; hits.total.value is then 0. */
   totalCounted?: false;
+  /** v2 only, internal (never sent to callers). Present only when hits.total counts folded entries; the service count that need counts compare against. */
+  serviceTotal?: number;
   /**
    * v2 only: raw top scores of the RRF keyword and vector lists, the
    * weak-match judges (ISS-2796). Absent when the fused path did not run.
@@ -976,6 +978,9 @@ export class HybridSearchService {
         ? { needCountsFailed: true as const }
         : {}),
       ...(totalUnreadable ? { totalCounted: false as const } : {}),
+      ...(readTotal !== null && dedupeInfo?.foldTotal !== undefined
+        ? { serviceTotal: readTotal }
+        : {}),
       ...(judges ? { judges } : {}),
       ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),

@@ -809,6 +809,30 @@ describe('V2SearchService', () => {
     }
   });
 
+  it('compares need counts with the service total when hits.total counts folded entries, and leaks no serviceTotal', async () => {
+    const scores = { 'N-HOU-02': 0.5, 'N-HOU-03': 0.4 };
+    const run = async (extra: Record<string, unknown>) => {
+      const t = build({
+        classify: jest.fn().mockResolvedValue(okResult(scores)),
+        search: jest.fn().mockImplementation(async (arg: any) => ({
+          ...hybridResponse(40),
+          needCounts: Object.fromEntries(
+            (arg.countCodes as string[]).map((c) => [c, 10]),
+          ),
+          ...extra,
+        })),
+      });
+      return t.service.search({ headers, query: dto({ query: 'x' }) });
+    };
+    const needsQ = (r: Awaited<ReturnType<typeof run>>) =>
+      r.clarification.questions.filter((q) => q.type === 'need');
+    const entries = await run({});
+    const services = await run({ serviceTotal: 10 });
+    expect(needsQ(entries).length).toBeGreaterThan(0);
+    expect(needsQ(services)).toEqual([]);
+    expect('serviceTotal' in services).toBe(false);
+  });
+
   it('feeds a golden row through the service: at most 3 questions, snake_case keys', async () => {
     let sawQuestionWithOptions = false;
     for (const r of golden.rows) {
