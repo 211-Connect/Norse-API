@@ -74,6 +74,15 @@ describe('eligibilityWeights', () => {
     expect(weightOf(labelled('E-ZZ-99'))).toBe(1);
   });
 
+  it('never demotes an E-CARE-01 string, with or without ages', () => {
+    for (const item of ['E-CARE-01', 'E-CARE-01:60-', 'E-CARE-01:-17']) {
+      expect(weightOf(labelled(item))).toBe(1);
+      expect(weightOf(labelled(item), ['AGE-OLDER'])).toBe(1);
+      expect(weightOf(labelled(item), ['AGE-CHILD'])).toBe(1);
+    }
+    expect(weightOf(labelled('E-CARE-01:60-|AGE:62-'))).toBe(1);
+  });
+
   it('does not demote a code outside the configured groups', () => {
     const w = eligibilityWeights(new Map([['a', labelled('E-VET-01')]]), [], {
       ...SETTINGS,
