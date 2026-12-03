@@ -101,8 +101,6 @@ function build(opts: {
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
   typedTown?: { resolve: jest.Mock };
-  /** V2_TYPED_TOWN. Default unset: off. */
-  typedTownFlag?: string;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -140,8 +138,6 @@ function build(opts: {
               : 'false'
             : k === 'V2_CUTOFF_WINDOW'
               ? opts.cutoffWindow
-              : k === 'V2_TYPED_TOWN'
-                ? opts.typedTownFlag
               : undefined,
     } as unknown as ConfigService,
     opts.answerCache ??
@@ -1076,6 +1072,7 @@ describe('V2SearchService', () => {
         'facets',
         'grouped_by',
         'intent',
+        'location_used',
         'model_version',
         'rules_version',
         'search',
@@ -3528,7 +3525,7 @@ describe('V2SearchService finished-answer cache', () => {
   });
 });
 
-describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
+describe('V2SearchService typed town (G6)', () => {
   const spokane = {
     id: 'place:5367000',
     type: 'place',
@@ -3556,22 +3553,8 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
     write: jest.fn().mockResolvedValue(undefined),
   });
 
-  describe('flag off', () => {
-    it('makes no lookup and adds no location fields', async () => {
-      const town = typed(apply);
-      const { service, searchHybrid } = build({ typedTown: town });
-      const res = await service.search({
-        headers,
-        query: dto({ query: 'food bank spokane', coords: [-120, 47] }),
-      });
-      expect(town.resolve).not.toHaveBeenCalled();
-      expect(res).not.toHaveProperty('location_used');
-      expect(res).not.toHaveProperty('location_note');
-      expect(searchHybrid.mock.calls[0][0].query.coords).toEqual([-120, 47]);
-      expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('area');
-    });
-
-    it('reads and writes the answer cache under the key of today', async () => {
+  describe('request', () => {
+    it('keys the answer cache with the town switch', async () => {
       const answerCache = withAnswerCache();
       const { service } = build({
         answerCache: answerCache as unknown as V2AnswerCache,
@@ -3591,6 +3574,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
         serviceFold: true,
         cutoffWindow: true,
         nearFirst: true,
+        town: 'off',
       });
       expect(answerCache.read.mock.calls[0][0]).toBe(old);
     });
@@ -3605,14 +3589,11 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
     });
   });
 
-  describe('flag on', () => {
-    const on = { typedTownFlag: 'true' };
-
+  describe('typed town', () => {
     it('applies the town: area region, centroid coords, same classify text', async () => {
       const town = typed(apply);
       const getSummaries = jest.fn().mockResolvedValue([spokane]);
       const { service, searchHybrid, classify, startEarlyRetrieval } = build({
-        ...on,
         typedTown: town,
         getSummaries,
       });
@@ -3650,7 +3631,6 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
       const { centroid: _centroid, ...flat } = spokane;
       void _centroid;
       const { service, searchHybrid } = build({
-        ...on,
         typedTown: typed({ ...apply, region: flat }),
         getSummaries: jest.fn().mockResolvedValue([flat]),
       });
@@ -3663,7 +3643,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
 
     it('town=off: no lookup, a caller location is the source', async () => {
       const town = typed(apply);
-      const { service, searchHybrid } = build({ ...on, typedTown: town });
+      const { service, searchHybrid } = build({ typedTown: town });
       const res = await service.search({
         headers,
         query: dto({
@@ -3679,7 +3659,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
     });
 
     it('no town and a sent region: source request; nothing sent: none', async () => {
-      const { service } = build({ ...on });
+      const { service } = build({});
       const region = await service.search({
         headers,
         query: dto({ query: 'food', region: ['place:5380010'] }),
@@ -3694,7 +3674,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
 
     it('no text: no lookup', async () => {
       const town = typed(apply);
-      const { service } = build({ ...on, typedTown: town });
+      const { service } = build({ typedTown: town });
       const res = await service.search({ headers, query: dto({}) });
       expect(town.resolve).not.toHaveBeenCalled();
       expect(res.location_used).toEqual({ source: 'none' });
@@ -3706,7 +3686,6 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
         { region: yakima, matched_text: 'yakima' },
       ];
       const { service, searchHybrid } = build({
-        ...on,
         typedTown: typed({
           kind: 'offer',
           reason: 'several_places',
@@ -3728,12 +3707,11 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
       });
     });
 
-    it('keys the answer cache by the flag and town=off, not by a lookup', async () => {
-      const keyOf = async (resolution: object, flagOn = true, town?: 'off') => {
+    it('keys the answer cache by town=off, not by a lookup', async () => {
+      const keyOf = async (resolution: object, town?: 'off') => {
         const answerCache = withAnswerCache();
         const typedTown = typed(resolution);
         const { service } = build({
-          ...(flagOn && on),
           answerCache: answerCache as unknown as V2AnswerCache,
           typedTown,
         });
@@ -3749,13 +3727,9 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
         expect(lookupsAtRead).toBe(0);
         return answerCache.read.mock.calls[0][0] as string;
       };
-      const keys = [
-        await keyOf(apply, false),
-        await keyOf(apply),
-        await keyOf(apply, true, 'off'),
-      ];
+      const keys = [await keyOf(apply), await keyOf(apply, 'off')];
       expect(new Set(keys).size).toBe(keys.length);
-      expect(await keyOf({ kind: 'none' })).toBe(keys[1]);
+      expect(await keyOf({ kind: 'none' })).toBe(keys[0]);
     });
 
     it('starts classify and the early retrieval while the lookup runs', async () => {
@@ -3764,7 +3738,6 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
         resolve: jest.fn(() => new Promise((resolve) => (endLookup = resolve))),
       };
       const { service, startEarlyRetrieval, classify } = build({
-        ...on,
         typedTown: town,
       });
       const pending = service.search({
@@ -3781,7 +3754,6 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
 
     it('an applied town drops the early retrieval built for the request location', async () => {
       const { service, startEarlyRetrieval, searchHybrid } = build({
-        ...on,
         typedTown: typed(apply),
       });
       await service.search({
@@ -3798,7 +3770,6 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
     it('a town that does not apply keeps the early retrieval', async () => {
       const early = { stage: Promise.resolve(undefined) };
       const { service, searchHybrid } = build({
-        ...on,
         typedTown: typed({ kind: 'none' }),
         startEarlyRetrieval: jest.fn().mockReturnValue(early),
       });
@@ -3814,7 +3785,6 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
 
     it('a failed lookup answers without a town and is not storable', async () => {
       const { service } = build({
-        ...on,
         typedTown: typed({ kind: 'none', failed: true }),
       });
       const res = await service.search({
@@ -3831,7 +3801,6 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
     it('a clean answer with a town is storable', async () => {
       const answerCache = withAnswerCache();
       const { service } = build({
-        ...on,
         answerCache: answerCache as unknown as V2AnswerCache,
         typedTown: typed(apply),
         getSummaries: jest.fn().mockResolvedValue([spokane]),
@@ -3854,11 +3823,10 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
           },
         },
       );
-      const ask = async (flagOn: boolean) => {
+      const ask = async (withTown: boolean) => {
         const { service } = build({
-          ...(flagOn && on),
           classify: jest.fn().mockResolvedValue(emergency),
-          typedTown: typed(apply),
+          typedTown: typed(withTown ? apply : { kind: 'none' }),
           getSummaries: jest.fn().mockResolvedValue([spokane]),
         });
         const res = await service.search({
@@ -3874,7 +3842,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
 
     it('pins use the same resolution and the same effective query', async () => {
       const town = typed(apply);
-      const { service, searchPins } = build({ ...on, typedTown: town });
+      const { service, searchPins } = build({ typedTown: town });
       await service.pins({
         headers,
         query: dto({ query: 'food bank spokane', coords: [-120, 47] }),
@@ -3886,14 +3854,9 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
       expect(query).not.toHaveProperty('town');
     });
 
-    it('pins make no lookup with the flag off or town=off', async () => {
+    it('pins make no lookup with town=off', async () => {
       const town = typed(apply);
-      const off = build({ typedTown: town });
-      await off.service.pins({
-        headers,
-        query: dto({ query: 'food spokane' }),
-      });
-      const optOut = build({ ...on, typedTown: town });
+      const optOut = build({ typedTown: town });
       await optOut.service.pins({
         headers,
         query: dto({ query: 'food spokane', town: 'off' }),
@@ -3908,7 +3871,7 @@ describe('V2SearchService typed town (G6, V2_TYPED_TOWN)', () => {
           return { kind: 'none', failed: true };
         }),
       };
-      const { service } = build({ ...on, typedTown: failing });
+      const { service } = build({ typedTown: failing });
       const res = await service.pins({
         headers,
         query: dto({ query: 'food spokane' }),

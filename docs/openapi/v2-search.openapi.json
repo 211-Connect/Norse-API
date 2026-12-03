@@ -2222,7 +2222,7 @@
             "type": "string"
           },
           "location_used": {
-            "description": "Where the search was placed. Only when typed-town detection is on (`V2_TYPED_TOWN`).",
+            "description": "Where the search was placed.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/V2LocationUsedDto"

@@ -386,17 +386,12 @@ export class V2SearchService {
     private readonly typedTown: TypedTownService,
   ) {}
 
-  private typedTownOn(): boolean {
-    return envFlag(this.configService.get<string>('V2_TYPED_TOWN'), false);
-  }
-
-  /** `undefined` when typed town is off; else the town the query names (`none` for `town=off` or no text). */
+  /** The town the query names (`none` for `town=off` or no text). */
   private townOf(
     dto: V2SearchQueryDto,
     headers: HeadersDto,
     signals: Promise<EarlyTownSignals>,
-  ): Promise<TownOutcome | undefined> | undefined {
-    if (!this.typedTownOn()) return undefined;
+  ): Promise<TownOutcome> {
     if (dto.town === 'off' || dto.query.trim().length === 0) {
       return Promise.resolve({ kind: 'none' });
     }
@@ -658,9 +653,7 @@ export class V2SearchService {
       ),
       cutoffWindow: this.cutoffWindowEnabled(),
       nearFirst: envFlag(this.configService.get<string>('V2_NEAR_FIRST'), true),
-      ...(this.typedTownOn() && {
-        town: args.query.town === 'off' ? 'off' : 'auto',
-      }),
+      town: args.query.town === 'off' ? 'off' : 'auto',
     });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
