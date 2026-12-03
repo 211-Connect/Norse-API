@@ -3531,6 +3531,7 @@ describe('V2SearchService weak-match closest results ', () => {
     const res = await result;
     expect(res.search.hits.hits).toHaveLength(1);
     expect(res.grouped_by).toBe('service');
+    expect(res).not.toHaveProperty('groupedBy');
   });
 
   it('the no_match question still counts options from the text-free call', async () => {

@@ -790,6 +790,7 @@ export class V2SearchService {
               totalCounted: _ft,
               needCountsFailed: _fc,
               nameClaim: _fnc,
+              groupedBy: fallbackGroupedBy,
               ...fallbackResponse
             } = fallback;
             void _fn;
@@ -798,7 +799,7 @@ export class V2SearchService {
             void _fc;
             void _fnc;
             response = fallbackResponse;
-            groupedBy = fallback.groupedBy;
+            groupedBy = fallbackGroupedBy;
             partial ||= isPartial(fallback);
             counts = { total: countedTotal(fallback), by_code: null };
           } catch (error) {
