@@ -242,7 +242,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     maximum: 10,
     type: Number,
     description:
-      'Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. `0`: `limit` counts services, every hit is a leader, no hit is `folded`, and `group_total` still counts the other locations of the service. Ignored with `group_by=location`. A value outside 0 to 10 is a 400.',
+      'Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. `0`: `limit` counts services, every hit is a leader, no hit is `folded`, and `group_total` still counts the other locations of the service. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400.',
   })
   @IsOptional()
   @Type(() => Number)

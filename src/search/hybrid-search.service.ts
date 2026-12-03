@@ -357,7 +357,6 @@ type HybridSearchOptions = {
    * together with a fused search and V2_SERVICE_FOLD.
    */
   groupBy?: 'service' | 'location';
-  /** v2 only. Follower hits per service in a folded page; the mode cap still applies. */
   followersPerService?: number;
   needScores?: NeedScore[];
   crisisPins?: { count: number; preferSelfHarm: boolean };
