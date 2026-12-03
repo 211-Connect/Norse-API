@@ -117,6 +117,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -240,6 +241,20 @@
               "enum": [
                 "auto",
                 "never"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "service",
+              "enum": [
+                "location",
+                "service"
               ],
               "type": "string"
             }
@@ -405,6 +420,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -528,6 +544,20 @@
               "enum": [
                 "auto",
                 "never"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "service",
+              "enum": [
+                "location",
+                "service"
               ],
               "type": "string"
             }
@@ -711,6 +741,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts groups, so the number of pages is not `total / limit`.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -834,6 +865,20 @@
               "enum": [
                 "auto",
                 "never"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "service",
+              "enum": [
+                "location",
+                "service"
               ],
               "type": "string"
             }
@@ -1454,6 +1499,27 @@
             "items": {
               "type": "string"
             }
+          },
+          "also_at_count": {
+            "type": "number",
+            "deprecated": true,
+            "description": "Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back."
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names."
+          },
+          "folded": {
+            "type": "boolean",
+            "description": "Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader."
+          },
+          "group_size": {
+            "type": "number",
+            "description": "Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1."
+          },
+          "group_total": {
+            "type": "number",
+            "description": "Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules. Larger than `group_size`."
           }
         },
         "required": [
@@ -1924,6 +1990,14 @@
               "$ref": "#/components/schemas/V2FacetDto"
             }
           },
+          "grouped_by": {
+            "type": "string",
+            "enum": [
+              "service",
+              "location"
+            ],
+            "description": "The unit of `search.hits`, `search.hits.total`, `facets` and the need counts in `clarification`. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations."
+          },
           "weak_match": {
             "type": "boolean",
             "description": "True when the text found no good match (ISS-2796). Without `needs` the results are empty and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text."
@@ -1954,6 +2028,7 @@
         "required": [
           "search",
           "facets",
+          "grouped_by",
           "weak_match",
           "intent",
           "clarification",
@@ -2046,6 +2121,11 @@
             "type": "string",
             "description": "Document id, the same `_id` as a list hit."
           },
+          "service_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Present on v2 pins only. The service this location belongs to. Pins that share it are copies of one service."
+          },
           "service_at_location_id": {
             "type": "string",
             "nullable": true
@@ -2074,6 +2154,10 @@
             "items": {
               "type": "number"
             }
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Present on a folded search. Pins and hits with the same `group_key` are locations of one service."
           }
         },
         "required": [

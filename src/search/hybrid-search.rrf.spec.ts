@@ -913,12 +913,14 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       q: Record<string, unknown>,
       extra: Record<string, unknown> = {},
     ) =>
-      service.buildPinsRequest({
-        headers,
-        query: { ...baseQuery, ...q },
-        rankingVersion: 'v2',
-        ...extra,
-      } as any) as Promise<any>;
+      service
+        .buildPinsRequest({
+          headers,
+          query: { ...baseQuery, ...q },
+          rankingVersion: 'v2',
+          ...extra,
+        } as any)
+        .then((built) => built.request as any);
 
     it('P1. v2 text: the pins request carries the kept ids filter', async () => {
       const request = await pins({});
