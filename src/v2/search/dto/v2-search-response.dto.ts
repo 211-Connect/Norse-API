@@ -647,8 +647,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
 
   @ApiPropertyOptional({
     type: V2LocationUsedDto,
-    description:
-      'Where the search was placed.',
+    description: 'Where the search was placed.',
   })
   location_used?: V2LocationUsedDto;
 
