@@ -428,9 +428,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
     });
 
     it('tier1 terms use the same bands', () => {
-      expect(needTagMultiplier(src({ B: 0.8 }), [need('B', 'tier1')])).toBe(
-        1,
-      );
+      expect(needTagMultiplier(src({ B: 0.8 }), [need('B', 'tier1')])).toBe(1);
     });
 
     it('an urgency term is 1 for a weight above 0, else 0', () => {

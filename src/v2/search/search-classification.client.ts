@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { trace } from '@opentelemetry/api';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
-import { envFlag } from '../../common/config/configuration';
 import { normalizeQueryText } from '../../search/internal/query-text';
 import { classifyCacheKey } from './classify-cache-key';
 import { AiClassificationSetting } from '../rules/types';
@@ -49,8 +48,7 @@ class UncacheableResult extends Error {
  *
  * Cache: a result with both signals ok is stored in Redis (RequestCacheService)
  * for 24 h under `classify:v2:{tenant}:{ai}:{model version}:{sha256 of normalized text}`; see
- * classify-cache-key.ts. Error results are never stored. Off only when
- * CLASSIFY_CACHE_ENABLED is exactly `false`. The hit flag goes on the active
+ * classify-cache-key.ts. Error results are never stored. The hit flag goes on the active
  * span as `v2.classify.cache_hit`.
  */
 @Injectable()
@@ -66,10 +64,7 @@ export class SearchClassificationClient {
   ) {}
 
   /**
-   * Always calls ml-broker (Lucas 2026-11-13). With AI classification off and
-   * ML_BROKER_EMERGENCY_ONLY_SUPPORTED exactly `true`, the request carries
-   * `emergency_only: true` so ml-broker skips the needs model. An older
-   * ml-broker may reject the unknown field, hence the flag (default off).
+   * Always calls ml-broker (Lucas 2026-11-13).
    */
   async classify(
     query: string,
@@ -77,18 +72,11 @@ export class SearchClassificationClient {
     aiClassification: AiClassificationSetting = 'on',
   ): Promise<ClassifyResult> {
     const text = normalizeQueryText(query);
-    const emergencyOnly =
-      aiClassification === 'off' &&
-      envFlag(
-        this.config.get<string>('ML_BROKER_EMERGENCY_ONLY_SUPPORTED'),
-        false,
-      );
     const callBroker = async (): Promise<ClassifyResult> => {
       const result = toRulesSignals(
         await this.mlBroker.classifySearch({
           query: text,
           tenant_id: tenantId,
-          ...(emergencyOnly && { emergency_only: true }),
         }),
       );
       const outcome = classifyOutcomeOf(result.signals);
@@ -99,10 +87,6 @@ export class SearchClassificationClient {
     };
     const setHit = (hit: boolean) =>
       trace.getActiveSpan()?.setAttribute('v2.classify.cache_hit', hit);
-    const cacheEnabled = envFlag(
-      this.config.get<string>('CLASSIFY_CACHE_ENABLED'),
-      true,
-    );
     const key = classifyCacheKey(
       tenantId,
       aiClassification,
@@ -111,10 +95,6 @@ export class SearchClassificationClient {
     );
     let called = false;
     try {
-      if (!cacheEnabled) {
-        setHit(false);
-        return await callBroker();
-      }
       const result = await this.requestCache.getOrSet<ClassifyResult>(
         key,
         async () => {
