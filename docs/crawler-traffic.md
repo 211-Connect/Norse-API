@@ -23,8 +23,8 @@ one document per bucket:
 | --- | --- |
 | `tenantId` | Norse tenant (from `x-tenant-id` of the push) |
 | `hour` | start of the UTC hour |
-| `crawler` | Arcjet bot name, e.g. `GOOGLE_CRAWLER`; `''` when none is known (rate-limited and load-limited requests) |
-| `outcome` | `blocked` (403), `rate_limited` (403 from the per-IP limit), `logged` (denied on an observe-only host, served), `allowed` (an allowed crawler, served), `shed` (429 from a per-tenant load limit) |
+| `crawler` | Arcjet bot name, e.g. `GOOGLE_CRAWLER`; `''` when none is known. For `busy` and `rate_limited` it is the bot the User-Agent names (Norse's catalog, unverified) |
+| `outcome` | see below |
 | `classification` | `seo` \| `nefarious` \| `unknown` (rules live in Norse `src/lib/arcjet-classification.ts`) |
 | `count` | requests in the bucket |
 
@@ -37,8 +37,24 @@ one document per bucket:
 - **Retention:** kept forever (no TTL). A tenant-hour holds a few dozen
   documents at most (one per crawler and outcome seen), about 100 bytes each.
 
+Outcomes:
+
+| Outcome | Meaning |
+| --- | --- |
+| `blocked` | Arcjet denied it on an enforced host (403) |
+| `ip_rate_limited` | Arcjet's per-IP rate limit denied it on an enforced host (403) |
+| `rate_limited` | Norse's per-minute limit answered 429 before Arcjet ran: the tenant's bucket, or a named bot's bucket (Redis, across instances) |
+| `busy` | Norse's per-instance concurrency limit answered 429 before Arcjet ran (in memory) |
+| `logged` | Arcjet denied it on an observe-only host; served |
+| `allowed` | an allowed crawler; served |
+| `shed` | either load limit (429), written before `busy` and `rate_limited` were split (2026-12); no longer written |
+
 "Enforced" (what the Blocked Bots card counts) means `blocked` or
-`rate_limited`. "Not enforced" means `logged`.
+`ip_rate_limited`. "Not enforced" means `logged`.
+
+**Deploy order.** Deploy Norse-API before Norse: the push validates
+`outcome`, so a Norse that writes `busy` or `ip_rate_limited` to an older
+Norse-API has those pushes rejected (`400`) and the counts are lost.
 
 ## Endpoints
 

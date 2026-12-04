@@ -54,7 +54,9 @@ describe('SearchService area search (region)', () => {
     getSearchConfig.mockResolvedValue({});
     getSummaries.mockResolvedValue([KING]);
     searchHybrid.mockResolvedValue({ search: {}, facets: [] });
-    buildPinsRequest.mockResolvedValue({ query: { match_all: {} } });
+    buildPinsRequest.mockResolvedValue({
+      request: { query: { match_all: {} } },
+    });
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
