@@ -42,7 +42,7 @@ export class CrawlerTrafficBucketDto {
 
   @ApiProperty({
     description:
-      'Arcjet bot name, e.g. `AHREFS_CRAWLER`. Empty when no crawler was identified (unidentified client, or a load-limit 429).',
+      'Arcjet bot name, e.g. `AHREFS_CRAWLER`. Empty when no crawler was identified. For a load-limit 429 (busy, rate_limited) it is the bot the User-Agent names, unverified.',
     example: 'AHREFS_CRAWLER',
     maxLength: 64,
   })
@@ -53,7 +53,7 @@ export class CrawlerTrafficBucketDto {
 
   @ApiProperty({
     description:
-      'blocked: 403 from bot protection. logged: denied on an observe-only host, served. rate_limited: 403 from the per-IP rate limit. allowed: an allowed crawler, served. shed: 429 from the per-tenant load limit.',
+      'blocked: 403 from bot protection. logged: denied on an observe-only host, served. ip_rate_limited: 403 from the per-IP rate limit. rate_limited: 429 from the per-minute limit (tenant or bot, Redis). busy: 429 from the per-instance concurrency limit. allowed: an allowed crawler, served. shed: 429 from either load limit (before the split; no longer written).',
     enum: CRAWLER_TRAFFIC_OUTCOMES,
     example: 'blocked',
   })
