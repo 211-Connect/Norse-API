@@ -130,6 +130,12 @@ describe('eligibilityWeights with the tier tree', () => {
     );
   });
 
+  it('lets a named child win over its named parent: deaf query vs E-DIS-01 card is a sibling miss', () => {
+    expect(weight(labelled('E-DIS-01'), ['E-DIS-03', 'E-DIS'])).toBeCloseTo(
+      1 - 0.6 * 0.65,
+    );
+  });
+
   it('treats value-suffixed codes of the E-DIS group as siblings', () => {
     const hivCard = labelled('E-DIS-05:hiv');
     expect(weight(hivCard, ['E-DIS-05:cancer'])).toBeCloseTo(1 - 0.6 * 0.65);

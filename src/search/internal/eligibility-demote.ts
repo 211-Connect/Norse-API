@@ -60,7 +60,8 @@ const cardIsMet = (entry: TreeCode, named: ReadonlySet<string>): boolean =>
 
 const partialMiss = (entry: TreeCode, named: ReadonlySet<string>): number => {
   if (entry.tier === 'tier1' || entry.parent === null) return 1;
-  const parentNamed = named.has(entry.parent);
+  const childNamed = childrenOf(entry.parent).some((c) => named.has(c.code));
+  const parentNamed = named.has(entry.parent) && !childNamed;
   const siblingNamed = siblingsOf(entry).some((s) => named.has(s.code));
   return Math.min(
     parentNamed ? 1 - PARENT_CREDIT : 1,
