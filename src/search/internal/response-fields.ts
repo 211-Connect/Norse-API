@@ -1,5 +1,4 @@
-import { ELIGIBILITY_PRIVATE_FIELDS } from './eligibility-demote';
-import { SUNE_ENRICHMENT_FIELDS } from './enrichment-fields';
+import { PRIVATE_SOURCE_EXCLUDES } from './enrichment-fields';
 
 /**
  * Taxonomy text that search results don't need: cards show only a
@@ -17,6 +16,5 @@ export const SEARCH_SOURCE_EXCLUDES: string[] = [
   'embedding',
   'service_area',
   ...SEARCH_EXCLUDED_TAXONOMY_FIELDS,
-  ...SUNE_ENRICHMENT_FIELDS,
-  ...ELIGIBILITY_PRIVATE_FIELDS,
+  ...PRIVATE_SOURCE_EXCLUDES,
 ];

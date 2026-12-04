@@ -25,16 +25,6 @@ export const ELIGIBILITY_SOURCE_FIELDS = [
   'elig_restrictions',
 ] as const;
 
-/** Labels from Dagster (ADR 0042) that responses must never include. */
-export const ELIGIBILITY_PRIVATE_FIELDS = [
-  'elig_status',
-  'elig_restrictions',
-  'elig_specializes',
-  'elig_codes',
-  'elig_specializes_weights',
-  'elig_version',
-] as const;
-
 const CHILD_MAX_BELOW = 18;
 const OLDER_MIN = 50;
 const AGE_ITEM = /^AGE:(\d*)-(\d*)$/;

@@ -1,6 +1,9 @@
-import { ELIGIBILITY_PRIVATE_FIELDS } from './eligibility-demote';
+import {
+  PRIVATE_SOURCE_EXCLUDES,
+  stripEnrichment,
+  SUNE_ENRICHMENT_FIELDS,
+} from './enrichment-fields';
 import { SEARCH_SOURCE_EXCLUDES } from './response-fields';
-import { stripEnrichment, SUNE_ENRICHMENT_FIELDS } from './enrichment-fields';
 
 describe('stripEnrichment', () => {
   const source = {
@@ -23,18 +26,41 @@ describe('stripEnrichment', () => {
     expect(stripEnrichment(source)).not.toHaveProperty('sune_urgency_weights');
   });
 
-  it('removes the eligibility label fields and excludes them from _source', () => {
-    const labelled = {
-      name: 'Shelter',
-      elig_status: 'labelled',
-      elig_restrictions: ['E-VET'],
-      elig_specializes: ['E-VET'],
-      elig_version: 'v1',
+  it('removes every crisis_* and elig_* name, known or new', () => {
+    const withLabels = {
+      ...source,
+      crisis_p: 0.9,
+      crisis_service: true,
+      crisis_probability: 0.8,
+      crisis_version: 'c1',
+      elig_status: 'ok',
+      elig_restrictions: ['E-AGE-01'],
+      elig_specializes: [],
+      elig_codes: ['E-AGE-01'],
+      elig_specializes_weights: {},
+      elig_need_implied: [],
+      elig_age_min: 18,
+      elig_age_max: 60,
+      elig_version: 'e1',
+      elig_future_field: 1,
     };
-    expect(stripEnrichment(labelled)).toEqual({ name: 'Shelter' });
-    for (const f of ELIGIBILITY_PRIVATE_FIELDS) {
-      expect(SEARCH_SOURCE_EXCLUDES).toContain(f);
-    }
+    expect(stripEnrichment(withLabels)).toEqual({ name: 'Shelter' });
+  });
+
+  it('keeps fields that only contain the prefix words', () => {
+    const kept = { name: 'x', description_crisis_p: 1, eligibility: 'open' };
+    expect(stripEnrichment(kept)).toEqual(kept);
+  });
+
+  it('is one list: the _source excludes are the same names and prefixes', () => {
+    expect(PRIVATE_SOURCE_EXCLUDES).toEqual([
+      ...SUNE_ENRICHMENT_FIELDS,
+      'crisis_*',
+      'elig_*',
+    ]);
+    expect(SEARCH_SOURCE_EXCLUDES).toEqual(
+      expect.arrayContaining(PRIVATE_SOURCE_EXCLUDES),
+    );
   });
 
   it('does not mutate the input', () => {

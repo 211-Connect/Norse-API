@@ -1,12 +1,13 @@
-import { existsSync, readFileSync } from 'fs';
+import { createHash } from 'crypto';
+import { readFileSync } from 'fs';
 import { join } from 'path';
 import { ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import {
-  ELIGIBILITY_PRIVATE_FIELDS,
   eligibilityWeights,
   ELIGIBILITY_SOURCE_FIELDS,
   EligibilityFields,
 } from './eligibility-demote';
+import { stripEnrichment } from './enrichment-fields';
 
 const SETTINGS = {
   step: 0.6,
@@ -192,25 +193,49 @@ describe('dagster es_fields format', () => {
 });
 
 describe('eligibility tree copy', () => {
-  const copy = join(__dirname, 'eligibility-tree.json');
-  const dagsterCopy =
-    '/Users/Wimbazu_1/02_Dev/04_c211/DagsterWorktree-elig-a/lib/enrichments/eligibility-tree.json';
-
-  (existsSync(dagsterCopy) ? it : it.skip)(
-    'equals the dagster tree byte for byte',
-    () => {
-      expect(readFileSync(copy).equals(readFileSync(dagsterCopy))).toBe(true);
-    },
+  const dagster = JSON.parse(
+    readFileSync(
+      join(__dirname, '..', '__fixtures__', 'dagster-elig-es-fields.json'),
+      'utf8',
+    ),
   );
 
-  it('hides the new label fields from responses', () => {
-    expect(ELIGIBILITY_PRIVATE_FIELDS).toEqual(
-      expect.arrayContaining([
-        'elig_codes',
-        'elig_specializes_weights',
-        'elig_specializes',
-      ]),
+  it('equals the dagster tree (sha1 recorded from dagster PR 841, no local path)', () => {
+    const sha1 = createHash('sha1')
+      .update(readFileSync(join(__dirname, 'eligibility-tree.json')))
+      .digest('hex');
+    expect(sha1).toBe(dagster.source.tree_sha1);
+  });
+
+  it('reads every row dagster es_fields wrote: a named restriction is met, an unnamed one demotes', () => {
+    expect(dagster.rows.length).toBeGreaterThan(5);
+    for (const { row, es_fields } of dagster.rows) {
+      const restrictions: string[] = es_fields.elig_restrictions ?? [];
+      const fields: EligibilityFields = {
+        elig_status: es_fields.elig_status,
+        elig_restrictions: restrictions,
+      };
+      expect([row, es_fields.elig_status]).toEqual([row, 'labelled']);
+      const unnamed = weightOf(fields, []);
+      if (restrictions.length === 0) expect([row, unnamed]).toEqual([row, 1]);
+      else expect(unnamed).toBeLessThan(1);
+      const named = restrictions.flatMap((r) =>
+        r.startsWith('AGE:') ? [] : r.replace(/@.*$/, '').split('|'),
+      );
+      if (restrictions.every((r) => !r.startsWith('AGE:')))
+        expect([row, weightOf(fields, named)]).toEqual([row, 1]);
+    }
+  });
+
+  it('strips every elig_* and crisis_* name dagster writes from a response', () => {
+    const written = new Set<string>(
+      dagster.rows.flatMap((r: { es_fields: object }) =>
+        Object.keys(r.es_fields),
+      ),
     );
+    expect(written.size).toBeGreaterThan(2);
+    const source = Object.fromEntries([...written].map((k) => [k, 1]));
+    expect(stripEnrichment({ name: 'x', ...source })).toEqual({ name: 'x' });
   });
 
   describe('fixed credits (parent 0.7, sibling 0.35)', () => {
