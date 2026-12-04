@@ -90,9 +90,12 @@ const hitsTotal = (response: {
  */
 const countedTotal = (response: {
   totalCounted?: false;
+  serviceTotal?: number;
   search?: { hits?: { total?: unknown } };
 }): number | null =>
-  response.totalCounted === false ? null : hitsTotal(response);
+  response.totalCounted === false
+    ? null
+    : (response.serviceTotal ?? hitsTotal(response));
 
 /** The page is cut short (timeout, failed shard), or its total or the count read failed. */
 const isPartial = ({
@@ -344,6 +347,11 @@ export class V2SearchService {
     );
   }
 
+  /** Weak match shows the closest results instead of 0; unset = on. */
+  private weakFallback(): boolean {
+    return envFlag(this.configService.get<string>('V2_WEAK_FALLBACK'), true);
+  }
+
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
     return this.ruleV1()
@@ -389,9 +397,17 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } =
-      this.withCutoffDefault(dto);
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    const {
+      needs,
+      passed_needs,
+      urgency,
+      clarify,
+      group_by,
+      followers_per_service,
+      ...v1Fields
+    } = this.withCutoffDefault(dto);
+    /* eslint-enable @typescript-eslint/no-unused-vars */
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
@@ -420,6 +436,7 @@ export class V2SearchService {
           ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
+        groupBy: dto.group_by,
         ...(needScores && { needScores }),
         ...(urgencyBoost && { urgencyBoost }),
         ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -563,6 +580,10 @@ export class V2SearchService {
     const key = answerCacheKey({
       ...args,
       ruleV1: this.ruleV1(),
+      serviceFold: envFlag(
+        this.configService.get<string>('V2_SERVICE_FOLD'),
+        true,
+      ),
       cutoffWindow: this.cutoffWindowEnabled(),
       nearFirst: envFlag(this.configService.get<string>('V2_NEAR_FIRST'), true),
     });
@@ -604,8 +625,17 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { needs, passed_needs, urgency, clarify, ...v1Fields } = dto;
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    const {
+      needs,
+      passed_needs,
+      urgency,
+      clarify,
+      group_by,
+      followers_per_service,
+      ...v1Fields
+    } = dto;
+    /* eslint-enable @typescript-eslint/no-unused-vars */
     const orgWords = this.orgWordsOf(text, headers);
     // What retrieval gets that does not depend on classify. It is built once:
     // the early start and the final call use the same values.
@@ -622,6 +652,10 @@ export class V2SearchService {
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
+      groupBy: group_by,
+      ...(followers_per_service !== undefined && {
+        followersPerService: followers_per_service,
+      }),
       ...(selectedNeeds.length > 0 && { selectedNeeds }),
       body,
       ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -749,10 +783,13 @@ export class V2SearchService {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       totalCounted: _tc1,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      serviceTotal: _st1,
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       needCountsFailed: _cf1,
       nameClaim,
       crisisPinned,
       crisisPinsFailed,
+      groupedBy: firstGroupedBy,
       ...firstResponse
     } = first;
 
@@ -775,10 +812,11 @@ export class V2SearchService {
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
       HybridSearchResult,
-      'needCounts' | 'judges' | 'totalCounted'
+      'needCounts' | 'judges' | 'totalCounted' | 'serviceTotal'
     > = firstResponse;
     let clarifyDecision = decision;
     let partial = isPartial(first);
+    let groupedBy = firstGroupedBy;
     let counts: {
       total: number | null;
       by_code: Record<string, number> | null;
@@ -790,6 +828,7 @@ export class V2SearchService {
       by_code: firstCounts ?? null,
     };
 
+    let weakRanked = false;
     if (weak && callerNeeds.length === 0) {
       // No pick yet: no results, and a no_match question. The counts come
       // from a text-free call over the question's need codes.
@@ -798,8 +837,60 @@ export class V2SearchService {
         rulesRequest,
         tenantContext,
       );
+      const closest =
+        this.weakFallback() &&
+        decision.emergency_band !== 'popup' &&
+        rulesRequest.urgency !== 'U-0';
       response = emptyResults(firstResponse);
+      groupedBy = undefined;
       counts = { total: 0, by_code: null };
+      if (closest) {
+        weakRanked = true;
+        if ((firstResponse.search.hits.hits ?? []).length > 0) {
+          response = firstResponse;
+          counts = { total: countedTotal(first), by_code: null };
+        } else {
+          try {
+            const fallback = await withSpan('v2.retrieval.weak_fallback', () =>
+              this.runSearch(
+                {
+                  ...withoutEarly,
+                  query: {
+                    ...hybridCall.query,
+                    relevance_cutoff: 'off',
+                  } as SearchResourcesQueryDto,
+                  needScores: [],
+                  selectedNeeds: undefined,
+                  countCodes: undefined,
+                },
+                headers,
+              ),
+            );
+            const {
+              needCounts: _fn,
+              judges: _fj,
+              totalCounted: _ft,
+              needCountsFailed: _fc,
+              nameClaim: _fnc,
+              ...fallbackResponse
+            } = fallback;
+            void _fn;
+            void _fj;
+            void _ft;
+            void _fc;
+            void _fnc;
+            response = fallbackResponse;
+            partial ||= isPartial(fallback);
+            counts = { total: countedTotal(fallback), by_code: null };
+          } catch (error) {
+            totalLogger.warn(
+              `weak-match fallback failed: ${(error as Error).message}`,
+            );
+            partial = true;
+            counts = { total: null, by_code: null };
+          }
+        }
+      }
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
           this.runSearch(
@@ -821,7 +912,7 @@ export class V2SearchService {
         );
         partial ||= isPartial(second);
         counts = {
-          total: countedTotal(second),
+          total: weakRanked ? counts.total : countedTotal(second),
           by_code: second.needCounts ?? null,
         };
       }
@@ -850,10 +941,13 @@ export class V2SearchService {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         totalCounted: _tc2,
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        serviceTotal: _st2,
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         needCountsFailed: _cf2,
         ...secondResponse
       } = second;
       response = secondResponse;
+      groupedBy = undefined;
       partial ||= isPartial(second);
       counts = { total: countedTotal(second), by_code: secondCounts ?? null };
     }
@@ -931,6 +1025,7 @@ export class V2SearchService {
 
     const result: V2SearchResponseDto = {
       ...response,
+      grouped_by: groupedBy ?? 'location',
       weak_match: weak,
       ...(resolved && { resolved_location: resolved }),
       intent: {
@@ -974,6 +1069,8 @@ export class V2SearchService {
       nameFailed ||
       (ruleV1 && partial) ||
       crisisPinsFailed === true;
-    return decision.cacheable && !degraded ? result : markNotStorable(result);
+    return decision.cacheable && !degraded && !weakRanked
+      ? result
+      : markNotStorable(result);
   }
 }
