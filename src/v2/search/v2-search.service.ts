@@ -302,6 +302,12 @@ function urgencyBoostOf(
     : undefined;
 }
 
+const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
+  'error',
+  'malformed',
+  'failed',
+]);
+
 @Injectable()
 export class V2SearchService {
   constructor(
@@ -679,14 +685,6 @@ export class V2SearchService {
       'v2.count_codes': countCodes.length,
     });
 
-    if (
-      eligibility.status === 'unknown' &&
-      (eligibility.cause === 'error' ||
-        eligibility.cause === 'malformed' ||
-        eligibility.cause === 'failed')
-    ) {
-      noteDegraded();
-    }
     span.setAttributes({
       'v2.eligibility.status': eligibility.status,
       'v2.eligibility.cause':
@@ -708,6 +706,10 @@ export class V2SearchService {
           values: eligibility.codes,
         },
       }),
+      ...(eligibility.status === 'unknown' &&
+        ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause) && {
+          eligibility: { values: [], unavailable: true },
+        }),
       nullCountsWithoutNeedTags: true,
     };
     // The text-free second call (weak match) starts from this call minus the

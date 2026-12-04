@@ -78,7 +78,10 @@ export interface EligibilityDemoteConfig {
   floor: number;
 }
 
-/** Draft values: Lucas picks them after the step measurement. */
+/**
+ * Launch placeholders (Lucas 2026-12-03): Lucas picks the final values after
+ * a measurement on real labels. Until then 0.6 and 0.1 stay as they are.
+ */
 export const ELIGIBILITY_DEMOTE: EligibilityDemoteConfig = {
   step: 0.6,
   floor: 0.1,

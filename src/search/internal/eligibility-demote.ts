@@ -4,7 +4,6 @@ import {
   TreeCode,
   treeCodeOf,
 } from './eligibility-codes';
-import { parseCardItem } from './eligibility-item';
 import {
   PARENT_CREDIT,
   SIBLING_CREDIT,
@@ -59,8 +58,10 @@ const partialMiss = (entry: TreeCode, named: ReadonlySet<string>): number => {
   );
 };
 
+const codeOfItem = (raw: string): string => raw.split('@')[0];
+
 const itemUnmet = (raw: string, named: ReadonlySet<string>): number => {
-  const { code } = parseCardItem(raw);
+  const code = codeOfItem(raw);
   const entry = treeEntryOf(code);
   if (!entry) return 0;
   if (cardIsMet(entry, named)) return 0;

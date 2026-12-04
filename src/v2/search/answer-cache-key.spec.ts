@@ -5,6 +5,7 @@ import {
   AnswerCacheRequest,
   answerCacheKey,
 } from './answer-cache-key';
+import { ELIGIBILITY_DEMOTE } from '../rules/config';
 
 const base = (): AnswerCacheRequest => ({
   headers: {
@@ -35,8 +36,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 3', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(3);
+  it('uses key version 4', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(4);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -99,4 +100,18 @@ describe('answerCacheKey', () => {
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
   });
+
+  it.each(['step', 'floor'] as const)(
+    'changes with the eligibility demote %s',
+    (field) => {
+      const before = answerCacheKey(base());
+      const saved = ELIGIBILITY_DEMOTE[field];
+      ELIGIBILITY_DEMOTE[field] = saved / 2;
+      try {
+        expect(answerCacheKey(base())).not.toBe(before);
+      } finally {
+        ELIGIBILITY_DEMOTE[field] = saved;
+      }
+    },
+  );
 });

@@ -3495,14 +3495,17 @@ describe('V2SearchService eligibility demote', () => {
   });
 
   it.each(['error', 'malformed', 'failed'] as const)(
-    'marks the response degraded when on and the cause is %s',
+    'sends the unavailable marker and leaves degraded to the card check when the cause is %s',
     async (cause) => {
       const { searchHybrid, degraded } = await run(
         eligible({ status: 'unknown', cause }),
         ON,
       );
-      expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
-      expect(degraded).toBe(true);
+      expect(searchHybrid.mock.calls[0][0].eligibility).toEqual({
+        values: [],
+        unavailable: true,
+      });
+      expect(degraded).toBe(false);
     },
   );
 

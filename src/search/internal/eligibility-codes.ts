@@ -14,10 +14,6 @@ const codes: TreeCode[] = [
 
 const byCode = new Map<string, TreeCode>(codes.map((c) => [c.code, c]));
 
-export const ELIGIBILITY_TREE_GROUPS: readonly string[] = [
-  ...new Set(codes.map((c) => c.group)),
-];
-
 export const treeCodeOf = (code: string): TreeCode | undefined =>
   byCode.get(code);
 

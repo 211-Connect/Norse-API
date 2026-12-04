@@ -273,7 +273,15 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           provide: ElasticsearchService,
           useValue: {
             search: esSearch,
-            count: jest.fn(),
+            count: jest.fn((req: any) =>
+              req?.query?.term?.elig_status
+                ? Promise.resolve({
+                    count: Object.values(eligibilityDocs).filter(
+                      (d) => d.elig_status === 'labelled',
+                    ).length,
+                  })
+                : undefined,
+            ),
             // No per-tenant hybrid alias: searches read the shared name.
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -887,6 +895,31 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('Eligibility fields read failed'),
       );
+    });
+
+    it('an index with no labelled documents skips the field read', async () => {
+      eligibilityDocs = {};
+      await run({}, { needScores: FOD_NEED, eligibility: { values: [] } });
+      expect(eligRequests()).toHaveLength(0);
+      expect(fusedIds()[0]).toBe('e');
+    });
+
+    describe('when the ml-broker eligibility answer failed', () => {
+      const unavailable = { values: [], unavailable: true };
+
+      it('marks degraded only when a read service has a card', async () => {
+        const spy = jest.spyOn(degradedScope, 'noteDegraded');
+        const degradedCalls = async (docs: typeof eligibilityDocs) => {
+          eligibilityDocs = docs;
+          spy.mockClear();
+          await run({}, { needScores: FOD_NEED, eligibility: unavailable });
+          expect(fusedIds()[0]).toBe('e');
+          return spy.mock.calls.length;
+        };
+        const withoutCard = await degradedCalls({ z: hivOnly });
+        const withCard = await degradedCalls({ e: hivOnly });
+        expect(withCard).toBe(withoutCard + 1);
+      });
     });
 
     it('v1 sends no field read', async () => {
