@@ -9,6 +9,8 @@ export const SUNE_ENRICHMENT_FIELDS = [
   'sune_need_weights',
   'sune_urgency_weights',
   'sune_scorecard_version',
+  'crisis_p',
+  'crisis_service',
 ] as const;
 
 /** Returns a shallow copy of `source` without the SUNE enrichment fields. */

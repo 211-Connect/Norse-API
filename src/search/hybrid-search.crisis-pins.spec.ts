@@ -525,7 +525,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       await run({ crisisPins: poolPins });
       expect(poolLists()).toHaveLength(0);
       expect(requests.some(isPoolRead)).toBe(false);
-      expect(JSON.stringify(requests)).not.toContain('crisis_p');
+      expect(JSON.stringify(requests)).not.toContain('"range":{"crisis_p"');
     });
   });
 });

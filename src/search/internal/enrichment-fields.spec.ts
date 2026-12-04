@@ -1,4 +1,5 @@
 import { stripEnrichment, SUNE_ENRICHMENT_FIELDS } from './enrichment-fields';
+import { SEARCH_SOURCE_EXCLUDES } from './response-fields';
 
 describe('stripEnrichment', () => {
   const source = {
@@ -19,6 +20,17 @@ describe('stripEnrichment', () => {
   it('removes sune_urgency_weights (ISS-2867)', () => {
     expect(SUNE_ENRICHMENT_FIELDS).toContain('sune_urgency_weights');
     expect(stripEnrichment(source)).not.toHaveProperty('sune_urgency_weights');
+  });
+
+  it('removes crisis_p and crisis_service', () => {
+    const withCrisis = { ...source, crisis_p: 0.9, crisis_service: true };
+    expect(stripEnrichment(withCrisis)).toEqual({ name: 'Shelter' });
+  });
+
+  it('excludes crisis_p and crisis_service from _source of list requests', () => {
+    expect(SEARCH_SOURCE_EXCLUDES).toEqual(
+      expect.arrayContaining(['crisis_p', 'crisis_service']),
+    );
   });
 
   it('does not mutate the input', () => {
