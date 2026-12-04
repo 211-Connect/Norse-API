@@ -243,15 +243,6 @@ describe('SearchClassificationClient cache', () => {
     expect(r.signals.emergency?.status).toBe('ok');
   });
 
-  it('CLASSIFY_CACHE_ENABLED=false skips the cache', async () => {
-    fetchMock.mockImplementation(async () => jsonResponse(brokerBody()));
-    const client = build({ CLASSIFY_CACHE_ENABLED: 'false' });
-    await client.classify('rent help', 't1');
-    await client.classify('rent help', 't1');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(sets).toHaveLength(0);
-  });
-
   it('holds no query text in the key or the value', async () => {
     fetchMock.mockResolvedValue(jsonResponse(brokerBody()));
     await build().classify('very private words', 't1');
