@@ -181,7 +181,7 @@ describe('toRulesSignals eligibility', () => {
     toRulesSignals(
       body({ eligibility } as Partial<SearchClassificationResponse>),
     );
-  const trait = (code: string, tier: string, score: number) => ({
+  const score = (code: string, tier: string, score: number) => ({
     code,
     tier,
     score,
@@ -191,17 +191,18 @@ describe('toRulesSignals eligibility', () => {
     expect(
       withElig({
         status: 'ok',
-        traits: [
-          trait('E-VET', 'tier1', 0.7333),
-          trait('E-DIS-05:hiv', 'tier2', 0.9),
-          trait('E-DIS', 'tier1', 0.56),
-          trait('AGE-OLDER', 'tier2', 0.42),
-          trait('AGE-CHILD', 'tier2', 0.97),
+        scores: [
+          score('E-VET', 'tier1', 0.7333),
+          score('E-DIS-05:hiv', 'tier2', 0.9),
+          score('E-DIS', 'tier1', 0.5733),
+          score('AGE-OLDER', 'tier2', 0.5),
+          score('AGE-CHILD', 'tier2', 0.99),
+          score('E-DIS-01', 'tier2', 0.9958),
         ],
       }).eligibility,
     ).toEqual({
       status: 'ok',
-      codes: ['E-VET', 'E-DIS-05:hiv', 'AGE-OLDER'],
+      codes: ['E-VET', 'E-DIS-05:hiv', 'E-DIS', 'E-DIS-01'],
     });
   });
 
@@ -209,48 +210,48 @@ describe('toRulesSignals eligibility', () => {
     expect(
       withElig({
         status: 'ok',
-        traits: [
+        scores: [
           { code: 'E-DIS', tier: 'tier1', score: 1.0 },
           { code: 'E-DIS-01', tier: 'tier2', score: 0.8 },
         ],
       }).eligibility,
-    ).toEqual({ status: 'ok', codes: ['E-DIS', 'E-DIS-01'] });
+    ).toEqual({ status: 'ok', codes: ['E-DIS'] });
     expect(
       withElig({
         status: 'ok',
-        traits: [{ code: 'E-VET', tier: 'tier1', score: 0.3 }],
+        scores: [{ code: 'E-VET', tier: 'tier1', score: 0.3 }],
       }).eligibility,
     ).toEqual({ status: 'ok', codes: [] });
     expect(
       withElig({
         status: 'ok',
-        traits: [{ code: 'AGE-CHILD', tier: 'tier2', score: 1.0 }],
+        scores: [{ code: 'AGE-CHILD', tier: 'tier2', score: 1.0 }],
       }).eligibility,
     ).toEqual({ status: 'ok', codes: ['AGE-CHILD'] });
   });
 
   it('names a tier2 code at exactly its cutoff', () => {
     expect(
-      withElig({ status: 'ok', traits: [trait('E-DIS-03', 'tier2', 0.5)] })
+      withElig({ status: 'ok', scores: [score('E-DIS-03', 'tier2', 0.5)] })
         .eligibility,
     ).toEqual({ status: 'ok', codes: ['E-DIS-03'] });
   });
 
-  it('reads ok with no traits and drops duplicates', () => {
-    expect(withElig({ status: 'ok', traits: [] }).eligibility).toEqual({
+  it('reads ok with no scores and drops duplicates', () => {
+    expect(withElig({ status: 'ok', scores: [] }).eligibility).toEqual({
       status: 'ok',
       codes: [],
     });
     expect(
       withElig({
         status: 'ok',
-        traits: [trait('E-VET', 'tier1', 0.9), trait('E-VET', 'tier1', 0.8)],
+        scores: [score('E-VET', 'tier1', 0.9), score('E-VET', 'tier1', 0.8)],
       }).eligibility,
     ).toEqual({ status: 'ok', codes: ['E-VET'] });
   });
 
   it('reads status error as unknown with cause error', () => {
-    expect(withElig({ status: 'error', traits: [] }).eligibility).toEqual({
+    expect(withElig({ status: 'error', scores: [] }).eligibility).toEqual({
       status: 'unknown',
       cause: 'error',
     });
@@ -264,12 +265,12 @@ describe('toRulesSignals eligibility', () => {
   });
 
   it.each([
-    [{ status: 'skipped', traits: [] }],
-    [{ status: 'ok', traits: 'E-VET' }],
-    [{ status: 'ok', traits: [{ code: 'E-VET' }] }],
+    [{ status: 'skipped', scores: [] }],
+    [{ status: 'ok', scores: 'E-VET' }],
+    [{ status: 'ok', scores: [{ code: 'E-VET' }] }],
     [{ status: 'ok', groups: ['VET'] }],
-    [{ status: 'ok', traits: [{ code: 'E-VET', tier: 'tier1', score: 7 }] }],
-    [{ status: 'ok', traits: [{ code: 'E-VET', tier: 'tier1', score: -0.1 }] }],
+    [{ status: 'ok', scores: [{ code: 'E-VET', tier: 'tier1', score: 7 }] }],
+    [{ status: 'ok', scores: [{ code: 'E-VET', tier: 'tier1', score: -0.1 }] }],
     [{ status: 'ok' }],
     ['text'],
   ])('reads %j as malformed without throwing', (value) => {
@@ -280,7 +281,7 @@ describe('toRulesSignals eligibility', () => {
   });
 
   it('keeps the outcome ok when only eligibility failed', () => {
-    const result = withElig({ status: 'error', traits: [] });
+    const result = withElig({ status: 'error', scores: [] });
     expect(classifyOutcomeOf(result.signals)).toBe('ok');
   });
 });

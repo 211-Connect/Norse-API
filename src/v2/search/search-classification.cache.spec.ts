@@ -205,7 +205,7 @@ describe('SearchClassificationClient cache', () => {
   it('does not store an eligibility error and fetches again', async () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse(
-        brokerBody({ eligibility: { status: 'error', traits: [] } }),
+        brokerBody({ eligibility: { status: 'error', scores: [] } }),
       ),
     );
     const client = build();
@@ -219,7 +219,7 @@ describe('SearchClassificationClient cache', () => {
   it('does not store a malformed eligibility field', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
-        brokerBody({ eligibility: { status: 'ok', traits: 'E-VET' } }),
+        brokerBody({ eligibility: { status: 'ok', scores: 'E-VET' } }),
       ),
     );
     await build().classify('rent help', 't1');
@@ -239,7 +239,7 @@ describe('SearchClassificationClient cache', () => {
         brokerBody({
           eligibility: {
             status: 'ok',
-            traits: [{ code: 'E-VET', tier: 'tier1', score: 0.9 }],
+            scores: [{ code: 'E-VET', tier: 'tier1', score: 0.9 }],
           },
         }),
       ),

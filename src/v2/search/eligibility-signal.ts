@@ -8,7 +8,7 @@ export type EligibilitySignal =
   | { status: 'ok'; codes: string[] }
   | { status: 'unknown'; cause: EligibilityUnknownCause };
 
-interface Trait {
+interface CodeScore {
   code: string;
   tier: 'tier1' | 'tier2';
   score: number;
@@ -19,7 +19,7 @@ const unknown = (cause: EligibilityUnknownCause): EligibilitySignal => ({
   cause,
 });
 
-const isTrait = (value: unknown): value is Trait => {
+const isScore = (value: unknown): value is CodeScore => {
   if (value === null || typeof value !== 'object') return false;
   const { code, tier, score } = value as Record<string, unknown>;
   return (
@@ -35,7 +35,7 @@ const isTrait = (value: unknown): value is Trait => {
 const cutoffOf = (code: string): number =>
   CUTOFFS.eligibility.byCode[code] ?? CUTOFFS.eligibility.fallback;
 
-const isNamed = (trait: Trait): boolean => trait.score >= cutoffOf(trait.code);
+const isNamed = (item: CodeScore): boolean => item.score >= cutoffOf(item.code);
 
 /** The eligibility codes ml-broker named for the query; anything off is unknown. */
 export function eligibilityOf(
@@ -44,13 +44,13 @@ export function eligibilityOf(
   const field: unknown = body.eligibility;
   if (field === undefined || field === null) return unknown('missing');
   if (typeof field !== 'object') return unknown('malformed');
-  const { status, traits } = field as { status?: unknown; traits?: unknown };
+  const { status, scores } = field as { status?: unknown; scores?: unknown };
   if (status === 'error') return unknown('error');
-  if (status !== 'ok' || !Array.isArray(traits) || !traits.every(isTrait)) {
+  if (status !== 'ok' || !Array.isArray(scores) || !scores.every(isScore)) {
     return unknown('malformed');
   }
   return {
     status: 'ok',
-    codes: [...new Set(traits.filter(isNamed).map((t) => t.code))],
+    codes: [...new Set(scores.filter(isNamed).map((t) => t.code))],
   };
 }

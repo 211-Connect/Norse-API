@@ -38,7 +38,7 @@ export interface SearchClassificationResponse {
     dv_shelter: boolean | null;
   };
   /** Typed loosely on purpose: the reader validates it, and a bad value never throws. */
-  eligibility?: { status?: unknown; traits?: unknown };
+  eligibility?: { status?: unknown; scores?: unknown };
 }
 
 // Read `name` rather than test `instanceof Error`: the DOMException that
