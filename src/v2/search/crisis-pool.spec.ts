@@ -1,4 +1,4 @@
-import { crisisPoolSettingsOf, gradePool } from './crisis-pool';
+import { CRISIS_POOL, gradePool } from './crisis-pool';
 
 describe('gradePool', () => {
   it('puts the higher crisisP first when fused scores are equal and grade is 1', () => {
@@ -40,52 +40,8 @@ describe('gradePool', () => {
   });
 });
 
-describe('crisisPoolSettingsOf', () => {
-  const warn = jest.fn();
-  beforeEach(() => warn.mockClear());
-
-  it('uses the defaults and does not warn when the fields are absent', () => {
-    expect(crisisPoolSettingsOf({}, warn)).toEqual({ cutoff: 0.2, grade: 0 });
-    expect(crisisPoolSettingsOf(null, warn)).toEqual({
-      cutoff: 0.2,
-      grade: 0,
-    });
-    expect(
-      crisisPoolSettingsOf(
-        { crisis_cutoff: null, crisis_pool_grade: null },
-        warn,
-      ),
-    ).toEqual({ cutoff: 0.2, grade: 0 });
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it.each([5, -1])(
-    'falls back to the default grade and warns once for %s',
-    (grade) => {
-      expect(crisisPoolSettingsOf({ crisis_pool_grade: grade }, warn)).toEqual({
-        cutoff: 0.2,
-        grade: 0,
-      });
-      expect(warn).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it('falls back to the default cutoff and warns for a string', () => {
-    const settings = crisisPoolSettingsOf(
-      { crisis_cutoff: '0.3' as unknown as number },
-      warn,
-    );
-    expect(settings.cutoff).toBe(0.2);
-    expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps valid values', () => {
-    expect(
-      crisisPoolSettingsOf(
-        { crisis_cutoff: 0.3, crisis_pool_grade: 0.5 },
-        warn,
-      ),
-    ).toEqual({ cutoff: 0.3, grade: 0.5 });
-    expect(warn).not.toHaveBeenCalled();
+describe('CRISIS_POOL', () => {
+  it('is global: cutoff 0.3 and grade 0.15', () => {
+    expect(CRISIS_POOL).toEqual({ cutoff: 0.3, grade: 0.15 });
   });
 });

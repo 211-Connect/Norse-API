@@ -3174,6 +3174,20 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     );
   });
 
+  it('flag on: crisisPins carries the global pool, cutoff 0.3 and grade 0.15', async () => {
+    const { searchHybrid, result } = run(
+      withEmergency(0.9),
+      {},
+      undefined,
+      'true',
+    );
+    await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins.pool).toEqual({
+      cutoff: 0.3,
+      grade: 0.15,
+    });
+  });
+
   it('flag on: the drop codes follow the query text', async () => {
     const { searchHybrid, result } = run(
       withEmergency(0.9),

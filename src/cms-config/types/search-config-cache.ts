@@ -76,17 +76,4 @@ export interface SearchConfigCache {
    * pages use.
    */
   enable_v2_api?: boolean;
-
-  /**
-   * Payload tenant search config, read by v2 crisis pins: the lowest `crisis_p`
-   * a service needs to enter the crisis pool. Absent or invalid: 0.2.
-   */
-  crisis_cutoff?: number | null;
-
-  /**
-   * Payload tenant search config, read by v2 crisis pins: the power applied to
-   * `crisis_p` when the pool is graded (0 keeps the fused order). Absent or
-   * invalid: 0.
-   */
-  crisis_pool_grade?: number | null;
 }
