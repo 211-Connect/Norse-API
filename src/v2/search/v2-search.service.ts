@@ -1,3 +1,4 @@
+import { MetricsService } from 'src/metrics/metrics.service';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
@@ -318,6 +319,7 @@ export class V2SearchService {
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
     private readonly answerCache: V2AnswerCache,
+    private readonly metrics: MetricsService,
   ) {}
 
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
@@ -692,6 +694,14 @@ export class V2SearchService {
       'v2.eligibility.code_count':
         eligibility.status === 'ok' ? eligibility.codes.length : 0,
     });
+
+    this.metrics.recordEligibilitySignal(
+      eligibility.status === 'ok'
+        ? 'ok'
+        : ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause)
+          ? 'error'
+          : 'skipped',
+    );
 
     const hybridCall: HybridCall = {
       ...retrievalOptions,

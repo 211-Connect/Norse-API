@@ -95,6 +95,7 @@ function build(opts: {
   searchPins?: jest.Mock;
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
+  metrics?: { recordEligibilitySignal: jest.Mock };
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -126,6 +127,9 @@ function build(opts: {
         read: jest.fn().mockResolvedValue(undefined),
         write: jest.fn().mockResolvedValue(undefined),
       } as unknown as V2AnswerCache),
+    (opts.metrics ?? {
+      recordEligibilitySignal: jest.fn(),
+    }) as unknown as MetricsService,
   );
   return {
     searchPins,
@@ -3506,6 +3510,29 @@ describe('V2SearchService eligibility demote', () => {
         unavailable: true,
       });
       expect(degraded).toBe(false);
+    },
+  );
+
+  it.each([
+    ['ok', VET_OK, 'help', 'ok'],
+    ['error', { status: 'unknown', cause: 'failed' }, 'help', 'error'],
+    ['malformed', { status: 'unknown', cause: 'malformed' }, 'help', 'error'],
+    ['ai_off', { status: 'unknown', cause: 'ai_off' }, 'help', 'skipped'],
+    ['no text', VET_OK, '', 'skipped'],
+  ] as const)(
+    'counts the eligibility signal once per request: %s',
+    async (_name, groups, query, status) => {
+      const metrics = { recordEligibilitySignal: jest.fn() };
+      const built = build({
+        classify: jest.fn().mockResolvedValue(eligible(groups)),
+        searchConfig: ON,
+        metrics,
+      });
+      await built.service.search({
+        headers: headers as HeadersDto,
+        query: dto({ query }),
+      });
+      expect(metrics.recordEligibilitySignal.mock.calls).toEqual([[status]]);
     },
   );
 

@@ -55,6 +55,8 @@ export type CacheName =
   | 'tenant-config-redis' // TenantConfigService CMS Redis (DB 2, written by PayloadCMS)
   | 'tenant-config-app-redis'; // TenantConfigService app-Redis fallback (Keycloak realm id only)
 
+export type EligibilitySignalStatus = 'ok' | 'error' | 'skipped';
+
 export type CacheResult = 'hit' | 'miss' | 'coalesced' | 'get-error';
 
 /**
@@ -85,6 +87,7 @@ export class MetricsService {
   private readonly downstreamRequestsCounter: Counter<string>;
   private readonly downstreamDurationHistogram: Histogram<string>;
   private readonly cacheRequestsCounter: Counter<string>;
+  private readonly eligibilitySignalCounter: Counter<string>;
 
   constructor() {
     collectDefaultMetrics({ register });
@@ -125,6 +128,13 @@ export class MetricsService {
       name: 'norse_cache_requests_total',
       help: 'Total cache accesses by result',
       labelNames: ['cache', 'result'],
+      registers: [register],
+    });
+
+    this.eligibilitySignalCounter = this.createOrGetCounter({
+      name: 'norse_eligibility_signal_total',
+      help: 'v2 search eligibility signal outcomes: ok, error (failed or malformed), skipped (no text or AI off)',
+      labelNames: ['status'],
       registers: [register],
     });
   }
@@ -228,6 +238,10 @@ export class MetricsService {
    */
   recordCacheAccess(cache: CacheName, result: CacheResult): void {
     this.cacheRequestsCounter.inc({ cache, result });
+  }
+
+  recordEligibilitySignal(status: EligibilitySignalStatus): void {
+    this.eligibilitySignalCounter.inc({ status });
   }
 
   private recordDownstream(
