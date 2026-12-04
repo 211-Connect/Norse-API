@@ -10,6 +10,7 @@ import {
   isBoostableUrgency,
   NeedScore,
 } from 'src/search/hybrid-search.service';
+import { envFlag } from '../../common/config/configuration';
 import * as rules from '../rules';
 import { MATCH, Match, matchOf } from '../rules/match';
 import { nameWords } from 'src/search/internal/name-match/name-match';
