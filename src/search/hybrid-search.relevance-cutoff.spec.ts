@@ -231,6 +231,12 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
     }).compile();
 
     service = module.get<HybridSearchService>(HybridSearchService);
+    const stage = (service as any).runClassifyIndependentStage.bind(service);
+    jest
+      .spyOn(service as any, 'runClassifyIndependentStage')
+      .mockImplementation((o: any, r: any) =>
+        stage({ ...o, fusedCutoff: false }, r),
+      );
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 

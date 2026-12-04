@@ -22,6 +22,7 @@ import {
   TopicsConfigCache,
 } from './types';
 import { LRU_CACHE_CONFIG } from './const/lru-cache-config';
+import { noteDegraded } from 'src/common/degraded/degraded-scope';
 
 const CMS_FETCH_TIMEOUT_MS = 10_000;
 
@@ -147,6 +148,7 @@ export class TenantConfigService {
         return facetsCache.facets;
       }
     } catch (error) {
+      noteDegraded();
       this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
       this.logger.error(
         `Error fetching facets from Redis DB 2 for ${tenantId}: ${error.message}`,
@@ -248,6 +250,7 @@ export class TenantConfigService {
         return { config: searchConfig, redisFailed: false };
       }
     } catch (error) {
+      noteDegraded();
       this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
       this.logger.error(
         `Error fetching search config from Redis DB 2 for ${tenantId}: ${error.message}`,

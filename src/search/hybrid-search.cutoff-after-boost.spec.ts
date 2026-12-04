@@ -141,7 +141,10 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
       }
       // The fused lists are not under test here: they fail, so the search keeps
       // the summed request this spec reads. They are not recorded.
-      if (req._source === false && req.size === 100) {
+      if (
+        req.size === 100 &&
+        (req._source === false || Array.isArray(req._source?.includes))
+      ) {
         return Promise.reject(new Error('lists not under test'));
       }
       requests.push(req);
@@ -260,6 +263,12 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     }).compile();
 
     service = module.get<HybridSearchService>(HybridSearchService);
+    const stage = (service as any).runClassifyIndependentStage.bind(service);
+    jest
+      .spyOn(service as any, 'runClassifyIndependentStage')
+      .mockImplementation((o: any, r: any) =>
+        stage({ ...o, fusedCutoff: false }, r),
+      );
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 

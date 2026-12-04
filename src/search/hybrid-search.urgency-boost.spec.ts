@@ -54,7 +54,9 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
   let taggedHeadHits: any[];
 
   const isTopHead = (r: any) => r._source === false && r.size === 1;
-  const isList = (r: any) => r._source === false && r.size === 100;
+  const isList = (r: any) =>
+    (r._source === false || Array.isArray(r._source?.includes)) &&
+    r.size === 100;
   const isTaggedHead = (r: any) =>
     r.size === 100 && Array.isArray(r._source) && r.min_score == null;
   const isNeedList = (r: any) =>
@@ -69,7 +71,15 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
       requests.push(req);
       if (isList(req)) {
         return Promise.resolve({
-          hits: { hits: [{ _id: 'a' }, { _id: 'b' }] },
+          hits: {
+            hits: ['a', 'b'].map((id) => ({
+              _id: id,
+              _source: {
+                sune_need_weights: { 'N-FOD-01': 0.95 },
+                sune_urgency_weights: { 'U-1': 0.5, 'U-2': 0.5 },
+              },
+            })),
+          },
         });
       }
       if (isTaggedHead(req)) {
@@ -156,6 +166,12 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     }).compile();
 
     service = module.get<HybridSearchService>(HybridSearchService);
+    const stage = (service as any).runClassifyIndependentStage.bind(service);
+    jest
+      .spyOn(service as any, 'runClassifyIndependentStage')
+      .mockImplementation((o: any, r: any) =>
+        stage({ ...o, fusedCutoff: false }, r),
+      );
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 

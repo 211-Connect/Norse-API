@@ -62,6 +62,13 @@ export interface SearchConfigCache {
   ai_classification?: 'on' | 'off' | null;
 
   /**
+   * v2 only: the tenant's relevance cutoff default for `/v2/search` when the
+   * caller sends no `relevance_cutoff`. Only exactly `off` turns it off;
+   * absent, null or any other value is on. Payload does not write this field yet.
+   */
+  cutoff_window?: 'on' | 'off' | null;
+
+  /**
    * Tenant emergency hotlines, an ordered array written by Payload. Shown only
    * in the emergency question (ADR 0039). Empty or absent: the rules engine's
    * default hotlines (988 and 911).

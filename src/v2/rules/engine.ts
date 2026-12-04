@@ -7,7 +7,9 @@ import {
   COUNT_BONUS_WEIGHT,
   buildCandidates,
   countCodesOf,
+  mentalHealthPlacement,
   noMatchQuestion,
+  placeMentalHealth,
 } from './questions';
 import { Match } from './match';
 import { scoreOf } from './scores';
@@ -79,12 +81,14 @@ export function decide(
     : noneCandidates;
   const allCandidates = [...candidates, ...noneFinal];
   const countCodes = countCodesOf(allCandidates);
+  const placement = mentalHealthPlacement(band, req);
   return {
     rules_version: RULES_VERSION,
     option_scores: Object.fromEntries(
       countCodes.map((c) => [c, scoreOf(scores, c)]),
     ),
     emergency_band: band,
+    ...(placement && { mental_health_placement: placement }),
     cacheable:
       band === 'none' && !hasEmergencyQuestion && used.needs.status === 'ok',
     needs: states.needs,
@@ -119,7 +123,10 @@ export function weakMatchDecision(
 ): Decision {
   // The emergency question stays (a soft card can sit next to a weak match).
   const emergency = decision.candidates.filter((c) => c.type === 'emergency');
-  const q = req.clarify === 'never' ? null : noMatchQuestion(req, tenant);
+  const q =
+    req.clarify === 'never'
+      ? null
+      : noMatchQuestion(req, tenant, decision.emergency_band);
   const candidates = [...emergency, ...(q ? [q] : [])];
   const countCodes = countCodesOf(candidates);
   return {
@@ -299,7 +306,9 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       o.score = round3((o.score ?? 0) + bonus);
     }
     options.sort((a, b) => b.score - a.score); // stable: ties keep build order
-    q.options = options;
+    q.options = decision.mental_health_placement
+      ? placeMentalHealth(options, decision.mental_health_placement)
+      : options;
     const needOpts = needOptions(options);
     if (!hasEnoughOptions(needOpts)) continue;
     const counted = needOpts.filter((o) => typeof o.results_count === 'number');
