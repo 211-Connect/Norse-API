@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
+import { ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import { ELIGIBILITY_TREE_GROUPS } from './eligibility-codes';
 import {
   ELIGIBILITY_PRIVATE_FIELDS,
@@ -270,5 +271,32 @@ describe('eligibility tree copy', () => {
         'elig_specializes',
       ]),
     );
+  });
+
+  describe('launch credits (parent 0.7, sibling 0.35 for E-VET and E-DIS)', () => {
+    const launchWeight = (restriction: string, values: string[]): number =>
+      eligibilityWeights(
+        new Map([['a', labelled(restriction)]]),
+        values,
+        ELIGIBILITY_DEMOTE,
+      ).get('a') ?? 1;
+
+    it('costs a parent-only query 0.3 of a miss', () => {
+      expect(launchWeight('E-DIS-02', ['E-DIS'])).toBeCloseTo(1 - 0.6 * 0.3);
+    });
+
+    it('costs a sibling query 0.65 of a miss', () => {
+      expect(launchWeight('E-VET-01', ['E-VET-02'])).toBeCloseTo(
+        1 - 0.6 * 0.65,
+      );
+    });
+
+    it('costs a query that names nothing in the family a full miss', () => {
+      expect(launchWeight('E-DIS-02', [])).toBeCloseTo(0.4);
+    });
+
+    it('keeps a full miss for groups without a launch credit', () => {
+      expect(launchWeight('E-DIS-05:hiv', ['E-VET'])).toBeCloseTo(0.4);
+    });
   });
 });

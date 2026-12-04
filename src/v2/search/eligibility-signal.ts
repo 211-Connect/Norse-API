@@ -32,8 +32,10 @@ const isTrait = (value: unknown): value is Trait => {
   );
 };
 
-const isNamed = (trait: Trait): boolean =>
-  trait.score >= CUTOFFS.eligibility[trait.tier];
+const cutoffOf = (code: string): number =>
+  CUTOFFS.eligibility.byCode[code] ?? CUTOFFS.eligibility.fallback;
+
+const isNamed = (trait: Trait): boolean => trait.score >= cutoffOf(trait.code);
 
 /** The eligibility codes ml-broker named for the query; anything off is unknown. */
 export function eligibilityOf(

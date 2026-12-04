@@ -1,0 +1,12 @@
+{
+  "head": "hq-head-v2 (round 2, dev precision 0.95)",
+  "thresholds": {
+    "E-VET": 0.7333,
+    "AGE-CHILD": 0.9748,
+    "AGE-OLDER": 0.4181,
+    "E-DIS-05:hiv": 0.8754,
+    "E-DIS-05:cancer": 0.7879,
+    "E-ID-02": 0.3415,
+    "E-DIS": 0.5644
+  }
+}

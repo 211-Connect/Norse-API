@@ -187,29 +187,46 @@ describe('toRulesSignals eligibility', () => {
     score,
   });
 
-  it('names a code when its score reaches the cutoff of its tier', () => {
+  it('names a code when its raw score reaches the cutoff of that code', () => {
     expect(
       withElig({
         status: 'ok',
         traits: [
-          trait('E-VET', 'tier1', 0.5),
+          trait('E-VET', 'tier1', 0.7333),
           trait('E-DIS-05:hiv', 'tier2', 0.9),
-          trait('E-DIS-01', 'tier2', 0.49),
+          trait('E-DIS', 'tier1', 0.56),
+          trait('AGE-OLDER', 'tier2', 0.42),
+          trait('AGE-CHILD', 'tier2', 0.97),
         ],
       }).eligibility,
-    ).toEqual({ status: 'ok', codes: ['E-VET', 'E-DIS-05:hiv'] });
+    ).toEqual({
+      status: 'ok',
+      codes: ['E-VET', 'E-DIS-05:hiv', 'AGE-OLDER'],
+    });
   });
 
-  it('reads the ml-broker wheelchair body (ml-broker tests/tasks/search_classification/test_router.py)', () => {
+  it('reads the ml-broker raw bodies (ml-broker tests/tasks/search_classification/test_router.py, wheelchair and below-threshold cases)', () => {
     expect(
       withElig({
         status: 'ok',
         traits: [
-          { code: 'E-DIS', tier: 'tier1', score: 0.8 },
+          { code: 'E-DIS', tier: 'tier1', score: 1.0 },
           { code: 'E-DIS-01', tier: 'tier2', score: 0.8 },
         ],
       }).eligibility,
     ).toEqual({ status: 'ok', codes: ['E-DIS', 'E-DIS-01'] });
+    expect(
+      withElig({
+        status: 'ok',
+        traits: [{ code: 'E-VET', tier: 'tier1', score: 0.3 }],
+      }).eligibility,
+    ).toEqual({ status: 'ok', codes: [] });
+    expect(
+      withElig({
+        status: 'ok',
+        traits: [{ code: 'AGE-CHILD', tier: 'tier2', score: 1.0 }],
+      }).eligibility,
+    ).toEqual({ status: 'ok', codes: ['AGE-CHILD'] });
   });
 
   it('names a tier2 code at exactly its cutoff', () => {

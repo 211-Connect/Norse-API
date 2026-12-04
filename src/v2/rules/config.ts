@@ -1,5 +1,8 @@
 import { ELIGIBILITY_TREE_GROUPS } from 'src/search/internal/eligibility-codes';
-import { loadEligibilityCredits } from './eligibility-settings';
+import {
+  loadEligibilityCredits,
+  loadEligibilityCutoffs,
+} from './eligibility-settings';
 import { Hotline } from './types';
 
 export const RULES_VERSION = 'rules-2026-12-01.1';
@@ -17,7 +20,7 @@ export const CUTOFFS = {
   // KIND clear (results show, no blocking question); below needs.use the area also
   // asks a quiet 'medium' question. When the hits do not hold the query words (match
   // 'none') such a score makes neither area nor kind clear.
-  eligibility: { tier2: 0.5, tier1: 0.5 },
+  eligibility: loadEligibilityCutoffs(process.env),
   area: { tier1Min: TIER1_USE, tier2Max: 0.5, kindClearMin: 0.45 },
   needTags: { label: 0.9, vote: 0.7, midVoteFactor: 1.0 },
   nx: { label: 0.07 },

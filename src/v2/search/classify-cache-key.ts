@@ -22,8 +22,14 @@ export const CLASSIFY_CACHE_KEY_VERSION = 'v4';
  *   CUTOFFS.eligibility, so a cutoff change must not read old entries.
  * - The text is hashed: keys never hold search text.
  */
-export const eligibilityCutoffSegment = (): string =>
-  `e${CUTOFFS.eligibility.tier2}-${CUTOFFS.eligibility.tier1}`;
+export const eligibilityCutoffSegment = (): string => {
+  const { fallback, byCode } = CUTOFFS.eligibility;
+  const entries = Object.entries(byCode).sort(([a], [b]) => a.localeCompare(b));
+  const digest = createHash('sha256')
+    .update(JSON.stringify([fallback, entries]))
+    .digest('hex');
+  return `e${digest.slice(0, 8)}`;
+};
 
 const versionSegment = (v: string | null): string =>
   v ? v.replace(/[^A-Za-z0-9._-]/g, '_') : 'unknown';
