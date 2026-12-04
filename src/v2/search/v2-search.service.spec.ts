@@ -3765,7 +3765,7 @@ describe('V2SearchService group_by', () => {
     }
   });
 
-  it('a weak match with no pick returns location: no hits, counts count locations', async () => {
+  it('a weak match with no pick keeps the requested grouping: closest hits, counts count services', async () => {
     const weak = jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
     const search = jest
       .fn()
@@ -3782,7 +3782,7 @@ describe('V2SearchService group_by', () => {
       query: dto({ query: 'blorptastic zzz', group_by: 'service' }),
     });
     expect(res.weak_match).toBe(true);
-    expect(res.grouped_by).toBe('location');
+    expect(res.grouped_by).toBe('service');
     expect(res.search.hits.hits.length).toBeGreaterThan(0);
   });
 });
