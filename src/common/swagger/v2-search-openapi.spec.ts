@@ -90,6 +90,12 @@ describe('v2 search OpenAPI', () => {
     expect(option.value.nullable).toBe(true);
   });
 
+  it('limits the v2 region type to place, county and zip', async () => {
+    const doc = await createV2SearchOpenApi();
+    const region = (doc.components.schemas.V2RegionDto as any).properties;
+    expect(region.type.enum).toEqual(['place', 'county', 'zip']);
+  });
+
   it('matches the committed file docs/openapi/v2-search.openapi.json', async () => {
     const doc = await createV2SearchOpenApi();
     expect(readFileSync(V2_SEARCH_OPENAPI_PATH, 'utf8')).toBe(

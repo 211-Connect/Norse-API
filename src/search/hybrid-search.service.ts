@@ -453,6 +453,14 @@ export interface EarlyRetrieval {
 }
 
 /**
+ * What the early stage already knows that the typed town needs: tenant
+ * document counts per content word.
+ */
+export interface EarlyTownSignals {
+  wordDocs: Record<string, number> | null;
+}
+
+/**
  * The ranked lists stage 1 starts before classify. `undefined` in a promise
  * means the request is not sent: no lexical clauses, no taxonomy clauses, or
  * (vector) no query vector, which counts as a failed vector list.
@@ -667,6 +675,8 @@ type WordRarity = {
   typoClauses: boolean;
   /** Content words with 0 documents (general recall fields). */
   unknown: string[];
+  /** Tenant documents per content word. */
+  docs: Record<string, number>;
 } | null;
 
 /** What one word contributes: its idf and its best split, if any. Cached per word. */
@@ -1090,6 +1100,18 @@ export class HybridSearchService {
     // if the request ends before it gets there.
     stage.catch(() => undefined);
     return { stage };
+  }
+
+  /** Never rejects. A failed stage or missing word counts give `wordDocs: null`. */
+  async earlyTownSignals(early: EarlyRetrieval): Promise<EarlyTownSignals> {
+    try {
+      const stage1 = (await early.stage) as Awaited<
+        ReturnType<typeof this.runClassifyIndependentStage>
+      >;
+      return { wordDocs: stage1.wordRarity?.docs ?? null };
+    } catch {
+      return { wordDocs: null };
+    }
   }
 
   /**
@@ -2854,7 +2876,13 @@ export class HybridSearchService {
     if (queryStr.trim().length === 0) return null;
     const words = contentWords(queryStr, lang);
     if (words.length === 0) {
-      return { words: {}, splits: [], typoClauses: true, unknown: [] };
+      return {
+        words: {},
+        splits: [],
+        typoClauses: true,
+        unknown: [],
+        docs: {},
+      };
     }
 
     try {
@@ -2900,11 +2928,13 @@ export class HybridSearchService {
         splits: [],
         typoClauses: true,
         unknown: [],
+        docs: {},
       };
       const docs: number[] = [];
       for (const w of words) {
         const entry = entries.get(w)!;
         docs.push(entry.docs);
+        rarity.docs[w] = entry.docs;
         if (entry.docs === 0) rarity.unknown.push(w);
         rarity.words[w] = entry.idf;
         if (entry.split) rarity.splits.push({ word: w, ...entry.split });
