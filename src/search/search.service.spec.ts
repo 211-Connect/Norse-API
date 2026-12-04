@@ -119,6 +119,27 @@ describe('SearchService', () => {
     expect(request._source_excludes).not.toContain('taxonomies.description');
   });
 
+  it('excludes every crisis_* and elig_* label field from the v1 request', async () => {
+    await service.searchResources({
+      headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
+      query: {
+        query: 'housing',
+        query_type: 'text',
+        page: 1,
+        limit: 25,
+        filters: {},
+        taxonomy: [],
+        distance: 0,
+        sort: 'relevance',
+      } as SearchResourcesQueryDto,
+    });
+
+    const request = elasticsearchService.search.mock.calls[0][0];
+    expect(request._source_excludes).toEqual(
+      expect.arrayContaining(['crisis_*', 'elig_*']),
+    );
+  });
+
   it('accepts complex taxonomy query objects', async () => {
     const query: SearchResourcesQueryDto = {
       query: {
