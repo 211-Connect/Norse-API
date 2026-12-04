@@ -166,6 +166,14 @@ describe('eligibilityWeights with the tier tree', () => {
     expect(weight(card, ['E-DIS-03'], withCredits(1, 1))).toBe(1);
   });
 
+  it('never treats value-suffixed codes of one parent as siblings', () => {
+    const hivCard = labelled('E-DIS-05:hiv');
+    expect(weight(hivCard, ['E-DIS-05:cancer'], withCredits(1, 1))).toBeCloseTo(
+      0.4,
+    );
+    expect(weight(hivCard, ['E-DIS-05:hiv'], withCredits(1, 1))).toBe(1);
+  });
+
   it('applies the parent credit when the query names only the parent', () => {
     const card = labelled('E-DIS-02');
     expect(weight(card, ['E-DIS'], withCredits(0, 0))).toBeCloseTo(0.4);

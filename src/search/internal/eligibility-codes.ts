@@ -27,4 +27,6 @@ export const childrenOf = (code: string): TreeCode[] =>
 export const siblingsOf = (entry: TreeCode): TreeCode[] =>
   entry.parent === null
     ? []
-    : childrenOf(entry.parent).filter((c) => c.code !== entry.code);
+    : childrenOf(entry.parent).filter(
+        (c) => c.code !== entry.code && c.group === entry.group,
+      );
