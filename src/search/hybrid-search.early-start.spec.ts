@@ -718,18 +718,21 @@ describe('HybridSearchService — early retrieval start', () => {
             query: { ...o.query, relevance_cutoff: 'on' },
           }),
       ],
-    ])('%s: v1 asks the remote only, v2 asks both', async (_name, call) => {
-      await call(options({ rankingVersion: undefined }));
-      expect(urls).toEqual([REMOTE]);
+    ])(
+      '%s: v1 asks the remote only, v2 asks TEI only when it answers',
+      async (_name, call) => {
+        await call(options({ rankingVersion: undefined }));
+        expect(urls).toEqual([REMOTE]);
 
-      urls = [];
-      await call(options({ rankingVersion: 'v1' }));
-      expect(urls).toEqual([REMOTE]);
+        urls = [];
+        await call(options({ rankingVersion: 'v1' }));
+        expect(urls).toEqual([REMOTE]);
 
-      urls = [];
-      await call(options());
-      expect(urls.sort()).toEqual([LOCAL, REMOTE].sort());
-    });
+        urls = [];
+        await call(options());
+        expect(urls).toEqual([LOCAL]);
+      },
+    );
 
     it('v1 pins without the cutoff and the v1 count ask neither', async () => {
       await service.buildPinsRequest(options({ rankingVersion: undefined }));
