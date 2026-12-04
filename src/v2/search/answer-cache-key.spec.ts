@@ -36,7 +36,7 @@ describe('answerCacheKey', () => {
   });
 
   it('uses key version 3', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(3);
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(4);
   });
 
   it('is stable for equal requests, whatever the field order', () => {

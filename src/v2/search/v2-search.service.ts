@@ -933,6 +933,11 @@ export class V2SearchService {
     );
     const clarification = toContractClarification(localized);
 
+    const requestUrgency = {
+      value: decision.urgency.value,
+      source: decision.urgency.source,
+      state: decision.urgency.state,
+    };
     const result: V2SearchResponseDto = {
       ...response,
       grouped_by: groupedBy ?? 'location',
@@ -953,12 +958,9 @@ export class V2SearchService {
           state: n.state,
           ...(n.confidence !== undefined && { confidence: n.confidence }),
           ...needDescription(n.code, { locale: tenantContext.locale }),
+          urgency: { ...requestUrgency },
         })),
-        urgency: {
-          value: decision.urgency.value,
-          source: decision.urgency.source,
-          state: decision.urgency.state,
-        },
+        urgency: requestUrgency,
       },
       // No top-level emergency block (ADR 0039 Decision 54): the emergency
       // lives only in the emergency question inside `clarification`.

@@ -776,9 +776,19 @@ describe('V2SearchService', () => {
           source: 'caller',
           state: 'use',
           description: expect.stringMatching(/\S/),
+          urgency: {
+            value: 'U-3',
+            source: 'caller',
+            state: expect.any(String),
+          },
         },
         expect.objectContaining({
           value: 'N-HOU-02',
+          urgency: {
+            value: 'U-3',
+            source: 'caller',
+            state: expect.any(String),
+          },
           source: 'inferred',
           state: 'use',
           confidence: 0.99,
@@ -791,6 +801,10 @@ describe('V2SearchService', () => {
       source: 'caller',
       state: expect.any(String),
     });
+    for (const need of res.intent.needs) {
+      expect(need.urgency).toEqual(res.intent.urgency);
+      expect(need.urgency).not.toBe(res.intent.urgency);
+    }
   });
 
   it('reads the hits total as a number or as { value }', async () => {

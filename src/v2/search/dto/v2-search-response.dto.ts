@@ -330,6 +330,17 @@ export class V2ErrorDto {
   tenant?: string;
 }
 
+export class V2IntentUrgencyDto {
+  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
+  value: string;
+
+  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
+  source: 'caller' | 'inferred' | 'default';
+
+  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
+  state: 'use' | 'ask' | 'drop';
+}
+
 export class V2IntentNeedDto {
   @ApiProperty({ example: 'N-HOU-02', description: 'SUNE need code.' })
   value: string;
@@ -351,17 +362,13 @@ export class V2IntentNeedDto {
       'The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today).',
   })
   description?: string;
-}
 
-export class V2IntentUrgencyDto {
-  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
-  value: string;
-
-  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
-  source: 'caller' | 'inferred' | 'default';
-
-  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
-  state: 'use' | 'ask' | 'drop';
+  @ApiProperty({
+    type: V2IntentUrgencyDto,
+    description:
+      'How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.',
+  })
+  urgency: V2IntentUrgencyDto;
 }
 
 export class V2IntentTaxonomyDto {
