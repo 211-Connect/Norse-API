@@ -44,6 +44,7 @@ export default () => ({
   // Need boost on hybrid search (ISS-2745); on unless `false` (any case; read by envFlag).
   NEED_BOOST_ENABLED: process.env.NEED_BOOST_ENABLED,
   URGENCY_BOOST_ENABLED: process.env.URGENCY_BOOST_ENABLED,
+  V2_POPULATION_WEIGHT_ENABLED: process.env.V2_POPULATION_WEIGHT_ENABLED,
   // One switch for all /v2/search routes (ISS-2499); on only for the exact string `true`.
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
   // Timeout of the /v2/search classify call, in ms (integer; default 1000).
