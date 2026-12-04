@@ -21,7 +21,6 @@ const base = (): AnswerCacheRequest => ({
     limit: 25,
   }),
   cutoffWindow: false,
-  crisisRanking: false,
   crisisPool: CRISIS_POOL,
 });
 
@@ -38,8 +37,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 3', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(3);
+  it('uses key version 4', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(4);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -99,7 +98,6 @@ describe('answerCacheKey', () => {
       body(1),
       body(2),
       { ...base(), cutoffWindow: true },
-      { ...base(), crisisRanking: true },
       { ...base(), crisisPool: { ...CRISIS_POOL, cutoff: 0.4 } },
       { ...base(), crisisPool: { ...CRISIS_POOL, grade: 0.25 } },
     ].map(answerCacheKey);

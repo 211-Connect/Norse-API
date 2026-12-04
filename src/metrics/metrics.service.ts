@@ -86,6 +86,8 @@ export class MetricsService {
   private readonly downstreamDurationHistogram: Histogram<string>;
   private readonly cacheRequestsCounter: Counter<string>;
 
+  private readonly crisisPoolCounter: Counter<string>;
+
   constructor() {
     collectDefaultMetrics({ register });
 
@@ -125,6 +127,13 @@ export class MetricsService {
       name: 'norse_cache_requests_total',
       help: 'Total cache accesses by result',
       labelNames: ['cache', 'result'],
+      registers: [register],
+    });
+
+    this.crisisPoolCounter = this.createOrGetCounter({
+      name: 'norse_crisis_pool_total',
+      help: 'Crisis pin reads by path: graded pool or fallback to taxonomy pins',
+      labelNames: ['path'],
       registers: [register],
     });
   }
@@ -226,6 +235,10 @@ export class MetricsService {
   /**
    * Records one cache access outcome.
    */
+  recordCrisisPool(path: 'graded' | 'empty_pool' | 'error'): void {
+    this.crisisPoolCounter.inc({ path });
+  }
+
   recordCacheAccess(cache: CacheName, result: CacheResult): void {
     this.cacheRequestsCounter.inc({ cache, result });
   }

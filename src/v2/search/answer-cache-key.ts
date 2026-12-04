@@ -5,14 +5,13 @@ import { RULES_VERSION } from '../rules';
 import { CrisisPoolSettings } from './crisis-pool';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 
-export const ANSWER_CACHE_KEY_VERSION = 3;
+export const ANSWER_CACHE_KEY_VERSION = 4;
 
 export interface AnswerCacheRequest {
   headers: HeadersDto;
   query: V2SearchQueryDto;
   body?: SearchResourcesBodyDto;
   cutoffWindow: boolean;
-  crisisRanking: boolean;
   crisisPool: CrisisPoolSettings;
 }
 
@@ -28,7 +27,6 @@ export const answerCacheKey = ({
   query,
   body,
   cutoffWindow,
-  crisisRanking,
   crisisPool,
 }: AnswerCacheRequest): string => {
   const request = JSON.stringify(
@@ -36,7 +34,6 @@ export const answerCacheKey = ({
       keyVersion: ANSWER_CACHE_KEY_VERSION,
       rulesVersion: RULES_VERSION,
       cutoffWindow,
-      crisisRanking,
       crisisPoolCutoff: crisisPool.cutoff,
       crisisPoolGrade: crisisPool.grade,
       locale: headers['accept-language'],

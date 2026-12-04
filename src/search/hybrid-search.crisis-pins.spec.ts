@@ -1,4 +1,5 @@
 import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
+import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -21,6 +22,17 @@ const taxonomyResponse = {
   },
 };
 
+const privateLabels = {
+  crisis_p: 0.9,
+  crisis_service: true,
+  crisis_probability: 0.8,
+  crisis_version: 'c1',
+  elig_status: 'ok',
+  elig_codes: ['E-AGE-01'],
+  elig_version: 'e1',
+  sune_needs: ['N-FOD'],
+};
+
 const mainResponse = {
   took: 5,
   timed_out: false,
@@ -33,7 +45,12 @@ const mainResponse = {
         _id: 'doc-1',
         _score: 42,
         sort: [1.7e38, 7],
-        _source: { name: 'Shelter', facets: {}, facets_en: {} },
+        _source: {
+          name: 'Shelter',
+          facets: {},
+          facets_en: {},
+          ...privateLabels,
+        },
       },
     ],
   },
@@ -52,6 +69,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let crisisFails: boolean;
   let nineEightEightIds: string[];
   let lineIds: string[];
+  let metricsMock: ReturnType<typeof createMetricsServiceMock>;
   let poolList: string[];
   let poolFails: boolean;
   let poolCrisisP: Record<string, unknown>;
@@ -152,7 +170,12 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
             hits: idsFilter.ids.values.map((id: string) => ({
               _index: 'hybrid_search_resources_en',
               _id: id,
-              _source: { name: id, facets: {}, facets_en: {} },
+              _source: {
+                name: id,
+                facets: {},
+                facets_en: {},
+                ...privateLabels,
+              },
             })),
           },
         });
@@ -198,7 +221,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
             deleteMany: jest.fn().mockResolvedValue(undefined),
           },
         },
-        { provide: MetricsService, useValue: createMetricsServiceMock() },
+        { provide: MetricsService, useValue: metricsMock },
       ],
     }).compile();
 
@@ -231,6 +254,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     requests.find((r) => r.size === 25 && r.min_score == null);
 
   beforeEach(async () => {
+    metricsMock = createMetricsServiceMock();
     fusedList = ['a', 'b', 'c', 'd'];
     plainCrisisIds = ['x1', 'x2', 'x3', 'x4'];
     selfHarmCrisisIds = ['x1', 'x2', 'x3'];
@@ -263,6 +287,17 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       'd',
     ]);
     expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+  });
+
+  it('a v2 answer carries no crisis_*, elig_* or sune_* key on any hit', async () => {
+    const result = await run({
+      crisisPins: { count: 3, preferSelfHarm: true },
+    });
+    const text = JSON.stringify(result);
+    expect(text).toContain('"name"');
+    for (const name of Object.keys(privateLabels)) {
+      expect(text).not.toContain(`"${name}"`);
+    }
   });
 
   it('sends no crisis query and returns no crisisPinned without the option', async () => {
@@ -508,6 +543,23 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       const result = await run({ crisisPins: { ...poolPins, pool } });
       expect(result.crisisPinned).toEqual(plain.crisisPinned);
       expect(result.crisisPinsFailed).toBeUndefined();
+    });
+
+    it('an empty pool logs one warning and counts empty_pool', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      poolList = [];
+      await run({ crisisPins: { ...poolPins, pool } });
+      const poolWarnings = warn.mock.calls.filter(([m]) =>
+        String(m).startsWith('crisis pool empty'),
+      );
+      expect(poolWarnings).toHaveLength(1);
+      expect(metricsMock.recordCrisisPool.mock.calls).toEqual([['empty_pool']]);
+      warn.mockRestore();
+    });
+
+    it('a graded pool counts graded', async () => {
+      await run({ crisisPins: { ...poolPins, pool } });
+      expect(metricsMock.recordCrisisPool.mock.calls).toEqual([['graded']]);
     });
 
     it('falls back to the plain crisis pins and marks the response degraded when a pool list throws', async () => {

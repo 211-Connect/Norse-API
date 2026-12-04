@@ -93,7 +93,6 @@ function build(opts: {
   searchPins?: jest.Mock;
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
-  crisisRanking?: string;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -121,7 +120,6 @@ function build(opts: {
     { searchPins } as unknown as SearchService,
     {
       get: (k: string) => {
-        if (k === 'V2_CRISIS_RANKING') return opts.crisisRanking;
         if (k === 'V2_CUTOFF_WINDOW') return opts.cutoffWindow;
         return undefined;
       },
@@ -3140,12 +3138,10 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     classifyResult: ClassifyResult,
     over: Partial<V2SearchQueryDto> = {},
     search?: jest.Mock,
-    crisisRanking?: string,
   ) => {
     const built = build({
       classify: jest.fn().mockResolvedValue(classifyResult),
       search,
-      crisisRanking,
     });
     return {
       ...built,
@@ -3159,19 +3155,16 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
   it('popup band: searchHybrid gets crisisPins count 3 preferring self-harm', async () => {
     const { searchHybrid, result } = run(withEmergency(0.9));
     await result;
-    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toMatchObject({
       count: 3,
       preferSelfHarm: true,
+      lines: true,
+      pool: { cutoff: 0.3, grade: 0.15 },
     });
   });
 
-  it('flag on: crisisPins has lines and the drop codes for the text', async () => {
-    const { searchHybrid, result } = run(
-      withEmergency(0.9),
-      {},
-      undefined,
-      'true',
-    );
+  it('crisisPins has lines and the drop codes for the text', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.9), {}, undefined);
     await result;
     const pins = searchHybrid.mock.calls[0][0].crisisPins;
     expect(pins.lines).toBe(true);
@@ -3180,13 +3173,8 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     );
   });
 
-  it('flag on: crisisPins carries the global pool, cutoff 0.3 and grade 0.15', async () => {
-    const { searchHybrid, result } = run(
-      withEmergency(0.9),
-      {},
-      undefined,
-      'true',
-    );
+  it('crisisPins carries the global pool, cutoff 0.3 and grade 0.15', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.9), {}, undefined);
     await result;
     expect(searchHybrid.mock.calls[0][0].crisisPins.pool).toEqual({
       cutoff: 0.3,
@@ -3194,31 +3182,16 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     });
   });
 
-  it('flag on: the drop codes follow the query text', async () => {
+  it('the drop codes follow the query text', async () => {
     const { searchHybrid, result } = run(
       withEmergency(0.9),
       { query: 'hospice for my dad, i want to die' },
       undefined,
-      'true',
     );
     await result;
     expect(searchHybrid.mock.calls[0][0].crisisPins.dropCodes).not.toContain(
       'LT-3000',
     );
-  });
-
-  it("flag off: crisisPins is today's object", async () => {
-    const { searchHybrid, result } = run(
-      withEmergency(0.9),
-      {},
-      undefined,
-      'false',
-    );
-    await result;
-    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
-      count: 3,
-      preferSelfHarm: true,
-    });
   });
 
   it('soft band: no crisisPins', async () => {
@@ -3230,9 +3203,11 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
   it('caller urgency U-0: crisisPins', async () => {
     const { searchHybrid, result } = run(okResult({}), { urgency: 'U-0' });
     await result;
-    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toMatchObject({
       count: 3,
       preferSelfHarm: true,
+      lines: true,
+      pool: { cutoff: 0.3, grade: 0.15 },
     });
   });
 

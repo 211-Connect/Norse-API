@@ -83,10 +83,7 @@ import {
   fuzzyFallbackFor,
   needsTypoClauses,
 } from './internal/text-matching/fuzzy-match';
-import {
-  SUNE_ENRICHMENT_FIELDS,
-  stripEnrichment,
-} from './internal/enrichment-fields';
+import { stripEnrichment } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
   getOrSetComplete,
@@ -2132,7 +2129,7 @@ export class HybridSearchService {
         }),
       ]);
       if (fused.ids === undefined || fused.ids.length === 0) {
-        return await this.fetchCrisisPins(args.fallback);
+        return await this.fallbackFromEmptyCrisisPool(args.fallback, index);
       }
       const response = await this.metrics.observeDownstream(
         'elasticsearch',
@@ -2168,14 +2165,27 @@ export class HybridSearchService {
         if (key !== undefined) args.keysOut?.set(id, key);
       }
       if (graded.length === 0) {
-        return await this.fetchCrisisPins(args.fallback);
+        return await this.fallbackFromEmptyCrisisPool(args.fallback, index);
       }
+      this.metrics.recordCrisisPool('graded');
       return [...nineEightEight, ...graded];
     } catch (error) {
       noteDegraded();
+      this.metrics.recordCrisisPool('error');
       this.logger.warn(`crisis pool failed: ${(error as Error).message}`);
       return this.fetchCrisisPins(args.fallback);
     }
+  }
+
+  private fallbackFromEmptyCrisisPool(
+    fallback: Parameters<HybridSearchService['fetchCrisisPins']>[0],
+    index: string,
+  ): Promise<string[] | null> {
+    this.metrics.recordCrisisPool('empty_pool');
+    this.logger.warn(
+      `crisis pool empty on ${index}: no ids at crisis_p cutoff (no labels, or a list failed), using taxonomy pins`,
+    );
+    return this.fetchCrisisPins(fallback);
   }
 
   private async fetchCrisisPins(args: {

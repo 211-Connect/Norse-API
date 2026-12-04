@@ -10,7 +10,6 @@ import {
   isBoostableUrgency,
   NeedScore,
 } from 'src/search/hybrid-search.service';
-import { envFlag } from '../../common/config/configuration';
 import * as rules from '../rules';
 import { MATCH, Match, matchOf } from '../rules/match';
 import { nameWords } from 'src/search/internal/name-match/name-match';
@@ -315,10 +314,6 @@ export class V2SearchService {
     private readonly answerCache: V2AnswerCache,
   ) {}
 
-  private crisisRanking(): boolean {
-    return envFlag(this.configService.get<string>('V2_CRISIS_RANKING'), false);
-  }
-
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
     return nameWords(contentWords(text, headers['accept-language'] || 'en'));
@@ -545,7 +540,6 @@ export class V2SearchService {
     const key = answerCacheKey({
       ...args,
       cutoffWindow,
-      crisisRanking: this.crisisRanking(),
       crisisPool: CRISIS_POOL,
     });
     const stored = await this.answerCache.read(key, args.query.query);
@@ -661,8 +655,8 @@ export class V2SearchService {
       decision,
       rulesRequest,
       signals,
-      this.crisisRanking() ? { text } : undefined,
-      this.crisisRanking() ? CRISIS_POOL : undefined,
+      { text },
+      CRISIS_POOL,
     );
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).

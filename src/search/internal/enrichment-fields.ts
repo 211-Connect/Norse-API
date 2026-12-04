@@ -9,14 +9,25 @@ export const SUNE_ENRICHMENT_FIELDS = [
   'sune_need_weights',
   'sune_urgency_weights',
   'sune_scorecard_version',
-  'crisis_p',
-  'crisis_service',
 ] as const;
 
-/** Returns a shallow copy of `source` without the SUNE enrichment fields. */
+/** Every Dagster label family is private by prefix, so a new field in a family needs no code change here. */
+export const PRIVATE_FIELD_PREFIXES = ['crisis_', 'elig_'] as const;
+
+/** The one strip list: `_source` excludes for ES and the keys `stripEnrichment` deletes. */
+export const PRIVATE_SOURCE_EXCLUDES: string[] = [
+  ...SUNE_ENRICHMENT_FIELDS,
+  ...PRIVATE_FIELD_PREFIXES.map((prefix) => `${prefix}*`),
+];
+
+const isPrivateField = (field: string): boolean =>
+  (SUNE_ENRICHMENT_FIELDS as readonly string[]).includes(field) ||
+  PRIVATE_FIELD_PREFIXES.some((prefix) => field.startsWith(prefix));
+
+/** Returns a shallow copy of `source` without the SUNE, crisis_* and elig_* fields. */
 export function stripEnrichment<T extends object | undefined>(source: T): T {
   if (source === undefined || source === null) return source;
-  const copy = { ...source } as Record<string, unknown>;
-  for (const field of SUNE_ENRICHMENT_FIELDS) delete copy[field];
-  return copy as T;
+  return Object.fromEntries(
+    Object.entries(source).filter(([field]) => !isPrivateField(field)),
+  ) as T;
 }
