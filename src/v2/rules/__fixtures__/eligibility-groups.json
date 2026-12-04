@@ -1,9 +1,0 @@
-{
-  "VET": "E-VET",
-  "CHILD": "AGE-CHILD",
-  "OLDER": "AGE-OLDER",
-  "HIV": "E-DIS-05:hiv",
-  "CANCER": "E-DIS-05:cancer",
-  "TRIBAL": "E-ID-02",
-  "DIS": "E-DIS"
-}

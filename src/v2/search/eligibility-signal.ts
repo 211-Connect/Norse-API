@@ -1,43 +1,52 @@
 import { SearchClassificationResponse } from 'src/ml-broker/ml-broker-http.service';
-
-export const ELIGIBILITY_GROUPS = [
-  'VET',
-  'CHILD',
-  'OLDER',
-  'HIV',
-  'CANCER',
-  'TRIBAL',
-  'DIS',
-] as const;
-
-export type EligibilityGroup = (typeof ELIGIBILITY_GROUPS)[number];
+import { CUTOFFS } from '../rules/config';
 
 export type EligibilityUnknownCause =
   'error' | 'missing' | 'malformed' | 'failed' | 'ai_off';
 
 export type EligibilitySignal =
-  | { status: 'ok'; groups: EligibilityGroup[] }
+  | { status: 'ok'; codes: string[] }
   | { status: 'unknown'; cause: EligibilityUnknownCause };
+
+interface Trait {
+  code: string;
+  tier: 'tier1' | 'tier2';
+  score: number;
+}
 
 const unknown = (cause: EligibilityUnknownCause): EligibilitySignal => ({
   status: 'unknown',
   cause,
 });
 
-const isGroup = (value: unknown): value is EligibilityGroup =>
-  (ELIGIBILITY_GROUPS as readonly unknown[]).includes(value);
+const isTrait = (value: unknown): value is Trait => {
+  if (value === null || typeof value !== 'object') return false;
+  const { code, tier, score } = value as Record<string, unknown>;
+  return (
+    typeof code === 'string' &&
+    (tier === 'tier1' || tier === 'tier2') &&
+    typeof score === 'number' &&
+    Number.isFinite(score)
+  );
+};
 
-/** The eligibility groups ml-broker named for the query; anything off is unknown. */
+const isNamed = (trait: Trait): boolean =>
+  trait.score >= CUTOFFS.eligibility[trait.tier];
+
+/** The eligibility codes ml-broker named for the query; anything off is unknown. */
 export function eligibilityOf(
   body: SearchClassificationResponse,
 ): EligibilitySignal {
   const field: unknown = body.eligibility;
   if (field === undefined || field === null) return unknown('missing');
   if (typeof field !== 'object') return unknown('malformed');
-  const { status, groups } = field as { status?: unknown; groups?: unknown };
+  const { status, traits } = field as { status?: unknown; traits?: unknown };
   if (status === 'error') return unknown('error');
-  if (status !== 'ok' || !Array.isArray(groups) || !groups.every(isGroup)) {
+  if (status !== 'ok' || !Array.isArray(traits) || !traits.every(isTrait)) {
     return unknown('malformed');
   }
-  return { status: 'ok', groups: [...new Set(groups)] };
+  return {
+    status: 'ok',
+    codes: [...new Set(traits.filter(isNamed).map((t) => t.code))],
+  };
 }

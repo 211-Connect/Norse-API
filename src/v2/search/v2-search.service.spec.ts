@@ -3489,7 +3489,7 @@ describe('V2SearchService eligibility demote', () => {
     okResult({}, { eligibility: groups });
   const VET_OK: ClassifyResult['eligibility'] = {
     status: 'ok',
-    groups: ['VET', 'HIV'],
+    codes: ['E-VET', 'E-DIS-05:hiv'],
   };
   const ON: SearchConfigCache = { eligibility_demote: 'on' };
 
@@ -3538,7 +3538,7 @@ describe('V2SearchService eligibility demote', () => {
 
   it('sends an empty values list when on and ok with no groups', async () => {
     const { searchHybrid } = await run(
-      eligible({ status: 'ok', groups: [] }),
+      eligible({ status: 'ok', codes: [] }),
       ON,
     );
     expect(searchHybrid.mock.calls[0][0].eligibility).toEqual({ values: [] });
@@ -3602,6 +3602,6 @@ describe('V2SearchService eligibility demote', () => {
     }
     expect(attrs['v2.eligibility.status']).toBe('ok');
     expect(attrs['v2.eligibility.cause']).toBe('none');
-    expect(attrs['v2.eligibility.group_count']).toBe(2);
+    expect(attrs['v2.eligibility.code_count']).toBe(2);
   });
 });

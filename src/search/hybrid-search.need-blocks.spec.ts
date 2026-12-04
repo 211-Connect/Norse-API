@@ -327,6 +327,8 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
           'elig_status',
           'elig_restrictions',
           'elig_specializes',
+          'elig_codes',
+          'elig_specializes_weights',
           'elig_version',
         ],
       });

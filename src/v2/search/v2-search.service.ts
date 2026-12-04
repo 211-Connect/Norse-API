@@ -12,7 +12,6 @@ import {
 } from 'src/search/hybrid-search.service';
 import { envFlag } from '../../common/config/configuration';
 import * as rules from '../rules';
-import { ELIGIBILITY_GROUP_VALUE } from '../rules/config';
 import * as legacyRules from '../rules/legacy';
 import { MATCH, Match, matchOf } from '../rules/match';
 import { nameWords } from 'src/search/internal/name-match/name-match';
@@ -702,8 +701,8 @@ export class V2SearchService {
       'v2.eligibility.status': eligibility.status,
       'v2.eligibility.cause':
         eligibility.status === 'unknown' ? eligibility.cause : 'none',
-      'v2.eligibility.group_count':
-        eligibility.status === 'ok' ? eligibility.groups.length : 0,
+      'v2.eligibility.code_count':
+        eligibility.status === 'ok' ? eligibility.codes.length : 0,
     });
 
     const hybridCall: HybridCall = {
@@ -717,7 +716,7 @@ export class V2SearchService {
       ...(eligibilityOn &&
         eligibility.status === 'ok' && {
           eligibility: {
-            values: eligibility.groups.map((g) => ELIGIBILITY_GROUP_VALUE[g]),
+            values: eligibility.codes,
           },
         }),
       // Question rule v1 only: a tenant with no need tags counts as "not

@@ -1,3 +1,11 @@
+import {
+  childrenOf,
+  siblingsOf,
+  TreeCode,
+  treeCodeOf,
+} from './eligibility-codes';
+import { parseCardItem } from './eligibility-item';
+
 export interface EligibilityFields {
   elig_status?: string;
   elig_restrictions?: string[];
@@ -7,6 +15,9 @@ export interface EligibilityDemoteSettings {
   step: number;
   floor: number;
   groups: readonly string[];
+  parentCredit?: Readonly<Record<string, number>>;
+  siblingCredit?: Readonly<Record<string, number>>;
+  cardQ?: boolean;
 }
 
 export const ELIGIBILITY_SOURCE_FIELDS = [
@@ -19,19 +30,18 @@ export const ELIGIBILITY_PRIVATE_FIELDS = [
   'elig_status',
   'elig_restrictions',
   'elig_specializes',
+  'elig_codes',
+  'elig_specializes_weights',
   'elig_version',
 ] as const;
 
 const CHILD_MAX_BELOW = 18;
 const OLDER_MIN = 50;
 const AGE_ITEM = /^AGE:(\d*)-(\d*)$/;
+const LAUNCH_CREDIT = 1;
 
-const settingValueOf = (item: string): string | undefined => {
-  if (/^E-VET(-\d+)?$/.test(item)) return 'E-VET';
-  if (/^E-DIS-0[1-3]$/.test(item)) return 'E-DIS';
-  if (item === 'E-DIS-05:hiv' || item === 'E-DIS-05:cancer') return item;
-  if (item === 'E-ID-02') return item;
-  const age = AGE_ITEM.exec(item);
+const ageValueOf = (code: string): string | undefined => {
+  const age = AGE_ITEM.exec(code);
   if (!age) return undefined;
   const min = age[1] === '' ? undefined : Number(age[1]);
   const max = age[2] === '' ? undefined : Number(age[2]);
@@ -40,19 +50,49 @@ const settingValueOf = (item: string): string | undefined => {
   return undefined;
 };
 
-const itemMet = (
-  item: string,
+const treeEntryOf = (code: string): TreeCode | undefined => {
+  const ageValue = ageValueOf(code);
+  return treeCodeOf(ageValue ?? code);
+};
+
+const cardIsMet = (entry: TreeCode, named: ReadonlySet<string>): boolean =>
+  named.has(entry.code) ||
+  childrenOf(entry.code).some((child) => named.has(child.code));
+
+const partialMiss = (
+  entry: TreeCode,
   named: ReadonlySet<string>,
+  settings: EligibilityDemoteSettings,
+): number => {
+  if (entry.tier === 'tier1' || entry.parent === null) return 1;
+  const parentCredit = settings.parentCredit?.[entry.group] ?? LAUNCH_CREDIT;
+  const siblingCredit = settings.siblingCredit?.[entry.group] ?? LAUNCH_CREDIT;
+  const parentNamed = named.has(entry.parent);
+  const siblingNamed = siblingsOf(entry).some((s) => named.has(s.code));
+  return Math.min(
+    parentNamed ? 1 - parentCredit : 1,
+    siblingNamed ? 1 - siblingCredit : 1,
+  );
+};
+
+const itemUnmet = (
+  raw: string,
+  named: ReadonlySet<string>,
+  settings: EligibilityDemoteSettings,
   groups: ReadonlySet<string>,
-): boolean => {
-  const value = settingValueOf(item);
-  if (value === undefined || !groups.has(value)) return true;
-  return named.has(value);
+): number => {
+  const { code, q } = parseCardItem(raw);
+  const entry = treeEntryOf(code);
+  if (!entry || !groups.has(entry.group)) return 0;
+  if (cardIsMet(entry, named)) return 0;
+  const weight = settings.cardQ ? q : 1;
+  return partialMiss(entry, named, settings) * weight;
 };
 
 const clauseUnmet = (
   clause: string,
   named: ReadonlySet<string>,
+  settings: EligibilityDemoteSettings,
   groups: ReadonlySet<string>,
 ): number => {
   const items = clause
@@ -60,7 +100,7 @@ const clauseUnmet = (
     .map((i) => i.trim())
     .filter(Boolean);
   if (items.length === 0) return 0;
-  return items.some((i) => itemMet(i, named, groups)) ? 0 : 1;
+  return Math.min(...items.map((i) => itemUnmet(i, named, settings, groups)));
 };
 
 const demoteStrength = (
@@ -73,7 +113,10 @@ const demoteStrength = (
   if (!Array.isArray(fields.elig_restrictions)) return 0;
   const unmet = fields.elig_restrictions
     .filter((c): c is string => typeof c === 'string')
-    .reduce((sum, clause) => sum + clauseUnmet(clause, named, groups), 0);
+    .reduce(
+      (sum, clause) => sum + clauseUnmet(clause, named, settings, groups),
+      0,
+    );
   return Math.min(1 - settings.floor, settings.step * unmet);
 };
 

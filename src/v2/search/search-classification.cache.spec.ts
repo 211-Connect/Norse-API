@@ -205,7 +205,7 @@ describe('SearchClassificationClient cache', () => {
   it('does not store an eligibility error and fetches again', async () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse(
-        brokerBody({ eligibility: { status: 'error', groups: [] } }),
+        brokerBody({ eligibility: { status: 'error', traits: [] } }),
       ),
     );
     const client = build();
@@ -219,7 +219,7 @@ describe('SearchClassificationClient cache', () => {
   it('does not store a malformed eligibility field', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
-        brokerBody({ eligibility: { status: 'ok', groups: 'VET' } }),
+        brokerBody({ eligibility: { status: 'ok', traits: 'E-VET' } }),
       ),
     );
     await build().classify('rent help', 't1');
@@ -236,15 +236,20 @@ describe('SearchClassificationClient cache', () => {
   it('stores an ok eligibility and returns it from the cache', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
-        brokerBody({ eligibility: { status: 'ok', groups: ['VET'] } }),
+        brokerBody({
+          eligibility: {
+            status: 'ok',
+            traits: [{ code: 'E-VET', tier: 'tier1', score: 0.9 }],
+          },
+        }),
       ),
     );
     const client = build();
     await client.classify('rent help', 't1');
     const b = await client.classify('rent help', 't1');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(b.eligibility).toEqual({ status: 'ok', groups: ['VET'] });
-    expect(sets.every(([key]) => key.startsWith('classify:v3:'))).toBe(true);
+    expect(b.eligibility).toEqual({ status: 'ok', codes: ['E-VET'] });
+    expect(sets.every(([key]) => key.startsWith('classify:v4:'))).toBe(true);
   });
 
   it('reads a cached value without eligibility as unknown missing', async () => {

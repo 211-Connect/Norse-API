@@ -1,4 +1,8 @@
+import { existsSync, readFileSync } from 'fs';
+import { join } from 'path';
+import { ELIGIBILITY_TREE_GROUPS } from './eligibility-codes';
 import {
+  ELIGIBILITY_PRIVATE_FIELDS,
   eligibilityWeights,
   ELIGIBILITY_SOURCE_FIELDS,
   EligibilityFields,
@@ -119,5 +123,144 @@ describe('eligibilityWeights', () => {
       SETTINGS,
     );
     expect([...w.keys()]).toEqual(['a']);
+  });
+});
+
+describe('eligibilityWeights with the tier tree', () => {
+  const withCredits = (
+    parent: number,
+    sibling: number,
+    extra: Partial<typeof SETTINGS & { cardQ: boolean }> = {},
+  ) => ({
+    ...SETTINGS,
+    parentCredit: Object.fromEntries(
+      ELIGIBILITY_TREE_GROUPS.map((g) => [g, parent]),
+    ),
+    siblingCredit: Object.fromEntries(
+      ELIGIBILITY_TREE_GROUPS.map((g) => [g, sibling]),
+    ),
+    ...extra,
+  });
+  const weight = (
+    fields: EligibilityFields,
+    values: string[],
+    settings = withCredits(1, 1),
+  ): number =>
+    eligibilityWeights(new Map([['a', fields]]), values, settings).get('a') ??
+    1;
+
+  it('gates on a bare E-DIS card for a non-disabled query', () => {
+    expect(weight(labelled('E-DIS'), [])).toBeCloseTo(0.4);
+    expect(weight(labelled('E-DIS'), ['E-VET'])).toBeCloseTo(0.4);
+  });
+
+  it('meets a bare E-DIS card with E-DIS or any child', () => {
+    expect(weight(labelled('E-DIS'), ['E-DIS'])).toBe(1);
+    expect(weight(labelled('E-DIS'), ['E-DIS-03'])).toBe(1);
+  });
+
+  it('applies the sibling credit to a card Tier 2 with a sibling named', () => {
+    const card = labelled('E-DIS-02');
+    expect(weight(card, ['E-DIS-03'], withCredits(1, 0))).toBeCloseTo(0.4);
+    expect(weight(card, ['E-DIS-03'], withCredits(1, 0.5))).toBeCloseTo(0.7);
+    expect(weight(card, ['E-DIS-03'], withCredits(1, 1))).toBe(1);
+  });
+
+  it('applies the parent credit when the query names only the parent', () => {
+    const card = labelled('E-DIS-02');
+    expect(weight(card, ['E-DIS'], withCredits(0, 0))).toBeCloseTo(0.4);
+    expect(weight(card, ['E-DIS'], withCredits(0.5, 0))).toBeCloseTo(0.7);
+    expect(weight(card, ['E-DIS'], withCredits(1, 0))).toBe(1);
+  });
+
+  it('meets the same code with no miss at any credit', () => {
+    expect(weight(labelled('E-DIS-02'), ['E-DIS-02'], withCredits(0, 0))).toBe(
+      1,
+    );
+  });
+
+  it('reads q only when card q is on', () => {
+    const card = labelled('E-VET-01@0.5');
+    expect(weight(card, [], withCredits(1, 1))).toBeCloseTo(0.4);
+    expect(weight(card, [], withCredits(1, 1, { cardQ: true }))).toBeCloseTo(
+      0.7,
+    );
+  });
+
+  it('scales a credit miss by q when card q is on', () => {
+    const card = labelled('E-DIS-02@0.5');
+    expect(
+      weight(card, ['E-DIS-03'], withCredits(1, 0.5, { cardQ: true })),
+    ).toBeCloseTo(1 - 0.6 * 0.25);
+  });
+
+  it.each(['E-VET-01@abc', 'E-VET-01@', 'E-VET-01@1.5', 'E-VET-01@-0.2'])(
+    'reads %s as q = 1',
+    (item) => {
+      expect(
+        weight(labelled(item), [], withCredits(1, 1, { cardQ: true })),
+      ).toBeCloseTo(0.4);
+    },
+  );
+
+  it('reads an age item with a q suffix', () => {
+    const settings = withCredits(1, 1, { cardQ: true });
+    expect(weight(labelled('AGE:62-@0.95'), [], settings)).toBeCloseTo(
+      1 - 0.6 * 0.95,
+    );
+    expect(weight(labelled('AGE:62-@0.95'), ['AGE-OLDER'], settings)).toBe(1);
+  });
+
+  it('ignores a code that is not in the tree', () => {
+    expect(weight(labelled('E-ZZ-99@0.5'), [])).toBe(1);
+  });
+
+  it('takes the least miss over the items of a clause', () => {
+    expect(weight(labelled('E-VET-01|E-DIS-02'), ['E-DIS-02'])).toBe(1);
+    expect(weight(labelled('E-VET-01|E-DIS-02'), [])).toBeCloseTo(0.4);
+  });
+});
+
+describe('dagster es_fields format', () => {
+  const settings = { ...SETTINGS };
+  const weightOf = (restriction: string, values: string[]) =>
+    eligibilityWeights(
+      new Map([['a', labelled(restriction)]]),
+      values,
+      settings,
+    ).get('a') ?? 1;
+
+  it.each([
+    ['E-DIS-02|E-DIS-03', ['E-DIS-03'], 1],
+    ['E-DIS-02|E-DIS-03', [], 0.4],
+    ['AGE:62-', ['AGE-OLDER'], 1],
+    ['AGE:62-', [], 0.4],
+    ['E-VET-01@0.80', ['E-VET-01'], 1],
+    ['E-VET-01@0.80', [], 0.4],
+  ])('reads %s with query %j', (restriction, values, expected) => {
+    expect(weightOf(restriction, values)).toBeCloseTo(expected);
+  });
+});
+
+describe('eligibility tree copy', () => {
+  const copy = join(__dirname, 'eligibility-tree.json');
+  const dagsterCopy =
+    '/Users/Wimbazu_1/02_Dev/04_c211/DagsterWorktree-elig-a/lib/enrichments/eligibility-tree.json';
+
+  (existsSync(dagsterCopy) ? it : it.skip)(
+    'equals the dagster tree byte for byte',
+    () => {
+      expect(readFileSync(copy).equals(readFileSync(dagsterCopy))).toBe(true);
+    },
+  );
+
+  it('hides the new label fields from responses', () => {
+    expect(ELIGIBILITY_PRIVATE_FIELDS).toEqual(
+      expect.arrayContaining([
+        'elig_codes',
+        'elig_specializes_weights',
+        'elig_specializes',
+      ]),
+    );
   });
 });

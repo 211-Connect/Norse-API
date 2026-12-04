@@ -57,7 +57,7 @@ class UncacheableResult extends Error {
  * carry the query text, which can hold personal data.
  *
  * Cache: a result with both signals ok is stored in Redis (RequestCacheService)
- * for 24 h under `classify:v3:{tenant}:{ai}:{model version}:{sha256 of normalized text}`; see
+ * for 24 h under `classify:v4:{tenant}:{ai}:{model version}:{sha256 of normalized text}`; see
  * classify-cache-key.ts. Error results are never stored. Off only when
  * CLASSIFY_CACHE_ENABLED is exactly `false`. The hit flag goes on the active
  * span as `v2.classify.cache_hit`.
