@@ -10,9 +10,7 @@ import {
   isBoostableUrgency,
   NeedScore,
 } from 'src/search/hybrid-search.service';
-import { envFlag } from '../../common/config/configuration';
 import * as rules from '../rules';
-import * as legacyRules from '../rules/legacy';
 import { MATCH, Match, matchOf } from '../rules/match';
 import { nameWords } from 'src/search/internal/name-match/name-match';
 import { hitText } from 'src/search/internal/text-matching/hit-text';
@@ -199,6 +197,17 @@ export function tenantAiClassification(
   return config?.ai_classification === 'off' ? 'off' : 'on';
 }
 
+/**
+ * Tenant setting "relevance cutoff default" (`cutoff_window` in the
+ * `search_config:<tenant>` Redis value). Only exactly `off` is off; missing,
+ * null or unknown is on, so a gap never turns the cut off.
+ */
+export function tenantCutoffWindow(
+  config: SearchConfigCache | null | undefined,
+): boolean {
+  return config?.cutoff_window !== 'off';
+}
+
 const MAX_HOTLINES = 4;
 
 /**
@@ -225,29 +234,6 @@ export function tenantHotlines(
 }
 
 type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
-
-/**
- * The rules engine for this request. `V2_QUESTION_RULE_V1=true` runs the
- * question rule v1 (`../rules`); anything else runs the verbatim copy of
- * development's engine (`../rules/legacy`), so "off" is today's behavior.
- * The legacy types differ a little: the cast is at this boundary.
- */
-type RulesEngine = Pick<
-  typeof rules,
-  'decide' | 'finalize' | 'isWeakMatch' | 'weakMatchDecision'
->;
-const NEW_ENGINE: RulesEngine = rules;
-const legacyEngine = legacyRules as unknown as RulesEngine;
-// Development's finalize takes `{ counts, strong_text_match }`; the field is
-// not in the new input. The wrapper adds it (always false), at the cast boundary.
-const LEGACY_ENGINE: RulesEngine = {
-  ...legacyEngine,
-  finalize: (decision, input) =>
-    legacyEngine.finalize(decision, {
-      counts: input.counts,
-      strong_text_match: false,
-    } as FinalizeInput),
-};
 
 /** The texts of a result page's top hits. */
 export function topTexts(response: {
@@ -327,24 +313,9 @@ export class V2SearchService {
     private readonly answerCache: V2AnswerCache,
   ) {}
 
-  /** Question rule v1 switch, read per request (off = development's engine). */
-  private ruleV1(): boolean {
-    return envFlag(
-      this.configService.get<string>('V2_QUESTION_RULE_V1'),
-      false,
-    );
-  }
-
-  /** Weak match shows the closest results instead of 0; unset = on. */
-  private weakFallback(): boolean {
-    return envFlag(this.configService.get<string>('V2_WEAK_FALLBACK'), true);
-  }
-
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
-    return this.ruleV1()
-      ? nameWords(contentWords(text, headers['accept-language'] || 'en'))
-      : [];
+    return nameWords(contentWords(text, headers['accept-language'] || 'en'));
   }
 
   /**
@@ -385,6 +356,10 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
+    // Read for an empty query too: the ranking below uses the same settings.
+    const searchConfig = await this.tenantConfig.getSearchConfig(
+      headers['x-tenant-id'],
+    );
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
@@ -394,16 +369,12 @@ export class V2SearchService {
       group_by,
       followers_per_service,
       ...v1Fields
-    } = this.withCutoffDefault(dto);
+    } = this.withCutoffDefault(dto, searchConfig);
     /* eslint-enable @typescript-eslint/no-unused-vars */
     const text = dto.query;
     const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
     let urgencyBoost: HybridCall['urgencyBoost'];
-    // Read for an empty query too: the ranking below uses the same settings.
-    const searchConfig = await this.tenantConfig.getSearchConfig(
-      headers['x-tenant-id'],
-    );
     if (text.trim().length > 0) {
       const decided = await this.classifyAndDecide({
         headers,
@@ -424,6 +395,7 @@ export class V2SearchService {
           ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
+        fusedCutoff: tenantCutoffWindow(searchConfig),
         groupBy: dto.group_by,
         ...(needScores && { needScores }),
         ...(urgencyBoost && { urgencyBoost }),
@@ -453,8 +425,6 @@ export class V2SearchService {
   }) {
     const hasText = text.trim().length > 0;
     const callerNeeds = dto.needs ?? [];
-    const ruleV1 = this.ruleV1();
-    const { decide } = ruleV1 ? NEW_ENGINE : LEGACY_ENGINE;
     // Classify is always on for the request (Lucas 2026-11-18): only the tenant
     // setting can turn the need guess off. Full v2 features only for en and es
     // (Lucas 2026-11-20): any other locale runs with AI classification off (no
@@ -495,10 +465,8 @@ export class V2SearchService {
       passed_needs: dto.passed_needs ?? [],
       urgency: dto.urgency,
       clarify: dto.clarify ?? 'auto',
-      ...(ruleV1 && {
-        query: hasText ? modelText(text) : undefined,
-        content_words: contentWords(text, lang),
-      }),
+      query: hasText ? modelText(text) : undefined,
+      content_words: contentWords(text, lang),
     };
     // One context for every rules call of the request (decide, weak match).
     const tenantContext: rules.TenantContext = {
@@ -507,7 +475,7 @@ export class V2SearchService {
       locale: lang,
     };
     const decision = withSpanSync('v2.rules.decide', () =>
-      decide(rulesRequest, signals, tenantContext),
+      rules.decide(rulesRequest, signals, tenantContext),
     );
 
     const needScores: NeedScore[] = [];
@@ -526,7 +494,6 @@ export class V2SearchService {
       modelVersion: classified?.modelVersion ?? null,
       aiClassification,
       tenantContext,
-      ruleV1,
     };
   }
 
@@ -536,44 +503,45 @@ export class V2SearchService {
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
   }): Promise<V2SearchResponseDto> {
-    const query = this.withCutoffDefault(args.query);
-    return withSpan('v2.search', (span) =>
-      this.runCached({ ...args, query }, span),
-    );
+    return withSpan('v2.search', async (span) => {
+      const searchConfig = await this.tenantConfig.getSearchConfig(
+        args.headers['x-tenant-id'],
+      );
+      const query = this.withCutoffDefault(args.query, searchConfig);
+      const result = await this.runCached(
+        { ...args, query },
+        span,
+        tenantCutoffWindow(searchConfig),
+      );
+      return isMarkedNotStorable(searchConfig)
+        ? markNotStorable(result)
+        : result;
+    });
   }
 
-  private cutoffWindowEnabled(): boolean {
-    return envFlag(this.configService.get<string>('V2_CUTOFF_WINDOW'), true);
-  }
-
-  /** Absent `relevance_cutoff`: on with the fused cut, else off. An explicit value wins. */
-  private withCutoffDefault(query: V2SearchQueryDto): V2SearchQueryDto {
+  /** Absent `relevance_cutoff`: the tenant setting (default on). An explicit value wins. */
+  private withCutoffDefault(
+    query: V2SearchQueryDto,
+    searchConfig: SearchConfigCache,
+  ): V2SearchQueryDto {
     if (query.relevance_cutoff) return query;
     return {
       ...query,
-      relevance_cutoff: this.cutoffWindowEnabled() ? 'on' : 'off',
+      relevance_cutoff: tenantCutoffWindow(searchConfig) ? 'on' : 'off',
     };
   }
 
   private async runCached(
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
+    cutoffWindow: boolean,
   ): Promise<V2SearchResponseDto> {
-    const key = answerCacheKey({
-      ...args,
-      ruleV1: this.ruleV1(),
-      serviceFold: envFlag(
-        this.configService.get<string>('V2_SERVICE_FOLD'),
-        true,
-      ),
-      cutoffWindow: this.cutoffWindowEnabled(),
-      nearFirst: envFlag(this.configService.get<string>('V2_NEAR_FIRST'), true),
-    });
+    const key = answerCacheKey({ ...args, cutoffWindow });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const { result, degraded } = await runTrackingDegraded(() =>
-      this.run(args, span),
+      this.run(args, span, cutoffWindow),
     );
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
@@ -596,6 +564,7 @@ export class V2SearchService {
       body?: SearchResourcesBodyDto;
     },
     span: Span,
+    cutoffWindow: boolean,
   ): Promise<V2SearchResponseDto> {
     // V2SearchQueryDto guarantees a string: an array or AND/OR object is a 400.
     const text = dto.query;
@@ -634,6 +603,7 @@ export class V2SearchService {
         ...(!hasText && { relevance_cutoff: 'off' }),
       } as SearchResourcesQueryDto,
       rankingVersion: 'v2' as const,
+      fusedCutoff: cutoffWindow,
       groupBy: group_by,
       ...(followers_per_service !== undefined && {
         followersPerService: followers_per_service,
@@ -668,7 +638,6 @@ export class V2SearchService {
       modelVersion,
       aiClassification,
       tenantContext,
-      ruleV1,
     } = await this.classifyAndDecide({
       headers,
       dto,
@@ -710,9 +679,7 @@ export class V2SearchService {
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
-      // Question rule v1 only: a tenant with no need tags counts as "not
-      // counted".
-      ...(ruleV1 && { nullCountsWithoutNeedTags: true }),
+      nullCountsWithoutNeedTags: true,
     };
     // The text-free second call (weak match) starts from this call minus the
     // early handle: the early stage was built for the text query.
@@ -750,13 +717,10 @@ export class V2SearchService {
 
     // Weak match (ISS-2796, Lucas 2026-11-18): the text found nothing the
     // judges trust. Not weak when the search returned no judges.
-    const { finalize, isWeakMatch, weakMatchDecision } = ruleV1
-      ? NEW_ENGINE
-      : LEGACY_ENGINE;
     const crisisPinsApplied = (crisisPinned ?? []).length > 0;
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
     const weak =
-      isWeakMatch({
+      rules.isWeakMatch({
         req: rulesRequest,
         signals,
         ai: aiClassification,
@@ -787,15 +751,13 @@ export class V2SearchService {
     if (weak && callerNeeds.length === 0) {
       // No pick yet: no results, and a no_match question. The counts come
       // from a text-free call over the question's need codes.
-      clarifyDecision = weakMatchDecision(
+      clarifyDecision = rules.weakMatchDecision(
         decision,
         rulesRequest,
         tenantContext,
       );
       const closest =
-        this.weakFallback() &&
-        decision.emergency_band !== 'popup' &&
-        rulesRequest.urgency !== 'U-0';
+        decision.emergency_band !== 'popup' && rulesRequest.urgency !== 'U-0';
       response = emptyResults(firstResponse);
       groupedBy = undefined;
       counts = { total: 0, by_code: null };
@@ -918,12 +880,11 @@ export class V2SearchService {
     let match: Match | undefined;
     // Read for every answer, also a pick after a weak match: the failed list
     // decided that it was weak.
-    const nameFailed =
-      ruleV1 && orgWords.length > 0 && nameClaim?.status !== 'ok';
+    const nameFailed = orgWords.length > 0 && nameClaim?.status !== 'ok';
     // No text (browse): no match; finalize reads it as `spread`.
     // A pick after a weak match dropped the text: the page says nothing about it.
     const weakPick = weak && callerNeeds.length > 0;
-    if (ruleV1 && hasText && !weakPick) {
+    if (hasText && !weakPick) {
       match = matchOf({
         words: rulesRequest.content_words ?? [],
         texts: topPage ? topTexts(response) : [],
@@ -943,40 +904,34 @@ export class V2SearchService {
                   : 'none',
       });
     }
-    // Off: LEGACY_ENGINE reads `counts` only (it adds its own strong_text_match).
-    const finalizeInput: FinalizeInput = ruleV1
-      ? {
-          counts,
-          ...(match && { match }),
-          // The pick has its own results: not the no-results rule.
-          weak: weak && !weakPick,
-        }
-      : { counts };
-    if (ruleV1) {
-      span.setAttribute(
-        'v2.grid_rule',
-        rules.gridRule(clarifyDecision, finalizeInput),
-      );
-    }
+    const finalizeInput: FinalizeInput = {
+      counts,
+      ...(match && { match }),
+      // The pick has its own results: not the no-results rule.
+      weak: weak && !weakPick,
+    };
+    span.setAttribute(
+      'v2.grid_rule',
+      rules.gridRule(clarifyDecision, finalizeInput),
+    );
     // English passes through unchanged; es vi ru ko am zh-hans get a string table.
     const localized = withSpanSync('v2.rules.finalize', () =>
-      localizeClarification(finalize(clarifyDecision, finalizeInput), lang),
+      localizeClarification(
+        rules.finalize(clarifyDecision, finalizeInput),
+        lang,
+      ),
     );
     // Question contract v2 (on): the engine's own measures stay in the trace,
     // not in the response.
-    if (ruleV1) {
-      span.setAttribute(
-        'v2.questions',
-        localized.questions
-          .map((q) =>
-            [q.id, q.importance, q.reason, q.value, q.uncertainty].join('|'),
-          )
-          .join(','),
-      );
-    }
-    const clarification = ruleV1
-      ? toContractClarification(localized)
-      : localized;
+    span.setAttribute(
+      'v2.questions',
+      localized.questions
+        .map((q) =>
+          [q.id, q.importance, q.reason, q.value, q.uncertainty].join('|'),
+        )
+        .join(','),
+    );
+    const clarification = toContractClarification(localized);
 
     const result: V2SearchResponseDto = {
       ...response,
@@ -997,9 +952,7 @@ export class V2SearchService {
           source: n.source,
           state: n.state,
           ...(n.confidence !== undefined && { confidence: n.confidence }),
-          // Need descriptions (ADR 0039 Decision 31) are new behavior: switch on only.
-          ...(ruleV1 &&
-            needDescription(n.code, { locale: tenantContext.locale })),
+          ...needDescription(n.code, { locale: tenantContext.locale }),
         })),
         urgency: {
           value: decision.urgency.value,
@@ -1022,7 +975,7 @@ export class V2SearchService {
     const degraded =
       isMarkedNotStorable(searchConfig) ||
       nameFailed ||
-      (ruleV1 && partial) ||
+      partial ||
       crisisPinsFailed === true;
     return decision.cacheable && !degraded && !weakRanked
       ? result

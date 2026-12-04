@@ -212,7 +212,6 @@ describe('HybridSearchService — early retrieval start', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
-              if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
               if (key === 'EMBEDDING_LOCAL_BASE_URL') return localUrl;
               return undefined;
@@ -244,6 +243,12 @@ describe('HybridSearchService — early retrieval start', () => {
     }).compile();
 
     service = module.get<HybridSearchService>(HybridSearchService);
+    const stage = (service as any).runClassifyIndependentStage.bind(service);
+    jest
+      .spyOn(service as any, 'runClassifyIndependentStage')
+      .mockImplementation((o: any, r: any) =>
+        stage({ ...o, fusedCutoff: false }, r),
+      );
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 

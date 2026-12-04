@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { RequestCacheService } from '../../common/services/cache/request-cache.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import { V2SearchResponseDto } from './dto/v2-search-response.dto';
@@ -31,7 +30,6 @@ export class V2AnswerCache {
   constructor(
     private readonly requestCache: RequestCacheService,
     private readonly metrics: MetricsService,
-    private readonly config: ConfigService,
   ) {}
 
   async read(
@@ -50,12 +48,7 @@ export class V2AnswerCache {
     if (stemEchoesText(answer)) return Promise.resolve();
     return this.requestCache.setMany(
       { [key]: withEchoedText(answer, null) },
-      this.ttlMs(),
+      DEFAULT_V2_ANSWER_CACHE_TTL_MS,
     );
-  }
-
-  private ttlMs(): number {
-    const ms = Number(this.config.get<string>('V2_ANSWER_CACHE_TTL_MS'));
-    return Number.isInteger(ms) && ms > 0 ? ms : DEFAULT_V2_ANSWER_CACHE_TTL_MS;
   }
 }

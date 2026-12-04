@@ -46,21 +46,11 @@ export default () => ({
   URGENCY_BOOST_ENABLED: process.env.URGENCY_BOOST_ENABLED,
   // One switch for all /v2/search routes (ISS-2499); on only for the exact string `true`.
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
-  V2_NEAR_FIRST: process.env.V2_NEAR_FIRST,
-  // Question rule v1 for /v2/search; on only for `true` (any case, no spaces; read by envFlag).
-  V2_QUESTION_RULE_V1: process.env.V2_QUESTION_RULE_V1,
-  // Service fold in the /v2/search fusion; on unless `false` (any case, no spaces; read by envFlag).
-  V2_SERVICE_FOLD: process.env.V2_SERVICE_FOLD,
-  V2_ANSWER_CACHE_TTL_MS: process.env.V2_ANSWER_CACHE_TTL_MS,
   // Timeout of the /v2/search classify call, in ms (integer; default 1000).
   V2_CLASSIFY_TIMEOUT_MS: process.env.V2_CLASSIFY_TIMEOUT_MS,
   // Own sockets and a limit for the Elasticsearch calls of /v2; default in
   // src/common/elasticsearch/v2-isolation.ts.
   ELASTIC_V2_ISOLATION_ENABLED: process.env.ELASTIC_V2_ISOLATION_ENABLED,
-  // ml-broker accepts `emergency_only` on search-classification (ml-broker
-  // PR #20); on only for the exact string `true`.
-  ML_BROKER_EMERGENCY_ONLY_SUPPORTED:
-    process.env.ML_BROKER_EMERGENCY_ONLY_SUPPORTED,
   ML_BROKER_BASE_URL: process.env.ML_BROKER_BASE_URL,
   ML_BROKER_API_KEY: process.env.ML_BROKER_API_KEY,
   // Optional: v1 /ai-search (needs-classification) uses this broker instead of

@@ -9,7 +9,7 @@ import { CUTOFFS, PHONE_LINE, RULES_VERSION, STEMS } from './config';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 import { FinalizeInput, GridRule, RulesRequest, RulesSignals } from './types';
 
-/** The grid (question rule v1, flag V2_QUESTION_RULE_V1 on): one case per rule. */
+/** The grid (question rule v1): one case per rule. */
 const words = (q: string) => q.split(/\s+/).filter(Boolean);
 
 interface Opts {
