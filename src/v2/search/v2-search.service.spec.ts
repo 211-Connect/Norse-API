@@ -3517,6 +3517,7 @@ describe('V2SearchService eligibility demote', () => {
     ['ok', VET_OK, 'help', 'ok'],
     ['error', { status: 'unknown', cause: 'failed' }, 'help', 'error'],
     ['malformed', { status: 'unknown', cause: 'malformed' }, 'help', 'error'],
+    ['missing', { status: 'unknown', cause: 'missing' }, 'help', 'error'],
     ['ai_off', { status: 'unknown', cause: 'ai_off' }, 'help', 'skipped'],
     ['no text', VET_OK, '', 'skipped'],
   ] as const)(

@@ -217,6 +217,27 @@ describe('identical card clauses count once', () => {
   });
 });
 
+describe('age bands mirror ml-broker', () => {
+  // ml-broker tests/tasks/search_classification/test_eligibility_rules.py test_ages_table: "age N" -> group.
+  it.each([
+    [17, 'AGE-CHILD'],
+    [18, null],
+    [49, null],
+    [50, 'AGE-OLDER'],
+  ] as const)(
+    'a service for exactly age %i is demoted only when ml-broker would name %s',
+    (age, group) => {
+      const card = labelled(`AGE:${age}-${age}`);
+      if (group === null) {
+        expect(weightOf(card)).toBe(1);
+        return;
+      }
+      expect(weightOf(card)).toBeCloseTo(0.4);
+      expect(weightOf(card, [group])).toBe(1);
+    },
+  );
+});
+
 describe('eligibility tree copy', () => {
   const dagster = JSON.parse(
     readFileSync(

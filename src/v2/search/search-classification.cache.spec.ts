@@ -22,6 +22,7 @@ const brokerBody = (over: Record<string, unknown> = {}) => ({
     calm_context: null,
     dv_shelter: true,
   },
+  eligibility: { status: 'ok', scores: [] },
   ...over,
 });
 
@@ -226,11 +227,16 @@ describe('SearchClassificationClient cache', () => {
     expect(sets).toHaveLength(0);
   });
 
-  it('stores a result with the eligibility field missing', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(brokerBody()));
-    const r = await build().classify('rent help', 't1');
+  it('does not store a result with the eligibility field missing and fetches again', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(brokerBody({ eligibility: undefined })),
+    );
+    const client = build();
+    const r = await client.classify('rent help', 't1');
     expect(r.eligibility).toEqual({ status: 'unknown', cause: 'missing' });
-    expect(sets.length).toBeGreaterThan(0);
+    await client.classify('rent help', 't1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sets).toHaveLength(0);
   });
 
   it('stores an ok eligibility and returns it from the cache', async () => {

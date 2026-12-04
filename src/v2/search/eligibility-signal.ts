@@ -2,7 +2,7 @@ import { SearchClassificationResponse } from 'src/ml-broker/ml-broker-http.servi
 import { CUTOFFS } from '../rules/config';
 
 export type EligibilityUnknownCause =
-  'error' | 'missing' | 'malformed' | 'failed' | 'ai_off';
+  'error' | 'missing' | 'malformed' | 'failed' | 'ai_off' | 'no_text';
 
 export type EligibilitySignal =
   | { status: 'ok'; codes: string[] }

@@ -307,6 +307,7 @@ const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
   'error',
   'malformed',
   'failed',
+  'missing',
 ]);
 
 @Injectable()
@@ -461,7 +462,7 @@ export class V2SearchService {
         })
       : null;
     const eligibility: EligibilitySignal = !classified
-      ? { status: 'unknown', cause: 'missing' }
+      ? { status: 'unknown', cause: 'no_text' }
       : aiClassification === 'off'
         ? { status: 'unknown', cause: 'ai_off' }
         : classified.eligibility;

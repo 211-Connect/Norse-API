@@ -21,7 +21,8 @@ export type { ClassifyResult } from './to-rules-signals';
 const CLASSIFY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 const eligibilityUnstorable = (e: ClassifyResult['eligibility'] | undefined) =>
-  e?.status === 'unknown' && (e.cause === 'error' || e.cause === 'malformed');
+  e?.status === 'unknown' &&
+  (e.cause === 'error' || e.cause === 'malformed' || e.cause === 'missing');
 
 const withEligibility = (r: ClassifyResult): ClassifyResult =>
   r.eligibility
