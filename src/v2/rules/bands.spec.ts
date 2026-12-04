@@ -109,6 +109,11 @@ describe('needStates Tier 1 gate', () => {
     ]);
     expect(r.boostNeeds).toEqual(['N-FOD']);
   });
+  it('Tier 1 at exactly 0.8 is used', () => {
+    expect(needStates(req(), sig({ 'N-FOD': 0.8 })).needs).toEqual([
+      { code: 'N-FOD', state: 'use', source: 'inferred', confidence: 0.8 },
+    ]);
+  });
   it('Tier 1 below the gate is dropped, not asked', () => {
     expect(needStates(req(), sig({ 'N-FOD': 0.79 })).needs).toEqual([]);
   });
