@@ -1702,6 +1702,24 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(questionIds(res)).not.toContain('no_match');
     });
 
+    it('keeps grouped_by service when the pick search returns folded hits', async () => {
+      const folded = {
+        ...secondResponse(1, { 'N-FOD-01': 1 }, [hit('x')]),
+        groupedBy: 'service',
+      };
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(firstResponse())
+        .mockResolvedValueOnce(folded);
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text, needs: ['N-FOD'], group_by: 'service' }),
+      });
+      expect(res.grouped_by).toBe('service');
+      expect(res).not.toHaveProperty('groupedBy');
+    });
+
     it('keeps the caller page and limit; countCodes follow the decision', async () => {
       const search = jest
         .fn()
@@ -3508,6 +3526,32 @@ describe('V2SearchService weak-match closest results ', () => {
     expect(res.clarification.questions.map((q) => q.id)).toEqual(['no_match']);
   });
 
+  it('keeps grouped_by service when the first search hits are kept as the closest results', async () => {
+    const { result } = scenario({
+      first: pageOf([named('x'), named('y')], {
+        judges: quiet,
+        groupedBy: 'service',
+      }),
+      over: { group_by: 'service' },
+    });
+    const res = await result;
+    expect(res.weak_match).toBe(true);
+    expect(res.search.hits.hits).toHaveLength(2);
+    expect(res.grouped_by).toBe('service');
+  });
+
+  it('keeps grouped_by service when the fallback search returns folded hits', async () => {
+    const { result } = scenario({
+      first: firstPage([]),
+      fallback: pageOf([named('x')], { groupedBy: 'service' }),
+      over: { group_by: 'service' },
+    });
+    const res = await result;
+    expect(res.search.hits.hits).toHaveLength(1);
+    expect(res.grouped_by).toBe('service');
+    expect(res).not.toHaveProperty('groupedBy');
+  });
+
   it('the no_match question still counts options from the text-free call', async () => {
     const { result } = scenario({
       first: firstPage([]),
@@ -3721,7 +3765,7 @@ describe('V2SearchService group_by', () => {
     }
   });
 
-  it('a weak match with no pick returns location: no hits, counts count locations', async () => {
+  it('a weak match with no pick keeps the requested grouping: closest hits, counts count services', async () => {
     const weak = jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
     const search = jest
       .fn()
@@ -3738,7 +3782,7 @@ describe('V2SearchService group_by', () => {
       query: dto({ query: 'blorptastic zzz', group_by: 'service' }),
     });
     expect(res.weak_match).toBe(true);
-    expect(res.grouped_by).toBe('location');
+    expect(res.grouped_by).toBe('service');
     expect(res.search.hits.hits.length).toBeGreaterThan(0);
   });
 });

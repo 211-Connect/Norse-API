@@ -765,6 +765,7 @@ export class V2SearchService {
         weakRanked = true;
         if ((firstResponse.search.hits.hits ?? []).length > 0) {
           response = firstResponse;
+          groupedBy = firstGroupedBy;
           counts = { total: countedTotal(first), by_code: null };
         } else {
           try {
@@ -789,6 +790,7 @@ export class V2SearchService {
               totalCounted: _ft,
               needCountsFailed: _fc,
               nameClaim: _fnc,
+              groupedBy: fallbackGroupedBy,
               ...fallbackResponse
             } = fallback;
             void _fn;
@@ -797,6 +799,7 @@ export class V2SearchService {
             void _fc;
             void _fnc;
             response = fallbackResponse;
+            groupedBy = fallbackGroupedBy;
             partial ||= isPartial(fallback);
             counts = { total: countedTotal(fallback), by_code: null };
           } catch (error) {
@@ -861,10 +864,11 @@ export class V2SearchService {
         serviceTotal: _st2,
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         needCountsFailed: _cf2,
+        groupedBy: pickGroupedBy,
         ...secondResponse
       } = second;
       response = secondResponse;
-      groupedBy = undefined;
+      groupedBy = pickGroupedBy;
       partial ||= isPartial(second);
       counts = { total: countedTotal(second), by_code: secondCounts ?? null };
     }
