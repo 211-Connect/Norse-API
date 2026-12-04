@@ -36,7 +36,9 @@ const OUTCOME_FIELDS: Record<
 > = {
   blocked: 'blocked',
   logged: 'logged',
+  ip_rate_limited: 'ipRateLimited',
   rate_limited: 'rateLimited',
+  busy: 'busy',
   allowed: 'allowed',
   shed: 'shed',
 };
@@ -58,7 +60,9 @@ function toCounts(
   return {
     blocked: row?.blocked ?? 0,
     logged: row?.logged ?? 0,
+    ipRateLimited: row?.ipRateLimited ?? 0,
     rateLimited: row?.rateLimited ?? 0,
+    busy: row?.busy ?? 0,
     allowed: row?.allowed ?? 0,
     shed: row?.shed ?? 0,
     total: row?.total ?? 0,
@@ -172,12 +176,15 @@ export class CrawlerTrafficService {
       totals: [{ $group: { _id: null, ...OUTCOME_SUMS } }],
       byCrawler: [
         {
+          // One row per crawler: rows of one crawler written with another
+          // classification (older Norse versions) must not split it.
           $group: {
-            _id: { crawler: '$crawler', classification: '$classification' },
+            _id: '$crawler',
+            classification: { $first: '$classification' },
             ...OUTCOME_SUMS,
           },
         },
-        { $sort: { total: -1, '_id.crawler': 1 } },
+        { $sort: { total: -1, _id: 1 } },
         { $limit: CRAWLER_TRAFFIC_TOP_CRAWLERS },
       ],
       series: [
@@ -190,10 +197,8 @@ export class CrawlerTrafficService {
       .aggregate<{
         totals: CountsRow[];
         byCrawler: (CountsRow & {
-          _id: {
-            crawler: string;
-            classification: BlockedTrafficClassification;
-          };
+          _id: string | null;
+          classification: BlockedTrafficClassification;
         })[];
         series: (CountsRow & { _id: Date })[];
       }>([{ $match: match }, { $facet: facets }])
@@ -203,8 +208,8 @@ export class CrawlerTrafficService {
       granularity,
       totals: toCounts(result?.totals[0]),
       byCrawler: (result?.byCrawler ?? []).map((row) => ({
-        crawler: row._id.crawler ?? '',
-        classification: row._id.classification,
+        crawler: row._id ?? '',
+        classification: row.classification,
         ...toCounts(row),
       })),
       series: (result?.series ?? []).map((row) => ({
