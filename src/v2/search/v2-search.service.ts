@@ -27,6 +27,7 @@ import {
 import { isTier1, isTier2 } from '../rules/sune';
 import {
   AiClassificationSetting,
+  Decision,
   FinalizeInput,
   RulesRequest,
   RulesSignals,
@@ -228,10 +229,7 @@ export function tenantHotlines(
   return out;
 }
 
-const NO_TOWN_SIGNALS: EarlyTownSignals = {
-  wordDocs: null,
-  claim: { status: 'failed', orgNames: [] },
-};
+const NO_TOWN_SIGNALS: EarlyTownSignals = { wordDocs: null };
 
 type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
@@ -325,6 +323,22 @@ function urgencyBoostOf(
 }
 
 type TownOutcome = TownResolution & { failed?: true };
+
+function safeForEmergency(
+  resolution: TownOutcome,
+  decision: Pick<Decision, 'emergency_band'>,
+  rulesRequest: Pick<RulesRequest, 'urgency'>,
+): TownOutcome {
+  const emergency =
+    decision.emergency_band === 'popup' || rulesRequest.urgency === 'U-0';
+  if (resolution.kind !== 'apply' || !emergency) return resolution;
+  const { region, matched_text } = resolution;
+  return {
+    kind: 'offer',
+    reason: 'weak_match',
+    options: [{ region, matched_text }],
+  };
+}
 
 /** The query the search runs: a typed town replaces `region` and `coords`. */
 function withTown(
@@ -745,7 +759,7 @@ export class V2SearchService {
       dto,
       headers,
       earlyStart
-        ? this.hybridSearch.earlyTownSignals(earlyStart, orgWords)
+        ? this.hybridSearch.earlyTownSignals(earlyStart)
         : Promise.resolve(NO_TOWN_SIGNALS),
     );
 
@@ -779,7 +793,11 @@ export class V2SearchService {
 
     // An area search (`region`, PR #313): an unknown Region is a 400 before
     // the search runs. The tenant config read above gives the defaults.
-    const resolution = await townPending;
+    const resolution = safeForEmergency(
+      await townPending,
+      decision,
+      rulesRequest,
+    );
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';
     const retrievalOptions = townApplied

@@ -1,14 +1,14 @@
 import type { RegionSummaryDto } from 'src/region/internal';
 import {
   Candidate,
-  COMMON_CITY_SHARE_MAX,
-  COMMON_MIN_TEXT_DOCS,
   foldName,
-  isCommonName,
+  NameEvidence,
+  nameEvidence,
   queryWords,
   resolveTown,
+  shareBound,
+  shareKind,
   toCandidate,
-  townInOrg,
   townSlices,
   TownResolution,
 } from './detect';
@@ -30,7 +30,12 @@ const place = (
     [name, ...aliases],
   );
 
-const county = (fips: string, name: string, state = 'WA'): Candidate =>
+const county = (
+  fips: string,
+  name: string,
+  state = 'WA',
+  aliases: string[] = [],
+): Candidate =>
   toCandidate(
     {
       id: `county:${fips}`,
@@ -38,7 +43,7 @@ const county = (fips: string, name: string, state = 'WA'): Candidate =>
       name: `${name} County, ${state}`,
       state,
     } as RegionSummaryDto,
-    [`${name} County, ${state}`],
+    [`${name} County, ${state}`, ...aliases],
   );
 
 const zip = (code: string): Candidate =>
@@ -51,108 +56,102 @@ const CANDIDATES: Candidate[] = [
   place('5380010', 'Yakima', 'WA', ['Yakima city']),
   place('5301920', 'Port Angeles', 'WA', ['Port Angeles city']),
   place('5325160', 'Forks', 'WA', ['Forks city']),
-  place('5330220', 'Grandview', 'WA', ['Grandview city']),
   place('5372035', 'Union', 'WA', ['Union CDP']),
-  place('5370000', 'Tacoma', 'WA', ['Tacoma city']),
-  place('5363000', 'Seattle', 'WA', ['Seattle city']),
-  place('5301605', 'Auburn', 'WA', ['Auburn city']),
-  place('0103076', 'Auburn', 'AL', ['Auburn city']),
   place('5300001', 'Pacific', 'WA', ['Pacific city']),
   place('5300002', 'Home', 'WA', ['Home CDP']),
-  place('5300003', 'Coeur d’Alene', 'WA'),
+  place('5300005', 'Concrete', 'WA', ['Concrete town']),
+  place('5300006', 'Cougar', 'WA', ['Cougar CDP']),
   place('5300004', 'Saint Helens', 'WA'),
   place('5321135', 'Electric City', 'WA', ['Electric City city']),
-  county('53063', 'Spokane'),
+  county('53063', 'Spokane', 'WA', ['Spokane']),
   county('53077', 'Yakima'),
-  county('53049', 'Pacific'),
   zip('98901'),
 ];
 
-const COMMON = new Set(['home', 'union', 'pacific']);
-const isCommon = (slice: string) => COMMON.has(slice);
+const COUNTS: Record<string, [number, number]> = {
+  spokane: [900, 100],
+  yakima: [700, 50],
+  'port angeles': [300, 20],
+  forks: [100, 10],
+  concrete: [15, 2],
+  cougar: [0, 3],
+  home: [1, 1839],
+  pacific: [20, 1500],
+  union: [2, 898],
+  'st helens': [60, 5],
+  'electric city': [30, 2],
+};
 
-const resolve = (text: string, candidates = CANDIDATES): TownResolution =>
-  resolveTown(queryWords(text), candidates, isCommon);
+const evidenceOf = (slice: string): NameEvidence => {
+  const [city, text] = COUNTS[slice] ?? [0, 5000];
+  return { kind: shareKind(city, text), cityDocs: city };
+};
+
+const resolve = (
+  text: string,
+  candidates = CANDIDATES,
+  evidence: (slice: string) => NameEvidence = evidenceOf,
+): TownResolution => resolveTown(queryWords(text), candidates, evidence);
 
 const applied = (text: string): string | undefined => {
   const out = resolve(text);
   return out.kind === 'apply' ? out.region.id : undefined;
 };
 
-describe('townInOrg', () => {
-  it('is true when an org name holds the text as whole words', () => {
-    expect(townInOrg('spokane', ['Spokane Transit Authority'])).toBe(true);
-    expect(townInOrg('port angeles', ['City of Port Angeles'])).toBe(true);
+describe('shareBound and shareKind', () => {
+  it('bounds the share with the Wilson interval', () => {
+    expect(shareBound(0, 0, 'upper')).toBe(1);
+    expect(shareBound(0, 0, 'lower')).toBe(0);
+    expect(shareBound(50, 100, 'lower')).toBeLessThan(0.5);
+    expect(shareBound(50, 100, 'upper')).toBeGreaterThan(0.5);
   });
 
-  it('is false for part of a word, another name or no names', () => {
-    expect(townInOrg('spokane', ['Spokanew Services'])).toBe(false);
-    expect(townInOrg('spokane', ['Catholic Charities'])).toBe(false);
-    expect(townInOrg('spokane', [])).toBe(false);
-  });
-});
-
-describe('isCommonName', () => {
-  const none = new Map<string, number>();
-
-  it('is false without word counts', () => {
-    expect(isCommonName('union', none, null)).toBe(false);
-  });
-
-  it('is true for a word that is not a content word', () => {
-    expect(isCommonName('in union', none, { union: 500 })).toBe(true);
-  });
-
-  it('is false below the minimum document count', () => {
-    const docs = { union: COMMON_MIN_TEXT_DOCS - 1 };
-    expect(isCommonName('union', none, docs)).toBe(false);
-  });
-
-  it('is true when few of the documents hold the name as a city', () => {
-    const city = new Map([['union', 1]]);
-    expect(isCommonName('union', city, { union: 500 })).toBe(true);
-    expect(isCommonName('union', none, { union: COMMON_MIN_TEXT_DOCS })).toBe(
-      true,
-    );
-  });
-
-  it('is false when the city share reaches the maximum', () => {
-    const text = 100;
-    const city = Math.ceil(
-      (text * COMMON_CITY_SHARE_MAX) / (1 - COMMON_CITY_SHARE_MAX),
-    );
-    expect(
-      isCommonName('union', new Map([['union', city]]), { union: text }),
-    ).toBe(false);
-  });
-
-  it('uses the rarest word of a multi-word slice', () => {
-    const docs = { five: 900, corners: 10 };
-    expect(isCommonName('five corners', none, docs)).toBe(false);
+  it.each([
+    [0, 1840, 'common'],
+    [1, 1840, 'common'],
+    [47, 953, 'unsure'],
+    [20, 1500, 'common'],
+    [15, 17, 'town'],
+    [1, 5, 'unsure'],
+    [0, 0, 'unsure'],
+    [500, 200, 'town'],
+  ])('city %d of text %d is %s', (city, text, kind) => {
+    expect(shareKind(city, text)).toBe(kind);
   });
 });
 
-describe('town with real counts', () => {
-  const counts = (
-    cityDocs: [string, number][],
-    wordDocs: Record<string, number>,
-  ) =>
-    resolveTown(queryWords('spokane jobs'), CANDIDATES, (slice) =>
-      isCommonName(slice, new Map(cityDocs), wordDocs),
-    );
+describe('nameEvidence', () => {
+  const cities = new Map([['spokane', 40]]);
 
-  it('applies a town that is mostly a city in the documents', () => {
-    expect(
-      counts([['spokane', 900]], { spokane: 500, jobs: 800 }),
-    ).toMatchObject({
-      kind: 'apply',
-      region: { id: 'place:5367000' },
+  it('is unsure without word counts', () => {
+    expect(nameEvidence('spokane', cities, null)).toEqual({
+      kind: 'unsure',
+      cityDocs: 40,
     });
   });
 
-  it('finds no town when the word is mostly plain text', () => {
-    expect(counts([['spokane', 1]], { spokane: 500, jobs: 800 })).toEqual({
-      kind: 'none',
+  it('is common when a word has no count', () => {
+    expect(nameEvidence('in union', new Map(), { union: 500 })).toEqual({
+      kind: 'common',
+      cityDocs: 0,
+    });
+  });
+
+  it('uses the lowest word count of a multi-word slice', () => {
+    const docs = { five: 900, corners: 10 };
+    expect(
+      nameEvidence('five corners', new Map([['five corners', 9]]), docs),
+    ).toEqual({ kind: 'town', cityDocs: 9 });
+  });
+
+  it('judges the city share against the text count', () => {
+    expect(nameEvidence('spokane', cities, { spokane: 20 })).toEqual({
+      kind: 'town',
+      cityDocs: 40,
+    });
+    expect(nameEvidence('spokane', new Map(), { spokane: 2000 })).toEqual({
+      kind: 'common',
+      cityDocs: 0,
     });
   });
 });
@@ -206,6 +205,7 @@ describe('toCandidate', () => {
       ['Union', 'Union CDP', 'Prosser city', 'Foo town', 'Bar village'],
     );
     expect(c.names).toEqual(['union', 'prosser', 'foo', 'bar']);
+    expect(c.primary).toBe('union');
     const k = toCandidate(
       {
         id: 'county:53063',
@@ -215,7 +215,8 @@ describe('toCandidate', () => {
       },
       ['Spokane County, WA'],
     );
-    expect(k.names).toEqual(['spokane']);
+    expect(k.names).toEqual(['spokane', 'spokane county']);
+    expect(k.primary).toBe('spokane county');
   });
 
   it('keeps a suffix word that is part of the place name', () => {
@@ -229,54 +230,50 @@ describe('toCandidate', () => {
       ['Electric City', 'Electric City city'],
     );
     expect(c.names).toEqual(['electric city']);
+    expect(c.primary).toBe('electric city');
+  });
+
+  it('names a ZIP by its digits', () => {
+    const c = zip('98901');
+    expect(c.names).toEqual(['98901']);
+    expect(c.primary).toBe('98901');
   });
 });
 
 describe('resolveTown', () => {
   it.each([
     'work from home',
-    'union jobs',
     'pacific transit',
-    'stay at home jobs for moms',
-    'in home cna jobs',
-    'at home jobs near me',
     'help paying electric bill',
-    'tenants union washington state',
-    'work from home washington state',
+    'hope',
+    'food bank in union',
   ])('%s has no town', (text) => {
     expect(resolve(text)).toEqual({ kind: 'none' });
   });
 
-  it('applies the town at the end of the query', () => {
+  it('applies a town by its own name over a county alias', () => {
     expect(applied('food bank spokane')).toBe('place:5367000');
   });
 
-  it('applies the town after a cue word and a trailing state word', () => {
-    expect(applied('rentas en yakima wa')).toBe('place:5380010');
+  it('applies a town in any position', () => {
+    expect(applied('housing yakima')).toBe('place:5380010');
+    expect(applied('yakima housing')).toBe('place:5380010');
   });
 
-  it('applies a first-position town before near me', () => {
-    expect(applied('grandview jobs near me')).toBe('place:5330220');
+  it('applies a town whose city share is sure', () => {
+    expect(applied('concrete')).toBe('place:5300005');
   });
 
-  it('applies a town before an organization word', () => {
-    expect(applied('tacoma rescue mission')).toBe('place:5370000');
-    expect(applied('seattle housing authority')).toBe('place:5363000');
+  it('applies a multi-word town written with saint or st', () => {
+    expect(applied('food near saint helens')).toBe('place:5300004');
+    expect(applied('st. helens food')).toBe('place:5300004');
   });
 
-  it('offers a town before near me, which is not a query edge', () => {
-    expect(resolve('food bank spokane near me')).toMatchObject({
-      kind: 'offer',
-      reason: 'weak_match',
-    });
-  });
-
-  it('applies the town in a Spanish query with a state', () => {
-    expect(applied('trabajos en grandview wa')).toBe('place:5330220');
-  });
-
-  it('applies the county for a town name followed by county', () => {
-    const out = resolve('spokane county food bank');
+  it('applies the county named by its full own name, whatever the evidence', () => {
+    const out = resolve('spokane county food bank', CANDIDATES, () => ({
+      kind: 'common',
+      cityDocs: 0,
+    }));
     expect(out).toMatchObject({
       kind: 'apply',
       region: { id: 'county:53063' },
@@ -285,17 +282,27 @@ describe('resolveTown', () => {
   });
 
   it('applies a ZIP', () => {
-    const out = resolve('98901 food');
-    expect(out).toMatchObject({
+    expect(resolve('98901 food')).toMatchObject({
       kind: 'apply',
       region: { id: 'zip:98901' },
       matched_text: '98901',
     });
   });
 
-  it('applies a multi-word town written with saint or st', () => {
-    expect(applied('food near saint helens')).toBe('place:5300004');
-    expect(applied('st. helens food')).toBe('place:5300004');
+  it('offers a town with no service in it', () => {
+    expect(resolve('cougar cab')).toMatchObject({
+      kind: 'offer',
+      reason: 'weak_match',
+      options: [{ region: { id: 'place:5300006' }, matched_text: 'cougar' }],
+    });
+  });
+
+  it('offers a town whose city share is unsure', () => {
+    const out = resolve('food yakima', CANDIDATES, () => ({
+      kind: shareKind(1, 5),
+      cityDocs: 1,
+    }));
+    expect(out).toMatchObject({ kind: 'offer', reason: 'weak_match' });
   });
 
   it('offers the places when two towns are named', () => {
@@ -309,30 +316,16 @@ describe('resolveTown', () => {
     ]);
   });
 
-  it('offers a weak match for a common word with a cue word', () => {
-    const out = resolve('food bank in union');
-    expect(out).toMatchObject({
-      kind: 'offer',
-      reason: 'weak_match',
-      options: [{ region: { id: 'place:5372035' }, matched_text: 'union' }],
-    });
-  });
-
   it('offers both places when one name is in two states', () => {
-    const out = resolve('auburn');
-    expect(out.kind).toBe('offer');
-    if (out.kind !== 'offer') return;
-    expect(out.reason).toBe('several_places');
-    expect(out.options).toHaveLength(2);
-  });
-
-  it('keeps a middle town without a cue weak', () => {
-    const out = resolve('food spokane open late');
-    expect(out).toMatchObject({ kind: 'offer', reason: 'weak_match' });
-  });
-
-  it('treats a pacific county query as the county, not the common-word place', () => {
-    expect(applied('pacific county food bank')).toBe('county:53049');
+    const twins = [
+      place('5301605', 'Auburn', 'WA'),
+      place('0103076', 'Auburn', 'AL'),
+    ];
+    const out = resolve('auburn', twins, () => ({
+      kind: 'town',
+      cityDocs: 3,
+    }));
+    expect(out).toMatchObject({ kind: 'offer', reason: 'several_places' });
   });
 
   it('finds nothing without candidates or words', () => {
@@ -354,7 +347,10 @@ describe('Dagster region records', () => {
       ...aliases,
     ]);
   const outcome = (text: string, candidates: Candidate[]) =>
-    resolveTown(queryWords(text), candidates, () => false);
+    resolveTown(queryWords(text), candidates, () => ({
+      kind: 'town',
+      cityDocs: 1,
+    }));
 
   it('reads a place as Dagster writes it', () => {
     const spokane = record('place:5367000', 'place', 'Spokane', [

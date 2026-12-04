@@ -454,11 +454,10 @@ export interface EarlyRetrieval {
 
 /**
  * What the early stage already knows that the typed town needs: tenant
- * document counts per content word, and the orgs the name claim names.
+ * document counts per content word.
  */
 export interface EarlyTownSignals {
   wordDocs: Record<string, number> | null;
-  claim: { status: 'ok' | 'failed'; orgNames: string[] };
 }
 
 /**
@@ -1103,46 +1102,16 @@ export class HybridSearchService {
     return { stage };
   }
 
-  /** Never rejects. A failed or missing stage, word count or keyword list gives a failed claim. */
-  async earlyTownSignals(
-    early: EarlyRetrieval,
-    nameWords: string[],
-  ): Promise<EarlyTownSignals> {
-    const failed: EarlyTownSignals = {
-      wordDocs: null,
-      claim: { status: 'failed', orgNames: [] },
-    };
-    let stage1: Awaited<ReturnType<typeof this.runClassifyIndependentStage>>;
+  /** Never rejects. A failed stage or missing word counts give `wordDocs: null`. */
+  async earlyTownSignals(early: EarlyRetrieval): Promise<EarlyTownSignals> {
     try {
-      stage1 = (await early.stage) as typeof stage1;
+      const stage1 = (await early.stage) as Awaited<
+        ReturnType<typeof this.runClassifyIndependentStage>
+      >;
+      return { wordDocs: stage1.wordRarity?.docs ?? null };
     } catch {
-      return failed;
+      return { wordDocs: null };
     }
-    const wordDocs = stage1.wordRarity?.docs ?? null;
-    if (!wordDocs) return failed;
-    if (nameWords.length === 0) {
-      return { wordDocs, claim: { status: 'ok', orgNames: [] } };
-    }
-    const [keyword] = await Promise.allSettled([stage1.earlyLists?.keyword]);
-    if (keyword.status === 'rejected') return { ...failed, wordDocs };
-    const names = keyword.value?.names;
-    if (!names) return { ...failed, wordDocs };
-    const claim = claimName({
-      words: nameWords,
-      list: names,
-      unknownWords: stage1.wordRarity?.unknown ?? null,
-      fusedIds: undefined,
-    });
-    if (claim.status === 'failed') return { ...failed, wordDocs };
-    const claimed = new Set(claim.org_ids);
-    const orgNames = new Set<string>();
-    for (const hit of names.hits) {
-      if (!hit.org_id || !claimed.has(hit.org_id)) continue;
-      for (const name of [hit.org_name, ...hit.alternate_names]) {
-        if (name) orgNames.add(name);
-      }
-    }
-    return { wordDocs, claim: { status: 'ok', orgNames: [...orgNames] } };
   }
 
   /**

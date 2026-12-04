@@ -8,10 +8,9 @@ import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
   foldName,
-  isCommonName,
+  nameEvidence,
   queryWords,
   resolveTown,
-  townInOrg,
   toCandidate,
   townSlices,
   TownResolution,
@@ -125,25 +124,12 @@ export class TypedTownService {
     try {
       const { states, cityDocs } = await this.tenantPlaces(tenantId, lang);
       const found = await this.regions.namedIn(townSlices(words), states);
-      const { claim, wordDocs } = await signals;
-      const resolved = resolveTown(
+      const { wordDocs } = await signals;
+      return resolveTown(
         words,
         found.map(({ region, names }) => toCandidate(region, names)),
-        (slice) => isCommonName(slice, cityDocs, wordDocs),
+        (slice) => nameEvidence(slice, cityDocs, wordDocs),
       );
-      if (
-        resolved.kind === 'apply' &&
-        (claim.status === 'failed' ||
-          townInOrg(resolved.matched_text, claim.orgNames))
-      ) {
-        const { region, matched_text } = resolved;
-        return {
-          kind: 'offer',
-          reason: 'weak_match',
-          options: [{ region, matched_text }],
-        };
-      }
-      return resolved;
     } catch (error) {
       this.logger.warn(
         `Typed town lookup failed: ${(error as Error)?.name ?? 'error'}`,

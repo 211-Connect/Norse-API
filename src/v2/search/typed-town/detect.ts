@@ -1,8 +1,8 @@
-import { STATE_NAMES } from 'src/region/internal';
 import type { RegionSummaryDto } from 'src/region/internal';
 
 export interface Candidate {
   region: RegionSummaryDto;
+  primary: string;
   names: string[];
 }
 
@@ -29,25 +29,8 @@ const MAX_WORDS = 40;
 const MAX_SLICE_WORDS = 3;
 const CENSUS_SUFFIXES = new Set(['city', 'town', 'cdp', 'village']);
 
-const CUES = [
-  ['in'],
-  ['near'],
-  ['around'],
-  ['at'],
-  ['en'],
-  ['cerca', 'de'],
-  ['cerca'],
-  ['por'],
-];
-
-const COMMON_WORD_CUES = CUES.filter(
-  (cue) => cue[0] !== 'at' && cue[0] !== 'around',
-);
-
-const WA_WORDS = [['wa'], ['washington'], ['wa', 'state']];
-
 export const COMMON_CITY_SHARE_MAX = 0.05;
-export const COMMON_MIN_TEXT_DOCS = 20;
+export const SHARE_CONFIDENCE_Z = 1.64;
 
 /**
  * Lower case, no accents, no apostrophes or punctuation, `saint` and `st.` as
@@ -102,7 +85,8 @@ export function toCandidate(
   rawNames: readonly string[],
 ): Candidate {
   if (region.type === 'zip') {
-    return { region, names: [region.id.replace(/^zip:/, '')] };
+    const digits = region.id.replace(/^zip:/, '');
+    return { region, primary: digits, names: [digits] };
   }
   const drop =
     region.type === 'county'
@@ -119,129 +103,75 @@ export function toCandidate(
         : folded,
     );
   });
-  return { region, names: [...names] };
+  const primary = foldName(region.name.replace(/,\s*[A-Za-z]{2}\s*$/, ''));
+  if (primary) names.add(primary);
+  return { region, primary, names: [...names] };
 }
 
-function startsWith(
-  words: readonly string[],
-  at: number,
-  sequence: readonly string[],
-): boolean {
-  return sequence.every((word, k) => words[at + k] === word);
+export type NameKind = 'common' | 'unsure' | 'town';
+
+export interface NameEvidence {
+  kind: NameKind;
+  cityDocs: number;
 }
 
-function startsWithAny(
-  words: readonly string[],
-  at: number,
-  sequences: readonly (readonly string[])[],
-): boolean {
-  return sequences.some((sequence) => startsWith(words, at, sequence));
+export function shareBound(
+  city: number,
+  total: number,
+  side: 'lower' | 'upper',
+): number {
+  if (total === 0) return side === 'upper' ? 1 : 0;
+  const z2 = SHARE_CONFIDENCE_Z * SHARE_CONFIDENCE_Z;
+  const p = city / total;
+  const d = 1 + z2 / total;
+  const m = p + z2 / (2 * total);
+  const r =
+    SHARE_CONFIDENCE_Z *
+    Math.sqrt((p * (1 - p)) / total + z2 / (4 * total * total));
+  return (side === 'upper' ? m + r : m - r) / d;
 }
 
-function endsWith(
-  words: readonly string[],
-  end: number,
-  sequence: readonly string[],
-): boolean {
-  return (
-    end >= sequence.length && startsWith(words, end - sequence.length, sequence)
-  );
+export function shareKind(city: number, text: number): NameKind {
+  const total = city + text;
+  if (shareBound(city, total, 'upper') < COMMON_CITY_SHARE_MAX) return 'common';
+  if (shareBound(city, total, 'lower') < COMMON_CITY_SHARE_MAX) return 'unsure';
+  return 'town';
 }
 
-function stateWords(state: string): string[][] {
-  const words: string[][] = [[state.toLowerCase()]];
-  const name = STATE_NAMES[state];
-  if (name) words.push(foldName(name).split(' '));
-  return [...words, ...WA_WORDS];
-}
-
-function contentEnd(words: readonly string[], noise: string[][]): number {
-  let end = words.length;
-  for (;;) {
-    const trailing = noise.find((sequence) => endsWith(words, end, sequence));
-    if (!trailing || end === trailing.length) return end;
-    end -= trailing.length;
-  }
-}
-
-function hasCue(
-  words: readonly string[],
-  start: number,
-  end: number,
-  state: string,
-): boolean {
-  const before = CUES.some((cue) => endsWith(words, start, cue));
-  return before || startsWithAny(words, end, stateWords(state));
-}
-
-function isEdge(
-  words: readonly string[],
-  start: number,
-  end: number,
-  state: string,
-): boolean {
-  const last = contentEnd(words, stateWords(state));
-  return start === 0 || end === last;
-}
-
-type Strength = 'strong' | 'weak' | 'ignored';
-
-function commonWordStrength(
-  words: readonly string[],
-  start: number,
-  end: number,
-  state: string,
-): Strength {
-  const stateAfter = startsWithAny(words, end, stateWords(state));
-  const placeCueBefore = COMMON_WORD_CUES.some((cue) =>
-    endsWith(words, start, cue),
-  );
-  const last = contentEnd(words, stateWords(state));
-  return placeCueBefore && (stateAfter || end === last) ? 'weak' : 'ignored';
-}
-
-function placeStrength(
-  words: readonly string[],
+export function nameEvidence(
   slice: string,
-  start: number,
-  end: number,
-  state: string,
-  isCommon: (slice: string) => boolean,
-): Strength {
-  if (isCommon(slice)) {
-    return commonWordStrength(words, start, end, state);
+  cityDocs: ReadonlyMap<string, number>,
+  wordDocs: Readonly<Record<string, number>> | null,
+): NameEvidence {
+  const city = cityDocs.get(slice) ?? 0;
+  if (!wordDocs) return { kind: 'unsure', cityDocs: city };
+  let text = Infinity;
+  for (const word of slice.split(' ')) {
+    const docs = wordDocs[word];
+    if (docs === undefined) return { kind: 'common', cityDocs: city };
+    text = Math.min(text, docs);
   }
-  return hasCue(words, start, end, state) || isEdge(words, start, end, state)
-    ? 'strong'
-    : 'weak';
+  return { kind: shareKind(city, text), cityDocs: city };
 }
 
 interface Hit {
   start: number;
   region: RegionSummaryDto;
   matched_text: string;
-  strength: Strength;
-}
-
-function named(
-  candidates: readonly Candidate[],
-  type: string,
-  slice: string,
-): Candidate[] {
-  return candidates.filter(
-    (c) => c.region.type === type && c.names.includes(slice),
-  );
+  sure: boolean;
 }
 
 /**
- * Finds the town a query names. Slices go longest first, left to right,
- * without overlap. A common word is no town; a weak
- * or ambiguous match is offered, never applied.
+ * Finds the town a query names, from tenant data only. Slices go longest
+ * first, left to right, without overlap. A slice that matches a place's own
+ * name beats an alias match. A common word is no town. A town applies only
+ * when the tenant has a service in it and its city share is sure; a county
+ * named in full and a ZIP always apply. Anything else is offered.
  */
 export function resolveTown(
   words: readonly string[],
   candidates: readonly Candidate[],
-  isCommon: (slice: string) => boolean,
+  evidenceOf: (slice: string) => NameEvidence,
 ): TownResolution {
   const used = new Array<boolean>(words.length).fill(false);
   const hits: Hit[] = [];
@@ -250,28 +180,24 @@ export function resolveTown(
     for (let start = 0; start + length <= words.length; start++) {
       if (used.slice(start, start + length).some(Boolean)) continue;
       const slice = words.slice(start, start + length).join(' ');
-      const isZip = length === 1 && /^\d{5}$/.test(slice);
-      const isCounty = !isZip && words[start + length] === 'county';
-      const matches = isZip
-        ? named(candidates, 'zip', slice)
-        : named(candidates, isCounty ? 'county' : 'place', slice);
+      let matches = candidates.filter((c) => c.names.includes(slice));
       if (matches.length === 0) continue;
+      const own = matches.filter((c) => c.primary === slice);
+      if (own.length > 0) matches = own;
+      for (let k = start; k < start + length; k++) used[k] = true;
 
-      const end = start + length + (isCounty ? 1 : 0);
-      const text = words.slice(start, end).join(' ');
-      let kept = false;
-      for (const { region } of matches) {
-        const strength: Strength =
-          isZip || isCounty
-            ? 'strong'
-            : placeStrength(words, slice, start, end, region.state, isCommon);
-        if (strength !== 'ignored') {
-          hits.push({ start, region, matched_text: text, strength });
-          kept = true;
-        }
+      const isZip = length === 1 && /^\d{5}$/.test(slice);
+      const exempt =
+        (isZip && matches.every((c) => c.region.type === 'zip')) ||
+        matches.every((c) => c.region.type === 'county' && c.primary === slice);
+      let sure = true;
+      if (!exempt) {
+        const evidence = evidenceOf(slice);
+        if (evidence.kind === 'common') continue;
+        sure = evidence.kind === 'town' && evidence.cityDocs >= 1;
       }
-      if (kept || isCommon(slice)) {
-        for (let k = start; k < end; k++) used[k] = true;
+      for (const { region } of matches) {
+        hits.push({ start, region, matched_text: slice, sure });
       }
     }
   }
@@ -295,39 +221,7 @@ export function resolveTown(
     };
   }
   const [only] = kept;
-  return only.strength === 'strong'
+  return only.sure
     ? { kind: 'apply', ...toMatch(only) }
     : { kind: 'offer', reason: 'weak_match', options: [toMatch(only)] };
-}
-
-/** True when a named org holds the matched text as whole words. */
-export function townInOrg(
-  matchedText: string,
-  orgNames: readonly string[],
-): boolean {
-  const needle = ` ${foldName(matchedText)} `;
-  return orgNames.some((name) => ` ${foldName(name)} `.includes(needle));
-}
-
-/**
- * True when the slice is mostly a plain word in the tenant's documents: it
- * appears in at least COMMON_MIN_TEXT_DOCS of them and the share of those that
- * hold it as a city is under COMMON_CITY_SHARE_MAX. Without counts, false.
- */
-export function isCommonName(
-  slice: string,
-  cityDocs: ReadonlyMap<string, number>,
-  wordDocs: Readonly<Record<string, number>> | null,
-): boolean {
-  if (!wordDocs) return false;
-  let text = Infinity;
-  for (const word of slice.split(' ')) {
-    const docs = wordDocs[word];
-    if (docs === undefined) return true;
-    text = Math.min(text, docs);
-  }
-  const city = cityDocs.get(slice) ?? 0;
-  return (
-    text >= COMMON_MIN_TEXT_DOCS && city / (city + text) < COMMON_CITY_SHARE_MAX
-  );
 }

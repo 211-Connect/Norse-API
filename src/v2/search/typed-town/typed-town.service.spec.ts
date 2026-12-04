@@ -6,8 +6,9 @@ import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
 import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { TypedTownService } from './typed-town.service';
 
-const claimOk = (orgNames: string[] = []): Promise<EarlyTownSignals> =>
-  Promise.resolve({ wordDocs: null, claim: { status: 'ok', orgNames } });
+const signalsOf = (
+  wordDocs: Record<string, number> | null = { spokane: 500, jobs: 800 },
+): Promise<EarlyTownSignals> => Promise.resolve({ wordDocs });
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 
@@ -153,7 +154,11 @@ describe('TypedTownService', () => {
     it('applies the town the lookup found', async () => {
       const { service, search, namedIn } = build();
       search.mockResolvedValue(
-        statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
+        statesResponse(
+          10,
+          [{ key: 'WA', doc_count: 10 }],
+          [{ key: 'Spokane', doc_count: 9 }],
+        ),
       );
       namedIn.mockResolvedValue([SPOKANE]);
 
@@ -161,7 +166,7 @@ describe('TypedTownService', () => {
         'Food bank Spokane',
         TENANT,
         'en',
-        claimOk(),
+        signalsOf({ spokane: 10 }),
       );
 
       expect(out).toEqual({
@@ -174,52 +179,21 @@ describe('TypedTownService', () => {
       expect(states).toEqual(['WA']);
     });
 
-    it.each([
-      ['spokane transit', ['Spokane Transit Authority'], 'offer'],
-      ['moses lake general labor jobs', [], 'apply'],
-      [
-        'catholic charities spokane',
-        ['Catholic Charities Eastern Washington'],
-        'apply',
-      ],
-    ])('%s with claimed orgs %j gives %s', async (text, orgNames, kind) => {
+    it('offers instead of applying when the word counts are missing', async () => {
       const { service, search, namedIn } = build();
       search.mockResolvedValue(
-        statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
-      );
-      namedIn.mockResolvedValue([
-        SPOKANE,
-        {
-          region: {
-            id: 'place:5351290',
-            type: 'place',
-            name: 'Moses Lake',
-            state: 'WA',
-          },
-          names: ['Moses Lake', 'Moses Lake city'],
-        },
-      ]);
-      const out = await service.resolve(text, TENANT, 'en', claimOk(orgNames));
-      expect(out.kind).toBe(kind);
-      if (kind === 'offer' && out.kind === 'offer') {
-        expect(out.reason).toBe('weak_match');
-      }
-    });
-
-    it('offers instead of applying when the claim failed', async () => {
-      const { service, search, namedIn } = build();
-      search.mockResolvedValue(
-        statesResponse(10, [{ key: 'WA', doc_count: 10 }]),
+        statesResponse(
+          10,
+          [{ key: 'WA', doc_count: 10 }],
+          [{ key: 'Spokane', doc_count: 9 }],
+        ),
       );
       namedIn.mockResolvedValue([SPOKANE]);
       const out = await service.resolve(
         'food bank spokane',
         TENANT,
         'en',
-        Promise.resolve({
-          wordDocs: null,
-          claim: { status: 'failed', orgNames: [] },
-        }),
+        signalsOf(null),
       );
       expect(out).toMatchObject({
         kind: 'offer',
@@ -228,11 +202,32 @@ describe('TypedTownService', () => {
       });
     });
 
+    it('applies when the word counts are present and the city share is sure', async () => {
+      const { service, search, namedIn } = build();
+      search.mockResolvedValue(
+        statesResponse(
+          10,
+          [{ key: 'WA', doc_count: 10 }],
+          [{ key: 'Spokane', doc_count: 9 }],
+        ),
+      );
+      namedIn.mockResolvedValue([SPOKANE]);
+      const out = await service.resolve(
+        'food bank spokane',
+        TENANT,
+        'en',
+        signalsOf({ spokane: 10, food: 100, bank: 100 }),
+      );
+      expect(out).toMatchObject({ kind: 'apply', matched_text: 'spokane' });
+    });
+
     it('makes no call for text with no words', async () => {
       const { service, search, namedIn } = build();
-      expect(await service.resolve('  ?! ', TENANT, 'en', claimOk())).toEqual({
-        kind: 'none',
-      });
+      expect(await service.resolve('  ?! ', TENANT, 'en', signalsOf())).toEqual(
+        {
+          kind: 'none',
+        },
+      );
       expect(search).not.toHaveBeenCalled();
       expect(namedIn).not.toHaveBeenCalled();
     });
@@ -241,7 +236,7 @@ describe('TypedTownService', () => {
       const { service, search } = build();
       search.mockRejectedValue(new Error('secret query text'));
       const { result, degraded } = await runTrackingDegraded(() =>
-        service.resolve('food bank spokane', TENANT, 'en', claimOk()),
+        service.resolve('food bank spokane', TENANT, 'en', signalsOf()),
       );
       expect(result).toEqual({ kind: 'none', failed: true });
       expect(degraded).toBe(true);
@@ -277,13 +272,13 @@ describe('TypedTownService', () => {
         const { service, search, namedIn } = build();
         search.mockResolvedValue(response);
         expect(
-          await service.resolve('food bank spokane', TENANT, 'en', claimOk()),
+          await service.resolve('food bank spokane', TENANT, 'en', signalsOf()),
         ).toEqual({
           kind: 'none',
           failed: true,
         });
         expect(namedIn).not.toHaveBeenCalled();
-        await service.resolve('food bank spokane', TENANT, 'en', claimOk());
+        await service.resolve('food bank spokane', TENANT, 'en', signalsOf());
         expect(search).toHaveBeenCalledTimes(2);
       },
     );
@@ -295,7 +290,7 @@ describe('TypedTownService', () => {
       );
       namedIn.mockRejectedValue(new Error('down'));
       expect(
-        await service.resolve('food spokane', TENANT, 'en', claimOk()),
+        await service.resolve('food spokane', TENANT, 'en', signalsOf()),
       ).toEqual({
         kind: 'none',
         failed: true,

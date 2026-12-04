@@ -120,10 +120,7 @@ function build(opts: {
     {
       searchHybrid,
       startEarlyRetrieval,
-      earlyTownSignals: jest.fn().mockResolvedValue({
-        wordDocs: null,
-        claim: { status: 'ok', orgNames: [] },
-      }),
+      earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
     } as unknown as HybridSearchService,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
@@ -3765,6 +3762,56 @@ describe('V2SearchService typed town (G6)', () => {
       expect(call).not.toHaveProperty('early');
       expect(call.query.coords).toEqual([-117.42, 47.65]);
       expect(call.area).toBeDefined();
+    });
+
+    describe('emergency query', () => {
+      const popup = () =>
+        okResult(
+          {},
+          {
+            signals: {
+              needs: { status: 'ok', scores: {} },
+              emergency: { status: 'ok', score: 0.9, floor_hit: false },
+            },
+          },
+        );
+
+      it.each([
+        [
+          'a popup band',
+          { classify: () => popup(), over: {} as { urgency?: 'U-0' } },
+        ],
+        [
+          'a caller U-0',
+          { classify: () => okResult({}), over: { urgency: 'U-0' as const } },
+        ],
+      ])('offers instead of applying the town on %s', async (_label, c) => {
+        const { service, searchHybrid } = build({
+          typedTown: typed(apply),
+          classify: jest.fn().mockResolvedValue(c.classify()),
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'food spokane', ...c.over }),
+        });
+        expect(res.location_used).toEqual({ source: 'none' });
+        expect(res.location_note).toMatchObject({
+          type: 'offer',
+          reason: 'weak_match',
+        });
+        const call = searchHybrid.mock.calls[0][0];
+        expect(call.query.region).toBeUndefined();
+        expect(call.area).toBeUndefined();
+      });
+
+      it('applies the town on a non-emergency query', async () => {
+        const { service } = build({ typedTown: typed(apply) });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'food spokane' }),
+        });
+        expect(res.location_used).toMatchObject({ source: 'query' });
+      });
     });
 
     it('a town that does not apply keeps the early retrieval', async () => {
