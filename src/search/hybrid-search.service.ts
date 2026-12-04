@@ -1405,6 +1405,7 @@ export class HybridSearchService {
           }
         : undefined;
     if (crisisDropFilter) baseFilters.push(crisisDropFilter);
+    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1572,7 +1573,7 @@ export class HybridSearchService {
         ? this.fetchCrisisPins({
             index,
             preference,
-            filters: [...baseFilters],
+            filters: [...preCutFilters],
             queryVector,
             count: crisisPins.count,
             preferSelfHarm: crisisPins.preferSelfHarm,
@@ -2102,8 +2103,9 @@ export class HybridSearchService {
           },
         })
       ).slice(0, 1);
+    const picked: string[] = [];
     const linesFirst = async () => {
-      const picked = await nineEightEight();
+      picked.push(...(await nineEightEight()));
       await topUp(picked, (exclude) =>
         rankedIds({
           bool: {
@@ -2122,7 +2124,7 @@ export class HybridSearchService {
       return picked;
     };
     const nineEightEightThenAbuse = async () => {
-      const picked = await nineEightEight();
+      picked.push(...(await nineEightEight()));
       if (picked.length === 0) {
         const lines = await rankedIds({ bool: { filter: lineFilters } });
         picked.push(...lines.slice(0, 1));
@@ -2159,7 +2161,7 @@ export class HybridSearchService {
       return [...first, ...rest].slice(0, count);
     } catch (error) {
       this.logger.warn(`crisis pins failed: ${(error as Error).message}`);
-      return null;
+      return picked.length > 0 ? picked : null;
     }
   }
 

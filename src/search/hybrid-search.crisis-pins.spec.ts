@@ -49,6 +49,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let selfHarmCrisisIds: string[];
   let abuseOnlyIds: string[];
   let crisisFails: boolean;
+  let failAbuseRead: boolean;
   let nineEightEightIds: string[];
   let lineIds: string[];
 
@@ -93,6 +94,8 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       }
       if (isCrisis(req)) {
         if (crisisFails) return Promise.reject(new Error('crisis down'));
+        if (failAbuseRead && isAbuseOnly(req))
+          return Promise.reject(new Error('abuse read down'));
         if (isAbuseOnly(req)) return Promise.resolve(hitsOf(abuseOnlyIds));
         return Promise.resolve(
           hitsOf(hasAbuseMustNot(req) ? selfHarmCrisisIds : plainCrisisIds),
@@ -210,6 +213,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     selfHarmCrisisIds = ['x1', 'x2', 'x3'];
     abuseOnlyIds = [];
     crisisFails = false;
+    failAbuseRead = false;
     nineEightEightIds = [];
     lineIds = [];
     await build();
@@ -233,6 +237,24 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       'c',
       'd',
     ]);
+    expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+  });
+
+  it('pins a crisis line the relevance cut removed', async () => {
+    jest.spyOn(service as any, 'probeRelevanceCutoff').mockResolvedValue({
+      keptIds: ['kept-1'],
+      cutoff: {},
+    });
+    const result = await run(
+      { crisisPins: { count: 3, preferSelfHarm: false }, fusedCutoff: false },
+      { relevance_cutoff: 'on' },
+    );
+    const idsFilters = (r: any) =>
+      JSON.stringify(innerBool(r).filter).includes('kept-1');
+    expect(crisisRequests().length).toBeGreaterThan(0);
+    expect(crisisRequests().some(idsFilters)).toBe(false);
+    expect(mainRequest()).toBeDefined();
+    expect(JSON.stringify(mainRequest().query)).toContain('kept-1');
     expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
   });
 
@@ -403,6 +425,21 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         abuseOnlyIds = ['a1', 'a2', 'a3'];
         const result = await run({ crisisPins: abusePins });
         expect(result.crisisPinned).toEqual(['l1', 'a1', 'a2']);
+      });
+
+      it('keeps the picked pins when a later read in the chain fails', async () => {
+        nineEightEightIds = ['n1'];
+        failAbuseRead = true;
+        const result = await run({ crisisPins: abusePins });
+        expect(result.crisisPinned).toEqual(['n1']);
+        expect(result.crisisPinsFailed).toBeUndefined();
+      });
+
+      it('reports a failure when nothing was picked before the chain failed', async () => {
+        crisisFails = true;
+        const result = await run({ crisisPins: abusePins });
+        expect(result.crisisPinned).toBeUndefined();
+        expect(result.crisisPinsFailed).toBe(true);
       });
 
       it('sends no 988 query on a safety read without the flag field', async () => {
