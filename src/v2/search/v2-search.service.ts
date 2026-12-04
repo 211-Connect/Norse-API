@@ -305,7 +305,6 @@ function urgencyBoostOf(
 
 @Injectable()
 export class V2SearchService {
-  private readonly logger = new Logger(V2SearchService.name);
 
   constructor(
     private readonly classifier: SearchClassificationClient,
