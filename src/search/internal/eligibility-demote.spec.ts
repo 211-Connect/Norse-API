@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
-import { ELIGIBILITY_TREE_GROUPS } from './eligibility-codes';
 import {
   ELIGIBILITY_PRIVATE_FIELDS,
   eligibilityWeights,
@@ -12,15 +11,6 @@ import {
 const SETTINGS = {
   step: 0.6,
   floor: 0.1,
-  groups: [
-    'E-VET',
-    'E-DIS',
-    'E-DIS-05:hiv',
-    'E-DIS-05:cancer',
-    'E-ID-02',
-    'AGE-CHILD',
-    'AGE-OLDER',
-  ],
 };
 
 const labelled = (...restrictions: string[]): EligibilityFields => ({
@@ -46,11 +36,11 @@ describe('eligibilityWeights', () => {
   });
 
   it('is met when the named group matches a coded item', () => {
-    expect(weightOf(labelled('E-VET-02'), ['E-VET'])).toBe(1);
+    expect(weightOf(labelled('E-VET-02'), ['E-VET-02'])).toBe(1);
   });
 
   it('treats a clause as OR over its items', () => {
-    expect(weightOf(labelled('E-VET-01|E-DIS-02'), ['E-DIS'])).toBe(1);
+    expect(weightOf(labelled('E-VET-01|E-DIS-02'), ['E-DIS-02'])).toBe(1);
   });
 
   it('adds unmet clauses and stops at the floor', () => {
@@ -88,14 +78,6 @@ describe('eligibilityWeights', () => {
     expect(weightOf(labelled('E-CARE-01:60-|AGE:62-'))).toBe(1);
   });
 
-  it('does not demote a code outside the configured groups', () => {
-    const w = eligibilityWeights(new Map([['a', labelled('E-VET-01')]]), [], {
-      ...SETTINGS,
-      groups: ['E-DIS'],
-    });
-    expect(w.size).toBe(0);
-  });
-
   it('does not demote a status other than labelled or bad fields', () => {
     expect(
       weightOf({ elig_status: 'unlabelled', elig_restrictions: ['E-VET-01'] }),
@@ -128,26 +110,8 @@ describe('eligibilityWeights', () => {
 });
 
 describe('eligibilityWeights with the tier tree', () => {
-  const withCredits = (
-    parent: number,
-    sibling: number,
-    extra: Partial<typeof SETTINGS & { cardQ: boolean }> = {},
-  ) => ({
-    ...SETTINGS,
-    parentCredit: Object.fromEntries(
-      ELIGIBILITY_TREE_GROUPS.map((g) => [g, parent]),
-    ),
-    siblingCredit: Object.fromEntries(
-      ELIGIBILITY_TREE_GROUPS.map((g) => [g, sibling]),
-    ),
-    ...extra,
-  });
-  const weight = (
-    fields: EligibilityFields,
-    values: string[],
-    settings = withCredits(1, 1),
-  ): number =>
-    eligibilityWeights(new Map([['a', fields]]), values, settings).get('a') ??
+  const weight = (fields: EligibilityFields, values: string[]): number =>
+    eligibilityWeights(new Map([['a', fields]]), values, SETTINGS).get('a') ??
     1;
 
   it('gates on a bare E-DIS card for a non-disabled query', () => {
@@ -160,64 +124,35 @@ describe('eligibilityWeights with the tier tree', () => {
     expect(weight(labelled('E-DIS'), ['E-DIS-03'])).toBe(1);
   });
 
-  it('applies the sibling credit to a card Tier 2 with a sibling named', () => {
-    const card = labelled('E-DIS-02');
-    expect(weight(card, ['E-DIS-03'], withCredits(1, 0))).toBeCloseTo(0.4);
-    expect(weight(card, ['E-DIS-03'], withCredits(1, 0.5))).toBeCloseTo(0.7);
-    expect(weight(card, ['E-DIS-03'], withCredits(1, 1))).toBe(1);
+  it('applies the fixed sibling credit to a card Tier 2 with a sibling named', () => {
+    expect(weight(labelled('E-DIS-02'), ['E-DIS-03'])).toBeCloseTo(
+      1 - 0.6 * 0.65,
+    );
   });
 
   it('never treats value-suffixed codes of one parent as siblings', () => {
     const hivCard = labelled('E-DIS-05:hiv');
-    expect(weight(hivCard, ['E-DIS-05:cancer'], withCredits(1, 1))).toBeCloseTo(
-      0.4,
-    );
-    expect(weight(hivCard, ['E-DIS-05:hiv'], withCredits(1, 1))).toBe(1);
+    expect(weight(hivCard, ['E-DIS-05:cancer'])).toBeCloseTo(0.4);
+    expect(weight(hivCard, ['E-DIS-05:hiv'])).toBe(1);
   });
 
-  it('applies the parent credit when the query names only the parent', () => {
-    const card = labelled('E-DIS-02');
-    expect(weight(card, ['E-DIS'], withCredits(0, 0))).toBeCloseTo(0.4);
-    expect(weight(card, ['E-DIS'], withCredits(0.5, 0))).toBeCloseTo(0.7);
-    expect(weight(card, ['E-DIS'], withCredits(1, 0))).toBe(1);
+  it('applies the fixed parent credit when the query names only the parent', () => {
+    expect(weight(labelled('E-DIS-02'), ['E-DIS'])).toBeCloseTo(1 - 0.6 * 0.3);
   });
 
-  it('meets the same code with no miss at any credit', () => {
-    expect(weight(labelled('E-DIS-02'), ['E-DIS-02'], withCredits(0, 0))).toBe(
-      1,
-    );
+  it('meets the same code with no miss', () => {
+    expect(weight(labelled('E-DIS-02'), ['E-DIS-02'])).toBe(1);
   });
 
-  it('reads q only when card q is on', () => {
-    const card = labelled('E-VET-01@0.5');
-    expect(weight(card, [], withCredits(1, 1))).toBeCloseTo(0.4);
-    expect(weight(card, [], withCredits(1, 1, { cardQ: true }))).toBeCloseTo(
-      0.7,
-    );
+  it('applies the credits to every group, not only E-VET and E-DIS', () => {
+    expect(weight(labelled('E-VET-01'), ['E-VET'])).toBeCloseTo(1 - 0.6 * 0.3);
+    expect(weight(labelled('E-DIS-02'), ['E-DIS'])).toBeCloseTo(1 - 0.6 * 0.3);
   });
 
-  it('scales a credit miss by q when card q is on', () => {
-    const card = labelled('E-DIS-02@0.5');
-    expect(
-      weight(card, ['E-DIS-03'], withCredits(1, 0.5, { cardQ: true })),
-    ).toBeCloseTo(1 - 0.6 * 0.25);
-  });
-
-  it.each(['E-VET-01@abc', 'E-VET-01@', 'E-VET-01@1.5', 'E-VET-01@-0.2'])(
-    'reads %s as q = 1',
-    (item) => {
-      expect(
-        weight(labelled(item), [], withCredits(1, 1, { cardQ: true })),
-      ).toBeCloseTo(0.4);
-    },
-  );
-
-  it('reads an age item with a q suffix', () => {
-    const settings = withCredits(1, 1, { cardQ: true });
-    expect(weight(labelled('AGE:62-@0.95'), [], settings)).toBeCloseTo(
-      1 - 0.6 * 0.95,
-    );
-    expect(weight(labelled('AGE:62-@0.95'), ['AGE-OLDER'], settings)).toBe(1);
+  it('ignores a q suffix on a card item', () => {
+    expect(weight(labelled('E-VET-01@0.5'), [])).toBeCloseTo(0.4);
+    expect(weight(labelled('AGE:62-@0.95'), [])).toBeCloseTo(0.4);
+    expect(weight(labelled('AGE:62-@0.95'), ['AGE-OLDER'])).toBe(1);
   });
 
   it('ignores a code that is not in the tree', () => {
@@ -231,12 +166,11 @@ describe('eligibilityWeights with the tier tree', () => {
 });
 
 describe('dagster es_fields format', () => {
-  const settings = { ...SETTINGS };
   const weightOf = (restriction: string, values: string[]) =>
     eligibilityWeights(
       new Map([['a', labelled(restriction)]]),
       values,
-      settings,
+      SETTINGS,
     ).get('a') ?? 1;
 
   it.each([
@@ -273,7 +207,7 @@ describe('eligibility tree copy', () => {
     );
   });
 
-  describe('launch credits (parent 0.7, sibling 0.35 for E-VET and E-DIS)', () => {
+  describe('fixed credits (parent 0.7, sibling 0.35)', () => {
     const launchWeight = (restriction: string, values: string[]): number =>
       eligibilityWeights(
         new Map([['a', labelled(restriction)]]),
@@ -295,7 +229,7 @@ describe('eligibility tree copy', () => {
       expect(launchWeight('E-DIS-02', [])).toBeCloseTo(0.4);
     });
 
-    it('keeps a full miss for groups without a launch credit', () => {
+    it('costs a query that names another group a full miss', () => {
       expect(launchWeight('E-DIS-05:hiv', ['E-VET'])).toBeCloseTo(0.4);
     });
   });

@@ -2753,7 +2753,7 @@ export class HybridSearchService {
   }
 
   /**
-   * The eligibility vote weights (tenant `eligibility_demote`, ADR 0042) of
+   * The eligibility vote weights (ADR 0042) of
    * the services in the taxonomy and need lists. Only when the call carries
    * `eligibility`. Unknown stays safe: no ids, or a failed read, gives no
    * weights (a failed read also marks the response degraded).

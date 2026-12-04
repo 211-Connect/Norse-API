@@ -199,17 +199,6 @@ export function tenantAiClassification(
 }
 
 /**
- * Tenant setting "eligibility demote on", read from the `eligibility_demote`
- * field of the `search_config:<tenant>` Redis value. Only exactly `on` is on;
- * missing, null or unknown is off, so a gap never changes the ranking.
- */
-export function tenantEligibilityDemote(
-  config: SearchConfigCache | null | undefined,
-): boolean {
-  return config?.eligibility_demote === 'on';
-}
-
-/**
  * Tenant setting "relevance cutoff default" (`cutoff_window` in the
  * `search_config:<tenant>` Redis value). Only exactly `off` is off; missing,
  * null or unknown is on, so a gap never turns the cut off.
@@ -690,9 +679,7 @@ export class V2SearchService {
       'v2.count_codes': countCodes.length,
     });
 
-    const eligibilityOn = tenantEligibilityDemote(searchConfig);
     if (
-      eligibilityOn &&
       eligibility.status === 'unknown' &&
       (eligibility.cause === 'error' ||
         eligibility.cause === 'malformed' ||
@@ -716,12 +703,11 @@ export class V2SearchService {
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
-      ...(eligibilityOn &&
-        eligibility.status === 'ok' && {
-          eligibility: {
-            values: eligibility.codes,
-          },
-        }),
+      ...(eligibility.status === 'ok' && {
+        eligibility: {
+          values: eligibility.codes,
+        },
+      }),
       nullCountsWithoutNeedTags: true,
     };
     // The text-free second call (weak match) starts from this call minus the

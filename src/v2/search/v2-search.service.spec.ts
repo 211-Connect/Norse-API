@@ -15,7 +15,6 @@ import {
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
   hasContentWord,
-  tenantEligibilityDemote,
   V2SearchService,
   tenantHotlines,
   topTexts,
@@ -3441,7 +3440,7 @@ describe('V2SearchService eligibility demote', () => {
     status: 'ok',
     codes: ['E-VET', 'E-DIS-05:hiv'],
   };
-  const ON: SearchConfigCache = { eligibility_demote: 'on' };
+  const ON: SearchConfigCache = {};
 
   const run = async (
     classified: ClassifyResult,
@@ -3461,23 +3460,6 @@ describe('V2SearchService eligibility demote', () => {
     degraded = isMarkedNotStorable(res);
     return { ...built, res, degraded };
   };
-
-  it('reads the tenant switch: only exactly on is on', () => {
-    expect(tenantEligibilityDemote({ eligibility_demote: 'on' })).toBe(true);
-    for (const v of [undefined, null, 'off', 'ON', 'yes']) {
-      expect(
-        tenantEligibilityDemote({
-          eligibility_demote: v,
-        } as unknown as SearchConfigCache),
-      ).toBe(false);
-    }
-    expect(tenantEligibilityDemote(null)).toBe(false);
-  });
-
-  it('sends no eligibility when the tenant switch is off', async () => {
-    const { searchHybrid } = await run(eligible(VET_OK), {});
-    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
-  });
 
   it('sends the setting values of the groups when on and ok', async () => {
     const { searchHybrid } = await run(eligible(VET_OK), ON);
@@ -3524,14 +3506,12 @@ describe('V2SearchService eligibility demote', () => {
     },
   );
 
-  it('does not mark degraded for a missing field or when the switch is off', async () => {
+  it('does not mark degraded for a missing field', async () => {
     const missing = await run(
       eligible({ status: 'unknown', cause: 'missing' }),
       ON,
     );
     expect(missing.degraded).toBe(false);
-    const off = await run(eligible({ status: 'unknown', cause: 'error' }), {});
-    expect(off.degraded).toBe(false);
   });
 
   it('puts the eligibility attributes on the span, never group names', async () => {

@@ -801,7 +801,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(lists()).toHaveLength(3);
   });
 
-  describe('graded eligibility demote (tenant eligibility_demote)', () => {
+  describe('graded eligibility demote', () => {
     const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }];
     const FOD = { sune_need_weights: { 'N-FOD-01': 0.95 } };
     const hivOnly = {

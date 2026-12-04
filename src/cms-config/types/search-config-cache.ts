@@ -62,13 +62,6 @@ export interface SearchConfigCache {
   ai_classification?: 'on' | 'off' | null;
 
   /**
-   * v2 only: the tenant's switch for the graded eligibility demote in
-   * `/v2/search`. Only exactly `on` turns it on; absent, null or any other
-   * value is off. Payload does not write this field yet.
-   */
-  eligibility_demote?: 'on' | 'off' | null;
-
-  /**
    * v2 only: the tenant's relevance cutoff default for `/v2/search` when the
    * caller sends no `relevance_cutoff`. Only exactly `off` turns it off;
    * absent, null or any other value is on. Payload does not write this field yet.
