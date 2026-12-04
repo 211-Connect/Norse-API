@@ -3785,6 +3785,10 @@ describe('V2SearchService typed town (G6)', () => {
           'a caller U-0',
           { classify: () => okResult({}), over: { urgency: 'U-0' as const } },
         ],
+        [
+          'a failed emergency check',
+          { classify: () => errorResult(), over: {} as { urgency?: 'U-0' } },
+        ],
       ])('offers instead of applying the town on %s', async (_label, c) => {
         const { service, searchHybrid } = build({
           typedTown: typed(apply),
@@ -3899,6 +3903,30 @@ describe('V2SearchService typed town (G6)', () => {
       expect(query.region).toEqual(['place:5367000']);
       expect(query.coords).toEqual([-117.42, 47.65]);
       expect(query).not.toHaveProperty('town');
+    });
+
+    it('pins offer instead of applying the town on an emergency query', async () => {
+      const { service, searchPins } = build({
+        typedTown: typed(apply),
+        classify: jest.fn().mockResolvedValue(
+          okResult(
+            {},
+            {
+              signals: {
+                needs: { status: 'ok', scores: {} },
+                emergency: { status: 'ok', score: 0.9, floor_hit: false },
+              },
+            },
+          ),
+        ),
+      });
+      await service.pins({
+        headers,
+        query: dto({ query: 'food bank spokane', coords: [-120, 47] }),
+      });
+      const query = searchPins.mock.calls[0][0].query;
+      expect(query.region).toBeUndefined();
+      expect(query.coords).toEqual([-120, 47]);
     });
 
     it('pins make no lookup with town=off', async () => {

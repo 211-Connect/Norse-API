@@ -324,20 +324,26 @@ function urgencyBoostOf(
 
 type TownOutcome = TownResolution & { failed?: true };
 
-function safeForEmergency(
-  resolution: TownOutcome,
-  decision: Pick<Decision, 'emergency_band'>,
-  rulesRequest: Pick<RulesRequest, 'urgency'>,
-): TownOutcome {
-  const emergency =
-    decision.emergency_band === 'popup' || rulesRequest.urgency === 'U-0';
-  if (resolution.kind !== 'apply' || !emergency) return resolution;
+function offerInstead(resolution: TownOutcome): TownOutcome {
+  if (resolution.kind !== 'apply') return resolution;
   const { region, matched_text } = resolution;
   return {
     kind: 'offer',
     reason: 'weak_match',
     options: [{ region, matched_text }],
   };
+}
+
+function safeForEmergency(
+  resolution: TownOutcome,
+  decision: Pick<Decision, 'emergency_band'>,
+  rulesRequest: Pick<RulesRequest, 'urgency'>,
+): TownOutcome {
+  const emergency =
+    decision.emergency_band === 'popup' ||
+    decision.emergency_band === 'unknown' ||
+    rulesRequest.urgency === 'U-0';
+  return emergency ? offerInstead(resolution) : resolution;
 }
 
 /** The query the search runs: a typed town replaces `region` and `coords`. */
@@ -475,11 +481,38 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    const resolution = await this.townOf(
+    const townPending = this.townOf(
       dto,
       headers,
       Promise.resolve(NO_TOWN_SIGNALS),
     );
+    const text = dto.query;
+    const orgWords = this.orgWordsOf(text, headers);
+    let needScores: NeedScore[] | undefined;
+    let urgencyBoost: HybridCall['urgencyBoost'];
+    // Read for an empty query too: the ranking below uses the same settings.
+    const searchConfig = await this.tenantConfig.getSearchConfig(
+      headers['x-tenant-id'],
+    );
+    let decided: Awaited<ReturnType<typeof this.classifyAndDecide>> | undefined;
+    if (text.trim().length > 0) {
+      decided = await this.classifyAndDecide({
+        headers,
+        dto,
+        text,
+        searchConfig,
+      });
+      needScores = decided.needScores;
+      // The same urgency as the list, so the pins come from the same kept set.
+      urgencyBoost = urgencyBoostOf(decided.decision, decided.signals);
+    }
+    const resolution = decided
+      ? safeForEmergency(
+          await townPending,
+          decided.decision,
+          decided.rulesRequest,
+        )
+      : await townPending;
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
@@ -492,25 +525,6 @@ export class V2SearchService {
       ...v1Fields
     } = withTown(this.withCutoffDefault(dto), resolution);
     /* eslint-enable @typescript-eslint/no-unused-vars */
-    const text = dto.query;
-    const orgWords = this.orgWordsOf(text, headers);
-    let needScores: NeedScore[] | undefined;
-    let urgencyBoost: HybridCall['urgencyBoost'];
-    // Read for an empty query too: the ranking below uses the same settings.
-    const searchConfig = await this.tenantConfig.getSearchConfig(
-      headers['x-tenant-id'],
-    );
-    if (text.trim().length > 0) {
-      const decided = await this.classifyAndDecide({
-        headers,
-        dto,
-        text,
-        searchConfig,
-      });
-      needScores = decided.needScores;
-      // The same urgency as the list, so the pins come from the same kept set.
-      urgencyBoost = urgencyBoostOf(decided.decision, decided.signals);
-    }
     return this.searchService
       .searchPins({
         headers,

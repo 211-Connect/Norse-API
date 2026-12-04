@@ -151,6 +151,9 @@ export function nameEvidence(
     if (docs === undefined) return { kind: 'common', cityDocs: city };
     text = Math.min(text, docs);
   }
+  if (![city, text].every((n) => Number.isFinite(n) && n >= 0)) {
+    return { kind: 'unsure', cityDocs: 0 };
+  }
   return { kind: shareKind(city, text), cityDocs: city };
 }
 

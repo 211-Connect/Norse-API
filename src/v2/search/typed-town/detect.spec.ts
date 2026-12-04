@@ -137,6 +137,17 @@ describe('nameEvidence', () => {
     });
   });
 
+  it.each([
+    ['NaN text', new Map(), { spokane: NaN }],
+    ['negative text', new Map(), { spokane: -3 }],
+    ['infinite city', new Map([['spokane', Infinity]]), { spokane: 20 }],
+  ])('is unsure on %s', (_label, cityMap, docs) => {
+    expect(nameEvidence('spokane', cityMap, docs)).toEqual({
+      kind: 'unsure',
+      cityDocs: 0,
+    });
+  });
+
   it('uses the lowest word count of a multi-word slice', () => {
     const docs = { five: 900, corners: 10 };
     expect(
