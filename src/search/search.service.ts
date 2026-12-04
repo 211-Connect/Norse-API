@@ -61,12 +61,16 @@ type SearchOptions = {
   area?: AreaFilter;
   /** Set by the v2 routes only; absent means v1 rules. Hybrid pins only. */
   rankingVersion?: RankingVersion;
+  /** Set by the v2 pins route: `service` pins every copy of the kept services. Hybrid pins only. */
+  groupBy?: 'service' | 'location';
   /** Set by the v2 pins route: the need list of the kept set. Hybrid pins only. */
   needScores?: NeedScore[];
   /** Set by the v2 pins route: the used urgency of the kept set. Hybrid pins only. */
   urgencyBoost?: { code: 'U-1' | 'U-2' | 'U-3' | 'U-4'; score: number };
   /** Set by the v2 pins route: the words of a named org of the kept set. Hybrid pins only. */
   nameWords?: string[];
+  /** Set by the v2 pins route: false when the tenant's cutoff setting is off. Hybrid pins only. */
+  fusedCutoff?: boolean;
 };
 
 @Injectable()
@@ -233,19 +237,25 @@ export class SearchService {
     };
     // v1 never sets rankingVersion, so its request is unchanged.
 
+    const withServiceId = options.rankingVersion === 'v2';
     const isHybrid = q.query_type === 'hybrid';
-    const request = isHybrid
+    const built = isHybrid
       ? await this.hybridSearchService.buildPinsRequest(pinsOptions)
-      : (await this.buildClassicRequest(pinsOptions)).request;
+      : { request: (await this.buildClassicRequest(pinsOptions)).request };
+    const { request } = built;
+    const groupKeyOfDoc =
+      'groupKeyOfDoc' in built ? built.groupKeyOfDoc : undefined;
 
     const data = await this.metrics.observeDownstream(
       'elasticsearch',
       isHybrid ? 'hybrid_pins' : 'resources_pins',
       () =>
-        this.elasticsearchService.search<SearchSource>(toPinsRequest(request)),
+        this.elasticsearchService.search<SearchSource>(
+          toPinsRequest(request, withServiceId),
+        ),
     );
 
-    return toPinsResponse(data);
+    return toPinsResponse(data, groupKeyOfDoc, withServiceId);
   }
 
   private async buildClassicRequest(options: SearchOptions) {

@@ -1,7 +1,11 @@
 import { HeadersDto } from '../../common/dto/headers.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { CRISIS_POOL } from './crisis-pool';
-import { AnswerCacheRequest, answerCacheKey } from './answer-cache-key';
+import {
+  ANSWER_CACHE_KEY_VERSION,
+  AnswerCacheRequest,
+  answerCacheKey,
+} from './answer-cache-key';
 
 const base = (): AnswerCacheRequest => ({
   headers: {
@@ -16,7 +20,6 @@ const base = (): AnswerCacheRequest => ({
     page: 1,
     limit: 25,
   }),
-  ruleV1: true,
   cutoffWindow: false,
   crisisRanking: false,
   crisisPool: CRISIS_POOL,
@@ -29,6 +32,16 @@ const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
 };
 
 describe('answerCacheKey', () => {
+  it('changes between group_by service and location', () => {
+    expect(answerCacheKey(withQuery({ group_by: 'service' }))).not.toBe(
+      answerCacheKey(withQuery({ group_by: 'location' })),
+    );
+  });
+
+  it('uses key version 3', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(3);
+  });
+
   it('is stable for equal requests, whatever the field order', () => {
     const reordered = base();
     reordered.query = Object.assign(
@@ -53,6 +66,8 @@ describe('answerCacheKey', () => {
     ['passed_needs', { passed_needs: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
     ['clarify', { clarify: 'never' }],
+    ['group_by', { group_by: 'location' }],
+    ['followers_per_service', { followers_per_service: 0 }],
     ['page', { page: 2 }],
     ['limit', { limit: 26 }],
     ['sort', { sort: 'distance' }],
@@ -83,7 +98,6 @@ describe('answerCacheKey', () => {
       locale,
       body(1),
       body(2),
-      { ...base(), ruleV1: false },
       { ...base(), cutoffWindow: true },
       { ...base(), crisisRanking: true },
       { ...base(), crisisPool: { ...CRISIS_POOL, cutoff: 0.4 } },

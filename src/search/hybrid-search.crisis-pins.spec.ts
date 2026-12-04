@@ -55,7 +55,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let poolList: string[];
   let poolFails: boolean;
   let poolCrisisP: Record<string, unknown>;
-  let windowOff: boolean;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -175,7 +174,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
-              if (key === 'V2_CUTOFF_WINDOW') return windowOff ? 'false' : '';
               return undefined;
             }),
           },
@@ -243,7 +241,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     poolList = [];
     poolFails = false;
     poolCrisisP = {};
-    windowOff = false;
     await build();
   });
 
@@ -479,7 +476,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
 
     it('sends the pool lists with the crisis_p range filter and no relevance-cutoff ids filter', async () => {
-      windowOff = true;
       await build();
       jest.spyOn(service as any, 'probeRelevanceCutoff').mockResolvedValue({
         keptIds: ['k1', 'k2'],
@@ -487,7 +483,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       });
       jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
       await run(
-        { crisisPins: { ...poolPins, pool: { cutoff: 0.3, grade: 1 } } },
+        {
+          crisisPins: { ...poolPins, pool: { cutoff: 0.3, grade: 1 } },
+          fusedCutoff: false,
+        },
         { relevance_cutoff: 'on' },
       );
       expect(poolLists().length).toBeGreaterThan(0);

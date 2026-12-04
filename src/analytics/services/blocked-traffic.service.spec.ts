@@ -241,7 +241,7 @@ describe('BlockedTrafficService', () => {
       });
     });
 
-    it('adds the per-crawler counters: blocked and rate_limited as blocked, logged as not enforced', async () => {
+    it('adds the per-crawler counters: blocked and ip_rate_limited as blocked, logged as not enforced', async () => {
       mockAggregateExec.mockResolvedValue([
         { _id: { classification: 'seo', enforced: true }, count: 4 },
       ]);
@@ -280,14 +280,14 @@ describe('BlockedTrafficService', () => {
         {
           $match: {
             ...RANGE_MATCH,
-            outcome: { $in: ['blocked', 'rate_limited', 'logged'] },
+            outcome: { $in: ['blocked', 'ip_rate_limited', 'logged'] },
           },
         },
         {
           $group: {
             _id: {
               classification: '$classification',
-              enforced: { $in: ['$outcome', ['blocked', 'rate_limited']] },
+              enforced: { $in: ['$outcome', ['blocked', 'ip_rate_limited']] },
             },
             count: { $sum: '$count' },
           },

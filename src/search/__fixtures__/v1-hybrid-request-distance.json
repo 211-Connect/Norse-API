@@ -13,7 +13,9 @@
       "sune_needs",
       "sune_need_weights",
       "sune_urgency_weights",
-      "sune_scorecard_version"
+      "sune_scorecard_version",
+      "crisis_p",
+      "crisis_service"
     ]
   },
   "aggs": {},
@@ -33,10 +35,7 @@
                 "service_area": {
                   "shape": {
                     "type": "point",
-                    "coordinates": [
-                      -93.1,
-                      44.9
-                    ]
+                    "coordinates": [-93.1, 44.9]
                   },
                   "relation": "contains"
                 }
@@ -239,10 +238,7 @@
                     "analyzer": "standard",
                     "operator": "or",
                     "minimum_should_match": "2<75%",
-                    "fields": [
-                      "taxonomies.name",
-                      "taxonomies.description"
-                    ],
+                    "fields": ["taxonomies.name", "taxonomies.description"],
                     "query": "food shelf"
                   }
                 }
@@ -256,10 +252,7 @@
                     "analyzer": "standard",
                     "operator": "or",
                     "minimum_should_match": "2<75%",
-                    "fields": [
-                      "taxonomies.name",
-                      "taxonomies.description"
-                    ],
+                    "fields": ["taxonomies.name", "taxonomies.description"],
                     "query": "food shelf",
                     "fuzziness": "AUTO",
                     "prefix_length": 2,
@@ -320,12 +313,7 @@
             "script": {
               "source": "Math.max(0, cosineSimilarity(params.qv, 'embedding'))",
               "params": {
-                "qv": [
-                  0.1,
-                  0.2,
-                  0.3,
-                  0.4
-                ]
+                "qv": [0.1, 0.2, 0.3, 0.4]
               }
             }
           },

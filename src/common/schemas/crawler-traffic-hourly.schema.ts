@@ -13,14 +13,21 @@ export type CrawlerTrafficHourlyDocument =
  * What happened to a request Norse counted (see docs/crawler-traffic.md):
  * - `blocked`: Arcjet denied it on an enforced host; the client got a 403.
  * - `logged`: Arcjet denied it on an observe-only host; the page was served.
- * - `rate_limited`: Arcjet's per-IP rate limit denied it on an enforced host (403).
+ * - `ip_rate_limited`: Arcjet's per-IP rate limit denied it on an enforced
+ *   host (403).
+ * - `rate_limited`: Norse's per-minute limit (the tenant's, or a named bot's,
+ *   counted in Redis) answered 429 before Arcjet ran.
+ * - `busy`: Norse's per-instance concurrency limit (in memory) answered 429
+ *   before Arcjet ran.
  * - `allowed`: an allowed crawler (e.g. Googlebot), served.
- * - `shed`: Norse's per-tenant load limit answered 429 before Arcjet ran.
+ * - `shed`: before 2026-12, either load limit (429); no longer written.
  */
 export const CRAWLER_TRAFFIC_OUTCOMES = [
   'blocked',
   'logged',
+  'ip_rate_limited',
   'rate_limited',
+  'busy',
   'allowed',
   'shed',
 ] as const;
@@ -28,7 +35,7 @@ export type CrawlerTrafficOutcome = (typeof CRAWLER_TRAFFIC_OUTCOMES)[number];
 
 /** Outcomes that ended in a 403, as the Blocked Bots totals count them. */
 export const CRAWLER_TRAFFIC_ENFORCED_OUTCOMES: readonly CrawlerTrafficOutcome[] =
-  ['blocked', 'rate_limited'];
+  ['blocked', 'ip_rate_limited'];
 /** Outcomes detected but served (observe-only host). */
 export const CRAWLER_TRAFFIC_NOT_ENFORCED_OUTCOMES: readonly CrawlerTrafficOutcome[] =
   ['logged'];
@@ -51,7 +58,8 @@ export class CrawlerTrafficHourly {
 
   /**
    * Arcjet bot name (e.g. `AHREFS_CRAWLER`); empty when the request carried
-   * no identified crawler (an unidentified client, or a load-limit 429).
+   * no identified crawler. For a load-limit 429 (`busy`, `rate_limited`) it
+   * is the bot the User-Agent names, unverified.
    */
   @Prop({ type: String, default: '' })
   crawler: string;
