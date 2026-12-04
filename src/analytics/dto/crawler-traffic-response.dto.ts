@@ -17,14 +17,31 @@ export class CrawlerTrafficCountsDto {
   })
   logged: number;
 
-  @ApiProperty({ description: '403 from the per-IP rate limit.', example: 5 })
+  @ApiProperty({
+    description: "403 from Arcjet's per-IP rate limit.",
+    example: 5,
+  })
+  ipRateLimited: number;
+
+  @ApiProperty({
+    description:
+      "429 from the per-minute limit, the tenant's or a named bot's (Redis, across instances).",
+    example: 3,
+  })
   rateLimited: number;
+
+  @ApiProperty({
+    description: '429 from the per-instance concurrency limit (in memory).',
+    example: 2,
+  })
+  busy: number;
 
   @ApiProperty({ description: 'Allowed crawlers, served.', example: 900 })
   allowed: number;
 
   @ApiProperty({
-    description: '429 from the per-tenant load limit.',
+    description:
+      '429 from either load limit, recorded before busy and rate_limited were split.',
     example: 0,
   })
   shed: number;
@@ -36,7 +53,7 @@ export class CrawlerTrafficCountsDto {
 export class CrawlerTrafficByCrawlerDto extends CrawlerTrafficCountsDto {
   @ApiProperty({
     description:
-      'Arcjet bot name; empty for requests with no identified crawler (unidentified clients, load-limit 429s).',
+      'Arcjet bot name; empty for requests with no identified crawler. For busy and rate_limited it is the bot the User-Agent names.',
     example: 'AHREFS_CRAWLER',
   })
   crawler: string;

@@ -2,6 +2,8 @@ import type { RelevanceCutoffDto } from '../../dto/search-response.dto';
 
 export const FUSED_CUT_FLOOR = 20;
 export const FUSED_CUT_FRACTION = 0.2;
+export const NEAREST_CUT_FLOOR = 20;
+export const NEAREST_CUT_FRACTION = 0.5;
 
 export interface ListScores {
   scores: ReadonlyMap<string, number>;
@@ -51,8 +53,12 @@ export const cutFused = (args: {
   keyword?: ListScores;
   vector?: ListScores;
   vectorWeight: number;
+  fraction?: number;
+  floor?: number;
 }): { kept: string[]; cutoff: RelevanceCutoffDto } => {
   const { ids, keyword, vector, vectorWeight } = args;
+  const fraction = args.fraction ?? FUSED_CUT_FRACTION;
+  const floor = args.floor ?? FUSED_CUT_FLOOR;
   const n = ids.length;
   const untouched = (
     reason: 'no_elbow' | 'below_min_keep',
@@ -69,19 +75,15 @@ export const cutFused = (args: {
   });
 
   if (!keyword && !vector) return untouched('no_elbow');
-  if (n <= FUSED_CUT_FLOOR) return untouched('below_min_keep');
+  if (n <= floor) return untouched('below_min_keep');
 
   const hybrid = (id: string) =>
     scoreIn(keyword, id) + vectorWeight * scoreIn(vector, id);
   const sorted = ids.map(hybrid).sort((a, b) => b - a);
   const top = sorted[0];
   const threshold =
-    top > 0
-      ? Math.min(FUSED_CUT_FRACTION * top, sorted[FUSED_CUT_FLOOR])
-      : -Infinity;
-  const kept = ids.filter(
-    (id, i) => i < FUSED_CUT_FLOOR || hybrid(id) >= threshold,
-  );
+    top > 0 ? Math.min(fraction * top, sorted[floor]) : -Infinity;
+  const kept = ids.filter((id, i) => i < floor || hybrid(id) >= threshold);
   const applied = kept.length < n;
 
   return {

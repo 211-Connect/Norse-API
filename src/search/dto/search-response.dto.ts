@@ -198,6 +198,16 @@ export class SearchHit {
       'v2 only. Sent need codes this service matches, in sent order. Present only when the call sent needs.',
   })
   matched_needs?: string[];
+
+  also_at_count?: number;
+
+  group_key?: string;
+
+  folded?: true;
+
+  group_size?: number;
+
+  group_total?: number;
 }
 
 export class SearchHitsContainer {
