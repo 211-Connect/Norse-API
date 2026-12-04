@@ -49,10 +49,6 @@ export const STEMS = {
   start: 'What do you need help with most?',
   noMatch: 'We could not find a good match. What do you need help with?',
   area: 'Which kind of help with {area}?',
-  // The two narrow stems belong to development's engine (V2_QUESTION_RULE_V1 off);
-  // localizeClarification reads this table for both engines.
-  narrow: 'Which of these fits best?',
-  narrowAlso: 'Do any of these also fit?',
   notice:
     'These results may not match what you typed. Pick what you need below, or try different words.',
   spread: "Which kind of '{word}' do you mean?",

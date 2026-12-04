@@ -22,8 +22,6 @@ export type StemKey =
   | 'start'
   | 'noMatch'
   | 'area'
-  | 'narrow'
-  | 'narrowAlso'
   | 'notice'
   | 'spread'
   | 'phoneLine';
