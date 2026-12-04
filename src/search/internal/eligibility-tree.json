@@ -4,14 +4,13 @@
     {"code": "E-DIS-01", "tier": "tier2", "parent": "E-DIS", "group": "E-DIS", "card": true, "query": true},
     {"code": "E-DIS-02", "tier": "tier2", "parent": "E-DIS", "group": "E-DIS", "card": true, "query": true},
     {"code": "E-DIS-03", "tier": "tier2", "parent": "E-DIS", "group": "E-DIS", "card": true, "query": true},
-    {"code": "E-DIS-05", "tier": "tier1", "parent": null, "group": "E-DIS-05", "card": false, "query": false},
-    {"code": "E-DIS-05:cancer", "tier": "tier2", "parent": "E-DIS-05", "group": "E-DIS-05:cancer", "card": true, "query": true},
-    {"code": "E-DIS-05:hiv", "tier": "tier2", "parent": "E-DIS-05", "group": "E-DIS-05:hiv", "card": true, "query": true},
+    {"code": "E-DIS-04", "tier": "tier2", "parent": "E-DIS", "group": "E-DIS", "card": true, "query": true},
+    {"code": "E-DIS-05:cancer", "tier": "tier2", "parent": "E-DIS", "group": "E-DIS", "card": true, "query": true},
+    {"code": "E-DIS-05:hiv", "tier": "tier2", "parent": "E-DIS", "group": "E-DIS", "card": true, "query": true},
     {"code": "E-ID-02", "tier": "tier2", "parent": null, "group": "E-ID-02", "card": true, "query": true},
     {"code": "E-VET", "tier": "tier1", "parent": null, "group": "E-VET", "card": true, "query": true},
     {"code": "E-VET-01", "tier": "tier2", "parent": "E-VET", "group": "E-VET", "card": true, "query": true},
-    {"code": "E-VET-02", "tier": "tier2", "parent": "E-VET", "group": "E-VET", "card": true, "query": true},
-    {"code": "E-VET-03", "tier": "tier2", "parent": "E-VET", "group": "E-VET", "card": false, "query": false}
+    {"code": "E-VET-02", "tier": "tier2", "parent": "E-VET", "group": "E-VET", "card": true, "query": true}
   ],
   "age_bands": [
     {"code": "AGE-CHILD", "tier": "tier2", "group": "AGE-CHILD"},

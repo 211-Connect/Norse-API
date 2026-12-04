@@ -130,9 +130,9 @@ describe('eligibilityWeights with the tier tree', () => {
     );
   });
 
-  it('never treats value-suffixed codes of one parent as siblings', () => {
+  it('treats value-suffixed codes of the E-DIS group as siblings', () => {
     const hivCard = labelled('E-DIS-05:hiv');
-    expect(weight(hivCard, ['E-DIS-05:cancer'])).toBeCloseTo(0.4);
+    expect(weight(hivCard, ['E-DIS-05:cancer'])).toBeCloseTo(1 - 0.6 * 0.65);
     expect(weight(hivCard, ['E-DIS-05:hiv'])).toBe(1);
   });
 
