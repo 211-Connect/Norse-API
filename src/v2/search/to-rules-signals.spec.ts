@@ -200,6 +200,25 @@ describe('toRulesSignals eligibility', () => {
     ).toEqual({ status: 'ok', codes: ['E-VET', 'E-DIS-05:hiv'] });
   });
 
+  it('reads the ml-broker wheelchair body (ml-broker tests/tasks/search_classification/test_router.py)', () => {
+    expect(
+      withElig({
+        status: 'ok',
+        traits: [
+          { code: 'E-DIS', tier: 'tier1', score: 0.8 },
+          { code: 'E-DIS-01', tier: 'tier2', score: 0.8 },
+        ],
+      }).eligibility,
+    ).toEqual({ status: 'ok', codes: ['E-DIS', 'E-DIS-01'] });
+  });
+
+  it('names a tier2 code at exactly its cutoff', () => {
+    expect(
+      withElig({ status: 'ok', traits: [trait('E-DIS-03', 'tier2', 0.5)] })
+        .eligibility,
+    ).toEqual({ status: 'ok', codes: ['E-DIS-03'] });
+  });
+
   it('reads ok with no traits and drops duplicates', () => {
     expect(withElig({ status: 'ok', traits: [] }).eligibility).toEqual({
       status: 'ok',
@@ -232,6 +251,8 @@ describe('toRulesSignals eligibility', () => {
     [{ status: 'ok', traits: 'E-VET' }],
     [{ status: 'ok', traits: [{ code: 'E-VET' }] }],
     [{ status: 'ok', groups: ['VET'] }],
+    [{ status: 'ok', traits: [{ code: 'E-VET', tier: 'tier1', score: 7 }] }],
+    [{ status: 'ok', traits: [{ code: 'E-VET', tier: 'tier1', score: -0.1 }] }],
     [{ status: 'ok' }],
     ['text'],
   ])('reads %j as malformed without throwing', (value) => {

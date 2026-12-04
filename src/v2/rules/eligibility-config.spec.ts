@@ -56,7 +56,7 @@ describe('eligibility settings', () => {
     expect(warnings.length).toBeGreaterThan(0);
   });
 
-  it.each(['abc', '2', '-1', '{"E-VET":"x"}'])(
+  it.each(['abc', '2', '-1', 'NaN', '1.5', 'null', '[]', '{"E-VET":"x"}'])(
     'falls back with a warning for %s and never throws',
     (value) => {
       const credits = load({ ELIGIBILITY_PARENT_CREDIT: value });

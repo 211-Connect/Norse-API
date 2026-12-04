@@ -26,7 +26,9 @@ const isTrait = (value: unknown): value is Trait => {
     typeof code === 'string' &&
     (tier === 'tier1' || tier === 'tier2') &&
     typeof score === 'number' &&
-    Number.isFinite(score)
+    Number.isFinite(score) &&
+    score >= 0 &&
+    score <= 1
   );
 };
 
