@@ -1,5 +1,6 @@
 import { HeadersDto } from '../../common/dto/headers.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { CRISIS_POOL } from './crisis-pool';
 import { AnswerCacheRequest, answerCacheKey } from './answer-cache-key';
 
 const base = (): AnswerCacheRequest => ({
@@ -17,6 +18,8 @@ const base = (): AnswerCacheRequest => ({
   }),
   ruleV1: true,
   cutoffWindow: false,
+  crisisRanking: false,
+  crisisPool: CRISIS_POOL,
 });
 
 const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
@@ -62,7 +65,7 @@ describe('answerCacheKey', () => {
     expect(answerCacheKey(withQuery(over))).not.toBe(answerCacheKey(base()));
   });
 
-  it('changes with the tenant, the locale, the body and the rule switch', () => {
+  it('changes with the tenant, the locale, the body, the rule switch and the crisis pool values', () => {
     const tenant = base();
     tenant.headers = {
       ...tenant.headers,
@@ -82,6 +85,9 @@ describe('answerCacheKey', () => {
       body(2),
       { ...base(), ruleV1: false },
       { ...base(), cutoffWindow: true },
+      { ...base(), crisisRanking: true },
+      { ...base(), crisisPool: { ...CRISIS_POOL, cutoff: 0.4 } },
+      { ...base(), crisisPool: { ...CRISIS_POOL, grade: 0.25 } },
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
   });

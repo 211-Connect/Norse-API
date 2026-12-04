@@ -550,6 +550,8 @@ export class V2SearchService {
       ...args,
       ruleV1: this.ruleV1(),
       cutoffWindow: this.cutoffWindowEnabled(),
+      crisisRanking: this.crisisRanking(),
+      crisisPool: CRISIS_POOL,
     });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
