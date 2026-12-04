@@ -67,11 +67,17 @@ const itemUnmet = (raw: string, named: ReadonlySet<string>): number => {
   return partialMiss(entry, named);
 };
 
-const clauseUnmet = (clause: string, named: ReadonlySet<string>): number => {
-  const items = clause
+const itemsOf = (clause: string): string[] =>
+  clause
     .split('|')
     .map((i) => i.trim())
     .filter(Boolean);
+
+const clauseKey = (clause: string): string =>
+  [...new Set(itemsOf(clause))].sort().join('|');
+
+const clauseUnmet = (clause: string, named: ReadonlySet<string>): number => {
+  const items = itemsOf(clause);
   if (items.length === 0) return 0;
   return Math.min(...items.map((i) => itemUnmet(i, named)));
 };
@@ -83,9 +89,14 @@ const demoteStrength = (
 ): number => {
   if (!fields || fields.elig_status !== 'labelled') return 0;
   if (!Array.isArray(fields.elig_restrictions)) return 0;
-  const unmet = fields.elig_restrictions
-    .filter((c): c is string => typeof c === 'string')
-    .reduce((sum, clause) => sum + clauseUnmet(clause, named), 0);
+  const distinct = new Map<string, string>();
+  for (const clause of fields.elig_restrictions) {
+    if (typeof clause === 'string') distinct.set(clauseKey(clause), clause);
+  }
+  const unmet = [...distinct.values()].reduce(
+    (sum, clause) => sum + clauseUnmet(clause, named),
+    0,
+  );
   return Math.min(1 - settings.floor, settings.step * unmet);
 };
 

@@ -192,6 +192,31 @@ describe('dagster es_fields format', () => {
   });
 });
 
+describe('identical card clauses count once', () => {
+  const twice = weightOf(labelled('AGE:50-', 'AGE:50-'));
+  it('row 180 shape: two identical age clauses demote like one', () => {
+    expect(twice).toBeCloseTo(weightOf(labelled('AGE:50-')));
+    expect(twice).toBeCloseTo(0.4);
+  });
+
+  it('same items in another order are the same clause', () => {
+    expect(
+      weightOf(labelled('E-VET-01|E-ID-02', 'E-ID-02|E-VET-01')),
+    ).toBeCloseTo(weightOf(labelled('E-VET-01|E-ID-02')));
+  });
+
+  it('row 175 shape: different clauses still add', () => {
+    expect(weightOf(labelled('E-ID-02', 'AGE:50-'))).toBeCloseTo(0.1);
+    expect(weightOf(labelled('E-ID-02', 'AGE:60-'))).toBeCloseTo(0.1);
+  });
+
+  it('same code with a different q is a different clause', () => {
+    expect(weightOf(labelled('E-ID-02@0.5', 'E-ID-02'))).toBeLessThan(
+      weightOf(labelled('E-ID-02')),
+    );
+  });
+});
+
 describe('eligibility tree copy', () => {
   const dagster = JSON.parse(
     readFileSync(
