@@ -33,6 +33,12 @@ import {
   EligibilityFields,
   eligibilityWeights,
 } from './internal/eligibility-demote';
+import { CRISIS_PIN_COUNT, type CrisisPins } from 'src/v2/search/crisis-pins';
+import {
+  CRISIS_P_FIELD,
+  CrisisPoolSettings,
+  gradePool,
+} from 'src/v2/search/crisis-pool';
 import {
   NAME_SOURCE,
   NameClaim,
@@ -86,10 +92,7 @@ import {
   fuzzyFallbackFor,
   needsTypoClauses,
 } from './internal/text-matching/fuzzy-match';
-import {
-  SUNE_ENRICHMENT_FIELDS,
-  stripEnrichment,
-} from './internal/enrichment-fields';
+import { stripEnrichment } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
   getOrSetComplete,
@@ -106,7 +109,10 @@ import {
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
-import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
+import {
+  reciprocalRankFusion,
+  reciprocalRankFusionScored,
+} from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   PINNED_GATE_TIER_BOOST,
@@ -389,7 +395,7 @@ type HybridSearchOptions = {
   groupBy?: 'service' | 'location';
   followersPerService?: number;
   needScores?: NeedScore[];
-  crisisPins?: { count: number; preferSelfHarm: boolean };
+  crisisPins?: CrisisPins;
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
    * with that level. Ignored unless URGENCY_BOOST_ENABLED is true (any case, no spaces).
@@ -1383,6 +1389,7 @@ export class HybridSearchService {
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
+    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1546,15 +1553,30 @@ export class HybridSearchService {
     const crisisKeys = new Map<string, string>();
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
-        ? this.fetchCrisisPins({
+        ? this.fetchCrisisPool({
             index,
             preference,
-            filters: [...baseFilters],
+            filters: preCutFilters,
+            queryStr,
             queryVector,
-            count: crisisPins.count,
-            preferSelfHarm: crisisPins.preferSelfHarm,
+            predicted: predictedTaxonomies,
+            wordRarity,
+            keyword,
+            needs: boostActive ? boostTerms : [],
+            coords,
+            pool: crisisPins.pool,
             dedupe,
             keysOut: crisisKeys,
+            fallback: {
+              index,
+              preference,
+              filters: preCutFilters,
+              queryVector,
+              count: crisisPins.count,
+              preferSelfHarm: crisisPins.preferSelfHarm,
+              dedupe,
+              keysOut: crisisKeys,
+            },
           })
         : Promise.resolve([]);
 
@@ -1993,6 +2015,106 @@ export class HybridSearchService {
     });
   }
 
+  private async fetchCrisisPool(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryStr: string;
+    queryVector: number[] | undefined;
+    predicted: PredictedTaxonomy[];
+    wordRarity: WordRarity;
+    keyword: boolean;
+    needs: NeedScore[];
+    coords: number[] | undefined;
+    pool: CrisisPoolSettings;
+    dedupe?: boolean;
+    keysOut?: Map<string, string>;
+    fallback: Parameters<HybridSearchService['fetchCrisisPins']>[0];
+  }): Promise<string[] | null> {
+    let graded: string[] = [];
+    let poolFailed = false;
+    try {
+      const fused = await this.fetchFusedOrder({
+        ...args,
+        filters: [
+          ...args.filters,
+          { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
+        ],
+        nearYou: false,
+        wantsMeters: false,
+        strictDistance: false,
+      });
+      graded = await this.gradedPoolPins(args, fused);
+    } catch (error) {
+      poolFailed = true;
+      noteDegraded();
+      this.logger.warn(`crisis pool failed: ${(error as Error).message}`);
+    }
+    if (graded.length > 0) {
+      this.metrics.recordCrisisPool('graded');
+      return graded;
+    }
+    this.metrics.recordCrisisPool(poolFailed ? 'error' : 'empty_pool');
+    return this.fetchCrisisPins(args.fallback);
+  }
+
+  private async gradedPoolPins(
+    args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
+    fused: Awaited<ReturnType<HybridSearchService['fetchFusedOrder']>>,
+  ): Promise<string[]> {
+    if (fused.failed) throw new Error('crisis pool fusion failed');
+    const poolIds = fused.ids ?? [];
+    const graded = (
+      poolIds.length === 0
+        ? []
+        : await this.gradeCrisisPool(args, poolIds, fused.scores)
+    ).slice(0, CRISIS_PIN_COUNT);
+    for (const id of graded) {
+      const key = fused.dedupe?.keyOfDoc.get(id);
+      if (key !== undefined) args.keysOut?.set(id, key);
+    }
+    return graded;
+  }
+
+  private async gradeCrisisPool(
+    args: {
+      index: string;
+      preference: string;
+      pool: CrisisPoolSettings;
+    },
+    ids: string[],
+    scores: ReadonlyMap<string, number> | undefined,
+  ): Promise<string[]> {
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_rrf_crisis_p',
+      () =>
+        this.elasticsearchService.search({
+          index: args.index,
+          preference: args.preference,
+          size: ids.length,
+          _source: [CRISIS_P_FIELD],
+          track_total_hits: false,
+          query: { bool: { filter: [{ ids: { values: ids } }] } },
+        }),
+    );
+    const crisisPOf = new Map(
+      response.hits.hits.map((h) => [
+        h._id,
+        (h._source as Record<string, unknown> | undefined)?.[CRISIS_P_FIELD],
+      ]),
+    );
+    if (crisisPOf.size < ids.length) noteDegraded();
+    return gradePool(
+      ids.map((id) => ({
+        id,
+        fused: scores?.get(id) ?? 0,
+        crisisP: crisisPOf.get(id),
+      })),
+      args.pool.grade,
+    );
+  }
+
   private async fetchCrisisPins(args: {
     index: string;
     preference: string;
@@ -2184,6 +2306,8 @@ export class HybridSearchService {
     dedupe?: DedupeInfo;
     meters?: ReadonlyMap<string, number>;
     relevanceIds?: string[];
+    scores?: ReadonlyMap<string, number>;
+    failed?: true;
     cutScores?: FusedCutScores;
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
@@ -2288,7 +2412,7 @@ export class HybridSearchService {
       }
       if (lists.length === 0) {
         this.logger.warn('RRF every list failed, using summed ranking');
-        return { names };
+        return { names, failed: true as const };
       }
       if (args.dedupe) {
         const fused = await this.fuseByService({
@@ -2313,9 +2437,20 @@ export class HybridSearchService {
         lift.length > 0 ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT] : weights;
       const liftedItemWeights =
         lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
+      const fuseKeptScored = (
+        ls: string[][],
+        ws: number[],
+        iw: typeof itemWeights,
+      ) =>
+        reciprocalRankFusionScored(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
       const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
-        reciprocalRankFusion(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
-      const kept = fuseKept(liftedLists, liftedWeights, liftedItemWeights);
+        fuseKeptScored(ls, ws, iw).map((e) => e.id);
+      const keptScored = fuseKeptScored(
+        liftedLists,
+        liftedWeights,
+        liftedItemWeights,
+      );
+      const kept = keptScored.map((e) => e.id);
       const cutScores: FusedCutScores | undefined =
         keywordRes.status === 'fulfilled' && vectorList !== undefined
           ? {
@@ -2375,13 +2510,14 @@ export class HybridSearchService {
         ...(args.wantsMeters && meters && { meters }),
         relevanceIds: kept,
         cutScores,
+        scores: new Map(keptScored.map((e) => [e.id, e.score])),
       };
     } catch (error) {
       noteDegraded();
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
-      return { names: { state: 'failed', hits: [] } };
+      return { names: { state: 'failed', hits: [] }, failed: true as const };
     }
   }
 

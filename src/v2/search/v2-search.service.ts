@@ -39,6 +39,7 @@ import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
+import { CRISIS_POOL } from './crisis-pool';
 import { RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -552,7 +553,11 @@ export class V2SearchService {
     span: Span,
     cutoffWindow: boolean,
   ): Promise<V2SearchResponseDto> {
-    const key = answerCacheKey({ ...args, cutoffWindow });
+    const key = answerCacheKey({
+      ...args,
+      cutoffWindow,
+      crisisPool: CRISIS_POOL,
+    });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
@@ -663,7 +668,12 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
-    const crisisPins = crisisPinsFor(decision, rulesRequest, signals);
+    const crisisPins = crisisPinsFor(
+      decision,
+      rulesRequest,
+      signals,
+      CRISIS_POOL,
+    );
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
