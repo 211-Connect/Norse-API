@@ -140,6 +140,49 @@ describe('SearchService', () => {
     );
   });
 
+  it('removes elig_* and crisis_* fields from each v1 hit in the response', async () => {
+    elasticsearchService.search.mockResolvedValueOnce({
+      took: 1,
+      timed_out: false,
+      _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+      hits: {
+        total: { value: 1, relation: 'eq' },
+        hits: [
+          {
+            _id: '1',
+            _source: {
+              name: 'Shelter',
+              elig_status: 'eligible',
+              crisis_p: 0.9,
+            },
+          },
+        ],
+      },
+    } as any);
+
+    const result = await service.searchResources({
+      headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
+      query: {
+        query: 'housing',
+        query_type: 'text',
+        page: 1,
+        limit: 25,
+        filters: {},
+        taxonomy: [],
+        distance: 0,
+        sort: 'relevance',
+      } as SearchResourcesQueryDto,
+    });
+
+    const source = result.search.hits.hits[0]._source as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(source.name).toBe('Shelter');
+    expect(source).not.toHaveProperty('elig_status');
+    expect(source).not.toHaveProperty('crisis_p');
+  });
+
   it('accepts complex taxonomy query objects', async () => {
     const query: SearchResourcesQueryDto = {
       query: {
