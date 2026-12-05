@@ -1,5 +1,8 @@
 import tree from './eligibility-tree.json';
 
+// eligibility-tree.json has 3 copies: dagster lib/enrichments (source: vocab.csv, exported by vocab.py export_tree),
+// ml-broker src/tasks/search_classification/eligibility_tree.py, and this repo. A tree change must be copied to all three.
+
 export interface TreeCode {
   code: string;
   tier: 'tier1' | 'tier2';
