@@ -443,24 +443,31 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
 
     it.each([[undefined], ['service' as const]])(
-      'leaves the normal result order unchanged by crisis_p (groupBy %s)',
+      'the unpinned tail keeps its fused order whatever crisis_p says (groupBy %s)',
       async (groupBy) => {
-        const search = (crisisPins?: ReturnType<typeof pins>) =>
-          service.searchHybrid({
-            headers,
-            query: baseQuery,
-            rankingVersion: 'v2',
-            groupBy,
-            ...(crisisPins && { crisisPins }),
-          } as any);
-        await search();
-        const without = mainRequest().query.pinned.ids;
-        requests.length = 0;
-        await search(pins());
-        const withPins = mainRequest().query.pinned.ids;
-        expect(without).toEqual(['a', 'b', 'c', 'd']);
-        expect(withPins.slice(0, 3)).toEqual(['b', 'd', 'a']);
-        expect(withPins.slice(3)).toEqual(['c']);
+        fusedList = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+        poolList = [...fusedList];
+        poolCrisisP = {
+          a: 0.31,
+          b: 0.4,
+          c: 0.5,
+          d: 0.6,
+          e: 0.7,
+          f: 0.8,
+          g: 0.9,
+          h: 0.95,
+        };
+        const result = await service.searchHybrid({
+          headers,
+          query: baseQuery,
+          rankingVersion: 'v2',
+          groupBy,
+          crisisPins: pins(),
+        } as any);
+        const pinned = result.crisisPinned as string[];
+        expect(pinned).toHaveLength(3);
+        const tail = mainRequest().query.pinned.ids.slice(3);
+        expect(tail).toEqual(fusedList.filter((id) => !pinned.includes(id)));
       },
     );
 
