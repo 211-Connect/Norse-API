@@ -3,9 +3,10 @@ import { HeadersDto } from '../../common/dto/headers.dto';
 import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import tree from '../../search/internal/eligibility-tree.json';
 import { RULES_VERSION } from '../rules';
-import { CUTOFFS, ELIGIBILITY_DEMOTE } from '../rules/config';
+import { ELIGIBILITY_DEMOTE } from '../rules/config';
 import { PARENT_CREDIT, SIBLING_CREDIT } from '../rules/eligibility-settings';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
 export const ANSWER_CACHE_KEY_VERSION = 4;
 
@@ -24,13 +25,10 @@ const sortedKeys = (_key: string, value: unknown): unknown =>
     : value;
 
 export const eligibilityDemoteDigest = (): string => {
-  const { fallback, byCode } = CUTOFFS.eligibility;
-  const cutoffs = Object.entries(byCode).sort(([a], [b]) => a.localeCompare(b));
   return createHash('sha256')
     .update(
       JSON.stringify([
-        fallback,
-        cutoffs,
+        ...eligibilityCutoffParts(),
         ELIGIBILITY_DEMOTE,
         PARENT_CREDIT,
         SIBLING_CREDIT,

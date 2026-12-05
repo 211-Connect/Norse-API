@@ -16,8 +16,8 @@ export const CUTOFFS = {
   // KIND clear (results show, no blocking question); below needs.use the area also
   // asks a quiet 'medium' question. When the hits do not hold the query words (match
   // 'none') such a score makes neither area nor kind clear.
-  eligibility: ELIGIBILITY_CUTOFFS,
   area: { tier1Min: TIER1_USE, tier2Max: 0.5, kindClearMin: 0.45 },
+  eligibility: ELIGIBILITY_CUTOFFS,
   needTags: { label: 0.9, vote: 0.7, midVoteFactor: 1.0 },
   nx: { label: 0.07 },
   start: { modelAreasMin: 0.3 },

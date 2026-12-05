@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { normalizeQueryText } from '../../search/internal/query-text';
-import { CUTOFFS } from '../rules/config';
 import { AiClassificationSetting } from '../rules/types';
+import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
 export const CLASSIFY_CACHE_KEY_VERSION = 'v4';
 
@@ -23,10 +23,8 @@ export const CLASSIFY_CACHE_KEY_VERSION = 'v4';
  * - The text is hashed: keys never hold search text.
  */
 export const eligibilityCutoffSegment = (): string => {
-  const { fallback, byCode } = CUTOFFS.eligibility;
-  const entries = Object.entries(byCode).sort(([a], [b]) => a.localeCompare(b));
   const digest = createHash('sha256')
-    .update(JSON.stringify([fallback, entries]))
+    .update(JSON.stringify(eligibilityCutoffParts()))
     .digest('hex');
   return `e${digest.slice(0, 8)}`;
 };
