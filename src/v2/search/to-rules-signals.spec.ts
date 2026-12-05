@@ -1,5 +1,6 @@
 import { SearchClassificationResponse } from 'src/ml-broker/ml-broker-http.service';
 import { toRulesSignals } from './to-rules-signals';
+import { classifyOutcomeOf } from './classify-outcome';
 
 const body = (
   over: Partial<SearchClassificationResponse> = {},
@@ -27,6 +28,7 @@ describe('toRulesSignals', () => {
   it('maps the score list to a map, null to undefined, urgency at the top level', () => {
     expect(toRulesSignals(body())).toEqual({
       modelVersion: 'mv-1',
+      eligibility: { status: 'unknown', cause: 'missing' },
       scores: { 'N-HOU-02': 0.98, 'N-HOU': 0.9, 'N-X': 0.01 },
       signals: {
         needs: {
@@ -171,5 +173,115 @@ describe('toRulesSignals', () => {
     const result = toRulesSignals(body({ needs: { scores: [] } }));
     expect(result.scores).toEqual({});
     expect(result.signals.needs.scores).toEqual({});
+  });
+});
+
+describe('toRulesSignals eligibility', () => {
+  const withElig = (eligibility: unknown) =>
+    toRulesSignals(
+      body({ eligibility } as Partial<SearchClassificationResponse>),
+    );
+  const score = (code: string, tier: string, score: number) => ({
+    code,
+    tier,
+    score,
+  });
+
+  it('names a code when its raw score reaches the cutoff of that code', () => {
+    expect(
+      withElig({
+        status: 'ok',
+        scores: [
+          score('E-VET', 'tier1', 0.7333),
+          score('E-DIS-05:hiv', 'tier2', 0.9),
+          score('E-DIS', 'tier1', 0.5733),
+          score('AGE-OLDER', 'tier2', 0.5),
+          score('AGE-CHILD', 'tier2', 0.99),
+          score('E-DIS-01', 'tier2', 0.9958),
+        ],
+      }).eligibility,
+    ).toEqual({
+      status: 'ok',
+      codes: ['E-VET', 'E-DIS-05:hiv', 'E-DIS', 'E-DIS-01'],
+    });
+  });
+
+  it('reads the ml-broker raw bodies (ml-broker tests/tasks/search_classification/test_router.py, wheelchair and below-threshold cases)', () => {
+    expect(
+      withElig({
+        status: 'ok',
+        scores: [
+          { code: 'E-DIS', tier: 'tier1', score: 1.0 },
+          { code: 'E-DIS-01', tier: 'tier2', score: 0.8 },
+        ],
+      }).eligibility,
+    ).toEqual({ status: 'ok', codes: ['E-DIS'] });
+    expect(
+      withElig({
+        status: 'ok',
+        scores: [{ code: 'E-VET', tier: 'tier1', score: 0.3 }],
+      }).eligibility,
+    ).toEqual({ status: 'ok', codes: [] });
+    expect(
+      withElig({
+        status: 'ok',
+        scores: [{ code: 'AGE-CHILD', tier: 'tier2', score: 1.0 }],
+      }).eligibility,
+    ).toEqual({ status: 'ok', codes: ['AGE-CHILD'] });
+  });
+
+  it('names a tier2 code at exactly its cutoff', () => {
+    expect(
+      withElig({ status: 'ok', scores: [score('E-DIS-03', 'tier2', 0.5)] })
+        .eligibility,
+    ).toEqual({ status: 'ok', codes: ['E-DIS-03'] });
+  });
+
+  it('reads ok with no scores and drops duplicates', () => {
+    expect(withElig({ status: 'ok', scores: [] }).eligibility).toEqual({
+      status: 'ok',
+      codes: [],
+    });
+    expect(
+      withElig({
+        status: 'ok',
+        scores: [score('E-VET', 'tier1', 0.9), score('E-VET', 'tier1', 0.8)],
+      }).eligibility,
+    ).toEqual({ status: 'ok', codes: ['E-VET'] });
+  });
+
+  it('reads status error as unknown with cause error', () => {
+    expect(withElig({ status: 'error', scores: [] }).eligibility).toEqual({
+      status: 'unknown',
+      cause: 'error',
+    });
+  });
+
+  it('reads a missing field as unknown and leaves needs and emergency alone', () => {
+    const plain = toRulesSignals(body());
+    expect(plain.eligibility).toEqual({ status: 'unknown', cause: 'missing' });
+    expect(plain.signals.needs.status).toBe('ok');
+    expect(plain.signals.emergency?.status).toBe('ok');
+  });
+
+  it.each([
+    [{ status: 'skipped', scores: [] }],
+    [{ status: 'ok', scores: 'E-VET' }],
+    [{ status: 'ok', scores: [{ code: 'E-VET' }] }],
+    [{ status: 'ok', groups: ['VET'] }],
+    [{ status: 'ok', scores: [{ code: 'E-VET', tier: 'tier1', score: 7 }] }],
+    [{ status: 'ok', scores: [{ code: 'E-VET', tier: 'tier1', score: -0.1 }] }],
+    [{ status: 'ok' }],
+    ['text'],
+  ])('reads %j as malformed without throwing', (value) => {
+    expect(withElig(value).eligibility).toEqual({
+      status: 'unknown',
+      cause: 'malformed',
+    });
+  });
+
+  it('keeps the outcome ok when only eligibility failed', () => {
+    const result = withElig({ status: 'error', scores: [] });
+    expect(classifyOutcomeOf(result.signals)).toBe('ok');
   });
 });

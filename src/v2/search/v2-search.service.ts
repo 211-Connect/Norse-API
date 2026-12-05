@@ -1,3 +1,4 @@
+import { MetricsService } from 'src/metrics/metrics.service';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
@@ -48,6 +49,7 @@ import {
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
 import { classifyOutcomeOf } from './classify-outcome';
+import { EligibilitySignal } from './eligibility-signal';
 import { V2AnswerCache } from './v2-answer-cache';
 import {
   isMarkedNotStorable,
@@ -301,6 +303,13 @@ function urgencyBoostOf(
     : undefined;
 }
 
+const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
+  'error',
+  'malformed',
+  'failed',
+  'missing',
+]);
+
 @Injectable()
 export class V2SearchService {
   constructor(
@@ -311,6 +320,7 @@ export class V2SearchService {
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
     private readonly answerCache: V2AnswerCache,
+    private readonly metrics: MetricsService,
   ) {}
 
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
@@ -451,6 +461,11 @@ export class V2SearchService {
           return result;
         })
       : null;
+    const eligibility: EligibilitySignal = !classified
+      ? { status: 'unknown', cause: 'no_text' }
+      : aiClassification === 'off'
+        ? { status: 'unknown', cause: 'ai_off' }
+        : classified.eligibility;
     const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
@@ -494,6 +509,7 @@ export class V2SearchService {
       modelVersion: classified?.modelVersion ?? null,
       aiClassification,
       tenantContext,
+      eligibility,
     };
   }
 
@@ -638,6 +654,7 @@ export class V2SearchService {
       modelVersion,
       aiClassification,
       tenantContext,
+      eligibility,
     } = await this.classifyAndDecide({
       headers,
       dto,
@@ -671,6 +688,22 @@ export class V2SearchService {
       'v2.count_codes': countCodes.length,
     });
 
+    span.setAttributes({
+      'v2.eligibility.status': eligibility.status,
+      'v2.eligibility.cause':
+        eligibility.status === 'unknown' ? eligibility.cause : 'none',
+      'v2.eligibility.code_count':
+        eligibility.status === 'ok' ? eligibility.codes.length : 0,
+    });
+
+    this.metrics.recordEligibilitySignal(
+      eligibility.status === 'ok'
+        ? 'ok'
+        : ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause)
+          ? 'error'
+          : 'skipped',
+    );
+
     const hybridCall: HybridCall = {
       ...retrievalOptions,
       ...(early && { early }),
@@ -679,6 +712,15 @@ export class V2SearchService {
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
+      ...(eligibility.status === 'ok' && {
+        eligibility: {
+          values: eligibility.codes,
+        },
+      }),
+      ...(eligibility.status === 'unknown' &&
+        ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause) && {
+          eligibility: { values: [], unavailable: true },
+        }),
       nullCountsWithoutNeedTags: true,
     };
     // The text-free second call (weak match) starts from this call minus the
@@ -690,12 +732,14 @@ export class V2SearchService {
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
+      eligibility: _eligibility,
       ...withoutEarly
     } = hybridCall;
     void _early;
     void _urgencyBoost;
     void _crisisPins;
     void _nameWords;
+    void _eligibility;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
     );

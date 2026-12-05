@@ -48,6 +48,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let plainCrisisIds: string[];
   let selfHarmCrisisIds: string[];
   let crisisFails: boolean;
+  let restrictAll: boolean;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -70,6 +71,24 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (
+        Array.isArray(req._source) &&
+        req._source.includes('elig_restrictions')
+      ) {
+        return Promise.resolve({
+          hits: {
+            hits: req.query.ids.values.map((id: string) => ({
+              _id: id,
+              _source: restrictAll
+                ? {
+                    elig_status: 'labelled',
+                    elig_restrictions: ['E-DIS-05:hiv'],
+                  }
+                : {},
+            })),
+          },
+        });
+      }
       if (isCrisis(req)) {
         if (crisisFails) return Promise.reject(new Error('crisis down'));
         return Promise.resolve(
@@ -187,6 +206,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     plainCrisisIds = ['x1', 'x2', 'x3', 'x4'];
     selfHarmCrisisIds = ['x1', 'x2', 'x3'];
     crisisFails = false;
+    restrictAll = false;
     await build();
   });
 
@@ -207,6 +227,27 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       'b',
       'c',
       'd',
+    ]);
+    expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+  });
+
+  it('never demotes a crisis pin when every other service is restricted and unmet', async () => {
+    restrictAll = true;
+    const result = await run({
+      crisisPins: { count: 3, preferSelfHarm: false },
+      needScores: [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }],
+      eligibility: { values: [] },
+    });
+    expect(
+      requests.some(
+        (r) =>
+          Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+      ),
+    ).toBe(true);
+    expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
+      'x1',
+      'x2',
+      'x3',
     ]);
     expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
   });
