@@ -166,7 +166,7 @@ describe('v1 search snapshot (ES request and response body)', () => {
     checkSnapshot('classic', { requests, response });
   });
 
-  it('hybrid v1', async () => {
+  const runHybrid = async (name: string, extra: Record<string, unknown>) => {
     stubEs();
     const module = await Test.createTestingModule({
       providers: [
@@ -219,8 +219,14 @@ describe('v1 search snapshot (ES request and response body)', () => {
       headers,
       query,
       rankingVersion: undefined,
+      ...extra,
     } as any);
 
-    checkSnapshot('hybrid', { requests, response });
-  });
+    checkSnapshot(name, { requests, response });
+  };
+
+  it('hybrid v1', () => runHybrid('hybrid', {}));
+
+  it('hybrid v1 with group_by=service', () =>
+    runHybrid('hybrid-group-by-service', { groupBy: 'service' }));
 });
