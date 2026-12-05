@@ -1,3 +1,4 @@
+import { CRISIS_POOL } from 'src/v2/search/crisis-pool';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -524,7 +525,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false } },
+        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
       );
 
       expect(pinnedIds()).toEqual(['c1', 'x']);
@@ -841,7 +842,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 2, preferSelfHarm: false } },
+        { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
       );
 
       const all = ids(response);
@@ -856,7 +857,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false } },
+        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
       );
 
       expect(ids(response)[0]).toBe('c1');

@@ -1,11 +1,12 @@
 import { createHash } from 'crypto';
 import { normalizeQueryText } from '../../search/internal/query-text';
 import { AiClassificationSetting } from '../rules/types';
+import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
-export const CLASSIFY_CACHE_KEY_VERSION = 'v2';
+export const CLASSIFY_CACHE_KEY_VERSION = 'v4';
 
 /**
- * classify:v2:{tenant}:{ai on|off}:{model version}:{sha256 of normalized text}
+ * classify:v4:{tenant}:{ai on|off}:{model version}:{eligibility cutoffs}:{sha256 of normalized text}
  * - tenant: ml-broker gets tenant_id, and a key without it could hand one
  *   tenant's result to another (ADR 0039 Question 11).
  * - ai: the 'off' request may carry emergency_only, so it is a different request.
@@ -17,8 +18,17 @@ export const CLASSIFY_CACHE_KEY_VERSION = 'v2';
  *   results being read (Lucas, 2026-11-18; the TTL is 24 h). Before the first
  *   response the segment is `unknown`. Bump CLASSIFY_CACHE_KEY_VERSION to drop
  *   all entries at once.
+ * - eligibility cutoffs: the stored result holds codes already cut at
+ *   CUTOFFS.eligibility, so a cutoff change must not read old entries.
  * - The text is hashed: keys never hold search text.
  */
+export const eligibilityCutoffSegment = (): string => {
+  const digest = createHash('sha256')
+    .update(JSON.stringify(eligibilityCutoffParts()))
+    .digest('hex');
+  return `e${digest.slice(0, 8)}`;
+};
+
 const versionSegment = (v: string | null): string =>
   v ? v.replace(/[^A-Za-z0-9._-]/g, '_') : 'unknown';
 
@@ -30,4 +40,4 @@ export const classifyCacheKey = (
 ): string =>
   `classify:${CLASSIFY_CACHE_KEY_VERSION}:${tenantId}:${ai}:${versionSegment(
     modelVersion,
-  )}:${createHash('sha256').update(normalizeQueryText(text)).digest('hex')}`;
+  )}:${eligibilityCutoffSegment()}:${createHash('sha256').update(normalizeQueryText(text)).digest('hex')}`;

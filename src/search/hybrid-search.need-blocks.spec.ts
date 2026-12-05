@@ -324,6 +324,8 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
           'sune_need_weights',
           'sune_urgency_weights',
           'sune_scorecard_version',
+          'crisis_*',
+          'elig_*',
         ],
       });
     });
