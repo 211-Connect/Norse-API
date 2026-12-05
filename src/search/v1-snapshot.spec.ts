@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
@@ -41,10 +41,12 @@ const sourceFor = (id: string) => ({
   sune_need_weights: { 'N-FOD-01': 0.9 },
   sune_urgency_weights: { 'N-FOD-01': 0.5 },
   sune_scorecard_version: 'v1',
-  elig_age_min: 18,
-  elig_labels: ['E-AGE-01'],
-  crisis_level: 'high',
-  crisis_labels: ['C-01'],
+  elig_status: 'labelled',
+  elig_restrictions: ['E-VET-01'],
+  elig_version: 'v1',
+  crisis_service: true,
+  crisis_p: 0.9,
+  crisis_version: 'v1',
   facets: {},
   facets_en: {},
 });
@@ -81,7 +83,7 @@ const snapshotPath = (name: string) =>
 const checkSnapshot = (name: string, actual: unknown) => {
   const file = snapshotPath(name);
   const json = JSON.parse(JSON.stringify(normalize(actual)));
-  if (process.env.RECORD_V1_SNAPSHOT === '1' || !existsSync(file)) {
+  if (process.env.RECORD_V1_SNAPSHOT === '1') {
     writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
   }
   expect(json).toEqual(JSON.parse(readFileSync(file, 'utf8')));
