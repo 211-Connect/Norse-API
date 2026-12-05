@@ -1,0 +1,251 @@
+{
+  "requests": [
+    {
+      "index": "tenant-a-resources_en",
+      "from": 0,
+      "size": 25,
+      "_source_excludes": [
+        "embedding",
+        "service_area",
+        "taxonomies.use_references",
+        "taxonomies.see_also_references",
+        "sune_needs",
+        "sune_need_weights",
+        "sune_urgency_weights",
+        "sune_scorecard_version"
+      ],
+      "sort": [
+        {
+          "priority": "desc"
+        },
+        "_score",
+        {
+          "service_at_location_id.raw": {
+            "order": "asc"
+          }
+        }
+      ],
+      "aggs": {},
+      "preference": "keyword-e3d7839658c46ca4b1ff4a96",
+      "query": {
+        "bool": {
+          "filter": [
+            {
+              "geo_shape": {
+                "service_area": {
+                  "shape": {
+                    "type": "point",
+                    "coordinates": [
+                      -93.1,
+                      44.9
+                    ]
+                  },
+                  "relation": "contains"
+                }
+              }
+            },
+            {
+              "bool": {
+                "should": [
+                  {
+                    "bool": {
+                      "must": [
+                        {
+                          "exists": {
+                            "field": "location.point"
+                          }
+                        },
+                        {
+                          "geo_distance": {
+                            "distance": "25miles",
+                            "location.point": {
+                              "lon": -93.1,
+                              "lat": 44.9
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "bool": {
+                      "must_not": {
+                        "exists": {
+                          "field": "location.point"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "should": [
+            {
+              "multi_match": {
+                "analyzer": "standard",
+                "operator": "AND",
+                "fields": [
+                  "name",
+                  "description",
+                  "summary",
+                  "service.name",
+                  "service.alternate_name",
+                  "service.description",
+                  "service.summary",
+                  "location.name",
+                  "location.alternate_name",
+                  "location.description",
+                  "location.summary",
+                  "organization.name",
+                  "organization.alternate_name",
+                  "organization.description",
+                  "organization.summary"
+                ],
+                "query": "food shelf"
+              }
+            },
+            {
+              "multi_match": {
+                "analyzer": "standard",
+                "operator": "AND",
+                "fields": [
+                  "name",
+                  "description",
+                  "summary",
+                  "service.name",
+                  "service.alternate_name",
+                  "service.description",
+                  "service.summary",
+                  "location.name",
+                  "location.alternate_name",
+                  "location.description",
+                  "location.summary",
+                  "organization.name",
+                  "organization.alternate_name",
+                  "organization.description",
+                  "organization.summary"
+                ],
+                "query": "food shelf",
+                "fuzziness": "AUTO",
+                "prefix_length": 2,
+                "max_expansions": 50,
+                "boost": 0.01
+              }
+            },
+            {
+              "nested": {
+                "path": "taxonomies",
+                "query": {
+                  "multi_match": {
+                    "analyzer": "standard",
+                    "operator": "AND",
+                    "fields": [
+                      "taxonomies.name",
+                      "taxonomies.description"
+                    ],
+                    "query": "food shelf"
+                  }
+                }
+              }
+            },
+            {
+              "nested": {
+                "path": "taxonomies",
+                "query": {
+                  "multi_match": {
+                    "analyzer": "standard",
+                    "operator": "AND",
+                    "fields": [
+                      "taxonomies.name",
+                      "taxonomies.description"
+                    ],
+                    "query": "food shelf",
+                    "fuzziness": "AUTO",
+                    "prefix_length": 2,
+                    "max_expansions": 50,
+                    "boost": 0.01
+                  }
+                }
+              }
+            }
+          ],
+          "minimum_should_match": 1
+        }
+      }
+    }
+  ],
+  "response": {
+    "search": {
+      "took": 5,
+      "timed_out": false,
+      "_shards": {
+        "total": 1,
+        "successful": 1,
+        "skipped": 0,
+        "failed": 0
+      },
+      "hits": {
+        "total": {
+          "value": 2,
+          "relation": "eq"
+        },
+        "hits": [
+          {
+            "_index": "resources",
+            "_id": "a",
+            "_score": 10,
+            "sort": [
+              10,
+              0
+            ],
+            "_source": {
+              "service_id": "a",
+              "name": "Service a",
+              "description": "Food shelf",
+              "sune_needs": [
+                "N-FOD-01"
+              ],
+              "sune_need_weights": {
+                "N-FOD-01": 0.9
+              },
+              "sune_urgency_weights": {
+                "N-FOD-01": 0.5
+              },
+              "sune_scorecard_version": "v1",
+              "facets": {},
+              "facets_en": {}
+            }
+          },
+          {
+            "_index": "resources",
+            "_id": "b",
+            "_score": 9,
+            "sort": [
+              9,
+              1
+            ],
+            "_source": {
+              "service_id": "b",
+              "name": "Service b",
+              "description": "Food shelf",
+              "sune_needs": [
+                "N-FOD-01"
+              ],
+              "sune_need_weights": {
+                "N-FOD-01": 0.9
+              },
+              "sune_urgency_weights": {
+                "N-FOD-01": 0.5
+              },
+              "sune_scorecard_version": "v1",
+              "facets": {},
+              "facets_en": {}
+            }
+          }
+        ]
+      }
+    },
+    "facets": []
+  }
+}
