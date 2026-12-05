@@ -2756,11 +2756,11 @@ export class HybridSearchService {
 
   /**
    * The eligibility vote weights (ADR 0042) of the services in the taxonomy
-   * and need lists. Only when the call carries `eligibility`. Unknown stays safe: no ids, no labelled documents
-   * in the index, or a failed read, gives no weights (a failed read also
-   * marks the response degraded). When the ml-broker eligibility answer
-   * failed (`unavailable`), no weight applies; the response is degraded only
-   * if a read service has an eligibility card.
+   * and need lists. Only when the call carries `eligibility`. Unknown stays
+   * safe: no ids, no labelled documents in the index, or a failed read, gives
+   * no weights (a failed read also marks the response degraded). When the
+   * ml-broker eligibility answer failed (`unavailable`), no weight applies;
+   * the response is degraded only if a read service has an eligibility card.
    */
   private async eligibilityWeightsFor(
     args: {
