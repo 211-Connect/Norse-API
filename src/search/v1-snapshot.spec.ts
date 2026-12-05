@@ -52,7 +52,7 @@ const sourceFor = (id: string) => ({
 const excludesOf = (req: any): string[] => {
   const src = req._source;
   if (Array.isArray(src)) return [];
-  return src?.excludes ?? src?.exclude ?? [];
+  return req._source_excludes ?? src?.excludes ?? src?.exclude ?? [];
 };
 
 const matches = (pattern: string, field: string) =>

@@ -203,16 +203,6 @@
               "service_id": "a",
               "name": "Service a",
               "description": "Food shelf",
-              "sune_needs": [
-                "N-FOD-01"
-              ],
-              "sune_need_weights": {
-                "N-FOD-01": 0.9
-              },
-              "sune_urgency_weights": {
-                "N-FOD-01": 0.5
-              },
-              "sune_scorecard_version": "v1",
               "facets": {},
               "facets_en": {}
             }
@@ -229,16 +219,6 @@
               "service_id": "b",
               "name": "Service b",
               "description": "Food shelf",
-              "sune_needs": [
-                "N-FOD-01"
-              ],
-              "sune_need_weights": {
-                "N-FOD-01": 0.9
-              },
-              "sune_urgency_weights": {
-                "N-FOD-01": 0.5
-              },
-              "sune_scorecard_version": "v1",
               "facets": {},
               "facets_en": {}
             }
