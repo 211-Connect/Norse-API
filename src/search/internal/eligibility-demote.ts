@@ -5,6 +5,8 @@ import {
   treeCodeOf,
 } from './eligibility-codes';
 import {
+  CHILD_MAX_BELOW,
+  OLDER_MIN,
   PARENT_CREDIT,
   SIBLING_CREDIT,
 } from 'src/v2/rules/eligibility-settings';
@@ -24,8 +26,6 @@ export const ELIGIBILITY_SOURCE_FIELDS = [
   'elig_restrictions',
 ] as const;
 
-const CHILD_MAX_BELOW = 18;
-const OLDER_MIN = 50;
 const AGE_ITEM = /^AGE:(\d*)-(\d*)$/;
 
 const ageValueOf = (code: string): string | undefined => {
@@ -58,10 +58,7 @@ const partialMiss = (entry: TreeCode, named: ReadonlySet<string>): number => {
   );
 };
 
-const codeOfItem = (raw: string): string => raw.split('@')[0];
-
-const itemUnmet = (raw: string, named: ReadonlySet<string>): number => {
-  const code = codeOfItem(raw);
+const itemUnmet = (code: string, named: ReadonlySet<string>): number => {
   const entry = treeEntryOf(code);
   if (!entry) return 0;
   if (cardIsMet(entry, named)) return 0;

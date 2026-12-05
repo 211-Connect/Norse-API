@@ -2797,7 +2797,7 @@ export class HybridSearchService {
           res.hits.hits.map((h) => [h._id as string, h._source]),
         );
         if (args.eligibility.unavailable) {
-          if ([...fields.values()].some((f) => f?.elig_status !== undefined)) {
+          if ([...fields.values()].some((f) => f?.elig_restrictions?.length)) {
             noteDegraded();
           }
           return new Map<string, number>();

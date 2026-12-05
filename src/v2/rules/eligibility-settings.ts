@@ -1,6 +1,9 @@
 export const PARENT_CREDIT = 0.7;
 export const SIBLING_CREDIT = 0.35;
 
+export const CHILD_MAX_BELOW = 18;
+export const OLDER_MIN = 50;
+
 export const FALLBACK_CUTOFF = 0.5;
 export const HEAD_DEV_THRESHOLDS: Readonly<Record<string, number>> = {
   'E-VET': 0.5546,

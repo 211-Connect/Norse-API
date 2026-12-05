@@ -920,6 +920,21 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         const withCard = await degradedCalls({ e: hivOnly });
         expect(withCard).toBe(withoutCard + 1);
       });
+
+      it('does not mark degraded for a labelled service with no restrictions', async () => {
+        const spy = jest.spyOn(degradedScope, 'noteDegraded');
+        const base = async (docs: typeof eligibilityDocs) => {
+          eligibilityDocs = docs;
+          spy.mockClear();
+          await run({}, { needScores: FOD_NEED, eligibility: unavailable });
+          return spy.mock.calls.length;
+        };
+        const withoutCard = await base({ z: hivOnly });
+        const noRestrictions = await base({
+          e: { elig_status: 'labelled', elig_restrictions: [] },
+        });
+        expect(noRestrictions).toBe(withoutCard);
+      });
     });
 
     it('v1 sends no field read', async () => {

@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
+import { CHILD_MAX_BELOW, OLDER_MIN } from 'src/v2/rules/eligibility-settings';
 import {
   eligibilityWeights,
   ELIGIBILITY_SOURCE_FIELDS,
@@ -156,14 +157,8 @@ describe('eligibilityWeights with the tier tree', () => {
     expect(weight(labelled('E-DIS-02'), ['E-DIS'])).toBeCloseTo(1 - 0.6 * 0.3);
   });
 
-  it('ignores a q suffix on a card item', () => {
-    expect(weight(labelled('E-VET-01@0.5'), [])).toBeCloseTo(0.4);
-    expect(weight(labelled('AGE:62-@0.95'), [])).toBeCloseTo(0.4);
-    expect(weight(labelled('AGE:62-@0.95'), ['AGE-OLDER'])).toBe(1);
-  });
-
   it('ignores a code that is not in the tree', () => {
-    expect(weight(labelled('E-ZZ-99@0.5'), [])).toBe(1);
+    expect(weight(labelled('E-ZZ-99'), [])).toBe(1);
   });
 
   it('takes the least miss over the items of a clause', () => {
@@ -185,8 +180,6 @@ describe('dagster es_fields format', () => {
     ['E-DIS-02|E-DIS-03', [], 0.4],
     ['AGE:62-', ['AGE-OLDER'], 1],
     ['AGE:62-', [], 0.4],
-    ['E-VET-01@0.80', ['E-VET-01'], 1],
-    ['E-VET-01@0.80', [], 0.4],
   ])('reads %s with query %j', (restriction, values, expected) => {
     expect(weightOf(restriction, values)).toBeCloseTo(expected);
   });
@@ -209,23 +202,16 @@ describe('identical card clauses count once', () => {
     expect(weightOf(labelled('E-ID-02', 'AGE:50-'))).toBeCloseTo(0.1);
     expect(weightOf(labelled('E-ID-02', 'AGE:60-'))).toBeCloseTo(0.1);
   });
-
-  it('same code with a different q is a different clause', () => {
-    expect(weightOf(labelled('E-ID-02@0.5', 'E-ID-02'))).toBeLessThan(
-      weightOf(labelled('E-ID-02')),
-    );
-  });
 });
 
-describe('age bands mirror ml-broker', () => {
-  // ml-broker tests/tasks/search_classification/test_eligibility_rules.py test_ages_table: "age N" -> group.
+describe('age bounds', () => {
   it.each([
-    [17, 'AGE-CHILD'],
-    [18, null],
-    [49, null],
-    [50, 'AGE-OLDER'],
+    [CHILD_MAX_BELOW - 1, 'AGE-CHILD'],
+    [CHILD_MAX_BELOW, null],
+    [OLDER_MIN - 1, null],
+    [OLDER_MIN, 'AGE-OLDER'],
   ] as const)(
-    'a service for exactly age %i is demoted only when ml-broker would name %s',
+    'a service for exactly age %i is demoted only for group %s',
     (age, group) => {
       const card = labelled(`AGE:${age}-${age}`);
       if (group === null) {
@@ -236,6 +222,10 @@ describe('age bands mirror ml-broker', () => {
       expect(weightOf(card, [group])).toBe(1);
     },
   );
+
+  it('keeps the bounds at 18 and 50', () => {
+    expect([CHILD_MAX_BELOW, OLDER_MIN]).toEqual([18, 50]);
+  });
 });
 
 describe('eligibility tree copy', () => {
@@ -266,7 +256,7 @@ describe('eligibility tree copy', () => {
       if (restrictions.length === 0) expect([row, unnamed]).toEqual([row, 1]);
       else expect(unnamed).toBeLessThan(1);
       const named = restrictions.flatMap((r) =>
-        r.startsWith('AGE:') ? [] : r.replace(/@.*$/, '').split('|'),
+        r.startsWith('AGE:') ? [] : r.split('|'),
       );
       if (restrictions.every((r) => !r.startsWith('AGE:')))
         expect([row, weightOf(fields, named)]).toEqual([row, 1]);
