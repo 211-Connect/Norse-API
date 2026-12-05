@@ -245,12 +245,12 @@ export class MetricsService {
   /**
    * Records one cache access outcome.
    */
-  recordCrisisPool(path: 'graded' | 'empty_pool' | 'error'): void {
-    this.crisisPoolCounter.inc({ path });
-  }
-
   recordCacheAccess(cache: CacheName, result: CacheResult): void {
     this.cacheRequestsCounter.inc({ cache, result });
+  }
+
+  recordCrisisPool(path: 'graded' | 'empty_pool' | 'error'): void {
+    this.crisisPoolCounter.inc({ path });
   }
 
   recordEligibilitySignal(status: EligibilitySignalStatus): void {

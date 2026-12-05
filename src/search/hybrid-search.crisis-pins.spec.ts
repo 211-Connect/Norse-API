@@ -426,6 +426,44 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
     });
 
+    it('grades by fused x crisis_p on the default group_by=service request', async () => {
+      const grouped = await service.searchHybrid({
+        headers,
+        query: baseQuery,
+        rankingVersion: 'v2',
+        groupBy: 'service',
+        crisisPins: pins(),
+      } as any);
+      expect(grouped.crisisPinned).toEqual(['b', 'd', 'a']);
+      expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
+        'b',
+        'd',
+        'a',
+      ]);
+    });
+
+    it.each([[undefined], ['service' as const]])(
+      'leaves the normal result order unchanged by crisis_p (groupBy %s)',
+      async (groupBy) => {
+        const search = (crisisPins?: ReturnType<typeof pins>) =>
+          service.searchHybrid({
+            headers,
+            query: baseQuery,
+            rankingVersion: 'v2',
+            groupBy,
+            ...(crisisPins && { crisisPins }),
+          } as any);
+        await search();
+        const without = mainRequest().query.pinned.ids;
+        requests.length = 0;
+        await search(pins());
+        const withPins = mainRequest().query.pinned.ids;
+        expect(without).toEqual(['a', 'b', 'c', 'd']);
+        expect(withPins.slice(0, 3)).toEqual(['b', 'd', 'a']);
+        expect(withPins.slice(3)).toEqual(['c']);
+      },
+    );
+
     it('sends the pool lists with the crisis_p range filter and no relevance-cutoff ids filter', async () => {
       jest.spyOn(service as any, 'probeRelevanceCutoff').mockResolvedValue({
         keptIds: ['k1', 'k2'],

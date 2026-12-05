@@ -1567,16 +1567,8 @@ export class HybridSearchService {
             pool: crisisPins.pool,
             dedupe,
             keysOut: crisisKeys,
-            fallback: {
-              index,
-              preference,
-              filters: preCutFilters,
-              queryVector,
-              count: crisisPins.count,
-              preferSelfHarm: crisisPins.preferSelfHarm,
-              dedupe,
-              keysOut: crisisKeys,
-            },
+            count: crisisPins.count,
+            preferSelfHarm: crisisPins.preferSelfHarm,
           })
         : Promise.resolve([]);
 
@@ -2029,7 +2021,8 @@ export class HybridSearchService {
     pool: CrisisPoolSettings;
     dedupe?: boolean;
     keysOut?: Map<string, string>;
-    fallback: Parameters<HybridSearchService['fetchCrisisPins']>[0];
+    count: number;
+    preferSelfHarm: boolean;
   }): Promise<string[] | null> {
     let graded: string[] = [];
     let poolFailed = false;
@@ -2055,7 +2048,7 @@ export class HybridSearchService {
       return graded;
     }
     this.metrics.recordCrisisPool(poolFailed ? 'error' : 'empty_pool');
-    return this.fetchCrisisPins(args.fallback);
+    return this.fetchCrisisPins(args);
   }
 
   private async gradedPoolPins(
@@ -2536,7 +2529,11 @@ export class HybridSearchService {
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
     distance: number | undefined;
-  }): Promise<{ ids?: string[]; dedupe?: DedupeInfo }> {
+  }): Promise<{
+    ids?: string[];
+    dedupe?: DedupeInfo;
+    scores?: ReadonlyMap<string, number>;
+  }> {
     const {
       args,
       filters,
@@ -2568,13 +2565,15 @@ export class HybridSearchService {
       ...lists.map((ids, i) => toServiceItemWeights(ids, keys, itemWeights[i])),
       ...(liftActive ? [undefined] : []),
     ];
-    const keptKeys = reciprocalRankFusion(
+    const keptScored = reciprocalRankFusionScored(
       serviceLists,
       RRF_K,
       fuseWeights,
       serviceItemWeights,
     ).slice(0, RRF_LIST_SIZE);
+    const keptKeys = keptScored.map((e) => e.id);
     if (keptKeys.length === 0) return {};
+    const scoreOfKey = new Map(keptScored.map((e) => [e.id, e.score]));
     const inKept = new Set(keptKeys);
 
     const seenByKey = new Map<string, string[]>();
@@ -2689,11 +2688,15 @@ export class HybridSearchService {
       for (const id of ordered) keyOfDoc.set(id, key);
       return shown;
     });
+    const scores = new Map(
+      ids.map((id, i) => [id, scoreOfKey.get(orderedKeys[i]) ?? 0]),
+    );
     for (const [id, key] of keys) {
       if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
     }
     return {
       ids,
+      scores,
       dedupe: {
         alsoAtByKey,
         keyOfDoc,

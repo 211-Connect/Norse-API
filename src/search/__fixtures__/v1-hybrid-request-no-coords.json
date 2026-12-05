@@ -192,7 +192,10 @@
                     "analyzer": "standard",
                     "operator": "or",
                     "minimum_should_match": "2<75%",
-                    "fields": ["taxonomies.name", "taxonomies.description"],
+                    "fields": [
+                      "taxonomies.name",
+                      "taxonomies.description"
+                    ],
                     "query": "food shelf"
                   }
                 }
@@ -206,7 +209,10 @@
                     "analyzer": "standard",
                     "operator": "or",
                     "minimum_should_match": "2<75%",
-                    "fields": ["taxonomies.name", "taxonomies.description"],
+                    "fields": [
+                      "taxonomies.name",
+                      "taxonomies.description"
+                    ],
                     "query": "food shelf",
                     "fuzziness": "AUTO",
                     "prefix_length": 2,
@@ -267,7 +273,12 @@
             "script": {
               "source": "Math.max(0, cosineSimilarity(params.qv, 'embedding'))",
               "params": {
-                "qv": [0.1, 0.2, 0.3, 0.4]
+                "qv": [
+                  0.1,
+                  0.2,
+                  0.3,
+                  0.4
+                ]
               }
             }
           },
