@@ -72,24 +72,23 @@ const matches = (pattern: string, path: string) =>
     : path === pattern;
 
 const applyExcludes = (
-  source: Record<string, unknown>,
+  value: unknown,
   excludes: string[],
   prefix = '',
-): Record<string, unknown> =>
-  Object.fromEntries(
-    Object.entries(source)
+): any => {
+  if (Array.isArray(value)) {
+    return value.map((v) => applyExcludes(v, excludes, prefix));
+  }
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value)
       .filter(([field]) => !excludes.some((p) => matches(p, prefix + field)))
-      .map(([field, value]) => [
+      .map(([field, v]) => [
         field,
-        value && typeof value === 'object' && !Array.isArray(value)
-          ? applyExcludes(
-              value as Record<string, unknown>,
-              excludes,
-              `${prefix}${field}.`,
-            )
-          : value,
+        applyExcludes(v, excludes, `${prefix}${field}.`),
       ]),
   );
+};
 
 const taxonomyResponse = {
   hits: {
