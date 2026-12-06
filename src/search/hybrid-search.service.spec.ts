@@ -1288,6 +1288,56 @@ describe('HybridSearchService', () => {
     expect(source).not.toHaveProperty('sune_scorecard_version');
   });
 
+  it('never returns crisis_* or elig_* label fields even if ES sends them', async () => {
+    esSearch.mockImplementation((req: any) => {
+      if (req.index === 'hybrid_taxonomies') {
+        return Promise.resolve(taxonomyResponse);
+      }
+      return Promise.resolve({
+        ...mainResponse,
+        hits: {
+          ...mainResponse.hits,
+          hits: [
+            {
+              _index: 'hybrid_search_resources_en',
+              _id: 'doc-1',
+              _score: 42,
+              _source: {
+                name: 'Shelter',
+                facets: {},
+                facets_en: {},
+                crisis_p: 0.91,
+                elig_status: 'labelled',
+                elig_restrictions: ['E-VET-01'],
+                elig_version: 'v1',
+              },
+            },
+          ],
+        },
+      });
+    });
+
+    const result = await service.searchHybrid({ headers, query: baseQuery });
+    const source = result.search.hits.hits[0]._source as any;
+
+    expect(source.name).toBe('Shelter');
+    for (const field of [
+      'crisis_p',
+      'elig_status',
+      'elig_restrictions',
+      'elig_version',
+    ])
+      expect(source).not.toHaveProperty(field);
+  });
+
+  it('excludes crisis_* and elig_* from _source in the request', async () => {
+    await service.searchHybrid({ headers, query: baseQuery });
+
+    expect(capturedMainRequest._source.excludes).toEqual(
+      expect.arrayContaining(['crisis_*', 'elig_*']),
+    );
+  });
+
   // Dagster publishes a tenant by pointing `{tenant}-hybrid_search_resources_{lang}`
   // at the tenant's complete temp index while it rewrites the shared index. Reading
   // the shared name directly sees that rewrite half done: services missing for
