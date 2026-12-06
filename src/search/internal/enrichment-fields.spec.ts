@@ -63,6 +63,17 @@ describe('stripEnrichment', () => {
     );
   });
 
+  it('strips whatever PRIVATE_SOURCE_EXCLUDES names, so one edit covers ES and the strip', () => {
+    PRIVATE_SOURCE_EXCLUDES.push('ner_*', 'one_off');
+    try {
+      expect(stripEnrichment({ name: 'x', ner_tag: 1, one_off: 2 })).toEqual({
+        name: 'x',
+      });
+    } finally {
+      PRIVATE_SOURCE_EXCLUDES.splice(-2, 2);
+    }
+  });
+
   it('does not mutate the input', () => {
     stripEnrichment(source);
     expect(source.sune_needs).toEqual(['N-HOU']);
