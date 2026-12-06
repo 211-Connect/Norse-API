@@ -217,6 +217,17 @@ describe('SearchClassificationClient cache', () => {
     expect(sets).toHaveLength(0);
   });
 
+  it('stores a result whose eligibility status is skipped (AI off)', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        brokerBody({ eligibility: { status: 'skipped', scores: [] } }),
+      ),
+    );
+    const result = await build().classify('rent help', 't1');
+    expect(result.eligibility).toEqual({ status: 'unknown', cause: 'ai_off' });
+    expect(sets.length).toBeGreaterThan(0);
+  });
+
   it('does not store a malformed eligibility field', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(

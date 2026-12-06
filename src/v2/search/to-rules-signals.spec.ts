@@ -265,7 +265,6 @@ describe('toRulesSignals eligibility', () => {
   });
 
   it.each([
-    [{ status: 'skipped', scores: [] }],
     [{ status: 'ok', scores: 'E-VET' }],
     [{ status: 'ok', scores: [{ code: 'E-VET' }] }],
     [{ status: 'ok', groups: ['VET'] }],
@@ -278,6 +277,12 @@ describe('toRulesSignals eligibility', () => {
       status: 'unknown',
       cause: 'malformed',
     });
+  });
+
+  it('reads status skipped (ml-broker, AI off) as no signal: ai_off, not a failure', () => {
+    const result = withElig({ status: 'skipped', scores: [] });
+    expect(result.eligibility).toEqual({ status: 'unknown', cause: 'ai_off' });
+    expect(classifyOutcomeOf(result.signals)).toBe('ok');
   });
 
   it('keeps the outcome ok when only eligibility failed', () => {
