@@ -93,20 +93,22 @@ describe('SearchService', () => {
     expect(request.size).toBe(100);
   });
 
+  const housingSearch = {
+    headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
+    query: {
+      query: 'housing',
+      query_type: 'text',
+      page: 1,
+      limit: 25,
+      filters: {},
+      taxonomy: [],
+      distance: 0,
+      sort: 'relevance',
+    } as SearchResourcesQueryDto,
+  };
+
   it('leaves taxonomy curated references out of the hits, but keeps descriptions', async () => {
-    await service.searchResources({
-      headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
-      query: {
-        query: 'housing',
-        query_type: 'text',
-        page: 1,
-        limit: 25,
-        filters: {},
-        taxonomy: [],
-        distance: 0,
-        sort: 'relevance',
-      } as SearchResourcesQueryDto,
-    });
+    await service.searchResources(housingSearch);
 
     const request = elasticsearchService.search.mock.calls[0][0];
     expect(request._source_excludes).toEqual(
@@ -120,19 +122,7 @@ describe('SearchService', () => {
   });
 
   it('excludes every crisis_* and elig_* label field from the v1 request', async () => {
-    await service.searchResources({
-      headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
-      query: {
-        query: 'housing',
-        query_type: 'text',
-        page: 1,
-        limit: 25,
-        filters: {},
-        taxonomy: [],
-        distance: 0,
-        sort: 'relevance',
-      } as SearchResourcesQueryDto,
-    });
+    await service.searchResources(housingSearch);
 
     const request = elasticsearchService.search.mock.calls[0][0];
     expect(request._source_excludes).toEqual(
@@ -160,19 +150,7 @@ describe('SearchService', () => {
       },
     } as any);
 
-    const result = await service.searchResources({
-      headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
-      query: {
-        query: 'housing',
-        query_type: 'text',
-        page: 1,
-        limit: 25,
-        filters: {},
-        taxonomy: [],
-        distance: 0,
-        sort: 'relevance',
-      } as SearchResourcesQueryDto,
-    });
+    const result = await service.searchResources(housingSearch);
 
     const source = result.search.hits.hits[0]._source as unknown as Record<
       string,
