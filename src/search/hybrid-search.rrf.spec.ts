@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import { shouldRecordFixture } from './testing/should-record-fixture';
 import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { HYBRID_SORT_FIELDS } from './search-utils.service';
 
@@ -1073,7 +1074,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         `v1-hybrid-request-${name}.json`,
       );
       const actual = JSON.parse(JSON.stringify(mainRequest()));
-      if (process.env.RECORD_V1_FIXTURE === '1') {
+      if (shouldRecordFixture()) {
         writeFileSync(file, JSON.stringify(actual, null, 2) + '\n');
       }
       expect(lists()).toHaveLength(0);

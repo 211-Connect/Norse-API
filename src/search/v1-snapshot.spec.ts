@@ -11,11 +11,19 @@ import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
 import { SearchService } from './search.service';
 import { HybridSearchService } from './hybrid-search.service';
+import { shouldRecordFixture } from './testing/should-record-fixture';
 
 const headers = { 'x-tenant-id': 'tenant-a', 'accept-language': 'en' } as any;
 
 const ALLOWED_DIFF_EXCLUDES = ['crisis_*', 'elig_*'];
 const ALLOWED_DIFF_KEY = /^(crisis_|elig_)/;
+
+const stripPrivateKeys = (source: unknown): unknown =>
+  source && typeof source === 'object' && !Array.isArray(source)
+    ? Object.fromEntries(
+        Object.entries(source).filter(([k]) => !ALLOWED_DIFF_KEY.test(k)),
+      )
+    : source;
 
 const normalize = (value: unknown): unknown => {
   if (Array.isArray(value)) {
@@ -25,9 +33,10 @@ const normalize = (value: unknown): unknown => {
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value)
-        .filter(([k]) => !ALLOWED_DIFF_KEY.test(k))
-        .map(([k, v]) => [k, normalize(v)]),
+      Object.entries(value).map(([k, v]) => [
+        k,
+        normalize(k === '_source' ? stripPrivateKeys(v) : v),
+      ]),
     );
   }
   return value;
@@ -57,16 +66,29 @@ const excludesOf = (req: any): string[] => {
   return req._source_excludes ?? src?.excludes ?? src?.exclude ?? [];
 };
 
-const matches = (pattern: string, field: string) =>
+const matches = (pattern: string, path: string) =>
   pattern.endsWith('*')
-    ? field.startsWith(pattern.slice(0, -1))
-    : field === pattern;
+    ? path.startsWith(pattern.slice(0, -1))
+    : path === pattern;
 
-const applyExcludes = (source: Record<string, unknown>, excludes: string[]) =>
+const applyExcludes = (
+  source: Record<string, unknown>,
+  excludes: string[],
+  prefix = '',
+): Record<string, unknown> =>
   Object.fromEntries(
-    Object.entries(source).filter(
-      ([field]) => !excludes.some((p) => matches(p, field)),
-    ),
+    Object.entries(source)
+      .filter(([field]) => !excludes.some((p) => matches(p, prefix + field)))
+      .map(([field, value]) => [
+        field,
+        value && typeof value === 'object' && !Array.isArray(value)
+          ? applyExcludes(
+              value as Record<string, unknown>,
+              excludes,
+              `${prefix}${field}.`,
+            )
+          : value,
+      ]),
   );
 
 const taxonomyResponse = {
@@ -83,7 +105,7 @@ const snapshotPath = (name: string) =>
 const checkSnapshot = (name: string, actual: unknown) => {
   const file = snapshotPath(name);
   const json = JSON.parse(JSON.stringify(normalize(actual)));
-  if (process.env.RECORD_V1_SNAPSHOT === '1') {
+  if (shouldRecordFixture()) {
     writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
   }
   expect(json).toEqual(JSON.parse(readFileSync(file, 'utf8')));
