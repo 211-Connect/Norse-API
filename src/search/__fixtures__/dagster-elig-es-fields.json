@@ -26,6 +26,13 @@
     },
     {
       "es_fields": {
+        "elig_status": "labelled",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "113"
+    },
+    {
+      "es_fields": {
         "elig_restrictions": [
           "E-ID-02"
         ],
