@@ -873,6 +873,7 @@ export class HybridSearchService {
       options.query.sort,
       options.query.coords,
     );
+    const crisisPinIds = new Set(crisisPinned ?? []);
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
       const normalizedFacets = SearchUtilsService.normalizeDocFacets(
         hit._source,
@@ -900,6 +901,7 @@ export class HybridSearchService {
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
+        ...(crisisPinIds.has(hit._id) ? { crisis_pin: true as const } : {}),
       };
     };
     const leaderHits = (data.hits.hits ?? []).map(toHit);
@@ -2037,7 +2039,9 @@ export class HybridSearchService {
         wantsMeters: false,
         strictDistance: false,
       });
-      graded = await this.gradedPoolPins(args, fused);
+      const pool = await this.gradedPoolPins(args, fused);
+      graded = pool.pins;
+      poolFailed = pool.allInvalid;
     } catch (error) {
       poolFailed = true;
       noteDegraded();
@@ -2054,7 +2058,7 @@ export class HybridSearchService {
   private async gradedPoolPins(
     args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
     fused: Awaited<ReturnType<HybridSearchService['fetchFusedOrder']>>,
-  ): Promise<string[]> {
+  ): Promise<{ pins: string[]; allInvalid: boolean }> {
     if (fused.failed) throw new Error('crisis pool fusion failed');
     const poolIds = fused.ids ?? [];
     const graded = (
@@ -2066,7 +2070,10 @@ export class HybridSearchService {
       const key = fused.dedupe?.keyOfDoc.get(id);
       if (key !== undefined) args.keysOut?.set(id, key);
     }
-    return graded;
+    return {
+      pins: graded,
+      allInvalid: poolIds.length > 0 && graded.length === 0,
+    };
   }
 
   private async gradeCrisisPool(

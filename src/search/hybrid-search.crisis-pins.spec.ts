@@ -188,6 +188,19 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           },
         });
       }
+      const pinnedIds: string[] | undefined = req.query?.pinned?.ids;
+      if (req.size === 25 && req.min_score == null && pinnedIds) {
+        return Promise.resolve({
+          ...mainResponse,
+          hits: {
+            ...mainResponse.hits,
+            hits: [...pinnedIds.slice(0, 3), 'doc-1'].map((id) => ({
+              ...mainResponse.hits.hits[0],
+              _id: id,
+            })),
+          },
+        });
+      }
       return Promise.resolve(mainResponse);
     });
 
@@ -575,6 +588,30 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(result.crisisPinned).not.toContain('b');
     });
 
+    it('tags each pinned hit crisis_pin: true and leaves every other hit without the key', async () => {
+      const result = await run({ crisisPins: pins() });
+      const hits: any[] = result.search.hits.hits;
+      const pinned = hits
+        .filter((h) => h.crisis_pin === true)
+        .map((h) => h._id);
+      expect(pinned.sort()).toEqual([...result.crisisPinned].sort());
+      expect(pinned.length).toBeGreaterThan(0);
+      for (const hit of hits.filter((h) => !pinned.includes(h._id))) {
+        expect('crisis_pin' in hit).toBe(false);
+      }
+    });
+
+    it('all-invalid crisis_p counts as error, falls back to the development pins and is not degraded', async () => {
+      poolCrisisP = { a: 'high', b: null, c: 7, d: Number.NaN };
+      plainCrisisIds = ['x1', 'x2', 'x3'];
+      const tracked = await runTrackingDegraded(() =>
+        run({ crisisPins: pins() }),
+      );
+      expect(metricsMock.recordCrisisPool.mock.calls).toEqual([['error']]);
+      expect(tracked.result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+      expect(tracked.degraded).toBe(false);
+    });
+
     it('an empty pool falls back to the development pins and keeps every id, 988 records included', async () => {
       poolList = [];
       plainCrisisIds = ['n1', 'x1', 'x2', 'x3', 'x4'];
@@ -599,6 +636,21 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     for (const name of Object.keys(dagsterFields)) {
       expect(text).not.toContain(`"${name}"`);
     }
+  });
+
+  it('a search with no crisis option never tags a hit crisis_pin', async () => {
+    const result = await run({}, {});
+    expect(JSON.stringify(result.search.hits.hits)).not.toContain('crisis_pin');
+  });
+
+  it('a v1 search never tags a hit crisis_pin, even with the crisis option sent', async () => {
+    const result = await service.searchHybrid({
+      headers,
+      query: { ...baseQuery },
+      rankingVersion: 'v1',
+      crisisPins: pins(),
+    } as any);
+    expect(JSON.stringify(result)).not.toContain('crisis_pin');
   });
 
   it('a v2 answer carries no crisis_*, elig_* or sune_* key on any hit', async () => {

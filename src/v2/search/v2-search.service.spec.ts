@@ -3190,6 +3190,32 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(JSON.stringify(res)).not.toContain('crisisPinned');
   });
 
+  it('a pinned hit reaches the caller with crisis_pin: true and a normal hit has no such key', async () => {
+    const base = judged({ crisisPinned: ['p1'] });
+    const search = jest.fn().mockResolvedValue({
+      ...base,
+      search: {
+        ...base.search,
+        hits: {
+          ...base.search.hits,
+          hits: [
+            { _id: 'p1', crisis_pin: true, _source: { name: 'Lifeline' } },
+            { _id: 'n1', _source: { name: 'Pantry' } },
+          ],
+        },
+      },
+    });
+    const { result } = run(withEmergency(0.9), {}, search);
+    const res = await result;
+    const [pinned, normal] = res.search.hits.hits as unknown as Record<
+      string,
+      unknown
+    >[];
+    expect(pinned.crisis_pin).toBe(true);
+    expect('crisis_pin' in normal).toBe(false);
+    expect(JSON.stringify(res)).not.toContain('crisisPinned');
+  });
+
   it('a failed crisis read makes the answer not storable and never reaches the body', async () => {
     const search = jest
       .fn()

@@ -227,6 +227,13 @@ export class V2SearchHitDto {
   folded?: true;
 
   @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Always true when present: the hit is one of the crisis pins, pinned to the top because the search shows the crisis popup or the caller sent urgency U-0. Absent on every other hit and on every search without crisis pins.',
+  })
+  crisis_pin?: true;
+
+  @ApiPropertyOptional({
     type: Number,
     description:
       'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
