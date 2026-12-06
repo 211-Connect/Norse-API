@@ -120,14 +120,17 @@ describe('answerCacheKey', () => {
     (name) => {
       const digestWith = (over: Record<string, number>): string => {
         let digest = '';
-        jest.isolateModules(() => {
-          jest.doMock('../rules/eligibility-settings', () => ({
-            ...jest.requireActual('../rules/eligibility-settings'),
-            ...over,
-          }));
-          digest = require('./answer-cache-key').eligibilityDemoteDigest();
-        });
-        jest.dontMock('../rules/eligibility-settings');
+        try {
+          jest.isolateModules(() => {
+            jest.doMock('../rules/eligibility-settings', () => ({
+              ...jest.requireActual('../rules/eligibility-settings'),
+              ...over,
+            }));
+            digest = require('./answer-cache-key').eligibilityDemoteDigest();
+          });
+        } finally {
+          jest.dontMock('../rules/eligibility-settings');
+        }
         return digest;
       };
       expect(digestWith({ [name]: 1 })).not.toBe(digestWith({ [name]: 2 }));
