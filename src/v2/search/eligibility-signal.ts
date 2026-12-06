@@ -46,6 +46,7 @@ export function eligibilityOf(
   if (typeof field !== 'object') return unknown('malformed');
   const { status, scores } = field as { status?: unknown; scores?: unknown };
   if (status === 'error') return unknown('error');
+  if (status === 'skipped') return unknown('ai_off');
   if (status !== 'ok' || !Array.isArray(scores) || !scores.every(isScore)) {
     return unknown('malformed');
   }

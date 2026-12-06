@@ -4,7 +4,12 @@ import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import tree from '../../search/internal/eligibility-tree.json';
 import { RULES_VERSION } from '../rules';
 import { ELIGIBILITY_DEMOTE } from '../rules/config';
-import { PARENT_CREDIT, SIBLING_CREDIT } from '../rules/eligibility-settings';
+import {
+  CHILD_MAX_BELOW,
+  OLDER_MIN,
+  PARENT_CREDIT,
+  SIBLING_CREDIT,
+} from '../rules/eligibility-settings';
 import { CrisisPoolSettings } from './crisis-pool';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
@@ -34,6 +39,8 @@ export const eligibilityDemoteDigest = (): string => {
         ELIGIBILITY_DEMOTE,
         PARENT_CREDIT,
         SIBLING_CREDIT,
+        CHILD_MAX_BELOW,
+        OLDER_MIN,
         tree,
       ]),
     )
