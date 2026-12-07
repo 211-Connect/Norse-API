@@ -290,6 +290,22 @@
         "responses": {
           "200": {
             "description": "The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.",
+            "headers": {
+              "x-request-id": {
+                "description": "UUIDv7 Norse-API issues for this request.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "x-search-id": {
+                "description": "ID of this search, equal to x-request-id.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -620,6 +636,22 @@
         "responses": {
           "200": {
             "description": "The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.",
+            "headers": {
+              "x-request-id": {
+                "description": "UUIDv7 Norse-API issues for this request.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "x-search-id": {
+                "description": "ID of this search, equal to x-request-id.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
