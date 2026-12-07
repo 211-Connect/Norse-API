@@ -1453,6 +1453,7 @@ export class HybridSearchService {
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
       probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
+    let probeKeptIds: string[] | null = null;
     const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
@@ -1496,6 +1497,7 @@ export class HybridSearchService {
 
       cutoff = probed.cutoff;
 
+      probeKeptIds = probed.keptIds;
       if (probed.keptIds) {
         // Cut by relevance, then let `sort` order whatever survived. Applying
         // the cut as a membership filter (rather than a score threshold) is
@@ -1655,12 +1657,19 @@ export class HybridSearchService {
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
+      const probeByDesign =
+        dedupeInfo !== undefined && fusedOrder.judges !== undefined;
       if (
-        !probeFallback &&
+        (!probeFallback || probeByDesign) &&
         fusedIds !== undefined &&
         fusedOrder.meters !== undefined
       ) {
-        nearby = nearbyOf(fusedIds, fusedOrder.meters, NEARBY_EDGE_MILES);
+        const kept = probeKeptIds && new Set(probeKeptIds);
+        nearby = nearbyOf(
+          kept ? fusedIds.filter((id) => kept.has(id)) : fusedIds,
+          fusedOrder.meters,
+          NEARBY_EDGE_MILES,
+        );
       }
 
       if (fusedIds === undefined && boostActive && !probeCut) {

@@ -388,6 +388,12 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect((await run({ coords: COORDS })).nearby).toBe('some');
     });
 
+    it('still says none when the cut runs as a separate probe', async () => {
+      far(40);
+      const response = await run({ coords: COORDS, relevance_cutoff: 'on' });
+      expect(response.nearby).toBe('none');
+    });
+
     it('sends nothing when the copies read fails', async () => {
       far(40);
       copiesMode = 'reject';
