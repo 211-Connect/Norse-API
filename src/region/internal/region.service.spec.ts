@@ -407,6 +407,75 @@ describe('RegionService', () => {
       );
     });
   });
+  describe('namedIn', () => {
+    it('searches place, county and ZIP Regions of the states by name, alias and ZIP', async () => {
+      search.mockResolvedValue(
+        hits({
+          id: 'place:5367000',
+          type: 'place',
+          name: 'Spokane',
+          state: 'WA',
+          centroid: [-117.4, 47.65],
+          aliases: ['Spokane city'],
+        }),
+      );
+
+      const found = await service.namedIn(
+        { names: ['food', 'spokane'], zips: ['98901'] },
+        ['WA'],
+      );
+
+      const req = lastRequest();
+      expect(req.index).toBe('regions');
+      expect(req.size).toBe(100);
+      expect(req._source).toEqual([
+        'id',
+        'type',
+        'name',
+        'state',
+        'centroid',
+        'aliases',
+      ]);
+      expect(req.query.bool.filter).toEqual([
+        { terms: { type: ['place', 'county', 'zip'] } },
+        { terms: { state: ['WA'] } },
+      ]);
+      expect(req.query.bool.should).toEqual([
+        { match_phrase: { name: 'food' } },
+        { match_phrase: { name: 'spokane' } },
+        { terms: { aliases: ['food', 'spokane'] } },
+        { terms: { zip: ['98901'] } },
+      ]);
+      expect(req.query.bool.minimum_should_match).toBe(1);
+      expect(found).toEqual([
+        {
+          region: {
+            id: 'place:5367000',
+            type: 'place',
+            name: 'Spokane',
+            state: 'WA',
+            centroid: { lat: 47.65, lng: -117.4 },
+          },
+          names: ['Spokane', 'Spokane city'],
+        },
+      ]);
+    });
+
+    it('leaves out the alias and ZIP clauses when there are no such slices', async () => {
+      await service.namedIn({ names: [], zips: ['98901'] }, ['WA']);
+      expect(lastRequest().query.bool.should).toEqual([
+        { terms: { zip: ['98901'] } },
+      ]);
+    });
+
+    it.each([
+      [{ names: [], zips: [] }, ['WA']],
+      [{ names: ['spokane'], zips: [] }, []],
+    ])('makes no call for empty input %j %j', async (slices, states) => {
+      expect(await service.namedIn(slices, states)).toEqual([]);
+      expect(search).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('RegionService area search', () => {
