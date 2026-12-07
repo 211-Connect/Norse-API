@@ -19,10 +19,7 @@ const base = (): AnswerCacheRequest => ({
     page: 1,
     limit: 25,
   }),
-  ruleV1: true,
-  serviceFold: false,
   cutoffWindow: false,
-  nearFirst: true,
 });
 
 const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
@@ -32,20 +29,14 @@ const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
 };
 
 describe('answerCacheKey', () => {
-  it('changes with the service fold switch', () => {
-    expect(answerCacheKey({ ...base(), serviceFold: true })).not.toBe(
-      answerCacheKey(base()),
-    );
-  });
-
   it('changes between group_by service and location', () => {
     expect(answerCacheKey(withQuery({ group_by: 'service' }))).not.toBe(
       answerCacheKey(withQuery({ group_by: 'location' })),
     );
   });
 
-  it('uses key version 2', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(2);
+  it('uses key version 3', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(3);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -104,9 +95,7 @@ describe('answerCacheKey', () => {
       locale,
       body(1),
       body(2),
-      { ...base(), ruleV1: false },
       { ...base(), cutoffWindow: true },
-      { ...base(), nearFirst: false },
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
   });

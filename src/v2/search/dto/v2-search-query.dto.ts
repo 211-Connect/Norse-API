@@ -160,7 +160,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the server sets `V2_CUTOFF_WINDOW=false`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule.',
   })
   @IsOptional()
   @IsEnum(RELEVANCE_CUTOFF_VALUES)

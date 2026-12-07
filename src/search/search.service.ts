@@ -38,6 +38,7 @@ import { MetricsService } from 'src/metrics/metrics.service';
 import { shardPreference } from 'src/common/elasticsearch/shard-preference';
 import { searchFingerprint } from './internal/search-fingerprint';
 import { SEARCH_SOURCE_EXCLUDES } from './internal/response-fields';
+import { stripEnrichment } from './internal/enrichment-fields';
 import { SearchPinsResponseDto } from './dto/search-pins-response.dto';
 import {
   SEARCH_PINS_LIMIT,
@@ -69,6 +70,8 @@ type SearchOptions = {
   urgencyBoost?: { code: 'U-1' | 'U-2' | 'U-3' | 'U-4'; score: number };
   /** Set by the v2 pins route: the words of a named org of the kept set. Hybrid pins only. */
   nameWords?: string[];
+  /** Set by the v2 pins route: false when the tenant's cutoff setting is off. Hybrid pins only. */
+  fusedCutoff?: boolean;
 };
 
 @Injectable()
@@ -183,7 +186,10 @@ export class SearchService {
             hit._source,
             locale,
           );
-          hit._source = { ...hit._source, facets: normalizedFacets };
+          hit._source = {
+            ...stripEnrichment(hit._source),
+            facets: normalizedFacets,
+          };
         }
         return hit;
       });

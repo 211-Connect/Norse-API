@@ -242,7 +242,6 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
-              if (key === 'V2_CUTOFF_WINDOW') return 'false';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
               return undefined;
             }),
@@ -271,6 +270,12 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     }).compile();
 
     service = module.get<HybridSearchService>(HybridSearchService);
+    const stage = (service as any).runClassifyIndependentStage.bind(service);
+    jest
+      .spyOn(service as any, 'runClassifyIndependentStage')
+      .mockImplementation((o: any, r: any) =>
+        stage({ ...o, fusedCutoff: false }, r),
+      );
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
@@ -545,12 +550,6 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         expect(order()[0]).toBe('b');
       },
     );
-
-    it('N7. keyword leg off for the locale: no name, not a failure', async () => {
-      (service as any).keywordLocales = new Set(['es']);
-      const res = await run({}, named);
-      expect(res.nameClaim).toMatchObject({ status: 'ok', org_ids: [] });
-    });
 
     it('N8. a word no document holds adds one name clause with one edit; other queries add none', async () => {
       const should = () => keywordRequest().query.bool.should as any[];

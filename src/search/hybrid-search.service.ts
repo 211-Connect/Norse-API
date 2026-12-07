@@ -61,7 +61,6 @@ import {
   toServiceItemWeights,
   toServiceList,
 } from './internal/ranking/service-dedupe';
-import { matchLocale } from 'src/common/locales';
 import { shardPreference } from 'src/common/elasticsearch/shard-preference';
 import {
   SearchIdentity,
@@ -380,7 +379,7 @@ type HybridSearchOptions = {
   body?: SearchResourcesBodyDto;
   /**
    * v2 only. `service` asks for one hit per service. It takes effect only
-   * together with a fused search and V2_SERVICE_FOLD.
+   * together with a fused search.
    */
   groupBy?: 'service' | 'location';
   followersPerService?: number;
@@ -427,6 +426,11 @@ type HybridSearchOptions = {
    * of embedding again. undefined result = lexical-only fallback.
    */
   queryVector?: Promise<number[] | undefined>;
+  /**
+   * v2 only. false: a requested cutoff uses the probe, not the fused cut (the
+   * tenant's cutoff setting is off). Absent: the fused cut.
+   */
+  fusedCutoff?: boolean;
   /** An area search, as `SearchService` settled it. */
   area?: AreaFilter;
   /**
@@ -689,20 +693,6 @@ type WordRarityEntry = {
 
 const MAX_SPLIT_BUCKETS = 60;
 
-/** Parses `V2_KEYWORD_LOCALES` (comma list). Unset or blank returns `null` (all locales). */
-export function parseKeywordLocales(
-  raw: string | undefined,
-): Set<string> | null {
-  const items = (raw ?? '')
-    .split(',')
-    .map((x) => x.trim().toLowerCase().replace(/_/g, '-'))
-    .filter((x) => x.length > 0);
-  // A malformed entry (`en es`, `en;es`) would match no locale and drop the
-  // keyword leg everywhere; ignore it. A list with no valid entry means all.
-  const valid = items.filter((x) => /^[a-z]{2,3}([-_][a-z0-9]{2,8})*$/.test(x));
-  return valid.length > 0 ? new Set(valid) : null;
-}
-
 interface PredictedTaxonomy {
   code: string;
   name: string;
@@ -717,9 +707,6 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
-  private readonly cutoffWindowEnabled: boolean;
-  /** Locales whose v2 search keeps the keyword leg. `null` = all (today's behavior). */
-  private readonly keywordLocales: Set<string> | null;
   private readonly urgencyBoostEnabled: boolean;
   private wordRarityKeys = new BoundedKeyRegistry(
     MAX_WORD_RARITY_CACHE_ENTRIES,
@@ -749,10 +736,6 @@ export class HybridSearchService {
       this.configService.get<string>('NEED_BOOST_ENABLED'),
       true,
     );
-    this.cutoffWindowEnabled = envFlag(
-      this.configService.get<string>('V2_CUTOFF_WINDOW'),
-      true,
-    );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),
       false,
@@ -769,21 +752,6 @@ export class HybridSearchService {
     this.aliasCheckLimitMs = requestCacheLimitEnabled(this.configService)
       ? HYBRID_ALIAS_CHECK_LIMIT_MS
       : undefined;
-    this.keywordLocales = parseKeywordLocales(
-      this.configService.get<string>('V2_KEYWORD_LOCALES'),
-    );
-  }
-
-  /**
-   * Whether the v2 keyword leg runs for this locale. `V2_KEYWORD_LOCALES`
-   * unset or empty keeps it on for every locale. When set (for example
-   * `en,es,ru`), other locales run the vector leg only. A tag matches by its
-   * full form or its primary subtag (`es-MX` matches `es`).
-   */
-  private keywordEnabledForLocale(lang: string): boolean {
-    if (this.keywordLocales === null) return true;
-    const locales = this.keywordLocales;
-    return !!matchLocale(lang.trim(), (t) => (locales.has(t) ? t : undefined));
   }
 
   /**
@@ -1140,8 +1108,6 @@ export class HybridSearchService {
     const tenantId = headers['x-tenant-id'];
     const v2 = options.rankingVersion === 'v2';
     const lang = headers['accept-language'] || 'en';
-    // `V2_KEYWORD_LOCALES` (v2 only): a locale outside the list runs the vector leg only.
-    const keywordLocale = !v2 || this.keywordEnabledForLocale(lang);
     const queryStr = typeof query === 'string' ? query : String(query);
     assertQueryLength(queryStr);
     const hardScopeCodes = q.taxonomy ?? [];
@@ -1213,14 +1179,13 @@ export class HybridSearchService {
     // list, and the other lists still fuse.
     const fuseEligible = this.shouldFuse({ fuse, v2, rank, queryStr });
     const fusedCut =
-      cutoffRequested && this.cutoffWindowEnabled && fuseEligible;
+      cutoffRequested && options.fusedCutoff !== false && fuseEligible;
     const probeCut = cutoffRequested && !fusedCut;
     const startLists = fuseEligible && !probeCut;
     const dedupe =
       fuseEligible &&
       options.groupBy === 'service' &&
-      (sort ?? 'relevance') === 'relevance' &&
-      envFlag(this.configService.get<string>('V2_SERVICE_FOLD'), true);
+      (sort ?? 'relevance') === 'relevance';
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -1257,7 +1222,7 @@ export class HybridSearchService {
               filters: [...baseFilters],
               queryStr,
               wordRarity,
-              keyword: keywordLocale,
+              keyword: true,
               nameWords: options.nameWords,
               dedupe,
             }),
@@ -1322,9 +1287,7 @@ export class HybridSearchService {
         searchConfigPromise,
         wordRarityPromise,
       ]);
-    // The vector leg is the only signal left when the keyword leg is off for
-    // this locale; if the embedding failed, the keyword leg runs after all.
-    const keyword = keywordLocale || queryVector === undefined;
+    const keyword = true;
 
     const pinnedMode =
       SearchUtilsService.resolvePinnedResourcesMode(searchConfig);
@@ -1348,21 +1311,7 @@ export class HybridSearchService {
     const earlyLists: EarlyLists | undefined =
       fuseEligible && !probeCut
         ? {
-            // The early keyword list honored the locale switch; when the
-            // embedding then failed, the keyword leg runs after all here too.
-            keyword:
-              keyword && !keywordLocale
-                ? this.fetchKeywordList({
-                    index,
-                    preference,
-                    filters: [...baseFilters],
-                    queryStr,
-                    wordRarity,
-                    keyword: true,
-                    nameWords: options.nameWords,
-                    dedupe,
-                  })
-                : keywordPromise!,
+            keyword: keywordPromise!,
             vector: vectorPromise!,
             taxonomy: taxonomyPromise!,
           }
@@ -1582,13 +1531,8 @@ export class HybridSearchService {
       coords !== undefined &&
       coords.length === 2 &&
       !options.area?.regionIds.length;
-    const nearFirstOn = envFlag(
-      this.configService.get<string>('V2_NEAR_FIRST'),
-      true,
-    );
-    const nearestStrict = nearFirstOn && distanceWithPoint === true;
+    const nearestStrict = distanceWithPoint === true;
     const wantsMeters =
-      nearFirstOn &&
       (nearYou || distanceWithPoint === true) &&
       !options.area?.regionIds.length;
 
