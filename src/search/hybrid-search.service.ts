@@ -333,7 +333,7 @@ export type Judges = { keyword_top: number; vector_top: number };
 
 export type FusionPlan = {
   textWeight: number;
-  cut: 'always' | 'unless_empty' | 'never';
+  cut: 'always' | 'never';
 };
 
 type RankedList = {
@@ -1439,10 +1439,7 @@ export class HybridSearchService {
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
       probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
-    const runCutoffProbe = async (
-      needs: NeedScore[] | undefined,
-      skips?: (kept: ReadonlySet<string>) => boolean,
-    ) => {
+    const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
         pinnedMode,
@@ -1483,7 +1480,6 @@ export class HybridSearchService {
           ? await getOrSetComplete(cachedProbe, runProbe)
           : await cachedProbe(runProbe);
 
-      if (probed.keptIds && skips?.(new Set(probed.keptIds))) return;
       cutoff = probed.cutoff;
 
       if (probed.keptIds) {
@@ -1627,8 +1623,6 @@ export class HybridSearchService {
         }),
       );
       const cutMode = fusedOrder.plan?.cut ?? 'always';
-      const emptiesTheList = (kept: ReadonlySet<string>) =>
-        cutMode === 'unless_empty' && !fusedIds?.some((id) => kept.has(id));
       fusedIds = fusedOrder.ids;
       dedupeInfo = fusedOrder.dedupe;
       nameHits = fusedOrder.names;
@@ -1636,10 +1630,7 @@ export class HybridSearchService {
       if (fusedCut && cutMode !== 'never') {
         if (fusedOrder.cutScores === undefined) {
           probeFallback = true;
-          await runCutoffProbe(
-            boostActive ? boostTerms : undefined,
-            emptiesTheList,
-          );
+          await runCutoffProbe(boostActive ? boostTerms : undefined);
         } else {
           const cut = cutFused({
             ids: fusedOrder.relevanceIds ?? fusedOrder.ids ?? [],
@@ -1650,10 +1641,9 @@ export class HybridSearchService {
               floor: NEAREST_CUT_FLOOR,
             }),
           });
-          const keep = new Set(cut.kept);
-          const skipped = emptiesTheList(keep);
-          if (!skipped) cutoff = cut.cutoff;
-          if (!skipped && fusedOrder.ids !== undefined) {
+          cutoff = cut.cutoff;
+          if (fusedOrder.ids !== undefined) {
+            const keep = new Set(cut.kept);
             fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
             claimOrder = claimOrder?.filter((id) => keep.has(id));
           }
