@@ -3540,6 +3540,49 @@ describe('V2SearchService typed town (G6)', () => {
       expect(res.intent.query).toBe('Food bank  Spokane?');
     });
 
+    it('ranks without the typed town, on the list and on the pins', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({ query: 'food pantry in Spokane' });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.query).toBe('food pantry in');
+        expect(arg.nameWords).toEqual(['food', 'pantry']);
+      }
+    });
+
+    it('keeps the whole text when only the town carries meaning', async () => {
+      const { service, searchHybrid } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.search({ headers, query: dto({ query: 'in Spokane' }) });
+      expect(searchHybrid.mock.calls[0][0].query.query).toBe('in spokane');
+    });
+
+    it('keeps an organization named after its town in the text when the town is only offered', async () => {
+      const { service, searchHybrid } = build({
+        typedTown: typed({
+          kind: 'offer',
+          reason: 'weak_match',
+          options: [{ region: spokane, matched_text: 'spokane' }],
+        }),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'Spokane Food Bank' }),
+      });
+      const [arg] = searchHybrid.mock.calls[0];
+      expect(arg.query.query).toBe('spokane food bank');
+      expect(arg.nameWords).toContain('spokane');
+    });
+
     it('applies a Region with no centroid by dropping the caller coords', async () => {
       const { centroid: _centroid, ...flat } = spokane;
       void _centroid;

@@ -50,7 +50,7 @@ import {
   runTrackingDegraded,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
-import { TownResolution } from './typed-town/detect';
+import { TownResolution, withoutTownText } from './typed-town/detect';
 import { TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
 import { V2AnswerCache } from './v2-answer-cache';
@@ -346,6 +346,16 @@ function withTown(
   };
 }
 
+function rankingText(
+  text: string,
+  resolution: TownOutcome | undefined,
+  lang: string,
+): string {
+  if (resolution?.kind !== 'apply') return text;
+  const rest = withoutTownText(text, resolution.matched_text);
+  return contentWords(rest, lang).length > 0 ? rest : text;
+}
+
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
@@ -462,7 +472,6 @@ export class V2SearchService {
       headers['x-tenant-id'],
     );
     const text = dto.query;
-    const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
     let urgencyBoost: HybridCall['urgencyBoost'];
     let decided: Awaited<ReturnType<typeof this.classifyAndDecide>> | undefined;
@@ -484,6 +493,12 @@ export class V2SearchService {
           decided.rulesRequest,
         )
       : await townPending;
+    const ranked = rankingText(
+      text,
+      resolution,
+      headers['accept-language'] || 'en',
+    );
+    const orgWords = this.orgWordsOf(ranked, headers);
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
@@ -501,6 +516,7 @@ export class V2SearchService {
         headers,
         query: {
           ...v1Fields,
+          ...(ranked !== text && { query: ranked }),
           query_type: 'hybrid',
           ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
@@ -693,8 +709,8 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
-    const orgWords = this.orgWordsOf(text, headers);
-    const retrievalOptionsFor = (query: V2SearchQueryDto) => {
+    const retrievalOptionsFor = (query: V2SearchQueryDto, ranked = text) => {
+      const orgWords = this.orgWordsOf(ranked, headers);
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const {
         needs,
@@ -714,7 +730,7 @@ export class V2SearchService {
           // The keyword search and the embedding get the same text form as the
           // classifier: extra spaces and a trailing ? changed the top 10 of 15 of
           // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
-          ...(hasText && { query: modelText(text) }),
+          ...(hasText && { query: modelText(ranked) }),
           query_type: 'hybrid',
           // A browse has nothing to trim, so it stays off.
           ...(!hasText && { relevance_cutoff: 'off' }),
@@ -787,9 +803,11 @@ export class V2SearchService {
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';
     const retrievalOptions = townApplied
-      ? retrievalOptionsFor(searchQuery)
+      ? retrievalOptionsFor(searchQuery, rankingText(text, resolution, lang))
       : requestOptions;
     const early = townApplied ? undefined : earlyStart;
+
+    const orgWords = retrievalOptions.nameWords ?? [];
 
     const { area, resolved } = await resolveArea(
       searchQuery,

@@ -11,6 +11,7 @@ import {
   toCandidate,
   townSlices,
   TownResolution,
+  withoutTownText,
 } from './detect';
 
 const place = (
@@ -402,5 +403,20 @@ describe('Dagster region records', () => {
       kind: 'apply',
       region: { id: 'place:5300003' },
     });
+  });
+});
+
+describe('withoutTownText', () => {
+  it.each([
+    ['food pantry in auburn', 'auburn', 'food pantry in'],
+    ['Auburn, food pantry', 'auburn', 'food pantry'],
+    ['food bank Spokane Valley?', 'spokane valley', 'food bank'],
+    ['clinic st. john', 'st john', 'clinic'],
+    ['auburn/syracuse bus', 'auburn', 'syracuse bus'],
+    ['Niño care Auburn', 'auburn', 'Niño care'],
+    ['auburn', 'auburn', ''],
+    ['auburndale food', 'auburn', 'auburndale food'],
+  ])('%s without %s', (text, town, left) => {
+    expect(withoutTownText(text, town)).toBe(left);
   });
 });
