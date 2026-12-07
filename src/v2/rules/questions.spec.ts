@@ -501,7 +501,7 @@ describe('one-word Tier 1 query: food (Lucas 2026-11-17)', () => {
     );
     expect(d.needs.map((n) => [n.code, n.state])).toEqual([['N-FOD', 'use']]);
     expect(ids(d)).toEqual(['area:N-FOD']);
-    expect(d.candidates[0].stem).toBe('What kind of Food & Water help?');
+    expect(d.candidates[0].stem).toBe('What kind of help with Food & Water?');
     expect(d.candidates[0].reason).toBe('area_only');
   });
   it('a clear Tier 1 below the new gate (0.79) asks no area question', () => {
@@ -592,7 +592,7 @@ describe('area questions', () => {
       'N-HOU-03',
     ]);
     expect(d.candidates[0].reason).toBe('area_confirmed');
-    expect(d.candidates[0].stem).toBe('What kind of Housing help?');
+    expect(d.candidates[0].stem).toBe('What kind of help with Housing?');
     expect(d.candidates[0].stem).toContain(needText('N-HOU').display);
   });
   it('confirmed Tier 1 + unsure needs elsewhere: only the area question (no narrow)', () => {
@@ -941,7 +941,7 @@ describe('need name: option label and area stem read needText', () => {
         sig({ [`${t1}-01`]: 0.3, [`${t1}-02`]: 0.2 }),
       );
       const q = d.candidates.find((c) => c.id === `area:${t1}`);
-      if (q) expect(q.stem).toBe(`What kind of ${needText(t1).display} help?`);
+      if (q) expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
     }
   });
   it('an unknown code falls back to the code', () => {
