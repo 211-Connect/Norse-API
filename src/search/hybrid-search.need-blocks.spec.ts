@@ -28,6 +28,45 @@ const mainResponse = {
   aggregations: {},
 };
 
+const runPainless = (
+  sort: any,
+  needs: string[],
+  weights: Record<string, number>,
+): number => {
+  const { source, params } = sort._script.script;
+  const js = source
+    .replace(/new ArrayList\(\)/g, '[]')
+    .replace(/for \(def (\w+) : ([\w.]+)\)/g, 'for (const $1 of $2)')
+    .replace(/\bdef\b/g, 'let')
+    .replace(/\.size\(\)/g, '.length')
+    .replace(/\.add\(/g, '.push(')
+    .replace(/\.contains\(/g, '.includes(')
+    .replace(/v instanceof Number/g, "typeof v === 'number'")
+    .replace(/\(\(Number\) v\)\.doubleValue\(\)/g, 'v');
+  const doc = { containsKey: () => true, sune_needs: needs };
+  const _source = {
+    sune_need_weights: {
+      get: (c: string) => weights[c],
+    },
+  };
+  return new Function('doc', 'params', js)(doc, { ...params, _source });
+};
+
+describe('need block sort counts strong tags only', () => {
+  const picked = ['N-FOD', 'N-HOU'];
+  const block = (weights: Record<string, number>) =>
+    runPainless(buildNeedBlockSort(picked), Object.keys(weights), weights);
+
+  it('ranks both-strong above strong Food + weak Housing, then none', () => {
+    const x = block({ 'N-FOD': 0.95, 'N-HOU': 0.4 });
+    const y = block({ 'N-FOD': 0.95, 'N-HOU': 0.9 });
+    const weakOnly = block({ 'N-FOD': 0.89, 'N-HOU': 0.4 });
+    expect(y).toBeGreaterThan(x);
+    expect(x).toBeGreaterThan(weakOnly);
+    expect(weakOnly).toBe(block({}));
+  });
+});
+
 describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
   let service: HybridSearchService;
   let requests: any[];
@@ -312,6 +351,11 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       expect(MATCHED_NEEDS_SCRIPT).toContain('v instanceof Number');
       // one rule, one place: both scripts start with the same match fragment
       const matchPart = NEED_BLOCK_SCRIPT.split(' return ')[0];
+      expect(buildNeedBlockSort(['A'])).toMatchObject({
+        _script: {
+          script: { params: { labelMin: sf.script.params.labelMin } },
+        },
+      });
       expect(MATCHED_NEEDS_SCRIPT.startsWith(matchPart)).toBe(true);
       // PR #285 (ISS-2754): SUNE fields stay out of _source; the script reads doc values.
       expect(mainRequest()._source).toEqual({

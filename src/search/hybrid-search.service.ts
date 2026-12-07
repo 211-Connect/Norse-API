@@ -236,8 +236,9 @@ export type RankingVersion = 'v1' | 'v2';
 /**
  * The one match rule: a service carries a sent need when `sune_needs` holds
  * that exact code. Builds `m`, the sent codes the service carries, in sent
- * order. Missing field (index not tagged yet) = none. The block sort and the
- * `matched_needs` script field both start with this text.
+ * order. Missing field (index not tagged yet) = none. `r` keeps the codes with
+ * a tag weight from `params.labelMin`; the block sort and the `matched_needs`
+ * script field both count `r`.
  */
 const NEED_MATCH_PAINLESS =
   'def m = new ArrayList(); ' +
@@ -246,24 +247,29 @@ const NEED_MATCH_PAINLESS =
 
 const NEED_LABEL_PAINLESS =
   NEED_MATCH_PAINLESS +
-  " def w = params['_source']['sune_need_weights']; def r = new ArrayList(); " +
+  " def w = m.size() > 0 ? params['_source']['sune_need_weights'] : null; def r = new ArrayList(); " +
   'if (w != null) { for (def c : m) { def v = w.get(c); ' +
   'if (v instanceof Number && ((Number) v).doubleValue() >= params.labelMin) { r.add(c); } } }';
 
-/** Painless: 2 = carries every sent need, 1 = some, 0 = none. */
+/** Painless: 2 = every sent need is strong, 1 = some, 0 = none. */
 export const NEED_BLOCK_SCRIPT =
-  NEED_MATCH_PAINLESS +
-  ' return m.size() == params.codes.size() ? 2 : (m.size() > 0 ? 1 : 0);';
+  NEED_LABEL_PAINLESS +
+  ' return r.size() == params.codes.size() ? 2 : (r.size() > 0 ? 1 : 0);';
 
 /** Painless: the sent codes this service carries with a tag weight from `params.labelMin`, in sent order. */
 export const MATCHED_NEEDS_SCRIPT = NEED_LABEL_PAINLESS + ' return r;';
 
 /** Script field: reads `_source` weights, returns no tag and does not change scores. */
+const needLabelParams = (codes: string[]) => ({
+  codes,
+  labelMin: CUTOFFS.needTags.label,
+});
+
 export function buildMatchedNeedsField(codes: string[]) {
   return {
     script: {
       source: MATCHED_NEEDS_SCRIPT,
-      params: { codes, labelMin: CUTOFFS.needTags.label },
+      params: needLabelParams(codes),
     },
   };
 }
@@ -273,7 +279,7 @@ export function buildNeedBlockSort(codes: string[]): SortCombinations {
     _script: {
       type: 'number',
       order: 'desc',
-      script: { source: NEED_BLOCK_SCRIPT, params: { codes } },
+      script: { source: NEED_BLOCK_SCRIPT, params: needLabelParams(codes) },
     },
   };
 }
