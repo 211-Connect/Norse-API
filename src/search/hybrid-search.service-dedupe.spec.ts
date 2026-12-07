@@ -368,6 +368,33 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     await build();
   });
 
+  describe('nearby over grouped results', () => {
+    const MILE = 1609.344;
+    const far = (miles: number) => {
+      universe = ['x', 'y'];
+      keyword = ['x', 'y'];
+      vector = ['x'];
+      DOCS.x = { service: 'X', meters: miles * MILE };
+      DOCS.y = { service: 'Y', meters: 60 * MILE };
+    };
+
+    it('says none when every service is far', async () => {
+      far(40);
+      expect((await run({ coords: COORDS })).nearby).toBe('none');
+    });
+
+    it('says some when one service is near', async () => {
+      far(3);
+      expect((await run({ coords: COORDS })).nearby).toBe('some');
+    });
+
+    it('sends nothing when the copies read fails', async () => {
+      far(40);
+      copiesMode = 'reject';
+      expect((await run({ coords: COORDS })).nearby).toBeUndefined();
+    });
+  });
+
   describe('gate on', () => {
     it('adds service_id to every list source', async () => {
       await run({ coords: COORDS });

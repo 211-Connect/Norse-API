@@ -2529,6 +2529,7 @@ export class HybridSearchService {
       coords: number[] | undefined;
       nearYou: boolean;
       strictDistance: boolean;
+      wantsMeters: boolean;
     };
     filters: QueryDslQueryContainer[];
     lists: string[][];
@@ -2540,6 +2541,7 @@ export class HybridSearchService {
     ids?: string[];
     dedupe?: DedupeInfo;
     scores?: ReadonlyMap<string, number>;
+    meters?: ReadonlyMap<string, number>;
   }> {
     const {
       args,
@@ -2701,9 +2703,19 @@ export class HybridSearchService {
     for (const [id, key] of keys) {
       if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
     }
+    const meters =
+      args.wantsMeters && coords && copies
+        ? new Map(
+            ids.flatMap((id, i): [string, number][] => {
+              const nearest = copies.get(orderedKeys[i])?.nearestMeters;
+              return nearest === undefined ? [] : [[id, nearest]];
+            }),
+          )
+        : undefined;
     return {
       ids,
       scores,
+      ...(meters && { meters }),
       dedupe: {
         alsoAtByKey,
         keyOfDoc,
