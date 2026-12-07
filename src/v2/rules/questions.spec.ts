@@ -1,3 +1,4 @@
+import { placementOf } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import {
@@ -1131,5 +1132,27 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
       );
       expect(q.options.map((o) => o.value)).toEqual(['N-A', 'N-B']);
     });
+  });
+});
+
+describe('placement follows the need bands (D1 = C + D)', () => {
+  const asked = (scores: Record<string, number>) => {
+    const d = decide(
+      req({ query: 'food pantry', content_words: ['food', 'pantry'] }),
+      sig(scores),
+    );
+    const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
+    const c = finalize(d, { counts: { total: 100, by_code } });
+    return c.questions.map((q) => [q.id, placementOf(q)]);
+  };
+
+  it('a likely kind asks which kind beside the results', () => {
+    expect(asked({ 'N-FOD': 0.9, 'N-FOD-01': 0.8 })).toEqual([
+      ['area:N-FOD', 'with_results'],
+    ]);
+  });
+
+  it('no kind score asks which kind before the results', () => {
+    expect(asked({ 'N-FOD': 0.9 })).toEqual([['area:N-FOD', 'before_results']]);
   });
 });
