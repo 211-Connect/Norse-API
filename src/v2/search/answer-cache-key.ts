@@ -22,6 +22,7 @@ export interface AnswerCacheRequest {
   body?: SearchResourcesBodyDto;
   cutoffWindow: boolean;
   crisisPool: CrisisPoolSettings;
+  town?: string;
 }
 
 const sortedKeys = (_key: string, value: unknown): unknown =>
@@ -54,6 +55,7 @@ export const answerCacheKey = ({
   body,
   cutoffWindow,
   crisisPool,
+  town,
 }: AnswerCacheRequest): string => {
   const request = JSON.stringify(
     {
@@ -66,6 +68,7 @@ export const answerCacheKey = ({
       locale: headers['accept-language'],
       query,
       body,
+      ...(town !== undefined && { town }),
     },
     sortedKeys,
   );

@@ -34,6 +34,7 @@ export const V2_URGENCY_CODES = [
   'U-X',
 ] as const;
 export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
+export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
@@ -229,6 +230,16 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_CLARIFY_VALUES)
   clarify: (typeof V2_CLARIFY_VALUES)[number] = 'auto';
+
+  @ApiPropertyOptional({
+    enum: V2_TOWN_VALUES,
+    default: 'auto',
+    description:
+      '`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.',
+  })
+  @IsOptional()
+  @IsIn(V2_TOWN_VALUES)
+  town?: (typeof V2_TOWN_VALUES)[number];
 
   @ApiPropertyOptional({
     enum: V2_GROUP_BY_VALUES,

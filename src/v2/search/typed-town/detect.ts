@@ -1,0 +1,230 @@
+import type { RegionSummaryDto } from 'src/region/internal';
+
+export interface Candidate {
+  region: RegionSummaryDto;
+  primary: string;
+  names: string[];
+}
+
+export interface TownMatch {
+  region: RegionSummaryDto;
+  matched_text: string;
+}
+
+export type TownResolution =
+  | { kind: 'none' }
+  | { kind: 'apply'; region: RegionSummaryDto; matched_text: string }
+  | {
+      kind: 'offer';
+      reason: 'weak_match' | 'several_places';
+      options: TownMatch[];
+    };
+
+export interface TownSlices {
+  names: string[];
+  zips: string[];
+}
+
+const MAX_WORDS = 40;
+const MAX_SLICE_WORDS = 3;
+const CENSUS_SUFFIXES = new Set(['city', 'town', 'cdp', 'village']);
+
+export const COMMON_CITY_SHARE_MAX = 0.05;
+export const SHARE_CONFIDENCE_Z = 1.64;
+
+/**
+ * Lower case, no accents, no apostrophes or punctuation, `saint` and `st.` as
+ * `st`, single spaces. Used on the query and on Region names.
+ */
+export function foldName(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/['’‘`]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\bsaint\b/g, 'st')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The folded words of the text, at most 40. */
+export function queryWords(text: string): string[] {
+  return (foldName(text).match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, MAX_WORDS);
+}
+
+/** The 1 to 3 word slices of the words (once each) and the 5-digit tokens. */
+export function townSlices(words: readonly string[]): TownSlices {
+  const names = new Set<string>();
+  for (let length = 1; length <= MAX_SLICE_WORDS; length++) {
+    for (let i = 0; i + length <= words.length; i++) {
+      const slice = words.slice(i, i + length);
+      if (length === 1 && /^\d+$/.test(slice[0])) continue;
+      names.add(slice.join(' '));
+    }
+  }
+  const zips = new Set(words.filter((w) => /^\d{5}$/.test(w)));
+  return { names: [...names], zips: [...zips] };
+}
+
+function withoutLastWord(folded: string, drop: (word: string) => boolean) {
+  const parts = folded.split(' ');
+  return parts.length > 1 && drop(parts[parts.length - 1])
+    ? parts.slice(0, -1).join(' ')
+    : folded;
+}
+
+// Mirrors dagster-data-orchestration tests/test_census_places_normalization.py and tests/test_regions_seed_index.py. If those records change, change these and recheck toCandidate. Linked from architecture-docs INTEG-023.
+/**
+ * A Candidate from a Region and its raw name and aliases: folded, with the
+ * state code (`, WA`) removed, the census suffix (`city`, `town`, `cdp`,
+ * `village`) removed from aliases only, and `county` removed on a county.
+ */
+export function toCandidate(
+  region: RegionSummaryDto,
+  rawNames: readonly string[],
+): Candidate {
+  if (region.type === 'zip') {
+    const digits = region.id.replace(/^zip:/, '');
+    return { region, primary: digits, names: [digits] };
+  }
+  const drop =
+    region.type === 'county'
+      ? (word: string) => word === 'county'
+      : (word: string) => CENSUS_SUFFIXES.has(word);
+  const names = new Set<string>();
+  rawNames.forEach((raw, index) => {
+    const folded = foldName(raw.replace(/,\s*[A-Za-z]{2}\s*$/, ''));
+    if (!folded) return;
+    const isAlias = index > 0;
+    names.add(
+      isAlias || region.type === 'county'
+        ? withoutLastWord(folded, drop)
+        : folded,
+    );
+  });
+  const primary = foldName(region.name.replace(/,\s*[A-Za-z]{2}\s*$/, ''));
+  if (primary) names.add(primary);
+  return { region, primary, names: [...names] };
+}
+
+export type NameKind = 'common' | 'unsure' | 'town';
+
+export interface NameEvidence {
+  kind: NameKind;
+  cityDocs: number;
+}
+
+export function shareBound(
+  city: number,
+  total: number,
+  side: 'lower' | 'upper',
+): number {
+  if (total === 0) return side === 'upper' ? 1 : 0;
+  const z2 = SHARE_CONFIDENCE_Z * SHARE_CONFIDENCE_Z;
+  const p = city / total;
+  const d = 1 + z2 / total;
+  const m = p + z2 / (2 * total);
+  const r =
+    SHARE_CONFIDENCE_Z *
+    Math.sqrt((p * (1 - p)) / total + z2 / (4 * total * total));
+  return (side === 'upper' ? m + r : m - r) / d;
+}
+
+export function shareKind(city: number, text: number): NameKind {
+  const total = city + text;
+  if (shareBound(city, total, 'upper') < COMMON_CITY_SHARE_MAX) return 'common';
+  if (shareBound(city, total, 'lower') < COMMON_CITY_SHARE_MAX) return 'unsure';
+  return 'town';
+}
+
+export function nameEvidence(
+  slice: string,
+  cityDocs: ReadonlyMap<string, number>,
+  wordDocs: Readonly<Record<string, number>> | null,
+): NameEvidence {
+  const city = cityDocs.get(slice) ?? 0;
+  if (!wordDocs) return { kind: 'unsure', cityDocs: city };
+  let text = Infinity;
+  for (const word of slice.split(' ')) {
+    const docs = wordDocs[word];
+    if (docs === undefined) return { kind: 'common', cityDocs: city };
+    text = Math.min(text, docs);
+  }
+  if (![city, text].every((n) => Number.isFinite(n) && n >= 0)) {
+    return { kind: 'unsure', cityDocs: 0 };
+  }
+  return { kind: shareKind(city, text), cityDocs: city };
+}
+
+interface Hit {
+  start: number;
+  region: RegionSummaryDto;
+  matched_text: string;
+  sure: boolean;
+}
+
+/**
+ * Finds the town a query names, from tenant data only. Slices go longest
+ * first, left to right, without overlap. A slice that matches a place's own
+ * name beats an alias match. A common word is no town. A town applies only
+ * when the tenant has a service in it and its city share is sure; a county
+ * named in full and a ZIP always apply. Anything else is offered.
+ */
+export function resolveTown(
+  words: readonly string[],
+  candidates: readonly Candidate[],
+  evidenceOf: (slice: string) => NameEvidence,
+): TownResolution {
+  const used = new Array<boolean>(words.length).fill(false);
+  const hits: Hit[] = [];
+
+  for (let length = MAX_SLICE_WORDS; length >= 1; length--) {
+    for (let start = 0; start + length <= words.length; start++) {
+      if (used.slice(start, start + length).some(Boolean)) continue;
+      const slice = words.slice(start, start + length).join(' ');
+      let matches = candidates.filter((c) => c.names.includes(slice));
+      if (matches.length === 0) continue;
+      const own = matches.filter((c) => c.primary === slice);
+      if (own.length > 0) matches = own;
+      for (let k = start; k < start + length; k++) used[k] = true;
+
+      const isZip = length === 1 && /^\d{5}$/.test(slice);
+      const exempt =
+        (isZip && matches.every((c) => c.region.type === 'zip')) ||
+        matches.every((c) => c.region.type === 'county' && c.primary === slice);
+      let sure = true;
+      if (!exempt) {
+        const evidence = evidenceOf(slice);
+        if (evidence.kind === 'common') continue;
+        sure = evidence.kind === 'town' && evidence.cityDocs >= 1;
+      }
+      for (const { region } of matches) {
+        hits.push({ start, region, matched_text: slice, sure });
+      }
+    }
+  }
+
+  const byRegion = new Map<string, Hit>();
+  for (const hit of [...hits].sort((a, b) => a.start - b.start)) {
+    if (!byRegion.has(hit.region.id)) byRegion.set(hit.region.id, hit);
+  }
+  const kept = [...byRegion.values()];
+  const toMatch = ({ region, matched_text }: Hit): TownMatch => ({
+    region,
+    matched_text,
+  });
+
+  if (kept.length === 0) return { kind: 'none' };
+  if (kept.length > 1) {
+    return {
+      kind: 'offer',
+      reason: 'several_places',
+      options: kept.map(toMatch),
+    };
+  }
+  const [only] = kept;
+  return only.sure
+    ? { kind: 'apply', ...toMatch(only) }
+    : { kind: 'offer', reason: 'weak_match', options: [toMatch(only)] };
+}

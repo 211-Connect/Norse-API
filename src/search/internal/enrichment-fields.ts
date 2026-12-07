@@ -20,9 +20,13 @@ export const PRIVATE_SOURCE_EXCLUDES: string[] = [
   ...PRIVATE_FIELD_PREFIXES.map((prefix) => `${prefix}*`),
 ];
 
+/** Reads `PRIVATE_SOURCE_EXCLUDES` the way ES reads `_source` excludes: a trailing `*` matches by prefix. */
 const isPrivateField = (field: string): boolean =>
-  (SUNE_ENRICHMENT_FIELDS as readonly string[]).includes(field) ||
-  PRIVATE_FIELD_PREFIXES.some((prefix) => field.startsWith(prefix));
+  PRIVATE_SOURCE_EXCLUDES.some((pattern) =>
+    pattern.endsWith('*')
+      ? field.startsWith(pattern.slice(0, -1))
+      : field === pattern,
+  );
 
 /** Returns a shallow copy of `source` without the SUNE, crisis_* and elig_* fields. */
 export function stripEnrichment<T extends object | undefined>(source: T): T {

@@ -7,7 +7,12 @@ export {
   regionIdMessage,
   unknownRegionsError,
 } from './region.constants';
-export { RegionService, type GeocodeHit } from './region.service';
+export {
+  RegionService,
+  type GeocodeHit,
+  type NamedRegion,
+  type NameSlices,
+} from './region.service';
 export {
   RegionDetailDto,
   RegionSummaryDto,
@@ -15,5 +20,7 @@ export {
   StateRegionsQueryDto,
   StateRegionsResponseDto,
 } from './dto';
+export { LatLngDto } from './dto';
 export type { RegionType } from './dto';
+export { STATE_NAMES } from './state-names';
 export { RegionInternalModule, RegionServiceModule } from './region.module';
