@@ -107,7 +107,6 @@ export interface Question {
   allow_other: boolean;
   none_of_these: boolean;
   hotlines?: Hotline[]; // emergency question only
-  beside_results?: boolean;
 }
 /**
  * `unclear`: no clear area. `area`: a clear area without a clear kind. `kind`: every clear area has a clear kind.

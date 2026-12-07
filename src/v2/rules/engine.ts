@@ -262,17 +262,6 @@ function orderAreaQuestions(kept: Question[], decision: Decision): Question[] {
   return out;
 }
 
-function placeBesideResults(questions: Question[], decision: Decision): void {
-  const confident = new Set(
-    decision.needs
-      .filter((n) => n.state === 'use')
-      .map((n) => `area:${n.code}`),
-  );
-  for (const q of questions) {
-    if (confident.has(q.id)) q.beside_results = true;
-  }
-}
-
 export function finalize(base: Decision, input: FinalizeInput): Clarification {
   const decision = forMatch(base, input);
   const { counts } = input;
@@ -346,8 +335,6 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       if (q.id.startsWith('area:') && q !== first) q.importance = 'medium';
     }
   }
-
-  placeBesideResults(kept, decision);
 
   for (const q of kept) {
     for (const o of q.options) o.results_count ??= null;
