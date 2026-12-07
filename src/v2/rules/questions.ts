@@ -238,22 +238,16 @@ const question = ({
 
 /**
  * Tier 1 codes for a question the model cannot rank: the global default
- * areas; skips codes that are not `eligible`, no duplicates, at most
- * `optionsPerQuestion`.
+ * areas, then the rest in vocabulary order; only `eligible` codes.
  */
 function fallbackAreas(eligible: (code: string) => boolean): string[] {
-  const picks: string[] = [];
-  for (const c of DEFAULT_TOP_AREAS) {
-    if (eligible(c) && !picks.includes(c)) picks.push(c);
-    if (picks.length === CUTOFFS.optionsPerQuestion) break;
-  }
-  return picks;
+  return [...new Set([...DEFAULT_TOP_AREAS, ...TIER1_CODES])].filter(eligible);
 }
 
 /**
  * The question for a weak match (ISS-2796, Lucas 2026-11-18): the text found
  * nothing good, so ask what the person needs. Same options as the `start`
- * fallback. "Other" opens a text box whose text joins `query` (ADR 0039
+ * fallback: every area (Lucas 2026-12-07). "Other" opens a text box whose text joins `query` (ADR 0039
  * Decision 7). The model cannot vouch for it: uncertainty is 1. Null when no
  * option is left.
  */
@@ -443,19 +437,11 @@ export function buildCandidates(
       // Every eligible Tier 1 need (Lucas 2026-11-19), best score first.
       // When the model cannot rank, the global default areas come first,
       // then the rest in vocabulary order.
-      let picks: string[];
-      if (
+      const picks =
         eligibleT1.length > 0 &&
         sc(eligibleT1[0]) >= CUTOFFS.start.modelAreasMin
-      ) {
-        picks = eligibleT1;
-      } else {
-        const top = fallbackAreas(eligible);
-        picks = [
-          ...top,
-          ...TIER1_CODES.filter((c) => eligible(c) && !top.includes(c)),
-        ];
-      }
+          ? eligibleT1
+          : fallbackAreas(eligible);
       const options = picks.map((c) => needOption(c, sc(c), tenant));
       if (options.length >= MIN_OPTIONS)
         out.push(
