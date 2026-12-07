@@ -1,3 +1,4 @@
+import { toContractClarification as toContract } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import {
@@ -1131,5 +1132,61 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
       );
       expect(q.options.map((o) => o.value)).toEqual(['N-A', 'N-B']);
     });
+  });
+});
+
+describe('area question placement: a confident need asks beside the results (Lucas 2026-12-07)', () => {
+  const shown = (
+    r: ReturnType<typeof req>,
+    s: ReturnType<typeof sig>,
+    total = 10,
+  ) =>
+    toContract(
+      finalize(decide(r, s), { counts: { total, by_code: null } }),
+    ).questions.map((q) => [q.id, q.placement]);
+
+  it('one inferred need in use (food pantry) -> with_results', () => {
+    const s = sig({ 'N-FOD': 0.9 });
+    expect(decide(req(), s).needs.map((n) => n.state)).toEqual(['use']);
+    expect(shown(req(), s)).toEqual([['area:N-FOD', 'with_results']]);
+  });
+  it('two needs in use -> both with_results', () => {
+    expect(shown(req(), sig({ 'N-FOD': 0.9, 'N-HOU': 0.85 }))).toEqual([
+      ['area:N-FOD', 'with_results'],
+      ['area:N-HOU', 'with_results'],
+    ]);
+  });
+  it('a Tier 1 the caller confirmed -> with_results', () => {
+    expect(shown(req({ needs: ['N-HOU'] }), sig({}))).toEqual([
+      ['area:N-HOU', 'with_results'],
+    ]);
+  });
+  it('uncertain need: one area in play, its kind in ask -> before_results', () => {
+    const r = req({ content_words: ['bills'] });
+    const s = sig({ 'N-HOU': 0.3, 'N-HOU-01': 0.2 });
+    expect(decide(r, s).needs.map((n) => n.state)).toEqual(['ask']);
+    expect(shown(r, s)).toEqual([['area:N-HOU', 'before_results']]);
+  });
+  it('start, spread, no match and soft danger stay before_results', () => {
+    expect(shown(req(), sig({}))).toEqual([['start', 'before_results']]);
+    expect(
+      shown(
+        req({ content_words: ['bills'] }),
+        sig({ 'N-FOD': 0.3, 'N-HOU': 0.3 }),
+      ),
+    ).toEqual([['spread', 'before_results']]);
+    expect(
+      toContract(
+        finalize(weakMatchDecision(decide(req(), sig({})), req(), {}), {
+          counts: { total: 10, by_code: null },
+          weak: true,
+        }),
+      ).questions.map((q) => [q.id, q.placement]),
+    ).toEqual([['no_match', 'before_results']]);
+    const soft = { status: 'ok' as const, score: 0.3, floor_hit: false };
+    expect(shown(req(), sig({ 'N-FOD': 0.9 }, { emergency: soft }))).toEqual([
+      ['emergency', 'before_results'],
+      ['area:N-FOD', 'with_results'],
+    ]);
   });
 });

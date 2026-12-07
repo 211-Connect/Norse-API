@@ -50,8 +50,9 @@ const TYPE_OF: Record<QuestionType, ContractType> = {
  * danger and every question that blocks, medium or low = beside the results.
  */
 export function placementOf(
-  q: Pick<Question, 'type' | 'importance'>,
+  q: Pick<Question, 'type' | 'importance' | 'beside_results'>,
 ): Placement {
+  if (q.beside_results) return 'with_results';
   if (q.type === 'emergency') {
     return q.importance === 'critical' ? 'popup' : 'before_results';
   }
