@@ -184,6 +184,7 @@ export type NeedScore = {
   code: string;
   tier: 'tier1' | 'tier2' | 'urgency';
   score: number;
+  picked?: boolean;
 };
 
 /** The weights group a boost term reads. The one place that maps tier to field. */
@@ -205,10 +206,17 @@ const needTagBandOf = (weight: unknown): number => {
   return 0;
 };
 
+const PICK_WEIGHT = 4;
+const termWeight = (term: NeedScore): number =>
+  term.picked ? PICK_WEIGHT : term.score;
+const needListWeightOf = (terms: NeedScore[]): number =>
+  terms.some((term) => term.picked) ? PICK_WEIGHT : 1;
+
 export function needTagMultiplier(
   source: NeedTagSource,
   terms: NeedScore[],
 ): number {
+  const listWeight = needListWeightOf(terms);
   let best = 0;
   for (const term of terms) {
     const weight = source?.[boostGroupOf(term)]?.[term.code];
@@ -218,7 +226,8 @@ export function needTagMultiplier(
           ? 1
           : 0
         : needTagBandOf(weight);
-    if (value > best) best = value;
+    const vote = (value * termWeight(term)) / listWeight;
+    if (vote > best) best = vote;
   }
   return best;
 }
@@ -236,8 +245,8 @@ export type RankingVersion = 'v1' | 'v2';
 /**
  * The one match rule: a service carries a sent need when `sune_needs` holds
  * that exact code. Builds `m`, the sent codes the service carries, in sent
- * order. Missing field (index not tagged yet) = none. The block sort and the
- * `matched_needs` script field both start with this text.
+ * order. Missing field (index not tagged yet) = none. The `matched_needs`
+ * script field starts with this text.
  */
 const NEED_MATCH_PAINLESS =
   'def m = new ArrayList(); ' +
@@ -249,11 +258,6 @@ const NEED_LABEL_PAINLESS =
   " def w = params['_source']['sune_need_weights']; def r = new ArrayList(); " +
   'if (w != null) { for (def c : m) { def v = w.get(c); ' +
   'if (v instanceof Number && ((Number) v).doubleValue() >= params.labelMin) { r.add(c); } } }';
-
-/** Painless: 2 = carries every sent need, 1 = some, 0 = none. */
-export const NEED_BLOCK_SCRIPT =
-  NEED_MATCH_PAINLESS +
-  ' return m.size() == params.codes.size() ? 2 : (m.size() > 0 ? 1 : 0);';
 
 /** Painless: the sent codes this service carries with a tag weight from `params.labelMin`, in sent order. */
 export const MATCHED_NEEDS_SCRIPT = NEED_LABEL_PAINLESS + ' return r;';
@@ -268,29 +272,12 @@ export function buildMatchedNeedsField(codes: string[]) {
   };
 }
 
-export function buildNeedBlockSort(codes: string[]): SortCombinations {
-  return {
-    _script: {
-      type: 'number',
-      order: 'desc',
-      script: { source: NEED_BLOCK_SCRIPT, params: { codes } },
-    },
-  };
-}
-
-/**
- * Whether sent needs lead the order as a block tier. Under sort=distance with
- * coords the order is strict distance (Lucas 2026-11-19: closeness ranker only,
- * selected needs do not lead). matched_needs is still returned.
- */
-export function needBlockLeads(
-  selectedNeeds: string[] | undefined,
+const ordersByFusion = (
   sort: SearchResourcesQueryDto['sort'],
   coords: number[] | undefined,
-): boolean {
-  if (!selectedNeeds || selectedNeeds.length === 0) return false;
-  return !(sort === 'distance' && !!coords && coords.length === 2);
-}
+): boolean =>
+  (sort ?? 'relevance') === 'relevance' ||
+  (sort === 'distance' && coords?.length !== 2);
 
 export type HybridSearchResult = SearchResponse & {
   /** Present only when counts were asked for and the count succeeded. */
@@ -344,6 +331,11 @@ export function nearbyOf(
 /** Raw top `_score` of the RRF keyword list and of the RRF vector list; 0 when a list has no hit. */
 export type Judges = { keyword_top: number; vector_top: number };
 
+export type FusionPlan = {
+  textWeight: number;
+  cut: 'always' | 'unless_empty' | 'never';
+};
+
 type RankedList = {
   ids: string[];
   top: number;
@@ -391,9 +383,8 @@ type HybridSearchOptions = {
    */
   urgencyBoost?: { code: 'U-1' | 'U-2' | 'U-3' | 'U-4'; score: number };
   /**
-   * v2 only. Caller-sent need codes. They never filter. They order results in
-   * blocks: every code first, then some, then none (Lucas 2026-11-12). Empty or
-   * absent changes nothing.
+   * v2 only. Caller-sent need codes. They never filter. They label hits with
+   * `matched_needs`, and a browse with them fuses.
    */
   selectedNeeds?: string[];
   /**
@@ -409,11 +400,13 @@ type HybridSearchOptions = {
    */
   nullCountsWithoutNeedTags?: boolean;
   /**
-   * v2 only. Hard filter used only for a weak-match pick (ISS-2796): the text
-   * was weak, so the need tags decide. The `needs` parameter itself never
-   * filters.
+   * v2 only. Called once with the judges, before the lists fuse. Absent: full
+   * text weight and the cut as requested.
    */
-  needFilter?: string[];
+  fusionPlanFor?: (
+    judges: Judges | undefined,
+    crisisPinned: boolean,
+  ) => FusionPlan;
   /**
    * Internal switch, not a DTO field and not a query parameter. Set only by
    * the future /v2/search; today's /search never sets it, so it always runs
@@ -509,7 +502,6 @@ const ABUSE_HOTLINE_CODES = [
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
 // services on 2026-11-16.
-const RRF_NEED_LIST_WEIGHT = 1;
 const RRF_SERVICE_NAME_LIST_WEIGHT = 2;
 const NEED_LIST_SOURCE = {
   includes: ['sune_need_weights', 'sune_urgency_weights'],
@@ -859,11 +851,6 @@ export class HybridSearchService {
     );
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
-    const blockTier = needBlockLeads(
-      options.selectedNeeds,
-      options.query.sort,
-      options.query.coords,
-    );
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
       const normalizedFacets = SearchUtilsService.normalizeDocFacets(
         hit._source,
@@ -879,15 +866,9 @@ export class HybridSearchService {
           ...hit._source,
           facets: normalizedFacets,
         }),
-        // With needs sent, sort[0] is the internal block number. It stays server
-        // side. A search ordered by the fused ranking sorts by the pinned score
+        // A search ordered by the fused ranking sorts by the pinned score
         // (~1.7e38), so it has no sort to show. Name and distance keep theirs.
-        ...(fusedOrder
-          ? {}
-          : {
-              sort: (blockTier ? hit.sort?.slice(1) : hit.sort) as
-                number[] | undefined,
-            }),
+        ...(fusedOrder ? {} : { sort: hit.sort as number[] | undefined }),
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
@@ -1156,14 +1137,6 @@ export class HybridSearchService {
       v2 ? 'or-within-facet' : 'and',
     );
     baseFilters.unshift({ term: { tenant_id: tenantId } });
-    // v2 weak-match pick only (ISS-2796, Lucas 2026-11-18): results, counts,
-    // lists and pins all see this filter.
-    if (options.needFilter && options.needFilter.length > 0) {
-      baseFilters.splice(1, 0, {
-        terms: { sune_needs: options.needFilter },
-      });
-    }
-
     if (hardScopeCodes.length > 0) {
       baseFilters.push(
         this.buildHardTaxonomyScopeFilter(hardScopeCodes, {
@@ -1177,13 +1150,26 @@ export class HybridSearchService {
     const cutoffRequested = (q.relevance_cutoff ?? 'off') === 'on';
     // The embedding is not a condition: a missing vector is a failed vector
     // list, and the other lists still fuse.
-    const fuseEligible = this.shouldFuse({ fuse, v2, rank, queryStr });
+    const hasQuery = queryStr.trim().length > 0;
+    const browsesWithPicks =
+      !hasQuery &&
+      this.needBoostEnabled &&
+      (options.selectedNeeds ?? []).length > 0 &&
+      ordersByFusion(sort, coords);
+    const fuseEligible = this.shouldFuse({
+      fuse,
+      v2,
+      rank,
+      queryStr,
+      browsesWithPicks,
+    });
     const fusedCut =
       cutoffRequested && options.fusedCutoff !== false && fuseEligible;
     const probeCut = cutoffRequested && !fusedCut;
     const startLists = fuseEligible && !probeCut;
     const dedupe =
       fuseEligible &&
+      hasQuery &&
       options.groupBy === 'service' &&
       (sort ?? 'relevance') === 'relevance';
 
@@ -1453,7 +1439,10 @@ export class HybridSearchService {
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
       probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
-    const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
+    const runCutoffProbe = async (
+      needs: NeedScore[] | undefined,
+      skips?: (kept: ReadonlySet<string>) => boolean,
+    ) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
         pinnedMode,
@@ -1494,6 +1483,7 @@ export class HybridSearchService {
           ? await getOrSetComplete(cachedProbe, runProbe)
           : await cachedProbe(runProbe);
 
+      if (probed.keptIds && skips?.(new Set(probed.keptIds))) return;
       cutoff = probed.cutoff;
 
       if (probed.keptIds) {
@@ -1522,9 +1512,7 @@ export class HybridSearchService {
       v2 && sort === 'distance' && coords !== undefined && coords.length === 2;
     // The kept set is ordered by the fused ranking when the sort is relevance,
     // or distance without a point (it falls back to relevance).
-    const orderedByFusion =
-      (sort ?? 'relevance') === 'relevance' ||
-      (sort === 'distance' && !distanceWithPoint);
+    const orderedByFusion = ordersByFusion(sort, coords);
     // Near-you list: sort relevance with a point and no area (plan rule 2).
     const nearYou =
       (sort ?? 'relevance') === 'relevance' &&
@@ -1617,16 +1605,41 @@ export class HybridSearchService {
           distance,
           wantsMeters,
           strictDistance: nearestStrict,
+          fusionPlanFor: options.fusionPlanFor,
+          crisisPins: crisisPromise,
+          ...(!queryStr.trim() && {
+            browse: {
+              query: this.buildHybridScoredQuery({
+                queryStr,
+                queryVector,
+                predicted: predictedTaxonomies,
+                filters: baseFilters,
+                coords,
+                distance: distance ?? 0,
+                pinnedMode: rankingPinnedMode,
+                wordRarity,
+                keyword,
+                v2,
+              }),
+              sort: this.buildHybridSort(sort, coords, rankingPinnedMode),
+            },
+          }),
         }),
       );
+      const cutMode = fusedOrder.plan?.cut ?? 'always';
+      const emptiesTheList = (kept: ReadonlySet<string>) =>
+        cutMode === 'unless_empty' && !fusedIds?.some((id) => kept.has(id));
       fusedIds = fusedOrder.ids;
       dedupeInfo = fusedOrder.dedupe;
       nameHits = fusedOrder.names;
       claimOrder = fusedOrder.claimIds;
-      if (fusedCut) {
+      if (fusedCut && cutMode !== 'never') {
         if (fusedOrder.cutScores === undefined) {
           probeFallback = true;
-          await runCutoffProbe(boostActive ? boostTerms : undefined);
+          await runCutoffProbe(
+            boostActive ? boostTerms : undefined,
+            emptiesTheList,
+          );
         } else {
           const cut = cutFused({
             ids: fusedOrder.relevanceIds ?? fusedOrder.ids ?? [],
@@ -1637,9 +1650,10 @@ export class HybridSearchService {
               floor: NEAREST_CUT_FLOOR,
             }),
           });
-          cutoff = cut.cutoff;
-          if (fusedOrder.ids !== undefined) {
-            const keep = new Set(cut.kept);
+          const keep = new Set(cut.kept);
+          const skipped = emptiesTheList(keep);
+          if (!skipped) cutoff = cut.cutoff;
+          if (!skipped && fusedOrder.ids !== undefined) {
             fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
             claimOrder = claimOrder?.filter((id) => keep.has(id));
           }
@@ -1790,6 +1804,7 @@ export class HybridSearchService {
       keyword,
       fusedIds,
       orderedByFusion: orderedByFusion && !pinsAtDocumentGrain,
+      fusionOnlyOrders: !queryStr.trim(),
       gatedPinnedIds: fusedIds === undefined ? gatedPinnedIds : [],
       selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
       v2,
@@ -1815,7 +1830,9 @@ export class HybridSearchService {
               bool: {
                 filter: [
                   ...baseFilters,
-                  ...(fusedIds ? [{ ids: { values: fusedIds } }] : []),
+                  ...(fusedIds && queryStr.trim()
+                    ? [{ ids: { values: fusedIds } }]
+                    : []),
                 ],
               },
             },
@@ -1889,7 +1906,8 @@ export class HybridSearchService {
    * - `fuse`: only the ranked search page and its pins fuse.
    * - `v2`: v1 must not change at all.
    * - `rank`: an unranked request has no scores to order.
-   * - non-empty query: browse mode has no keyword or vector signal.
+   * - a query, or a browse with picked needs in a relevance order. That browse
+   *   fuses its own order with the need list; its membership does not change.
    * - not a condition: the embedding (a missing vector is a failed vector
    *   list, the other lists still fuse), `coords` and `sort` (the sort only
    *   re-orders the kept set), and the need boost (the need list replaces it).
@@ -1899,9 +1917,12 @@ export class HybridSearchService {
     v2: boolean;
     rank: boolean;
     queryStr: string;
+    browsesWithPicks: boolean;
   }): boolean {
-    const { fuse, v2, rank, queryStr } = args;
-    return fuse && v2 && rank && queryStr.trim().length > 0;
+    const { fuse, v2, rank, queryStr, browsesWithPicks } = args;
+    return (
+      fuse && v2 && rank && (queryStr.trim().length > 0 || browsesWithPicks)
+    );
   }
 
   /**
@@ -2066,6 +2087,7 @@ export class HybridSearchService {
     query: QueryDslQueryContainer,
     names = false,
     needTerms?: NeedScore[],
+    sort?: Sort,
   ): Promise<RankedList> {
     const dedupe = args.dedupe === true;
     const source = dedupe
@@ -2088,6 +2110,7 @@ export class HybridSearchService {
           _source: source,
           track_total_hits: false,
           query,
+          ...(sort && { sort }),
         }),
       )
       .then((response) => {
@@ -2183,7 +2206,11 @@ export class HybridSearchService {
     distance?: number;
     wantsMeters: boolean;
     strictDistance: boolean;
+    fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
+    crisisPins: Promise<string[] | null>;
+    browse?: { query: QueryDslQueryContainer; sort: Sort };
   }): Promise<{
+    plan?: FusionPlan;
     ids?: string[];
     claimIds?: string[];
     judges?: Judges;
@@ -2227,8 +2254,19 @@ export class HybridSearchService {
             )
           : undefined;
 
-      const [keywordRes, vectorRes, taxonomyRes, needRes] =
-        await Promise.allSettled([keyword, vector, taxonomy, need]);
+      const base = args.browse
+        ? this.runRankedList(
+            args,
+            'hybrid_rrf_browse',
+            args.browse.query,
+            false,
+            undefined,
+            args.browse.sort,
+          )
+        : undefined;
+
+      const [keywordRes, vectorRes, taxonomyRes, needRes, baseRes] =
+        await Promise.allSettled([keyword, vector, taxonomy, need, base]);
       const failed = (name: string, res: PromiseRejectedResult) => {
         noteDegraded();
         this.logger.warn(
@@ -2239,10 +2277,15 @@ export class HybridSearchService {
       if (vectorRes.status === 'rejected') failed('vector', vectorRes);
       if (taxonomyRes.status === 'rejected') failed('taxonomy', taxonomyRes);
       if (needRes.status === 'rejected') failed('need', needRes);
+      if (baseRes.status === 'rejected') failed('browse', baseRes);
       // `undefined` from the vector promise: no embedding, so no vector list.
       const vectorList =
         vectorRes.status === 'fulfilled' ? vectorRes.value : undefined;
-      if (vectorRes.status === 'fulfilled' && vectorList === undefined) {
+      if (
+        !args.browse &&
+        vectorRes.status === 'fulfilled' &&
+        vectorList === undefined
+      ) {
         this.logger.warn('RRF vector list skipped: no query vector');
       }
       const valueOf = (res: PromiseSettledResult<RankedList | undefined>) =>
@@ -2264,16 +2307,23 @@ export class HybridSearchService {
             }
           : undefined;
 
-      // Order: keyword, vector, taxonomy, need. The weights follow the lists.
+      const plan = args.fusionPlanFor?.(
+        args.keyword ? judges : undefined,
+        ((await args.crisisPins) ?? []).length > 0,
+      );
+      const textWeight = plan?.textWeight ?? 1;
+
+      // Order: browse, keyword, vector, taxonomy, need. The weights follow the lists.
       const lists: string[][] = [];
       const weights: number[] = [];
       const itemWeights: (ReadonlyMap<string, number> | undefined)[] = [];
       const rankedLists: RankedList[] = [];
       for (const [list, weight] of [
-        [keywordList, 1],
-        [vectorList, 1],
-        [taxonomyList, 1],
-        [needList, RRF_NEED_LIST_WEIGHT],
+        [valueOf(baseRes), 1],
+        [keywordList, textWeight],
+        [vectorList, textWeight],
+        [taxonomyList, textWeight],
+        [needList, needListWeightOf(needs)],
       ] as const) {
         if (list === undefined) continue;
         lists.push(list.ids);
@@ -2294,18 +2344,21 @@ export class HybridSearchService {
           filters,
           lists,
           weights,
+          nameLiftWeight: RRF_SERVICE_NAME_LIST_WEIGHT * textWeight,
           itemWeights,
           rankedLists,
           distance: args.distance,
         });
-        return { ...fused, judges, names };
+        return { ...fused, judges, names, plan };
       }
       const lift = args.nameWords?.length
         ? serviceLift(args.nameWords, names)
         : [];
       const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
       const liftedWeights =
-        lift.length > 0 ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT] : weights;
+        lift.length > 0
+          ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT * textWeight]
+          : weights;
       const liftedItemWeights =
         lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
       const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
@@ -2318,7 +2371,7 @@ export class HybridSearchService {
               vector: vectorList,
             }
           : undefined;
-      if (kept.length === 0) return { judges, names, cutScores };
+      if (kept.length === 0) return { judges, names, cutScores, plan };
 
       let ordered = kept;
       let meters: ReadonlyMap<string, number> | undefined;
@@ -2370,6 +2423,7 @@ export class HybridSearchService {
         ...(args.wantsMeters && meters && { meters }),
         relevanceIds: kept,
         cutScores,
+        plan,
       };
     } catch (error) {
       noteDegraded();
@@ -2382,6 +2436,7 @@ export class HybridSearchService {
 
   private async fuseByService(input: {
     nameLift: string[];
+    nameLiftWeight: number;
     args: {
       index: string;
       preference: string;
@@ -2405,6 +2460,7 @@ export class HybridSearchService {
       rankedLists,
       distance,
       nameLift,
+      nameLiftWeight,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
@@ -2420,9 +2476,7 @@ export class HybridSearchService {
       ...lists.map((ids) => toServiceList(ids, keys)),
       ...(liftActive ? [toServiceList(nameLift, keys)] : []),
     ];
-    const fuseWeights = liftActive
-      ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT]
-      : weights;
+    const fuseWeights = liftActive ? [...weights, nameLiftWeight] : weights;
     const serviceItemWeights = [
       ...lists.map((ids, i) => toServiceItemWeights(ids, keys, itemWeights[i])),
       ...(liftActive ? [undefined] : []),
@@ -3615,16 +3669,12 @@ export class HybridSearchService {
     sortOption: SearchResourcesQueryDto['sort'],
     coords: number[] | undefined,
     pinnedMode: PinnedResourcesMode,
-    selectedNeeds: string[] = [],
   ): Sort {
     return SearchUtilsService.buildSortClause({
       fields: HYBRID_SORT_FIELDS,
       sortOption,
       coords,
       leadingTiers: [
-        ...(needBlockLeads(selectedNeeds, sortOption, coords)
-          ? [buildNeedBlockSort(selectedNeeds)]
-          : []),
         ...(pinnedMode === 'top'
           ? [
               { pinned: 'desc' } as SortCombinations,
@@ -4230,7 +4280,7 @@ export class HybridSearchService {
    * the two cannot drift.
    */
   private needBoostValue(k: number, need: NeedScore): number {
-    return k * need.score * boostFactor(need);
+    return k * termWeight(need) * boostFactor(need);
   }
 
   /** The weight a service document carries for a boost term; 0 when it has none. */
@@ -4288,6 +4338,8 @@ export class HybridSearchService {
     fusedIds?: string[];
     /** With `fusedIds`: the page is in the fused order (sort relevance). */
     orderedByFusion?: boolean;
+    /** With `fusedIds`: they lead the page, and nothing is filtered out. */
+    fusionOnlyOrders?: boolean;
     gatedPinnedIds?: string[];
     selectedNeeds?: string[];
     v2: boolean;
@@ -4312,24 +4364,20 @@ export class HybridSearchService {
       keyword,
       fusedIds,
       orderedByFusion,
+      fusionOnlyOrders,
       gatedPinnedIds,
       selectedNeeds,
       v2,
     } = args;
 
-    const sort = this.buildHybridSort(
-      sortOption,
-      coords,
-      pinnedMode,
-      selectedNeeds,
-    );
+    const sort = this.buildHybridSort(sortOption, coords, pinnedMode);
 
     // The kept set (fusion): the page is the ids filter, ordered by the fused
     // ranking (pinned query; every kept doc is pinned, so no scoring clauses)
     // or by the sort clause. Totals, facets and paging then follow the kept
     // set, and a page past it has no hits.
     const keptFilter =
-      fusedIds && fusedIds.length > 0
+      fusedIds && fusedIds.length > 0 && !fusionOnlyOrders
         ? { bool: { filter: [...filters, { ids: { values: fusedIds } }] } }
         : undefined;
     const esQuery =
@@ -4367,8 +4415,8 @@ export class HybridSearchService {
       // The `pinned` query is free under the Basic license. It keeps the
       // fused order of the kept ids.
       query:
-        keptFilter && orderedByFusion
-          ? { pinned: { ids: fusedIds!, organic: keptFilter } }
+        fusedIds && fusedIds.length > 0 && orderedByFusion
+          ? { pinned: { ids: fusedIds, organic: esQuery } }
           : esQuery,
       sort,
     };

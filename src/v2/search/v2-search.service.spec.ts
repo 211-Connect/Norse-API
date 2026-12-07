@@ -720,8 +720,8 @@ describe('V2SearchService', () => {
     const arg = searchHybrid.mock.calls[0][0];
     expect(arg.needScores).toEqual(
       expect.arrayContaining([
-        { code: 'N-HOU', tier: 'tier1', score: 1 },
-        { code: 'N-FOD-01', tier: 'tier2', score: 1 },
+        { code: 'N-HOU', tier: 'tier1', score: 1, picked: true },
+        { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
       ]),
     );
     expect(arg.needScores.map((n: { code: string }) => n.code)).not.toContain(
@@ -1259,7 +1259,7 @@ describe('V2SearchService', () => {
       expect(res.model_version).toBeNull();
     });
 
-    it('taxonomy plus needs: no classify, the scope stays and the needs order and boost', async () => {
+    it('taxonomy plus needs: no classify, the scope stays and the needs label and boost', async () => {
       const { service, classify, searchHybrid } = build({});
       await service.search({
         headers,
@@ -1271,7 +1271,7 @@ describe('V2SearchService', () => {
       expect(call.query).not.toHaveProperty('needs');
       expect(call.selectedNeeds).toEqual(['N-FOD-01']);
       expect(call.needScores).toEqual([
-        { code: 'N-FOD-01', tier: 'tier2', score: 1 },
+        { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
       ]);
     });
 
@@ -1367,7 +1367,7 @@ describe('V2SearchService with AI classification off', () => {
       res.clarification.questions[0].hotlines.map((h) => h.number),
     ).toEqual(['988', '911']);
   });
-  it('off: caller needs still boost and make blocks', async () => {
+  it('off: caller needs still boost', async () => {
     const { service, searchHybrid } = build({
       classify: jest.fn().mockResolvedValue(result(0.001)),
       searchConfig: TENANT_OFF,
@@ -1378,7 +1378,7 @@ describe('V2SearchService with AI classification off', () => {
     });
     const arg = searchHybrid.mock.calls[0][0];
     expect(arg.needScores).toEqual([
-      { code: 'N-FOD-01', tier: 'tier2', score: 1 },
+      { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
     ]);
     expect(arg.selectedNeeds).toEqual(['N-FOD-01']);
   });
@@ -1665,74 +1665,62 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
   });
 
   describe('(b) weak, caller sent needs', () => {
-    it('the need-filtered second call carries no urgency boost (ISS-2867)', async () => {
-      const search = jest
-        .fn()
-        .mockResolvedValueOnce(firstResponse())
-        .mockResolvedValueOnce(
-          secondResponse(1, { 'N-FOD-01': 1 }, [hit('x')]),
-        );
-      const { service } = build({ classify: weakClassify(), search });
-      await service.search({
-        headers,
-        query: dto({ query: text, needs: ['N-FOD'], urgency: 'U-1' } as never),
-      });
-      expect(search).toHaveBeenCalledTimes(2);
-      expect(search.mock.calls[0][0].urgencyBoost).toEqual({
-        code: 'U-1',
-        score: 1,
-      });
-      expect(search.mock.calls[1][0]).not.toHaveProperty('urgencyBoost');
-    });
-    it('second call filters by the needs with no text; its hits are the result', async () => {
-      const search = jest
-        .fn()
-        .mockResolvedValueOnce(firstResponse())
-        .mockResolvedValueOnce(
-          secondResponse(3, { 'N-FOD-01': 3 }, [hit('x'), hit('y'), hit('z')]),
-        );
+    const quietJudges = { keyword_top: 0.4, vector_top: 0.3 };
+    const loudJudges = { keyword_top: 5, vector_top: 0.9 };
+    const run = async (query: Record<string, unknown>) => {
+      const search = jest.fn().mockResolvedValue(firstResponse());
       const { service } = build({ classify: weakClassify(), search });
       const res = await service.search({
         headers,
-        query: dto({ query: text, needs: ['N-HOU', 'N-FOD'] }),
+        query: dto({ query: text, ...query } as never),
       });
-      expect(search).toHaveBeenCalledTimes(2);
-      const second = search.mock.calls[1][0];
-      expect(second.query.query).toBe('');
-      expect(second.query.relevance_cutoff).toBe('off');
-      expect(second).not.toHaveProperty('queryVector');
-      expect(second.needScores).toEqual([]);
-      expect(second.selectedNeeds).toEqual(['N-HOU', 'N-FOD']);
-      expect(second.needFilter).toEqual(['N-HOU', 'N-FOD']);
+      return { res, search, call: search.mock.calls[0][0] };
+    };
+
+    it('one search with a fusion plan; no need filter; its hits are the result', async () => {
+      const { res, search, call } = await run({ needs: ['N-HOU', 'N-FOD'] });
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(call).not.toHaveProperty('needFilter');
+      expect(call.fusionPlanFor(quietJudges, false)).toEqual({
+        textWeight: 0.25,
+        cut: 'never',
+      });
       expect(res.weak_match).toBe(true);
-      expect(res.search.hits.hits.map((h) => h._id)).toEqual(['x', 'y', 'z']);
-      expect(res.search.hits.total).toEqual({ value: 3, relation: 'eq' });
-      expect(res).not.toHaveProperty('needCounts');
+      expect(res.search.hits.hits.map((h) => h._id)).toEqual(['a', 'b']);
       expect(res).not.toHaveProperty('judges');
-      // not the no_match question
       expect(questionIds(res)).not.toContain('no_match');
     });
 
-    it('keeps the caller page and limit; countCodes follow the decision', async () => {
-      const search = jest
-        .fn()
-        .mockResolvedValueOnce(firstResponse())
-        .mockResolvedValueOnce(secondResponse(3, {}));
-      const { service } = build({ classify: weakClassify(), search });
-      await service.search({
-        headers,
-        query: dto({
-          query: text,
-          needs: ['N-HOU'],
-          page: 2,
-          limit: 5,
-        } as never),
+    it('the picked needs are marked as picks; the urgency boost stays', async () => {
+      const { call } = await run({ needs: ['N-FOD'], urgency: 'U-1' });
+      expect(call.needScores).toEqual([
+        expect.objectContaining({ code: 'N-FOD', score: 1, picked: true }),
+      ]);
+      expect(call.urgencyBoost).toEqual({ code: 'U-1', score: 1 });
+    });
+
+    it('trusted judges: text keeps full weight and the cut', async () => {
+      const { call } = await run({ needs: ['N-FOD'] });
+      expect(call.fusionPlanFor(loudJudges, false)).toEqual({
+        textWeight: 1,
+        cut: 'always',
       });
-      const first = search.mock.calls[0][0];
-      const second = search.mock.calls[1][0];
-      expect(second.query.page).toBe(first.query.page);
-      expect(second.query.limit).toBe(first.query.limit);
-      expect(second.countCodes).toEqual(first.countCodes);
+      expect(call.fusionPlanFor(undefined, false)).toEqual({
+        textWeight: 1,
+        cut: 'always',
+      });
+    });
+
+    it('no pick: weak text keeps full weight; the cut never empties the list', async () => {
+      const { call } = await run({ clarify: 'never' });
+      expect(call.fusionPlanFor(quietJudges, false)).toEqual({
+        textWeight: 1,
+        cut: 'unless_empty',
+      });
+      expect(call.fusionPlanFor(quietJudges, true)).toEqual({
+        textWeight: 1,
+        cut: 'always',
+      });
     });
   });
 
@@ -2911,15 +2899,13 @@ describe('V2SearchService name match (question rule v1)', () => {
   });
 
   it('a pick after a weak match: its own results, so the follow-up question stays and no phone line', async () => {
-    const search = jest
-      .fn()
-      .mockResolvedValueOnce(
-        page({
-          judges: { keyword_top: 0.4, vector_top: 0.3 },
-          nameClaim: claim({ org_ids: [], pins: [] }),
-        }),
-      )
-      .mockResolvedValueOnce(page({ needCounts: { 'N-HOU-01': 1 } }));
+    const search = jest.fn().mockResolvedValueOnce(
+      page({
+        needCounts: { 'N-HOU-01': 1 },
+        judges: { keyword_top: 0.4, vector_top: 0.3 },
+        nameClaim: claim({ org_ids: [], pins: [] }),
+      }),
+    );
     const b = build({
       classify: jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 })),
       search,
@@ -2928,7 +2914,7 @@ describe('V2SearchService name match (question rule v1)', () => {
       headers,
       query: dto({ query: 'blorptastic zzz', needs: ['N-HOU'] } as never),
     });
-    expect(search).toHaveBeenCalledTimes(2);
+    expect(search).toHaveBeenCalledTimes(1);
     expect(res.clarification.questions.map((q) => q.id)).toContain(
       'area:N-HOU',
     );
@@ -2980,14 +2966,13 @@ describe('V2SearchService name match (question rule v1)', () => {
         .fn()
         .mockResolvedValueOnce(
           page({ judges: { keyword_top: 0.4, vector_top: 0.3 }, ...extra }),
-        )
-        .mockResolvedValueOnce(page({ needCounts: { 'N-HOU-01': 1 } })),
+        ),
     });
     const res = await b.service.search({
       headers,
       query: dto({ query: 'blorptastic zzz', needs: ['N-HOU'] } as never),
     });
-    expect(b.searchHybrid).toHaveBeenCalledTimes(2);
+    expect(b.searchHybrid).toHaveBeenCalledTimes(1);
     // Never cache a degraded result.
     expect(isMarkedNotStorable(res)).toBe(name !== 'an ok claim');
   });
@@ -3043,8 +3028,6 @@ describe('V2SearchService name match (question rule v1)', () => {
   it.each([
     ['counts', undefined, 'page'],
     ['counts', undefined, 'count'],
-    ['pick', ['N-HOU'], 'page'],
-    ['pick', ['N-HOU'], 'count'],
   ])(
     'weak match, second call for the %s (needs %p), %s read cut short: not stored',
     async (_n, needs, cut) => {
@@ -3905,18 +3888,12 @@ describe('V2SearchService weak-match closest results ', () => {
 
   const scenario = (opts: {
     first: SearchResponse;
-    fallback?: SearchResponse | Error;
     emergency?: number;
     over?: Partial<V2SearchQueryDto>;
   }) => {
-    let textCalls = 0;
-    const search = jest.fn((call: { query: { query: string } }) => {
-      if (call.query.query === '') return Promise.resolve(counts);
-      textCalls += 1;
-      if (textCalls === 1) return Promise.resolve(opts.first);
-      if (opts.fallback instanceof Error) return Promise.reject(opts.fallback);
-      return Promise.resolve(opts.fallback ?? pageOf([]));
-    });
+    const search = jest.fn((call: { query: { query: string } }) =>
+      Promise.resolve(call.query.query === '' ? counts : opts.first),
+    );
     const { service } = build({
       classify: classifyWith(opts.emergency),
       search: search as unknown as jest.Mock,
@@ -3932,31 +3909,17 @@ describe('V2SearchService weak-match closest results ', () => {
     return { search, result, textCallsOf };
   };
 
-  it('weak, no hits in the first search, runs a second search with no cutoff and returns its hits', async () => {
-    const { result, textCallsOf } = scenario({
-      first: firstPage([]),
-      fallback: pageOf([named('x'), named('y')]),
-    });
+  it('weak, no hits: no second text search', async () => {
+    const { result, textCallsOf } = scenario({ first: firstPage([]) });
     const res = await result;
-    const calls = textCallsOf();
+    expect(textCallsOf()).toHaveLength(1);
     expect(res.weak_match).toBe(true);
-    expect(calls).toHaveLength(2);
-    expect(calls[1].query.relevance_cutoff).toBe('off');
-    expect(calls[1].needScores).toEqual([]);
-    expect(calls[1].countCodes).toBeUndefined();
-    expect(calls[1]).not.toHaveProperty('crisisPins');
-    expect(res.search.hits.hits).toHaveLength(2);
-    expect(res.search.hits.total).toEqual({ value: 2, relation: 'eq' });
-    expect(res.clarification.questions.map((q) => q.id)).toEqual(['no_match']);
+    expect(res.search.hits.hits).toEqual([]);
   });
 
-  it('the no_match question still counts options from the text-free call', async () => {
-    const { result } = scenario({
-      first: firstPage([]),
-      fallback: pageOf([named('x')]),
-    });
-    const res = await result;
-    const q = res.clarification.questions[0];
+  it('the no_match question counts options from the text-free call', async () => {
+    const { result } = scenario({ first: firstPage([named('x')]) });
+    const q = (await result).clarification.questions[0];
     expect(q.options.map((o) => [o.value, o.results_count])).toEqual([
       ['N-HOU', 4],
       ['N-FOD', 2],
@@ -3975,8 +3938,7 @@ describe('V2SearchService weak-match closest results ', () => {
 
   it('soft band: gets the closest results', async () => {
     const { result } = scenario({
-      first: firstPage([]),
-      fallback: pageOf([named('x')]),
+      first: firstPage([named('x')]),
       emergency: 0.3,
     });
     const res = await result;
@@ -3986,7 +3948,6 @@ describe('V2SearchService weak-match closest results ', () => {
   it('caller urgency U-0: not weak, one text search, hits kept', async () => {
     const { result, textCallsOf } = scenario({
       first: firstPage([named('a')]),
-      fallback: pageOf([named('x')]),
       over: { urgency: 'U-0' } as never,
     });
     const res = await result;
@@ -3997,7 +3958,6 @@ describe('V2SearchService weak-match closest results ', () => {
   it('popup band: not weak, one text search, hits kept', async () => {
     const { result, textCallsOf } = scenario({
       first: firstPage([named('a')]),
-      fallback: pageOf([named('x')]),
       emergency: 0.9,
     });
     const res = await result;
@@ -4005,20 +3965,9 @@ describe('V2SearchService weak-match closest results ', () => {
     expect(textCallsOf()).toHaveLength(1);
   });
 
-  it('the second search fails: 0 results, no throw', async () => {
-    const { result } = scenario({
-      first: firstPage([]),
-      fallback: new Error('es down'),
-    });
-    const res = await result;
-    expect(res.weak_match).toBe(true);
-    expect(res.search.hits.hits).toEqual([]);
-  });
-
   it('caller sent needs: unchanged, no second text search', async () => {
     const { result, textCallsOf } = scenario({
       first: firstPage([named('a')]),
-      fallback: pageOf([named('x')]),
       over: { needs: ['N-FOD'] } as never,
     });
     await result;
