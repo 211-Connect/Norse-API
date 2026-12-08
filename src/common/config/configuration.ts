@@ -46,6 +46,8 @@ export default () => ({
   URGENCY_BOOST_ENABLED: process.env.URGENCY_BOOST_ENABLED,
   // One switch for all /v2/search routes (ISS-2499); on only for the exact string `true`.
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
+  // Far pinned service ranks behind two near results in v2; on only for `true` (envFlag).
+  V2_PIN_LOCALITY: process.env.V2_PIN_LOCALITY,
   // Timeout of the /v2/search classify call, in ms (integer; default 1000).
   V2_CLASSIFY_TIMEOUT_MS: process.env.V2_CLASSIFY_TIMEOUT_MS,
   // Own sockets and a limit for the Elasticsearch calls of /v2; default in

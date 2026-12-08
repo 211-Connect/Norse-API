@@ -632,12 +632,12 @@ describe('HybridSearchService', () => {
               .sort((a, b) => miles(a) - miles(b))
               .map((p) => p.id);
             expect(ids).toEqual(expected);
-            // Returned sort values are the distance first, not the block number.
+            // Returned sort values are the distance first.
             expect(res.hits.hits[0].sort[0]).toBeCloseTo(miles(points[1]), 6);
           },
         );
 
-        it('selectedNeeds with sort=relevance still lead as a block tier', async () => {
+        it('selectedNeeds with sort=relevance add no sort tier', async () => {
           useSortingEs(['N-A']);
           await service.searchHybrid({
             headers,
@@ -650,7 +650,9 @@ describe('HybridSearchService', () => {
             selectedNeeds: ['N-A'],
           } as any);
 
-          expect(capturedMainRequest.sort[0]._script).toBeDefined();
+          expect(JSON.stringify(capturedMainRequest.sort)).not.toContain(
+            '_script',
+          );
         });
       });
 
@@ -1286,6 +1288,56 @@ describe('HybridSearchService', () => {
     expect(source).not.toHaveProperty('sune_needs');
     expect(source).not.toHaveProperty('sune_need_weights');
     expect(source).not.toHaveProperty('sune_scorecard_version');
+  });
+
+  it('never returns crisis_* or elig_* label fields even if ES sends them', async () => {
+    esSearch.mockImplementation((req: any) => {
+      if (req.index === 'hybrid_taxonomies') {
+        return Promise.resolve(taxonomyResponse);
+      }
+      return Promise.resolve({
+        ...mainResponse,
+        hits: {
+          ...mainResponse.hits,
+          hits: [
+            {
+              _index: 'hybrid_search_resources_en',
+              _id: 'doc-1',
+              _score: 42,
+              _source: {
+                name: 'Shelter',
+                facets: {},
+                facets_en: {},
+                crisis_p: 0.91,
+                elig_status: 'labelled',
+                elig_restrictions: ['E-VET-01'],
+                elig_version: 'v1',
+              },
+            },
+          ],
+        },
+      });
+    });
+
+    const result = await service.searchHybrid({ headers, query: baseQuery });
+    const source = result.search.hits.hits[0]._source as any;
+
+    expect(source.name).toBe('Shelter');
+    for (const field of [
+      'crisis_p',
+      'elig_status',
+      'elig_restrictions',
+      'elig_version',
+    ])
+      expect(source).not.toHaveProperty(field);
+  });
+
+  it('excludes crisis_* and elig_* from _source in the request', async () => {
+    await service.searchHybrid({ headers, query: baseQuery });
+
+    expect(capturedMainRequest._source.excludes).toEqual(
+      expect.arrayContaining(['crisis_*', 'elig_*']),
+    );
   });
 
   // Dagster publishes a tenant by pointing `{tenant}-hybrid_search_resources_{lang}`

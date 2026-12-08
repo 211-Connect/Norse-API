@@ -6,6 +6,8 @@ import { withSpan, withSpanSync } from 'src/common/tracing/with-span';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import {
+  EarlyTownSignals,
+  FusionPlan,
   HybridSearchResult,
   HybridSearchService,
   isBoostableUrgency,
@@ -25,6 +27,7 @@ import {
 import { isTier1, isTier2 } from '../rules/sune';
 import {
   AiClassificationSetting,
+  Decision,
   FinalizeInput,
   RulesRequest,
   RulesSignals,
@@ -33,21 +36,25 @@ import {
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { V2SearchResponseDto } from './dto/v2-search-response.dto';
+import { toV2Region } from './typed-town/to-v2-region';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
+import { MAX_AREA_DISTANCE_MI } from 'src/search/internal/area/area-match';
 import {
   noteDegraded,
   runTrackingDegraded,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
+import { TownResolution, withoutTownText } from './typed-town/detect';
+import { TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
 import { EligibilitySignal } from './eligibility-signal';
 import { V2AnswerCache } from './v2-answer-cache';
@@ -235,7 +242,17 @@ export function tenantHotlines(
   return out;
 }
 
+const NO_TOWN_SIGNALS: EarlyTownSignals = { wordDocs: null };
+
 type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
+
+const WEAK_TEXT_WEIGHT = 0.25;
+
+function fusionPlanOf(weakWithPicks: boolean): FusionPlan {
+  return weakWithPicks
+    ? { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' }
+    : { textWeight: 1, cut: 'always' };
+}
 
 /** The texts of a result page's top hits. */
 export function topTexts(response: {
@@ -310,6 +327,90 @@ const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
   'missing',
 ]);
 
+type TownOutcome = TownResolution & { failed?: true };
+
+function offerInstead(resolution: TownOutcome): TownOutcome {
+  if (resolution.kind !== 'apply') return resolution;
+  const { region, matched_text } = resolution;
+  return {
+    kind: 'offer',
+    reason: 'weak_match',
+    options: [{ region, matched_text }],
+  };
+}
+
+function safeForEmergency(
+  resolution: TownOutcome,
+  decision: Pick<Decision, 'emergency_band'>,
+  rulesRequest: Pick<RulesRequest, 'urgency'>,
+): TownOutcome {
+  const emergency =
+    decision.emergency_band === 'popup' ||
+    decision.emergency_band === 'unknown' ||
+    rulesRequest.urgency === 'U-0';
+  return emergency ? offerInstead(resolution) : resolution;
+}
+
+/** The query the search runs: a typed town replaces `region`. */
+function withTown(
+  dto: V2SearchQueryDto,
+  resolution: TownOutcome | undefined,
+): V2SearchQueryDto {
+  if (resolution?.kind !== 'apply') return dto;
+  return {
+    ...dto,
+    region: [resolution.region.id],
+    ...(dto.distance > MAX_AREA_DISTANCE_MI && { distance: 0 }),
+  };
+}
+
+function rankingText(
+  text: string,
+  resolution: TownOutcome | undefined,
+  lang: string,
+): string {
+  if (resolution?.kind !== 'apply') return text;
+  const rest = withoutTownText(
+    text,
+    resolution.matched_text,
+    resolution.region.state,
+  );
+  return hasContentWord(rest, lang) ? rest : text;
+}
+
+function locationFields(
+  dto: V2SearchQueryDto,
+  resolution: TownOutcome | undefined,
+): Pick<V2SearchResponseDto, 'location_used' | 'location_note'> {
+  if (!resolution) return {};
+  if (resolution.kind === 'apply') {
+    return {
+      location_used: {
+        source: 'query',
+        region: toV2Region(resolution.region),
+        matched_text: resolution.matched_text,
+      },
+    };
+  }
+  const location_used: V2SearchResponseDto['location_used'] = {
+    source: dto.region?.length || dto.coords ? 'request' : 'none',
+    ...(resolution.failed && { town_lookup_failed: true as const }),
+  };
+  return resolution.kind === 'offer'
+    ? {
+        location_used,
+        location_note: {
+          type: 'offer',
+          reason: resolution.reason,
+          options: resolution.options.map((option) => ({
+            ...option,
+            region: toV2Region(option.region),
+          })),
+        },
+      }
+    : { location_used };
+}
+
 @Injectable()
 export class V2SearchService {
   constructor(
@@ -317,11 +418,30 @@ export class V2SearchService {
     private readonly hybridSearch: HybridSearchService,
     private readonly tenantConfig: TenantConfigService,
     private readonly regionService: RegionService,
+    private readonly regionReach: RegionReachService,
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
     private readonly answerCache: V2AnswerCache,
     private readonly metrics: MetricsService,
+    private readonly typedTown: TypedTownService,
   ) {}
+
+  /** The town the query names (`none` for `town=off` or no text). */
+  private townOf(
+    dto: V2SearchQueryDto,
+    headers: HeadersDto,
+    signals: Promise<EarlyTownSignals>,
+  ): Promise<TownOutcome> {
+    if (dto.town === 'off' || dto.query.trim().length === 0) {
+      return Promise.resolve({ kind: 'none' });
+    }
+    return this.typedTown.resolve(
+      dto.query,
+      headers['x-tenant-id'],
+      headers['accept-language'] || 'en',
+      signals,
+    );
+  }
 
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
@@ -366,27 +486,21 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
+    const townPending = this.townOf(
+      dto,
+      headers,
+      Promise.resolve(NO_TOWN_SIGNALS),
+    );
     // Read for an empty query too: the ranking below uses the same settings.
     const searchConfig = await this.tenantConfig.getSearchConfig(
       headers['x-tenant-id'],
     );
-    /* eslint-disable @typescript-eslint/no-unused-vars */
-    const {
-      needs,
-      passed_needs,
-      urgency,
-      clarify,
-      group_by,
-      followers_per_service,
-      ...v1Fields
-    } = this.withCutoffDefault(dto, searchConfig);
-    /* eslint-enable @typescript-eslint/no-unused-vars */
     const text = dto.query;
-    const orgWords = this.orgWordsOf(text, headers);
     let needScores: NeedScore[] | undefined;
     let urgencyBoost: HybridCall['urgencyBoost'];
+    let decided: Awaited<ReturnType<typeof this.classifyAndDecide>> | undefined;
     if (text.trim().length > 0) {
-      const decided = await this.classifyAndDecide({
+      decided = await this.classifyAndDecide({
         headers,
         dto,
         text,
@@ -396,11 +510,37 @@ export class V2SearchService {
       // The same urgency as the list, so the pins come from the same kept set.
       urgencyBoost = urgencyBoostOf(decided.decision, decided.signals);
     }
+    const resolution = decided
+      ? safeForEmergency(
+          await townPending,
+          decided.decision,
+          decided.rulesRequest,
+        )
+      : await townPending;
+    const ranked = rankingText(
+      text,
+      resolution,
+      headers['accept-language'] || 'en',
+    );
+    const orgWords = this.orgWordsOf(ranked, headers);
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    const {
+      needs,
+      passed_needs,
+      urgency,
+      clarify,
+      town,
+      group_by,
+      followers_per_service,
+      ...v1Fields
+    } = withTown(this.withCutoffDefault(dto, searchConfig), resolution);
+    /* eslint-enable @typescript-eslint/no-unused-vars */
     return this.searchService
       .searchPins({
         headers,
         query: {
           ...v1Fields,
+          ...(ranked !== text && { query: ranked }),
           query_type: 'hybrid',
           ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
@@ -497,9 +637,10 @@ export class V2SearchService {
     for (const code of decision.boost_needs) {
       const tier = isTier1(code) ? 'tier1' : isTier2(code) ? 'tier2' : null;
       if (!tier) continue;
-      const score = callerNeeds.includes(code) ? 1 : scores[code];
+      const picked = callerNeeds.includes(code);
+      const score = picked ? 1 : scores[code];
       if (typeof score !== 'number') continue;
-      needScores.push({ code, tier, score });
+      needScores.push({ code, tier, score, ...(picked && { picked }) });
     }
     return {
       signals,
@@ -552,7 +693,14 @@ export class V2SearchService {
     span: Span,
     cutoffWindow: boolean,
   ): Promise<V2SearchResponseDto> {
-    const key = answerCacheKey({ ...args, cutoffWindow });
+    const { town: _town, ...withoutTown } = args.query;
+    void _town;
+    const key = answerCacheKey({
+      ...args,
+      query: withoutTown as V2SearchQueryDto,
+      cutoffWindow,
+      town: args.query.town === 'off' ? 'off' : 'auto',
+    });
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
@@ -587,58 +735,67 @@ export class V2SearchService {
     const hasText = text.trim().length > 0;
     const lang = headers['accept-language'] || 'en';
 
-    // Only caller-sent needs make blocks; a model guess never does. N-X never
-    // makes a block. They never filter (Lucas 2026-11-12).
+    // Only caller-sent needs count as picks. N-X is not a pick. Needs never
+    // filter (Lucas 2026-11-12).
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
-    /* eslint-disable @typescript-eslint/no-unused-vars */
-    const {
-      needs,
-      passed_needs,
-      urgency,
-      clarify,
-      group_by,
-      followers_per_service,
-      ...v1Fields
-    } = dto;
-    /* eslint-enable @typescript-eslint/no-unused-vars */
-    const orgWords = this.orgWordsOf(text, headers);
-    // What retrieval gets that does not depend on classify. It is built once:
-    // the early start and the final call use the same values.
-    const retrievalOptions = {
-      headers,
-      query: {
-        ...v1Fields,
-        // The keyword search and the embedding get the same text form as the
-        // classifier: extra spaces and a trailing ? changed the top 10 of 15 of
-        // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
-        ...(hasText && { query: modelText(text) }),
-        query_type: 'hybrid',
-        // A browse has nothing to trim, so it stays off.
-        ...(!hasText && { relevance_cutoff: 'off' }),
-      } as SearchResourcesQueryDto,
-      rankingVersion: 'v2' as const,
-      fusedCutoff: cutoffWindow,
-      groupBy: group_by,
-      ...(followers_per_service !== undefined && {
-        followersPerService: followers_per_service,
-      }),
-      ...(selectedNeeds.length > 0 && { selectedNeeds }),
-      body,
-      ...(orgWords.length > 0 && { nameWords: orgWords }),
+    const retrievalOptionsFor = (query: V2SearchQueryDto, ranked = text) => {
+      const orgWords = this.orgWordsOf(ranked, headers);
+      /* eslint-disable @typescript-eslint/no-unused-vars */
+      const {
+        needs,
+        passed_needs,
+        urgency,
+        clarify,
+        town,
+        group_by,
+        followers_per_service,
+        ...v1Fields
+      } = query;
+      /* eslint-enable @typescript-eslint/no-unused-vars */
+      return {
+        headers,
+        query: {
+          ...v1Fields,
+          // The keyword search and the embedding get the same text form as the
+          // classifier: extra spaces and a trailing ? changed the top 10 of 15 of
+          // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
+          ...(hasText && { query: modelText(ranked) }),
+          query_type: 'hybrid',
+          // A browse has nothing to trim, so it stays off.
+          ...(!hasText && { relevance_cutoff: 'off' }),
+        } as SearchResourcesQueryDto,
+        rankingVersion: 'v2' as const,
+        fusedCutoff: cutoffWindow,
+        groupBy: group_by,
+        ...(followers_per_service !== undefined && {
+          followersPerService: followers_per_service,
+        }),
+        ...(selectedNeeds.length > 0 && { selectedNeeds }),
+        body,
+        ...(orgWords.length > 0 && { nameWords: orgWords }),
+      };
     };
     // Everything in retrieval that does not read the classify result starts
-    // now, in parallel with the tenant config read and classify: the embedding,
-    // Redis reads, keyword and vector lists, stats and taxonomy lookup. A
-    // failure surfaces inside searchHybrid, where the catch below maps it.
-    // An area search resolves its Region after the tenant config read, and the
-    // early stage builds its filters without it, so an area search starts
-    // nothing early.
-    const early =
+    // now, in parallel with the tenant config read, classify and the typed
+    // town lookup: the embedding, Redis reads, keyword and vector lists, stats
+    // and taxonomy lookup. A failure surfaces inside searchHybrid, where the
+    // catch below maps it. An area search resolves its Region after the tenant
+    // config read, and the early stage builds its filters without it, so an
+    // area search starts nothing early; a typed town that applies drops it.
+    const requestOptions = retrievalOptionsFor(dto);
+    const earlyStart =
       hasText && !dto.region
-        ? this.hybridSearch.startEarlyRetrieval(retrievalOptions)
+        ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
+    const townPending = this.townOf(
+      dto,
+      headers,
+      earlyStart
+        ? this.hybridSearch.earlyTownSignals(earlyStart)
+        : Promise.resolve(NO_TOWN_SIGNALS),
+    );
 
     // `off`: one classify call still runs for the emergency check; the rules
     // engine drops its need and urgency guesses (question 14). getSearchConfig
@@ -670,9 +827,24 @@ export class V2SearchService {
 
     // An area search (`region`, PR #313): an unknown Region is a 400 before
     // the search runs. The tenant config read above gives the defaults.
+    const resolution = safeForEmergency(
+      await townPending,
+      decision,
+      rulesRequest,
+    );
+    const searchQuery = withTown(dto, resolution);
+    const townApplied = resolution?.kind === 'apply';
+    const retrievalOptions = townApplied
+      ? retrievalOptionsFor(searchQuery, rankingText(text, resolution, lang))
+      : requestOptions;
+    const early = townApplied ? undefined : earlyStart;
+
+    const orgWords = retrievalOptions.nameWords ?? [];
+
     const { area, resolved } = await resolveArea(
-      dto,
+      searchQuery,
       this.regionService,
+      this.regionReach,
       async () => searchConfig,
       { rankingVersion: 'v2' },
     );
@@ -686,6 +858,7 @@ export class V2SearchService {
       'v2.urgency_boost': urgencyBoost?.code ?? 'none',
       'v2.selected_needs': selectedNeeds.length,
       'v2.count_codes': countCodes.length,
+      ...(resolution && { 'v2.typed_town': resolution.kind }),
     });
 
     span.setAttributes({
@@ -704,10 +877,26 @@ export class V2SearchService {
           : 'skipped',
     );
 
+    const isWeak = (
+      judges: HybridSearchResult['judges'],
+      crisisPinned: boolean,
+    ) =>
+      rules.isWeakMatch({
+        req: rulesRequest,
+        signals,
+        ai: aiClassification,
+        judges: judges ?? null,
+        has_content_word_raw: contentWords(text, lang).length > 0,
+      }) && !(crisisPinned && callerNeeds.length === 0);
+
     const hybridCall: HybridCall = {
       ...retrievalOptions,
       ...(early && { early }),
-      ...(area && { area }),
+      // The area carries `distance`; ranking stays the same at every radius.
+      ...(area && {
+        area,
+        query: { ...retrievalOptions.query, distance: 0 },
+      }),
       needScores,
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
@@ -722,17 +911,18 @@ export class V2SearchService {
           eligibility: { values: [], unavailable: true },
         }),
       nullCountsWithoutNeedTags: true,
+      fusionPlanFor: (judges, crisisPinned) =>
+        fusionPlanOf(isWeak(judges, crisisPinned) && callerNeeds.length > 0),
     };
-    // The text-free second call (weak match) starts from this call minus the
-    // early handle: the early stage was built for the text query.
-    // The text-free second calls (weak match) drop every boost: needScores
-    // is set to [] below and the urgency boost is left out here (ISS-2867).
+    // The weak-match count call starts from this call minus the text-only
+    // parts and every boost (ISS-2867).
     const {
       early: _early,
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
       eligibility: _eligibility,
+      fusionPlanFor: _fusionPlanFor,
       ...withoutEarly
     } = hybridCall;
     void _early;
@@ -740,6 +930,7 @@ export class V2SearchService {
     void _crisisPins;
     void _nameWords;
     void _eligibility;
+    void _fusionPlanFor;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
     );
@@ -761,16 +952,8 @@ export class V2SearchService {
 
     // Weak match (ISS-2796, Lucas 2026-11-18): the text found nothing the
     // judges trust. Not weak when the search returned no judges.
-    const crisisPinsApplied = (crisisPinned ?? []).length > 0;
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
-    const weak =
-      rules.isWeakMatch({
-        req: rulesRequest,
-        signals,
-        ai: aiClassification,
-        judges: judges ?? null,
-        has_content_word_raw: contentWords(text, lang).length > 0,
-      }) && !(crisisPinsApplied && callerNeeds.length === 0);
+    const weak = isWeak(judges, (crisisPinned ?? []).length > 0);
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
@@ -791,7 +974,6 @@ export class V2SearchService {
       by_code: firstCounts ?? null,
     };
 
-    let weakRanked = false;
     if (weak && callerNeeds.length === 0) {
       // No pick yet: no results, and a no_match question. The counts come
       // from a text-free call over the question's need codes.
@@ -800,58 +982,9 @@ export class V2SearchService {
         rulesRequest,
         tenantContext,
       );
-      const closest =
-        decision.emergency_band !== 'popup' && rulesRequest.urgency !== 'U-0';
       response = emptyResults(firstResponse);
       groupedBy = undefined;
       counts = { total: 0, by_code: null };
-      if (closest) {
-        weakRanked = true;
-        if ((firstResponse.search.hits.hits ?? []).length > 0) {
-          response = firstResponse;
-          counts = { total: countedTotal(first), by_code: null };
-        } else {
-          try {
-            const fallback = await withSpan('v2.retrieval.weak_fallback', () =>
-              this.runSearch(
-                {
-                  ...withoutEarly,
-                  query: {
-                    ...hybridCall.query,
-                    relevance_cutoff: 'off',
-                  } as SearchResourcesQueryDto,
-                  needScores: [],
-                  selectedNeeds: undefined,
-                  countCodes: undefined,
-                },
-                headers,
-              ),
-            );
-            const {
-              needCounts: _fn,
-              judges: _fj,
-              totalCounted: _ft,
-              needCountsFailed: _fc,
-              nameClaim: _fnc,
-              ...fallbackResponse
-            } = fallback;
-            void _fn;
-            void _fj;
-            void _ft;
-            void _fc;
-            void _fnc;
-            response = fallbackResponse;
-            partial ||= isPartial(fallback);
-            counts = { total: countedTotal(fallback), by_code: null };
-          } catch (error) {
-            totalLogger.warn(
-              `weak-match fallback failed: ${(error as Error).message}`,
-            );
-            partial = true;
-            counts = { total: null, by_code: null };
-          }
-        }
-      }
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
           this.runSearch(
@@ -873,44 +1006,10 @@ export class V2SearchService {
         );
         partial ||= isPartial(second);
         counts = {
-          total: weakRanked ? counts.total : countedTotal(second),
+          total: countedTotal(second),
           by_code: second.needCounts ?? null,
         };
       }
-    } else if (weak) {
-      // The caller picked needs after a weak match: the text is dropped and
-      // the need tags decide (hard filter).
-      const second = await withSpan('v2.retrieval.weak_pick', () =>
-        this.runSearch(
-          {
-            ...withoutEarly,
-            query: {
-              ...hybridCall.query,
-              query: '',
-              relevance_cutoff: 'off',
-            } as SearchResourcesQueryDto,
-            needScores: [],
-            needFilter: callerNeeds,
-          },
-          headers,
-        ),
-      );
-      const {
-        needCounts: secondCounts,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        judges: _j,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        totalCounted: _tc2,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        serviceTotal: _st2,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        needCountsFailed: _cf2,
-        ...secondResponse
-      } = second;
-      response = secondResponse;
-      groupedBy = undefined;
-      partial ||= isPartial(second);
-      counts = { total: countedTotal(second), by_code: secondCounts ?? null };
     }
 
     // Question rule v1: what the returned hits say about the query. Only the
@@ -926,7 +1025,7 @@ export class V2SearchService {
     // decided that it was weak.
     const nameFailed = orgWords.length > 0 && nameClaim?.status !== 'ok';
     // No text (browse): no match; finalize reads it as `spread`.
-    // A pick after a weak match dropped the text: the page says nothing about it.
+    // A pick after a weak match: the picks lead, so the page says nothing about the text.
     const weakPick = weak && callerNeeds.length > 0;
     if (hasText && !weakPick) {
       match = matchOf({
@@ -977,11 +1076,17 @@ export class V2SearchService {
     );
     const clarification = toContractClarification(localized);
 
+    const requestUrgency = {
+      value: decision.urgency.value,
+      source: decision.urgency.source,
+      state: decision.urgency.state,
+    };
     const result: V2SearchResponseDto = {
       ...response,
       grouped_by: groupedBy ?? 'location',
       weak_match: weak,
       ...(resolved && { resolved_location: resolved }),
+      ...locationFields(dto, resolution),
       intent: {
         query: hasText ? text : null,
         ...(dto.taxonomy &&
@@ -997,12 +1102,9 @@ export class V2SearchService {
           state: n.state,
           ...(n.confidence !== undefined && { confidence: n.confidence }),
           ...needDescription(n.code, { locale: tenantContext.locale }),
+          urgency: { ...requestUrgency },
         })),
-        urgency: {
-          value: decision.urgency.value,
-          source: decision.urgency.source,
-          state: decision.urgency.state,
-        },
+        urgency: requestUrgency,
       },
       // No top-level emergency block (ADR 0039 Decision 54): the emergency
       // lives only in the emergency question inside `clarification`.
@@ -1020,9 +1122,8 @@ export class V2SearchService {
       isMarkedNotStorable(searchConfig) ||
       nameFailed ||
       partial ||
-      crisisPinsFailed === true;
-    return decision.cacheable && !degraded && !weakRanked
-      ? result
-      : markNotStorable(result);
+      crisisPinsFailed === true ||
+      resolution?.failed === true;
+    return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
 }
