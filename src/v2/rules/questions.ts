@@ -247,8 +247,8 @@ function fallbackAreas(eligible: (code: string) => boolean): string[] {
 /**
  * The question for a weak match (ISS-2796, Lucas 2026-11-18): the text found
  * nothing good, so ask what the person needs. Same options as the `start`
- * fallback: every area (Lucas 2026-12-07). "Other" opens a text box whose text joins `query` (ADR 0039
- * Decision 7). The model cannot vouch for it: uncertainty is 1. Null when no
+ * fallback: every area (Lucas 2026-12-07).
+ * "Other" opens a text box whose text joins `query` (ADR 0039 Decision 7). The model cannot vouch for it: uncertainty is 1. Null when no
  * option is left.
  */
 export function noMatchQuestion(

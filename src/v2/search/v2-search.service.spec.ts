@@ -1,3 +1,4 @@
+import { TIER1_CODES } from '../rules/sune';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { errors } from '@elastic/elasticsearch';
 import { trace } from '@opentelemetry/api';
@@ -1582,7 +1583,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(res).not.toHaveProperty('judges');
       expect(res).not.toHaveProperty('needCounts');
       expect(questionIds(res)).toEqual(['no_match']);
-      // N-MON has 0 services: kept, with 0. The others keep their counts.
+      // The areas with services keep their counts and lead.
       const q = res.clarification.questions[0];
       expect(
         q.options.slice(0, 2).map((o) => [o.value, o.results_count]),
@@ -1598,7 +1599,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(second.query.page).toBe(1);
       expect(second).not.toHaveProperty('queryVector');
       expect(second.needScores).toEqual([]);
-      expect(second.countCodes).toHaveLength(16);
+      expect(second.countCodes).toHaveLength(TIER1_CODES.length);
       expect(second).not.toHaveProperty('needFilter');
     });
 

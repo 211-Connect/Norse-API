@@ -711,7 +711,7 @@ describe('importance per question type', () => {
 describe('no_match question (weak match, Lucas 2026-11-18)', () => {
   const codes = (q: ReturnType<typeof noMatchQuestion>) =>
     q.options.map((o) => o.value);
-  it('offers every need area, the default areas first', () => {
+  it('offers every need area, the default areas first before counts', () => {
     const got = codes(noMatchQuestion(req(), {}));
     expect(got.slice(0, 3)).toEqual(['N-HOU', 'N-FOD', 'N-MON']);
     expect([...got].sort()).toEqual([...TIER1_CODES].sort());
