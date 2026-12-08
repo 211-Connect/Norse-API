@@ -127,6 +127,6 @@
   "source": {
     "produced_by": "lib/enrichments/tests/test_mirror_fixture.py: es_fields() over lib/enrichments/tests/fixtures/haiku_cards.json, cards that pass parse_card",
     "repo": "dagster-data-orchestration",
-    "tree_sha1": "e67385bdbcaea1be14dc3489e11c502e1eeefc07"
+    "tree_sha1": "afcb03b514bbc59792f109cb1a48680f533d8f94"
   }
 }
