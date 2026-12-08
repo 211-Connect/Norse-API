@@ -50,6 +50,7 @@ type NeedHit = { id: string; source?: Record<string, unknown> };
 type Mode =
   | 'ok'
   | 'reject-vector'
+  | 'partial-vector'
   | 'reject-all'
   | 'reject-proximity'
   | 'empty-lists'
@@ -152,6 +153,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         }
         if (kind === 'vector' && mode === 'reject-vector') {
           return Promise.reject(new Error('es down'));
+        }
+        if (kind === 'vector' && mode === 'partial-vector') {
+          return Promise.resolve({ ...hitsOf(VECTOR, 0.1), timed_out: true });
         }
         if (mode === 'long-lists' && kind !== 'taxonomy') {
           const prefix = kind === 'keyword' ? 'k' : 'v';
@@ -839,6 +843,14 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       mode = 'reject-vector';
       const response = await run();
       expect(response.judges).toBeUndefined();
+    });
+
+    it('J5. a partial vector list: no judges, and the answer is degraded', async () => {
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
+      mode = 'partial-vector';
+      const response = await run();
+      expect(response.judges).toBeUndefined();
+      expect(noted).toHaveBeenCalled();
     });
 
     it('J4. v1 has no judges; coords and any sort have them (fusion runs everywhere)', async () => {

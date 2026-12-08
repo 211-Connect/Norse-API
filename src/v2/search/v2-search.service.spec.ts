@@ -3943,14 +3943,22 @@ describe('V2SearchService weak match with no pick', () => {
     expect(res.clarification.phone_line?.number).toBe('211');
   });
 
-  it('soft band: no results either', async () => {
-    const { result } = scenario({
-      first: firstPage([named('x')]),
-      emergency: 0.3,
-    });
-    const res = await result;
-    expect(res.search.hits.hits).toEqual([]);
-  });
+  it.each(['auto', 'never'])(
+    'soft band, clarify=%s: no results, the emergency hotlines and 211 stay',
+    async (clarify) => {
+      const { result } = scenario({
+        first: firstPage([named('x')]),
+        emergency: 0.3,
+        over: { clarify } as never,
+      });
+      const res = await result;
+      expect(res.search.hits.hits).toEqual([]);
+      expect(res.clarification.phone_line?.number).toBe('211');
+      expect(res.clarification.questions.map((q) => q.id)).toContain(
+        'emergency',
+      );
+    },
+  );
 
   it('caller urgency U-0: not weak, one text search, hits kept', async () => {
     const { result, textCallsOf } = scenario({
