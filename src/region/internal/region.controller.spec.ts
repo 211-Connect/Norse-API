@@ -331,6 +331,53 @@ describe('RegionController (internal/regions)', () => {
       });
     });
 
+    it('with distance also returns the outline grown by that many miles', async () => {
+      const square = {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [-94.5, 39],
+            [-94.4, 39],
+            [-94.4, 39.1],
+            [-94.5, 39.1],
+            [-94.5, 39],
+          ],
+        ],
+      };
+      search.mockResolvedValue({
+        hits: {
+          hits: [
+            {
+              _source: {
+                id: 'zip:64130',
+                type: 'zip',
+                name: '64130',
+                state: 'MO',
+                geometry: square,
+              },
+            },
+          ],
+        },
+      });
+      const res = await get('/internal/regions/zip:64130?distance=10').expect(
+        200,
+      );
+      expect(res.body.geometry).toEqual(square);
+      expect(res.body.distance).toBe(10);
+      expect(res.body.reach_geometry.type).toBe('Polygon');
+    });
+
+    it.each(['101', '-1', '2.5', 'ten'])(
+      'rejects distance %s with 400',
+      async (distance) => {
+        search.mockClear();
+        await get(`/internal/regions/zip:64130?distance=${distance}`).expect(
+          400,
+        );
+        expect(search).not.toHaveBeenCalled();
+      },
+    );
+
     it.each([
       'state:mo',
       'state:MOO',

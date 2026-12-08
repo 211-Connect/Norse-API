@@ -37,5 +37,15 @@ export const searchFingerprint = (search: SearchIdentity): string =>
     geoType: search.geoType ?? null,
     organizationId: search.organizationId ?? null,
     geometry: search.geometry ?? null,
-    ...(search.area?.regionIds.length ? { area: search.area } : {}),
+    // The grown outlines follow from the Regions and miles: leave them out.
+    ...(search.area?.regionIds.length
+      ? {
+          area: {
+            regionIds: search.area.regionIds,
+            distance: search.area.distance,
+            radiusMatch: search.area.radiusMatch,
+            unlocated: search.area.unlocated,
+          },
+        }
+      : {}),
   });
