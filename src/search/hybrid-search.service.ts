@@ -106,6 +106,7 @@ import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   PINNED_GATE_TIER_BOOST,
+  demoteFarPins,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
   v2RankingPinnedMode,
@@ -334,7 +335,7 @@ export type Judges = { keyword_top: number; vector_top: number };
 
 export type FusionPlan = {
   textWeight: number;
-  cut: 'always' | 'unless_empty' | 'never';
+  cut: 'always' | 'never';
 };
 
 type RankedList = {
@@ -343,6 +344,7 @@ type RankedList = {
   scores: ReadonlyMap<string, number>;
   complete: boolean;
   floor: number;
+  partial: boolean;
   /** Only with a `_source`: the hits for the name match. */
   names?: NameHits;
   itemWeights?: Map<string, number>;
@@ -700,6 +702,7 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
+  private readonly pinLocalityEnabled: boolean;
   private readonly urgencyBoostEnabled: boolean;
   private wordRarityKeys = new BoundedKeyRegistry(
     MAX_WORD_RARITY_CACHE_ENTRIES,
@@ -727,6 +730,10 @@ export class HybridSearchService {
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
+      true,
+    );
+    this.pinLocalityEnabled = envFlag(
+      this.configService.get<string>('V2_PIN_LOCALITY'),
       true,
     );
     this.urgencyBoostEnabled = envFlag(
@@ -1440,10 +1447,7 @@ export class HybridSearchService {
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
       probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
-    const runCutoffProbe = async (
-      needs: NeedScore[] | undefined,
-      skips?: (kept: ReadonlySet<string>) => boolean,
-    ) => {
+    const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
         pinnedMode,
@@ -1484,7 +1488,6 @@ export class HybridSearchService {
           ? await getOrSetComplete(cachedProbe, runProbe)
           : await cachedProbe(runProbe);
 
-      if (probed.keptIds && skips?.(new Set(probed.keptIds))) return;
       cutoff = probed.cutoff;
 
       if (probed.keptIds) {
@@ -1628,8 +1631,6 @@ export class HybridSearchService {
         }),
       );
       const cutMode = fusedOrder.plan?.cut ?? 'always';
-      const emptiesTheList = (kept: ReadonlySet<string>) =>
-        cutMode === 'unless_empty' && !fusedIds?.some((id) => kept.has(id));
       fusedIds = fusedOrder.ids;
       dedupeInfo = fusedOrder.dedupe;
       nameHits = fusedOrder.names;
@@ -1637,10 +1638,7 @@ export class HybridSearchService {
       if (fusedCut && cutMode !== 'never') {
         if (fusedOrder.cutScores === undefined) {
           probeFallback = true;
-          await runCutoffProbe(
-            boostActive ? boostTerms : undefined,
-            emptiesTheList,
-          );
+          await runCutoffProbe(boostActive ? boostTerms : undefined);
         } else {
           const cut = cutFused({
             ids: fusedOrder.relevanceIds ?? fusedOrder.ids ?? [],
@@ -1651,10 +1649,9 @@ export class HybridSearchService {
               floor: NEAREST_CUT_FLOOR,
             }),
           });
-          const keep = new Set(cut.kept);
-          const skipped = emptiesTheList(keep);
-          if (!skipped) cutoff = cut.cutoff;
-          if (!skipped && fusedOrder.ids !== undefined) {
+          cutoff = cut.cutoff;
+          if (fusedOrder.ids !== undefined) {
+            const keep = new Set(cut.kept);
             fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
             claimOrder = claimOrder?.filter((id) => keep.has(id));
           }
@@ -1724,6 +1721,28 @@ export class HybridSearchService {
         ...gatedPinnedIds,
         ...fusedIds.filter((id) => !gated.has(id) && !sameServiceAsPinned(id)),
       ].slice(0, RRF_LIST_SIZE);
+      const farCandidates = gatedPinnedIds.filter((id) => !crisisSet.has(id));
+      if (
+        this.pinLocalityEnabled &&
+        (sort ?? 'relevance') === 'relevance' &&
+        coords !== undefined &&
+        coords.length === 2 &&
+        farCandidates.length > 0
+      ) {
+        const meters = await this.fetchPinMeters(
+          { index, preference },
+          baseFilters,
+          farCandidates,
+          coords,
+        );
+        fusedIds = demoteFarPins({
+          ordered: fusedIds,
+          crisisIds,
+          pinIds: farCandidates,
+          meters,
+          radiusMiles: distance ?? 0,
+        });
+      }
     }
     let pinsAtDocumentGrain = false;
     let groupKeyOfDoc: Map<string, string> | undefined;
@@ -2138,6 +2157,8 @@ export class HybridSearchService {
             'RRF need list: no hit carried need weights in _source; need votes dropped',
           );
         }
+        const partial = isPartialElasticsearchResult(response);
+        if (partial) noteDegraded();
         const keys = new Map<string, string>();
         if (dedupe) {
           for (const h of hits) {
@@ -2153,11 +2174,8 @@ export class HybridSearchService {
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
-          ...scoredHits(
-            response.hits.hits,
-            RRF_LIST_SIZE,
-            isPartialElasticsearchResult(response),
-          ),
+          ...scoredHits(response.hits.hits, RRF_LIST_SIZE, partial),
+          partial,
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
             names: {
@@ -2301,10 +2319,13 @@ export class HybridSearchService {
       const taxonomyList = valueOf(taxonomyRes);
       const needList = valueOf(needRes);
 
-      // Judges only when the keyword and the vector list both succeeded. No
+      // Judges only when the keyword and the vector list both fully succeeded. No
       // lexical clause sends no keyword list: that is a success with top 0.
       const judges: Judges | undefined =
-        keywordRes.status === 'fulfilled' && vectorList !== undefined
+        keywordRes.status === 'fulfilled' &&
+        !keywordList?.partial &&
+        vectorList !== undefined &&
+        !vectorList.partial
           ? {
               keyword_top: keywordList?.top ?? 0,
               vector_top: vectorList.top,
@@ -2823,6 +2844,50 @@ export class HybridSearchService {
       }
     }
     return found;
+  }
+
+  /**
+   * Distance in meters from `coords` for each of `ids` that has a map point.
+   * Never rejects: on error the map is empty and no pin is treated as far.
+   */
+  private async fetchPinMeters(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    coords: number[],
+  ): Promise<Map<string, number>> {
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_pin_distance',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            _source: false,
+            track_total_hits: false,
+            query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
+            sort: [SearchUtilsService.getGeoDistanceSort(coords)],
+          }),
+      );
+      const meters = new Map<string, number>();
+      for (const hit of response.hits.hits) {
+        const value = hit.sort?.[0];
+        if (
+          hit._id !== undefined &&
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value < NO_POINT_METERS
+        ) {
+          meters.set(hit._id, value);
+        }
+      }
+      return meters;
+    } catch (error) {
+      this.logger.warn(`pin distance failed: ${(error as Error).message}`);
+      return new Map();
+    }
   }
 
   /**

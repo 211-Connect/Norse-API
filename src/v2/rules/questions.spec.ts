@@ -712,19 +712,18 @@ describe('importance per question type', () => {
 describe('no_match question (weak match, Lucas 2026-11-18)', () => {
   const codes = (q: ReturnType<typeof noMatchQuestion>) =>
     q.options.map((o) => o.value);
-  it('no tenant areas: the defaults', () => {
-    expect(codes(noMatchQuestion(req(), {}))).toEqual([
-      'N-HOU',
-      'N-FOD',
-      'N-MON',
-    ]);
+  it('offers every need area, the default areas first before counts', () => {
+    const got = codes(noMatchQuestion(req(), {}));
+    expect(got.slice(0, 3)).toEqual(['N-HOU', 'N-FOD', 'N-MON']);
+    expect([...got].sort()).toEqual([...TIER1_CODES].sort());
   });
   it('skips passed and confirmed codes', () => {
-    const q = noMatchQuestion(
-      req({ passed_needs: ['N-HOU'], needs: ['N-FOD'] }),
-      {},
+    const got = codes(
+      noMatchQuestion(req({ passed_needs: ['N-HOU'], needs: ['N-FOD'] }), {}),
     );
-    expect(q).toBeNull(); // one option left: never a 1-option question
+    expect(got).toHaveLength(TIER1_CODES.length - 2);
+    expect(got).not.toContain('N-HOU');
+    expect(got).not.toContain('N-FOD');
   });
   it('shape: id, type, importance, reason, step, stem, flags, parameter', () => {
     const q = noMatchQuestion(req(), {});
@@ -746,7 +745,7 @@ describe('no_match question (weak match, Lucas 2026-11-18)', () => {
   });
   it('null when fewer than 2 options are left', () => {
     expect(
-      noMatchQuestion(req({ passed_needs: ['N-HOU', 'N-FOD', 'N-MON'] }), {}),
+      noMatchQuestion(req({ passed_needs: TIER1_CODES.slice(1) }), {}),
     ).toBeNull();
   });
 });
@@ -756,8 +755,10 @@ describe('weakMatchDecision', () => {
   it('replaces candidates with the no_match question; count codes and scores follow', () => {
     const d = weakMatchDecision(base(), req(), {});
     expect(d.candidates.map((q) => q.id)).toEqual(['no_match']);
-    expect(d.count_codes).toEqual(['N-FOD', 'N-HOU', 'N-MON']);
-    expect(d.option_scores).toEqual({ 'N-FOD': 0, 'N-HOU': 0, 'N-MON': 0 });
+    expect(d.count_codes).toEqual([...TIER1_CODES].sort());
+    expect(d.option_scores).toEqual(
+      Object.fromEntries(TIER1_CODES.map((c) => [c, 0])),
+    );
   });
   it('copies the other fields', () => {
     const b = base();
@@ -773,7 +774,7 @@ describe('weakMatchDecision', () => {
     expect(d.option_scores).toEqual({});
   });
   it('no option left: no candidates', () => {
-    const r = req({ passed_needs: ['N-HOU', 'N-FOD', 'N-MON'] });
+    const r = req({ passed_needs: [...TIER1_CODES] });
     expect(weakMatchDecision(base(), r, {}).candidates).toEqual([]);
   });
   it('keeps the emergency question (soft card) next to no_match', () => {
