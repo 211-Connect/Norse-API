@@ -950,6 +950,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       });
 
       expect(leaders(response).map((h) => h._id)).toContain(near);
+      expect(response.relevance_cutoff).toMatchObject({ applied: true });
     });
   });
 });
