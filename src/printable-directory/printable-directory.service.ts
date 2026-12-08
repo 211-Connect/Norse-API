@@ -794,7 +794,7 @@ export class PrintableDirectoryService {
   private toV2Params(params: Record<string, unknown>): Record<string, unknown> {
     const taxonomyScope =
       params.query_type === 'taxonomy'
-        ? { query: '', taxonomy: [params.query].flat() }
+        ? { query: '', taxonomy: params.query }
         : {};
 
     return {

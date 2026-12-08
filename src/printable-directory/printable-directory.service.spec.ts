@@ -1380,6 +1380,16 @@ describe('PrintableDirectoryService', () => {
       expect(query.query).toBe('');
     });
 
+    it('splits a saved comma list into separate taxonomy codes', async () => {
+      withSource({ query: 'BD-1800.2000,BD-5000', query_type: 'taxonomy' });
+
+      await preview();
+
+      const { query } = mockV2SearchService.search.mock.calls[0][0];
+      expect(query.taxonomy).toEqual(['BD-1800.2000', 'BD-5000']);
+      expect(query.query).toBe('');
+    });
+
     it.each([
       ['V2_SEARCH_ENABLED is unset', true, undefined],
       ['the tenant is not v2', false, 'true'],
