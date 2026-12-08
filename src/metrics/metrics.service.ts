@@ -89,6 +89,8 @@ export class MetricsService {
   private readonly cacheRequestsCounter: Counter<string>;
   private readonly eligibilitySignalCounter: Counter<string>;
 
+  private readonly crisisPoolCounter: Counter<string>;
+
   constructor() {
     collectDefaultMetrics({ register });
 
@@ -135,6 +137,13 @@ export class MetricsService {
       name: 'norse_eligibility_signal_total',
       help: 'v2 search eligibility signal outcomes: ok, error (failed or malformed), skipped (no text or AI off)',
       labelNames: ['status'],
+      registers: [register],
+    });
+
+    this.crisisPoolCounter = this.createOrGetCounter({
+      name: 'norse_crisis_pool_total',
+      help: 'Crisis pin reads by path: graded pool or fallback to taxonomy pins',
+      labelNames: ['path'],
       registers: [register],
     });
   }
@@ -238,6 +247,10 @@ export class MetricsService {
    */
   recordCacheAccess(cache: CacheName, result: CacheResult): void {
     this.cacheRequestsCounter.inc({ cache, result });
+  }
+
+  recordCrisisPool(path: 'graded' | 'empty_pool' | 'error'): void {
+    this.crisisPoolCounter.inc({ path });
   }
 
   recordEligibilitySignal(status: EligibilitySignalStatus): void {

@@ -33,6 +33,12 @@ import {
   EligibilityFields,
   eligibilityWeights,
 } from './internal/eligibility-demote';
+import { CRISIS_PIN_COUNT, type CrisisPins } from 'src/v2/search/crisis-pins';
+import {
+  CRISIS_P_FIELD,
+  CrisisPoolSettings,
+  gradePool,
+} from 'src/v2/search/crisis-pool';
 import {
   NAME_SOURCE,
   NameClaim,
@@ -86,10 +92,7 @@ import {
   fuzzyFallbackFor,
   needsTypoClauses,
 } from './internal/text-matching/fuzzy-match';
-import {
-  SUNE_ENRICHMENT_FIELDS,
-  stripEnrichment,
-} from './internal/enrichment-fields';
+import { stripEnrichment } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
   getOrSetComplete,
@@ -106,7 +109,10 @@ import {
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
-import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
+import {
+  reciprocalRankFusion,
+  reciprocalRankFusionScored,
+} from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   PINNED_GATE_TIER_BOOST,
@@ -383,7 +389,7 @@ type HybridSearchOptions = {
   groupBy?: 'service' | 'location';
   followersPerService?: number;
   needScores?: NeedScore[];
-  crisisPins?: { count: number; preferSelfHarm: boolean };
+  crisisPins?: CrisisPins;
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
    * with that level. Ignored unless URGENCY_BOOST_ENABLED is true (any case, no spaces).
@@ -871,6 +877,7 @@ export class HybridSearchService {
     );
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
+    const crisisPinIds = new Set(crisisPinned ?? []);
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
       const normalizedFacets = SearchUtilsService.normalizeDocFacets(
         hit._source,
@@ -892,6 +899,7 @@ export class HybridSearchService {
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
+        ...(crisisPinIds.has(hit._id) ? { crisis_pin: true as const } : {}),
       };
     };
     const leaderHits = (data.hits.hits ?? []).map(toHit);
@@ -1399,6 +1407,7 @@ export class HybridSearchService {
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
+    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1460,6 +1469,7 @@ export class HybridSearchService {
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
       probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
+    let probeKeptIds: string[] | null = null;
     const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
@@ -1503,6 +1513,7 @@ export class HybridSearchService {
 
       cutoff = probed.cutoff;
 
+      probeKeptIds = probed.keptIds;
       if (probed.keptIds) {
         // Cut by relevance, then let `sort` order whatever survived. Applying
         // the cut as a membership filter (rather than a score threshold) is
@@ -1560,15 +1571,22 @@ export class HybridSearchService {
     const crisisKeys = new Map<string, string>();
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
-        ? this.fetchCrisisPins({
+        ? this.fetchCrisisPool({
             index,
             preference,
-            filters: [...baseFilters],
+            filters: preCutFilters,
+            queryStr,
             queryVector,
-            count: crisisPins.count,
-            preferSelfHarm: crisisPins.preferSelfHarm,
+            predicted: predictedTaxonomies,
+            wordRarity,
+            keyword,
+            needs: boostActive ? boostTerms : [],
+            coords,
+            pool: crisisPins.pool,
             dedupe,
             keysOut: crisisKeys,
+            count: crisisPins.count,
+            preferSelfHarm: crisisPins.preferSelfHarm,
           })
         : Promise.resolve([]);
 
@@ -1673,12 +1691,19 @@ export class HybridSearchService {
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
+      const probeByDesign =
+        dedupeInfo !== undefined && fusedOrder.judges !== undefined;
       if (
-        !probeFallback &&
+        (!probeFallback || probeByDesign) &&
         fusedIds !== undefined &&
         fusedOrder.meters !== undefined
       ) {
-        nearby = nearbyOf(fusedIds, fusedOrder.meters, NEARBY_EDGE_MILES);
+        const kept = probeKeptIds && new Set(probeKeptIds);
+        nearby = nearbyOf(
+          kept ? fusedIds.filter((id) => kept.has(id)) : fusedIds,
+          fusedOrder.meters,
+          NEARBY_EDGE_MILES,
+        );
       }
 
       if (fusedIds === undefined && boostActive && !probeCut) {
@@ -2059,6 +2084,113 @@ export class HybridSearchService {
     });
   }
 
+  private async fetchCrisisPool(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryStr: string;
+    queryVector: number[] | undefined;
+    predicted: PredictedTaxonomy[];
+    wordRarity: WordRarity;
+    keyword: boolean;
+    needs: NeedScore[];
+    coords: number[] | undefined;
+    pool: CrisisPoolSettings;
+    dedupe?: boolean;
+    keysOut?: Map<string, string>;
+    count: number;
+    preferSelfHarm: boolean;
+  }): Promise<string[] | null> {
+    let graded: string[] = [];
+    let poolFailed = false;
+    try {
+      const fused = await this.fetchFusedOrder({
+        ...args,
+        filters: [
+          ...args.filters,
+          { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
+        ],
+        nearYou: false,
+        wantsMeters: false,
+        strictDistance: false,
+        crisisPins: Promise.resolve(null),
+      });
+      const pool = await this.gradedPoolPins(args, fused);
+      graded = pool.pins;
+      poolFailed = pool.allInvalid;
+    } catch (error) {
+      poolFailed = true;
+      noteDegraded();
+      this.logger.warn(`crisis pool failed: ${(error as Error).message}`);
+    }
+    if (graded.length > 0) {
+      this.metrics.recordCrisisPool('graded');
+      return graded;
+    }
+    this.metrics.recordCrisisPool(poolFailed ? 'error' : 'empty_pool');
+    return this.fetchCrisisPins(args);
+  }
+
+  private async gradedPoolPins(
+    args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
+    fused: Awaited<ReturnType<HybridSearchService['fetchFusedOrder']>>,
+  ): Promise<{ pins: string[]; allInvalid: boolean }> {
+    if (fused.failed) throw new Error('crisis pool fusion failed');
+    const poolIds = fused.ids ?? [];
+    const graded = (
+      poolIds.length === 0
+        ? []
+        : await this.gradeCrisisPool(args, poolIds, fused.scores)
+    ).slice(0, CRISIS_PIN_COUNT);
+    for (const id of graded) {
+      const key = fused.dedupe?.keyOfDoc.get(id);
+      if (key !== undefined) args.keysOut?.set(id, key);
+    }
+    return {
+      pins: graded,
+      allInvalid: poolIds.length > 0 && graded.length === 0,
+    };
+  }
+
+  private async gradeCrisisPool(
+    args: {
+      index: string;
+      preference: string;
+      pool: CrisisPoolSettings;
+    },
+    ids: string[],
+    scores: ReadonlyMap<string, number> | undefined,
+  ): Promise<string[]> {
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_rrf_crisis_p',
+      () =>
+        this.elasticsearchService.search({
+          index: args.index,
+          preference: args.preference,
+          size: ids.length,
+          _source: [CRISIS_P_FIELD],
+          track_total_hits: false,
+          query: { bool: { filter: [{ ids: { values: ids } }] } },
+        }),
+    );
+    const crisisPOf = new Map(
+      response.hits.hits.map((h) => [
+        h._id,
+        (h._source as Record<string, unknown> | undefined)?.[CRISIS_P_FIELD],
+      ]),
+    );
+    if (crisisPOf.size < ids.length) noteDegraded();
+    return gradePool(
+      ids.map((id) => ({
+        id,
+        fused: scores?.get(id) ?? 0,
+        crisisP: crisisPOf.get(id),
+      })),
+      args.pool.grade,
+    );
+  }
+
   private async fetchCrisisPins(args: {
     index: string;
     preference: string;
@@ -2255,6 +2387,8 @@ export class HybridSearchService {
     dedupe?: DedupeInfo;
     meters?: ReadonlyMap<string, number>;
     relevanceIds?: string[];
+    scores?: ReadonlyMap<string, number>;
+    failed?: true;
     cutScores?: FusedCutScores;
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
@@ -2385,7 +2519,7 @@ export class HybridSearchService {
       }
       if (lists.length === 0) {
         this.logger.warn('RRF every list failed, using summed ranking');
-        return { names };
+        return { names, failed: true as const };
       }
       if (args.dedupe) {
         const fused = await this.fuseByService({
@@ -2413,9 +2547,20 @@ export class HybridSearchService {
           : weights;
       const liftedItemWeights =
         lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
+      const fuseKeptScored = (
+        ls: string[][],
+        ws: number[],
+        iw: typeof itemWeights,
+      ) =>
+        reciprocalRankFusionScored(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
       const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
-        reciprocalRankFusion(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
-      const kept = fuseKept(liftedLists, liftedWeights, liftedItemWeights);
+        fuseKeptScored(ls, ws, iw).map((e) => e.id);
+      const keptScored = fuseKeptScored(
+        liftedLists,
+        liftedWeights,
+        liftedItemWeights,
+      );
+      const kept = keptScored.map((e) => e.id);
       const cutScores: FusedCutScores | undefined =
         keywordRes.status === 'fulfilled' && vectorList !== undefined
           ? {
@@ -2475,6 +2620,7 @@ export class HybridSearchService {
         ...(args.wantsMeters && meters && { meters }),
         relevanceIds: kept,
         cutScores,
+        scores: new Map(keptScored.map((e) => [e.id, e.score])),
         plan,
       };
     } catch (error) {
@@ -2482,7 +2628,7 @@ export class HybridSearchService {
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
-      return { names: { state: 'failed', hits: [] } };
+      return { names: { state: 'failed', hits: [] }, failed: true as const };
     }
   }
 
@@ -2495,6 +2641,7 @@ export class HybridSearchService {
       coords: number[] | undefined;
       nearYou: boolean;
       strictDistance: boolean;
+      wantsMeters: boolean;
     };
     filters: QueryDslQueryContainer[];
     lists: string[][];
@@ -2502,7 +2649,12 @@ export class HybridSearchService {
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
     distance: number | undefined;
-  }): Promise<{ ids?: string[]; dedupe?: DedupeInfo }> {
+  }): Promise<{
+    ids?: string[];
+    dedupe?: DedupeInfo;
+    scores?: ReadonlyMap<string, number>;
+    meters?: ReadonlyMap<string, number>;
+  }> {
     const {
       args,
       filters,
@@ -2533,13 +2685,15 @@ export class HybridSearchService {
       ...lists.map((ids, i) => toServiceItemWeights(ids, keys, itemWeights[i])),
       ...(liftActive ? [undefined] : []),
     ];
-    const keptKeys = reciprocalRankFusion(
+    const keptScored = reciprocalRankFusionScored(
       serviceLists,
       RRF_K,
       fuseWeights,
       serviceItemWeights,
     ).slice(0, RRF_LIST_SIZE);
+    const keptKeys = keptScored.map((e) => e.id);
     if (keptKeys.length === 0) return {};
+    const scoreOfKey = new Map(keptScored.map((e) => [e.id, e.score]));
     const inKept = new Set(keptKeys);
 
     const seenByKey = new Map<string, string[]>();
@@ -2654,11 +2808,25 @@ export class HybridSearchService {
       for (const id of ordered) keyOfDoc.set(id, key);
       return shown;
     });
+    const scores = new Map(
+      ids.map((id, i) => [id, scoreOfKey.get(orderedKeys[i]) ?? 0]),
+    );
     for (const [id, key] of keys) {
       if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
     }
+    const meters =
+      args.wantsMeters && coords && copies
+        ? new Map(
+            ids.flatMap((id, i): [string, number][] => {
+              const nearest = copies.get(orderedKeys[i])?.nearestMeters;
+              return nearest === undefined ? [] : [[id, nearest]];
+            }),
+          )
+        : undefined;
     return {
       ids,
+      scores,
+      ...(meters && { meters }),
       dedupe: {
         alsoAtByKey,
         keyOfDoc,

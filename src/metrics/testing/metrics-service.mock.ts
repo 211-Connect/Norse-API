@@ -5,6 +5,7 @@ export const createMetricsServiceMock = () => ({
   recordHttpRequest: jest.fn(),
   recordCacheAccess: jest.fn(),
   recordEligibilitySignal: jest.fn(),
+  recordCrisisPool: jest.fn(),
   getMetrics: jest.fn(async () => '# HELP mocked\n'),
   getContentType: jest.fn(
     () => 'application/openmetrics-text; version=1.0.0; charset=utf-8',

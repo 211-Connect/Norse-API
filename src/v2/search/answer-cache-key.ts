@@ -10,6 +10,7 @@ import {
   PARENT_CREDIT,
   SIBLING_CREDIT,
 } from '../rules/eligibility-settings';
+import { CrisisPoolSettings } from './crisis-pool';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
@@ -20,6 +21,7 @@ export interface AnswerCacheRequest {
   query: V2SearchQueryDto;
   body?: SearchResourcesBodyDto;
   cutoffWindow: boolean;
+  crisisPool: CrisisPoolSettings;
   town?: string;
 }
 
@@ -52,6 +54,7 @@ export const answerCacheKey = ({
   query,
   body,
   cutoffWindow,
+  crisisPool,
   town,
 }: AnswerCacheRequest): string => {
   const request = JSON.stringify(
@@ -60,6 +63,8 @@ export const answerCacheKey = ({
       rulesVersion: RULES_VERSION,
       cutoffWindow,
       eligibility: eligibilityDemoteDigest(),
+      crisisPoolCutoff: crisisPool.cutoff,
+      crisisPoolGrade: crisisPool.grade,
       locale: headers['accept-language'],
       query,
       body,
