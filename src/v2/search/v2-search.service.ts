@@ -613,6 +613,7 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
+    crisisPinsOnlyOnKeywordHit?: boolean;
   }): Promise<V2SearchResponseDto> {
     return withSpan('v2.search', async (span) => {
       const searchConfig = await this.tenantConfig.getSearchConfig(
@@ -676,11 +677,8 @@ export class V2SearchService {
       headers,
       query: dto,
       body,
-    }: {
-      headers: HeadersDto;
-      query: V2SearchQueryDto;
-      body?: SearchResourcesBodyDto;
-    },
+      crisisPinsOnlyOnKeywordHit,
+    }: Parameters<V2SearchService['search']>[0],
     span: Span,
     cutoffWindow: boolean,
   ): Promise<V2SearchResponseDto> {
@@ -773,7 +771,12 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
-    const crisisPins = crisisPinsFor(decision, rulesRequest, signals);
+    const crisisPins = crisisPinsFor(
+      decision,
+      rulesRequest,
+      signals,
+      crisisPinsOnlyOnKeywordHit,
+    );
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;

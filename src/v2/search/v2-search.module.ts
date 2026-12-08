@@ -29,5 +29,6 @@ import { V2SearchService } from './v2-search.service';
     V2SearchEnabledGuard,
     TypedTownService,
   ],
+  exports: [V2SearchService],
 })
 export class V2SearchModule {}

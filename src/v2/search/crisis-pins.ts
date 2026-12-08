@@ -16,7 +16,11 @@ export function crisisPinsFor(
   decision: Pick<Decision, 'emergency_band'>,
   rulesRequest: Pick<RulesRequest, 'urgency'>,
   signals: RulesSignals,
+  onlyOnKeywordHit = false,
 ): CrisisPins | undefined {
+  if (onlyOnKeywordHit && signals.emergency?.floor_hit !== true) {
+    return undefined;
+  }
   const crisis =
     decision.emergency_band === 'popup' || rulesRequest.urgency === 'U-0';
   if (!crisis) return undefined;

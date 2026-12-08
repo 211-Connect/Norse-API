@@ -264,7 +264,8 @@ export class TenantConfigService {
   /**
    * True when the tenant has the Payload flag `enableV2Api` on (cache field
    * `enable_v2_api`). Missing, false or a read error means not v2. It picks
-   * the scorecard store only; it does not gate `/v2/search`.
+   * the scorecard store and the printable directory search; it does not gate
+   * `/v2/search`.
    */
   async isV2Tenant(tenantId: string): Promise<boolean> {
     const config = await this.getSearchConfig(tenantId);
