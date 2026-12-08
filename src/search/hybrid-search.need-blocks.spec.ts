@@ -380,15 +380,16 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
   // ISS-2612: a v2 taxonomy page with no text. The hard scope matches each code
   // and its child codes, in the results filter and in the count filter; needs
   // only sort; no embedding.
+  const anyCase = (value: string) => ({ value, case_insensitive: true });
   const childScope = (code: string) => ({
     nested: {
       path: 'taxonomies',
       query: {
         bool: {
           should: [
-            { term: { 'taxonomies.code': code } },
-            { prefix: { 'taxonomies.code': `${code}.` } },
-            { prefix: { 'taxonomies.code': `${code}-` } },
+            { term: { 'taxonomies.code': anyCase(code) } },
+            { prefix: { 'taxonomies.code': anyCase(`${code}.`) } },
+            { prefix: { 'taxonomies.code': anyCase(`${code}-`) } },
           ],
           minimum_should_match: 1,
         },
@@ -425,7 +426,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     expect(scope.nested.query.bool.minimum_should_match).toBe(1);
     const prefixes = should
       .filter((c: any) => c.prefix)
-      .map((c: any) => c.prefix['taxonomies.code']);
+      .map((c: any) => c.prefix['taxonomies.code'].value);
     expect(prefixes).toEqual([
       'BD-1800.',
       'BD-1800-',

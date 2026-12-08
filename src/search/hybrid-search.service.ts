@@ -1168,6 +1168,7 @@ export class HybridSearchService {
       baseFilters.push(
         this.buildHardTaxonomyScopeFilter(hardScopeCodes, {
           includeChildren: v2,
+          anyCase: v2,
         }),
       );
     }
@@ -3275,7 +3276,7 @@ export class HybridSearchService {
    */
   private buildHardTaxonomyScopeFilter(
     codes: string[],
-    options: { includeChildren?: boolean } = {},
+    options: { includeChildren?: boolean; anyCase?: boolean } = {},
   ): QueryDslQueryContainer {
     if (!options.includeChildren) {
       return {
@@ -3285,15 +3286,17 @@ export class HybridSearchService {
         },
       };
     }
+    const match = (value: string) =>
+      options.anyCase ? { value, case_insensitive: true } : value;
     return {
       nested: {
         path: 'taxonomies',
         query: {
           bool: {
             should: codes.flatMap((code) => [
-              { term: { 'taxonomies.code': code } },
-              { prefix: { 'taxonomies.code': `${code}.` } },
-              { prefix: { 'taxonomies.code': `${code}-` } },
+              { term: { 'taxonomies.code': match(code) } },
+              { prefix: { 'taxonomies.code': match(`${code}.`) } },
+              { prefix: { 'taxonomies.code': match(`${code}-`) } },
             ]),
             minimum_should_match: 1,
           },
