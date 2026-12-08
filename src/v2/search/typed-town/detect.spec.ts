@@ -11,6 +11,7 @@ import {
   toCandidate,
   townSlices,
   TownResolution,
+  withoutTownText,
 } from './detect';
 
 const place = (
@@ -402,5 +403,31 @@ describe('Dagster region records', () => {
       kind: 'apply',
       region: { id: 'place:5300003' },
     });
+  });
+});
+
+describe('withoutTownText', () => {
+  it.each([
+    ['food pantry in auburn', 'auburn', 'food pantry in'],
+    ['Auburn, food pantry', 'auburn', 'food pantry'],
+    ['food bank Spokane Valley?', 'spokane valley', 'food bank'],
+    ['clinic st. john', 'st john', 'clinic'],
+    ['auburn/syracuse bus', 'auburn', 'syracuse bus'],
+    ['Niño care Auburn', 'auburn', 'Niño care'],
+    ['auburn', 'auburn', ''],
+    ['auburndale food', 'auburn', 'auburndale food'],
+  ])('%s without %s', (text, town, left) => {
+    expect(withoutTownText(text, town)).toBe(left);
+  });
+});
+
+describe('withoutTownText with the Region state', () => {
+  it.each([
+    ['food pantry auburn wa', 'food pantry'],
+    ['Auburn, WA food pantry', 'food pantry'],
+    ['Auburn, WA', ''],
+    ['wa food in auburn', 'wa food in'],
+  ])('drops the state code that follows the town in %p', (text, rest) => {
+    expect(withoutTownText(text, 'auburn', 'WA')).toBe(rest);
   });
 });

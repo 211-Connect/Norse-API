@@ -29,7 +29,11 @@ import {
 } from '../internal/query-log';
 import { REGION_ID_PATTERN, regionIdMessage } from 'src/region/internal';
 import {
+  AREA_DISTANCE_PARAM_DESCRIPTION,
   AREA_MATCH_PARAM_DESCRIPTION,
+  RADIUS_MATCH_PARAM_DESCRIPTION,
+  RADIUS_MATCH_VALUES,
+  RadiusMatch,
   AREA_MATCH_VALUES,
   AreaMatch,
   UNLOCATED_PARAM_DESCRIPTION,
@@ -250,10 +254,19 @@ export class SearchResourcesQueryDto {
   @ApiPropertyOptional({
     description: AREA_MATCH_PARAM_DESCRIPTION,
     enum: AREA_MATCH_VALUES,
+    deprecated: true,
   })
   @IsOptional()
   @IsIn(AREA_MATCH_VALUES)
   area_match?: AreaMatch;
+
+  @ApiPropertyOptional({
+    description: RADIUS_MATCH_PARAM_DESCRIPTION,
+    enum: RADIUS_MATCH_VALUES,
+  })
+  @IsOptional()
+  @IsIn(RADIUS_MATCH_VALUES)
+  radius_match?: RadiusMatch;
 
   @ApiPropertyOptional({
     description: UNLOCATED_PARAM_DESCRIPTION,
@@ -315,7 +328,11 @@ export class SearchResourcesQueryDto {
   @IsString({ each: true })
   taxonomy: string[] = [];
 
-  @ApiPropertyOptional({ minimum: 0, default: 0 })
+  @ApiPropertyOptional({
+    minimum: 0,
+    default: 0,
+    description: AREA_DISTANCE_PARAM_DESCRIPTION,
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

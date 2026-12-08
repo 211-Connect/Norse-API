@@ -406,9 +406,23 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
     const need = (code: string, tier: 'tier1' | 'tier2' = 'tier2') => ({
       code,
       tier,
-      score: 0.99,
+      score: 1,
     });
     const src = (w: Record<string, unknown>) => ({ sune_need_weights: w });
+
+    it('a pick counts 4 and a guess counts its score, relative to the need list weight', () => {
+      const source = src({ A: 0.95 });
+      const guess = { code: 'A', tier: 'tier2' as const, score: 0.5 };
+      const pick = {
+        code: 'B',
+        tier: 'tier2' as const,
+        score: 1,
+        picked: true,
+      };
+      expect(needTagMultiplier(source, [guess])).toBe(0.5);
+      expect(needTagMultiplier(source, [guess, pick])).toBe(0.125);
+      expect(needTagMultiplier(src({ B: 0.95 }), [guess, pick])).toBe(1);
+    });
 
     it('bands at 0.70 and 0.90', () => {
       const m = (w: unknown) => needTagMultiplier(src({ A: w }), [need('A')]);
@@ -432,7 +446,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
     });
 
     it('an urgency term is 1 for a weight above 0, else 0', () => {
-      const u = { code: 'U-1', tier: 'urgency' as const, score: 0.95 };
+      const u = { code: 'U-1', tier: 'urgency' as const, score: 1 };
       expect(
         needTagMultiplier({ sune_urgency_weights: { 'U-1': 0.05 } }, [u]),
       ).toBe(1);
@@ -443,7 +457,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
     });
 
     it('takes the max over terms', () => {
-      const u = { code: 'U-1', tier: 'urgency' as const, score: 0.95 };
+      const u = { code: 'U-1', tier: 'urgency' as const, score: 1 };
       expect(
         needTagMultiplier(
           { sune_need_weights: { A: 0.8, B: 0.3 }, sune_urgency_weights: {} },

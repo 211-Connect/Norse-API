@@ -1,3 +1,4 @@
+import { placementOf } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import {
@@ -500,7 +501,7 @@ describe('one-word Tier 1 query: food (Lucas 2026-11-17)', () => {
     );
     expect(d.needs.map((n) => [n.code, n.state])).toEqual([['N-FOD', 'use']]);
     expect(ids(d)).toEqual(['area:N-FOD']);
-    expect(d.candidates[0].stem).toBe('Which kind of help with Food & Water?');
+    expect(d.candidates[0].stem).toBe('What kind of help with Food & Water?');
     expect(d.candidates[0].reason).toBe('area_only');
   });
   it('a clear Tier 1 below the new gate (0.79) asks no area question', () => {
@@ -591,7 +592,7 @@ describe('area questions', () => {
       'N-HOU-03',
     ]);
     expect(d.candidates[0].reason).toBe('area_confirmed');
-    expect(d.candidates[0].stem).toBe('Which kind of help with Housing?');
+    expect(d.candidates[0].stem).toBe('What kind of help with Housing?');
     expect(d.candidates[0].stem).toContain(needText('N-HOU').display);
   });
   it('confirmed Tier 1 + unsure needs elsewhere: only the area question (no narrow)', () => {
@@ -732,7 +733,7 @@ describe('no_match question (weak match, Lucas 2026-11-18)', () => {
       importance: 'high',
       reason: 'weak_match',
       step: 2,
-      stem: 'We could not find a good match. What do you need help with?',
+      stem: 'What do you need help with?',
       multi_select: true,
       allow_other: true,
       none_of_these: true,
@@ -941,8 +942,7 @@ describe('need name: option label and area stem read needText', () => {
         sig({ [`${t1}-01`]: 0.3, [`${t1}-02`]: 0.2 }),
       );
       const q = d.candidates.find((c) => c.id === `area:${t1}`);
-      if (q)
-        expect(q.stem).toBe(`Which kind of help with ${needText(t1).display}?`);
+      if (q) expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
     }
   });
   it('an unknown code falls back to the code', () => {
@@ -1133,5 +1133,27 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
       );
       expect(q.options.map((o) => o.value)).toEqual(['N-A', 'N-B']);
     });
+  });
+});
+
+describe('placement follows the need bands (D1 = C + D)', () => {
+  const asked = (scores: Record<string, number>) => {
+    const d = decide(
+      req({ query: 'food pantry', content_words: ['food', 'pantry'] }),
+      sig(scores),
+    );
+    const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
+    const c = finalize(d, { counts: { total: 100, by_code } });
+    return c.questions.map((q) => [q.id, placementOf(q)]);
+  };
+
+  it('a likely kind asks which kind beside the results', () => {
+    expect(asked({ 'N-FOD': 0.9, 'N-FOD-01': 0.8 })).toEqual([
+      ['area:N-FOD', 'with_results'],
+    ]);
+  });
+
+  it('no kind score asks which kind before the results', () => {
+    expect(asked({ 'N-FOD': 0.9 })).toEqual([['area:N-FOD', 'before_results']]);
   });
 });

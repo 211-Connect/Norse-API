@@ -45,6 +45,7 @@ import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import { SearchService } from 'src/search/search.service';
 import { QUERY_TOO_LONG_MESSAGE } from 'src/search/internal/query-log';
 import { FavoriteList } from 'src/common/schemas/favorite-list.schema';
+import { MAX_AREA_DISTANCE_MI } from 'src/search/internal/area/area-match';
 import { ResourceService } from 'src/resource/resource.service';
 import { FavoriteListService } from 'src/favorite-list/favorite-list.service';
 import {
@@ -1003,9 +1004,6 @@ export class PrintableDirectoryService {
       isUnset(mergedParams.coords)
     ) {
       mergedParams.region = defaults.regionId;
-      if (defaults.areaMatch && isUnset(mergedParams.area_match)) {
-        mergedParams.area_match = defaults.areaMatch;
-      }
     }
 
     if (
@@ -1018,14 +1016,12 @@ export class PrintableDirectoryService {
       ];
     }
 
-    // A Region is searched as its shape: no radius.
-    if (
-      isUnset(mergedParams.region) &&
-      (mergedParams.distance === undefined || mergedParams.distance === null) &&
-      defaults.radius !== undefined &&
-      defaults.radius !== null
-    ) {
-      mergedParams.distance = defaults.radius;
+    // With a Region the radius is miles past its outline, at most
+    // MAX_AREA_DISTANCE_MI; blank searches the Region only.
+    if (isUnset(mergedParams.distance) && !isUnset(defaults.radius)) {
+      mergedParams.distance = isUnset(mergedParams.region)
+        ? defaults.radius
+        : Math.min(defaults.radius, MAX_AREA_DISTANCE_MI);
     }
 
     return mergedParams;

@@ -41,8 +41,8 @@ export const STEMS = {
   today: 'Do you need this today?',
   time: 'When do you need this?',
   start: 'What do you need help with most?',
-  noMatch: 'We could not find a good match. What do you need help with?',
-  area: 'Which kind of help with {area}?',
+  noMatch: 'What do you need help with?',
+  area: 'What kind of help with {area}?',
   notice:
     'These results may not match what you typed. Pick what you need below, or try different words.',
   spread: "Which kind of '{word}' do you mean?",
