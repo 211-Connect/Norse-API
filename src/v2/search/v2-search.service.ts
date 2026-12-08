@@ -246,11 +246,10 @@ type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
 const WEAK_TEXT_WEIGHT = 0.25;
 
-function fusionPlanOf(weak: boolean, picked: boolean): FusionPlan {
-  if (!weak) return { textWeight: 1, cut: 'always' };
-  return picked
+function fusionPlanOf(weakWithPicks: boolean): FusionPlan {
+  return weakWithPicks
     ? { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' }
-    : { textWeight: 1, cut: 'unless_empty' };
+    : { textWeight: 1, cut: 'always' };
 }
 
 /** The texts of a result page's top hits. */
@@ -871,7 +870,7 @@ export class V2SearchService {
       ...(countCodes.length > 0 && { countCodes }),
       nullCountsWithoutNeedTags: true,
       fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(isWeak(judges, crisisPinned), callerNeeds.length > 0),
+        fusionPlanOf(isWeak(judges, crisisPinned) && callerNeeds.length > 0),
     };
     // The weak-match count call starts from this call minus the text-only
     // parts and every boost (ISS-2867).
@@ -931,7 +930,6 @@ export class V2SearchService {
       by_code: firstCounts ?? null,
     };
 
-    let weakRanked = false;
     if (weak && callerNeeds.length === 0) {
       // No pick yet: no results, and a no_match question. The counts come
       // from a text-free call over the question's need codes.
@@ -940,16 +938,9 @@ export class V2SearchService {
         rulesRequest,
         tenantContext,
       );
-      const closest =
-        decision.emergency_band !== 'popup' && rulesRequest.urgency !== 'U-0';
       response = emptyResults(firstResponse);
       groupedBy = undefined;
       counts = { total: 0, by_code: null };
-      if (closest) {
-        weakRanked = true;
-        response = firstResponse;
-        counts = { total: countedTotal(first), by_code: null };
-      }
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
           this.runSearch(
@@ -971,7 +962,7 @@ export class V2SearchService {
         );
         partial ||= isPartial(second);
         counts = {
-          total: weakRanked ? counts.total : countedTotal(second),
+          total: countedTotal(second),
           by_code: second.needCounts ?? null,
         };
       }
@@ -1087,8 +1078,6 @@ export class V2SearchService {
       partial ||
       crisisPinsFailed === true ||
       resolution?.failed === true;
-    return decision.cacheable && !degraded && !weakRanked
-      ? result
-      : markNotStorable(result);
+    return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
 }

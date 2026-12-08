@@ -1573,7 +1573,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
     r.clarification.questions.map((q) => q.id);
 
   describe('(a) weak, no needs', () => {
-    it('keeps the closest results; asks no_match; counts from a second call', async () => {
+    it('returns no results; asks no_match; counts from a second call', async () => {
       const search = jest
         .fn()
         .mockResolvedValueOnce(firstResponse())
@@ -1586,7 +1586,9 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
         query: dto({ query: text, page: 2, limit: 10 } as never),
       });
       expect(res.weak_match).toBe(true);
-      expect(res.search.hits.hits).toHaveLength(2);
+      expect(res.search.hits.hits).toEqual([]);
+      expect(res.search.hits.total).toEqual({ value: 0, relation: 'eq' });
+      expect(res.clarification.phone_line?.number).toBe('211');
       expect(res).not.toHaveProperty('judges');
       expect(res).not.toHaveProperty('needCounts');
       expect(questionIds(res)).toEqual(['no_match']);
@@ -1633,7 +1635,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       const search = jest
         .fn()
         .mockResolvedValueOnce(firstResponse())
-        .mockResolvedValueOnce(secondResponse(0, {}));
+        .mockResolvedValueOnce(secondResponse(40, {}));
       const { service } = build({ classify: weakClassify(), search });
       const res = await service.search({
         headers,
@@ -1641,7 +1643,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       });
       expect(res.weak_match).toBe(true);
       expect(questionIds(res)).toEqual(['no_match']);
-      expect(res.search.hits.hits).toHaveLength(2);
+      expect(res.search.hits.hits).toEqual([]);
     });
 
     it('clarify=never: no second call, no question', async () => {
@@ -1654,7 +1656,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(res.weak_match).toBe(true);
       expect(search).toHaveBeenCalledTimes(1);
       expect(res.clarification.questions).toEqual([]);
-      expect(res.search.hits.hits).toHaveLength(2);
+      expect(res.search.hits.hits).toEqual([]);
     });
 
     it('the second call keeps the filters and maps index errors to a 400', async () => {
@@ -1720,11 +1722,11 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       });
     });
 
-    it('no pick: weak text keeps full weight; the cut never empties the list', async () => {
+    it('no pick: weak text keeps the default plan', async () => {
       const { call } = await run({ clarify: 'never' });
       expect(call.fusionPlanFor(quietJudges, false)).toEqual({
         textWeight: 1,
-        cut: 'unless_empty',
+        cut: 'always',
       });
       expect(call.fusionPlanFor(quietJudges, true)).toEqual({
         textWeight: 1,
@@ -2432,7 +2434,7 @@ describe('question contract v2 in the service', () => {
     expect(res).not.toHaveProperty('nearby');
   });
 
-  it('weak match: the closest results keep their nearby', async () => {
+  it('weak match with no pick: no nearby', async () => {
     const { service } = build({
       search: jest.fn().mockResolvedValue({
         ...hybridResponse(5),
@@ -2445,7 +2447,7 @@ describe('question contract v2 in the service', () => {
       query: dto({ query: 'qzxv blorp' }),
     });
     expect(res.weak_match).toBe(true);
-    expect(res.nearby).toBe('some');
+    expect(res).not.toHaveProperty('nearby');
   });
 
   it('the trace holds what the response leaves out', async () => {
@@ -3080,7 +3082,7 @@ describe('V2SearchService name match (question rule v1)', () => {
         expect(res).not.toHaveProperty('needCountsFailed');
         return !isMarkedNotStorable(res);
       };
-      expect(await stored(ok)).toBe(Boolean(needs));
+      expect(await stored(ok)).toBe(true);
       expect(await stored(second)).toBe(false);
     },
   );
@@ -3215,7 +3217,7 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(res.weak_match).not.toBe(true);
   });
 
-  it('weak match without crisis pins: the closest results stay', async () => {
+  it('weak match without crisis pins: no results', async () => {
     const search = jest
       .fn()
       .mockResolvedValueOnce(judged())
@@ -3223,7 +3225,7 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     const { result } = run(okResult({ 'N-FOD': 0.1 }), {}, search);
     const res = await result;
     expect(res.weak_match).toBe(true);
-    expect(res.search.hits.hits.length).toBeGreaterThan(0);
+    expect(res.search.hits.hits).toEqual([]);
   });
 });
 
@@ -3942,7 +3944,7 @@ describe('V2SearchService typed town (G6)', () => {
   });
 });
 
-describe('V2SearchService weak-match closest results ', () => {
+describe('V2SearchService weak match with no pick', () => {
   const quiet = { keyword_top: 0.4, vector_top: 0.3 };
   const named = (id: string) => ({ _id: id, _score: null, _source: {} });
   const pageOf = (hits: unknown[], extra: Record<string, unknown> = {}) =>
@@ -3971,7 +3973,10 @@ describe('V2SearchService weak-match closest results ', () => {
             },
       ),
     );
-  const counts = pageOf([], { needCounts: { 'N-HOU': 4, 'N-FOD': 2 } });
+  const counts = pageOf([named('a'), named('b'), named('c')], {
+    totalCounted: true,
+    needCounts: { 'N-HOU': 4, 'N-FOD': 2 },
+  });
 
   const scenario = (opts: {
     first: SearchResponse;
@@ -4016,23 +4021,33 @@ describe('V2SearchService weak-match closest results ', () => {
     ]);
   });
 
-  it('the first search has hits: keeps them, no second text search', async () => {
+  it('nonsense with no pick: zero results, the question and the 211 note', async () => {
     const { result, textCallsOf } = scenario({
       first: firstPage([named('a'), named('b')]),
     });
     const res = await result;
     expect(textCallsOf()).toHaveLength(1);
-    expect(res.search.hits.hits).toHaveLength(2);
+    expect(res.search.hits.hits).toEqual([]);
+    expect(res.clarification.questions.map((q) => q.id)).toEqual(['no_match']);
+    expect(res.clarification.phone_line?.number).toBe('211');
   });
 
-  it('soft band: gets the closest results', async () => {
-    const { result } = scenario({
-      first: firstPage([named('x')]),
-      emergency: 0.3,
-    });
-    const res = await result;
-    expect(res.search.hits.hits).toHaveLength(1);
-  });
+  it.each(['auto', 'never'])(
+    'soft band, clarify=%s: no results, the emergency hotlines and 211 stay',
+    async (clarify) => {
+      const { result } = scenario({
+        first: firstPage([named('x')]),
+        emergency: 0.3,
+        over: { clarify } as never,
+      });
+      const res = await result;
+      expect(res.search.hits.hits).toEqual([]);
+      expect(res.clarification.phone_line?.number).toBe('211');
+      expect(res.clarification.questions.map((q) => q.id)).toContain(
+        'emergency',
+      );
+    },
+  );
 
   it('caller urgency U-0: not weak, one text search, hits kept', async () => {
     const { result, textCallsOf } = scenario({
@@ -4219,6 +4234,6 @@ describe('V2SearchService group_by', () => {
     });
     expect(res.weak_match).toBe(true);
     expect(res.grouped_by).toBe('location');
-    expect(res.search.hits.hits.length).toBeGreaterThan(0);
+    expect(res.search.hits.hits).toEqual([]);
   });
 });
