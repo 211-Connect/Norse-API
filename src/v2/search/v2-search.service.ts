@@ -1,3 +1,4 @@
+import { MetricsService } from 'src/metrics/metrics.service';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
@@ -42,6 +43,7 @@ import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
+import { CRISIS_POOL } from './crisis-pool';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -55,6 +57,7 @@ import { answerCacheKey } from './answer-cache-key';
 import { TownResolution, withoutTownText } from './typed-town/detect';
 import { TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
+import { EligibilitySignal } from './eligibility-signal';
 import { V2AnswerCache } from './v2-answer-cache';
 import {
   isMarkedNotStorable,
@@ -318,6 +321,13 @@ function urgencyBoostOf(
     : undefined;
 }
 
+const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
+  'error',
+  'malformed',
+  'failed',
+  'missing',
+]);
+
 type TownOutcome = TownResolution & { failed?: true };
 
 function offerInstead(resolution: TownOutcome): TownOutcome {
@@ -413,6 +423,7 @@ export class V2SearchService {
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
     private readonly answerCache: V2AnswerCache,
+    private readonly metrics: MetricsService,
     private readonly typedTown: TypedTownService,
   ) {}
 
@@ -591,6 +602,11 @@ export class V2SearchService {
           return result;
         })
       : null;
+    const eligibility: EligibilitySignal = !classified
+      ? { status: 'unknown', cause: 'no_text' }
+      : aiClassification === 'off'
+        ? { status: 'unknown', cause: 'ai_off' }
+        : classified.eligibility;
     const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
@@ -635,6 +651,7 @@ export class V2SearchService {
       modelVersion: classified?.modelVersion ?? null,
       aiClassification,
       tenantContext,
+      eligibility,
     };
   }
 
@@ -683,6 +700,7 @@ export class V2SearchService {
       ...args,
       query: withoutTown as V2SearchQueryDto,
       cutoffWindow,
+      crisisPool: CRISIS_POOL,
       town: args.query.town === 'off' ? 'off' : 'auto',
     });
     const stored = await this.answerCache.read(key, args.query.query);
@@ -795,6 +813,7 @@ export class V2SearchService {
       modelVersion,
       aiClassification,
       tenantContext,
+      eligibility,
     } = await this.classifyAndDecide({
       headers,
       dto,
@@ -803,7 +822,12 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
-    const crisisPins = crisisPinsFor(decision, rulesRequest, signals);
+    const crisisPins = crisisPinsFor(
+      decision,
+      rulesRequest,
+      signals,
+      CRISIS_POOL,
+    );
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
@@ -844,6 +868,22 @@ export class V2SearchService {
       ...(resolution && { 'v2.typed_town': resolution.kind }),
     });
 
+    span.setAttributes({
+      'v2.eligibility.status': eligibility.status,
+      'v2.eligibility.cause':
+        eligibility.status === 'unknown' ? eligibility.cause : 'none',
+      'v2.eligibility.code_count':
+        eligibility.status === 'ok' ? eligibility.codes.length : 0,
+    });
+
+    this.metrics.recordEligibilitySignal(
+      eligibility.status === 'ok'
+        ? 'ok'
+        : ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause)
+          ? 'error'
+          : 'skipped',
+    );
+
     const isWeak = (
       judges: HybridSearchResult['judges'],
       crisisPinned: boolean,
@@ -868,6 +908,15 @@ export class V2SearchService {
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
+      ...(eligibility.status === 'ok' && {
+        eligibility: {
+          values: eligibility.codes,
+        },
+      }),
+      ...(eligibility.status === 'unknown' &&
+        ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause) && {
+          eligibility: { values: [], unavailable: true },
+        }),
       nullCountsWithoutNeedTags: true,
       fusionPlanFor: (judges, crisisPinned) =>
         fusionPlanOf(isWeak(judges, crisisPinned) && callerNeeds.length > 0),
@@ -879,6 +928,7 @@ export class V2SearchService {
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
+      eligibility: _eligibility,
       fusionPlanFor: _fusionPlanFor,
       ...withoutEarly
     } = hybridCall;
@@ -886,6 +936,7 @@ export class V2SearchService {
     void _urgencyBoost;
     void _crisisPins;
     void _nameWords;
+    void _eligibility;
     void _fusionPlanFor;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),

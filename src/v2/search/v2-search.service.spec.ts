@@ -1,5 +1,6 @@
 import { TIER1_CODES } from '../rules/sune';
 /* eslint-disable @typescript-eslint/no-require-imports */
+import { CRISIS_POOL } from './crisis-pool';
 import { errors } from '@elastic/elasticsearch';
 import { trace } from '@opentelemetry/api';
 import { BadRequestException } from '@nestjs/common';
@@ -83,6 +84,7 @@ const okResult = (
   },
   scores,
   modelVersion: 'mv-1',
+  eligibility: { status: 'unknown', cause: 'missing' },
   ...over,
 });
 
@@ -90,6 +92,7 @@ const errorResult = (): ClassifyResult => ({
   signals: { needs: { status: 'error' }, emergency: { status: 'error' } },
   scores: {},
   modelVersion: null,
+  eligibility: { status: 'unknown', cause: 'failed' },
 });
 
 function build(opts: {
@@ -101,6 +104,7 @@ function build(opts: {
   searchPins?: jest.Mock;
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
+  metrics?: { recordEligibilitySignal: jest.Mock };
   typedTown?: { resolve: jest.Mock };
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
@@ -140,6 +144,9 @@ function build(opts: {
         read: jest.fn().mockResolvedValue(undefined),
         write: jest.fn().mockResolvedValue(undefined),
       } as unknown as V2AnswerCache),
+    (opts.metrics ?? {
+      recordEligibilitySignal: jest.fn(),
+    }) as unknown as MetricsService,
     typedTown as unknown as TypedTownService,
   );
   return {
@@ -2187,6 +2194,7 @@ describe('tenant context (hotlines, top areas)', () => {
     },
     scores: {},
     modelVersion: 'mv-1',
+    eligibility: { status: 'unknown', cause: 'missing' },
   } as ClassifyResult;
 
   const emergencyHotlines = async (searchConfig: unknown) => {
@@ -3183,6 +3191,7 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
       preferSelfHarm: true,
+      pool: CRISIS_POOL,
     });
   });
 
@@ -3198,6 +3207,7 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
       preferSelfHarm: true,
+      pool: CRISIS_POOL,
     });
   });
 
@@ -3207,6 +3217,32 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
       .mockResolvedValue(judged({ crisisPinned: ['x1', 'x2'] }));
     const { result } = run(withEmergency(0.9), {}, search);
     const res = await result;
+    expect(JSON.stringify(res)).not.toContain('crisisPinned');
+  });
+
+  it('a pinned hit reaches the caller with crisis_pin: true and a normal hit has no such key', async () => {
+    const base = judged({ crisisPinned: ['p1'] });
+    const search = jest.fn().mockResolvedValue({
+      ...base,
+      search: {
+        ...base.search,
+        hits: {
+          ...base.search.hits,
+          hits: [
+            { _id: 'p1', crisis_pin: true, _source: { name: 'Lifeline' } },
+            { _id: 'n1', _source: { name: 'Pantry' } },
+          ],
+        },
+      },
+    });
+    const { result } = run(withEmergency(0.9), {}, search);
+    const res = await result;
+    const [pinned, normal] = res.search.hits.hits as unknown as Record<
+      string,
+      unknown
+    >[];
+    expect(pinned.crisis_pin).toBe(true);
+    expect('crisis_pin' in normal).toBe(false);
     expect(JSON.stringify(res)).not.toContain('crisisPinned');
   });
 
@@ -3228,6 +3264,39 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     const res = await result;
     expect(search).toHaveBeenCalledTimes(1);
     expect(res.search.hits.hits).toHaveLength(1);
+    expect(res.weak_match).not.toBe(true);
+  });
+
+  it('popup band with no pins read and a weak-looking answer is not a weak match: one search, nothing emptied', async () => {
+    const search = jest.fn().mockResolvedValue(judged());
+    const { result } = run(
+      okResult(
+        { 'N-FOD': 0.1 },
+        {
+          signals: {
+            needs: { status: 'ok', scores: { 'N-FOD': 0.1 } },
+            emergency: { status: 'ok', score: 0.9, floor_hit: false },
+          },
+        },
+      ),
+      {},
+      search,
+    );
+    const res = await result;
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(res.weak_match).not.toBe(true);
+    expect(res.search.hits.hits).toHaveLength(1);
+  });
+
+  it('caller urgency U-0 with a weak-looking answer is not a weak match', async () => {
+    const search = jest.fn().mockResolvedValue(judged());
+    const { result } = run(
+      okResult({ 'N-FOD': 0.1 }),
+      { urgency: 'U-0' },
+      search,
+    );
+    const res = await result;
+    expect(search).toHaveBeenCalledTimes(1);
     expect(res.weak_match).not.toBe(true);
   });
 
@@ -3460,6 +3529,136 @@ describe('V2SearchService finished-answer cache', () => {
   });
 });
 
+describe('V2SearchService eligibility demote', () => {
+  const eligible = (groups: ClassifyResult['eligibility']) =>
+    okResult({}, { eligibility: groups });
+  const VET_OK: ClassifyResult['eligibility'] = {
+    status: 'ok',
+    codes: ['E-VET', 'E-DIS-05:hiv'],
+  };
+  const ON: SearchConfigCache = {};
+
+  const run = async (
+    classified: ClassifyResult,
+    searchConfig: SearchConfigCache,
+    query = 'help',
+    lang = 'en',
+  ) => {
+    const built = build({
+      classify: jest.fn().mockResolvedValue(classified),
+      searchConfig,
+    });
+    let degraded = false;
+    const res = await built.service.search({
+      headers: { ...headers, 'accept-language': lang } as HeadersDto,
+      query: dto({ query }),
+    });
+    degraded = isMarkedNotStorable(res);
+    return { ...built, res, degraded };
+  };
+
+  it('sends the setting values of the groups when on and ok', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), ON);
+    expect(searchHybrid.mock.calls[0][0].eligibility).toEqual({
+      values: ['E-VET', 'E-DIS-05:hiv'],
+    });
+  });
+
+  it('sends an empty values list when on and ok with no groups', async () => {
+    const { searchHybrid } = await run(
+      eligible({ status: 'ok', codes: [] }),
+      ON,
+    );
+    expect(searchHybrid.mock.calls[0][0].eligibility).toEqual({ values: [] });
+  });
+
+  it('sends no eligibility when AI is off, even with an ok VET', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), {
+      ...ON,
+      ai_classification: 'off',
+    });
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+  });
+
+  it('sends no eligibility for a limited locale', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), ON, 'help', 'fr');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+  });
+
+  it('sends no eligibility and no demote call when there is no text', async () => {
+    const { searchHybrid } = await run(eligible(VET_OK), ON, '');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('eligibility');
+  });
+
+  it.each(['error', 'malformed', 'failed'] as const)(
+    'sends the unavailable marker and leaves degraded to the card check when the cause is %s',
+    async (cause) => {
+      const { searchHybrid, degraded } = await run(
+        eligible({ status: 'unknown', cause }),
+        ON,
+      );
+      expect(searchHybrid.mock.calls[0][0].eligibility).toEqual({
+        values: [],
+        unavailable: true,
+      });
+      expect(degraded).toBe(false);
+    },
+  );
+
+  it.each([
+    ['ok', VET_OK, 'help', 'ok'],
+    ['error', { status: 'unknown', cause: 'failed' }, 'help', 'error'],
+    ['malformed', { status: 'unknown', cause: 'malformed' }, 'help', 'error'],
+    ['missing', { status: 'unknown', cause: 'missing' }, 'help', 'error'],
+    ['ai_off', { status: 'unknown', cause: 'ai_off' }, 'help', 'skipped'],
+    ['no text', VET_OK, '', 'skipped'],
+  ] as const)(
+    'counts the eligibility signal once per request: %s',
+    async (_name, groups, query, status) => {
+      const metrics = { recordEligibilitySignal: jest.fn() };
+      const built = build({
+        classify: jest.fn().mockResolvedValue(eligible(groups)),
+        searchConfig: ON,
+        metrics,
+      });
+      await built.service.search({
+        headers: headers as HeadersDto,
+        query: dto({ query }),
+      });
+      expect(metrics.recordEligibilitySignal.mock.calls).toEqual([[status]]);
+    },
+  );
+
+  it('does not mark degraded for a missing field', async () => {
+    const missing = await run(
+      eligible({ status: 'unknown', cause: 'missing' }),
+      ON,
+    );
+    expect(missing.degraded).toBe(false);
+  });
+
+  it('puts the eligibility attributes on the span, never group names', async () => {
+    const attrs: Record<string, unknown> = {};
+    const span = {
+      setAttribute: (k: string, v: unknown) => void (attrs[k] = v),
+      setAttributes: (o: Record<string, unknown>) => Object.assign(attrs, o),
+      end: jest.fn(),
+    };
+    const spy = jest.spyOn(trace, 'getTracer').mockReturnValue({
+      startActiveSpan: (_n: string, _o: object, fn: (s: object) => unknown) =>
+        fn(span),
+    } as any);
+    try {
+      await run(eligible(VET_OK), ON);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(attrs['v2.eligibility.status']).toBe('ok');
+    expect(attrs['v2.eligibility.cause']).toBe('none');
+    expect(attrs['v2.eligibility.code_count']).toBe(2);
+  });
+});
+
 describe('V2SearchService typed town (G6)', () => {
   const spokane = {
     id: 'place:5367000',
@@ -3506,6 +3705,7 @@ describe('V2SearchService typed town (G6)', () => {
           relevance_cutoff: 'on',
         }),
         cutoffWindow: true,
+        crisisPool: CRISIS_POOL,
         town: 'off',
       });
       expect(answerCache.read.mock.calls[0][0]).toBe(old);

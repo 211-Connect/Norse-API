@@ -205,6 +205,8 @@ export class SearchHit {
 
   folded?: true;
 
+  crisis_pin?: true;
+
   group_size?: number;
 
   group_total?: number;

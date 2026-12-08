@@ -27,7 +27,18 @@ import {
   SearchSource,
 } from './dto/search-response.dto';
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
-import { CUTOFFS } from 'src/v2/rules/config';
+import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
+import {
+  ELIGIBILITY_SOURCE_FIELDS,
+  EligibilityFields,
+  eligibilityWeights,
+} from './internal/eligibility-demote';
+import { CRISIS_PIN_COUNT, type CrisisPins } from 'src/v2/search/crisis-pins';
+import {
+  CRISIS_P_FIELD,
+  CrisisPoolSettings,
+  gradePool,
+} from 'src/v2/search/crisis-pool';
 import {
   NAME_SOURCE,
   NameClaim,
@@ -82,10 +93,7 @@ import {
   fuzzyFallbackFor,
   needsTypoClauses,
 } from './internal/text-matching/fuzzy-match';
-import {
-  SUNE_ENRICHMENT_FIELDS,
-  stripEnrichment,
-} from './internal/enrichment-fields';
+import { stripEnrichment } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
   getOrSetComplete,
@@ -102,7 +110,10 @@ import {
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
-import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
+import {
+  reciprocalRankFusion,
+  reciprocalRankFusionScored,
+} from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   PINNED_GATE_TIER_BOOST,
@@ -379,7 +390,7 @@ type HybridSearchOptions = {
   groupBy?: 'service' | 'location';
   followersPerService?: number;
   needScores?: NeedScore[];
-  crisisPins?: { count: number; preferSelfHarm: boolean };
+  crisisPins?: CrisisPins;
   /**
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
    * with that level. Ignored unless URGENCY_BOOST_ENABLED is true (any case, no spaces).
@@ -442,6 +453,12 @@ type HybridSearchOptions = {
    * changes.
    */
   nameWords?: string[];
+  /**
+   * v2 only. The setting values of the eligibility groups the query named
+   * (an empty list: named none). Present: services that serve only an unnamed
+   * group lose vote in the taxonomy and need lists. Absent: no demote.
+   */
+  eligibility?: { values: string[]; unavailable?: boolean };
 };
 
 /**
@@ -694,6 +711,8 @@ interface PredictedTaxonomy {
   score: number;
 }
 
+const LABELLED_DOCS_TTL_MS = 60_000;
+
 @Injectable()
 export class HybridSearchService {
   private readonly logger = new Logger(HybridSearchService.name);
@@ -859,6 +878,7 @@ export class HybridSearchService {
     );
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
+    const crisisPinIds = new Set(crisisPinned ?? []);
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
       const normalizedFacets = SearchUtilsService.normalizeDocFacets(
         hit._source,
@@ -880,6 +900,7 @@ export class HybridSearchService {
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
+        ...(crisisPinIds.has(hit._id) ? { crisis_pin: true as const } : {}),
       };
     };
     const leaderHits = (data.hits.hits ?? []).map(toHit);
@@ -1149,6 +1170,7 @@ export class HybridSearchService {
       baseFilters.push(
         this.buildHardTaxonomyScopeFilter(hardScopeCodes, {
           includeChildren: v2,
+          anyCase: v2,
         }),
       );
     }
@@ -1386,6 +1408,7 @@ export class HybridSearchService {
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
+    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1447,6 +1470,7 @@ export class HybridSearchService {
     // parallel with the probe's own top-score call. v1 keeps its old order.
     const boostTopScorePromise =
       probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
+    let probeKeptIds: string[] | null = null;
     const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
@@ -1490,6 +1514,7 @@ export class HybridSearchService {
 
       cutoff = probed.cutoff;
 
+      probeKeptIds = probed.keptIds;
       if (probed.keptIds) {
         // Cut by relevance, then let `sort` order whatever survived. Applying
         // the cut as a membership filter (rather than a score threshold) is
@@ -1547,15 +1572,22 @@ export class HybridSearchService {
     const crisisKeys = new Map<string, string>();
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
-        ? this.fetchCrisisPins({
+        ? this.fetchCrisisPool({
             index,
             preference,
-            filters: [...baseFilters],
+            filters: preCutFilters,
+            queryStr,
             queryVector,
-            count: crisisPins.count,
-            preferSelfHarm: crisisPins.preferSelfHarm,
+            predicted: predictedTaxonomies,
+            wordRarity,
+            keyword,
+            needs: boostActive ? boostTerms : [],
+            coords,
+            pool: crisisPins.pool,
             dedupe,
             keysOut: crisisKeys,
+            count: crisisPins.count,
+            preferSelfHarm: crisisPins.preferSelfHarm,
           })
         : Promise.resolve([]);
 
@@ -1602,6 +1634,7 @@ export class HybridSearchService {
           keyword,
           needs: boostActive ? boostTerms : [],
           nameWords: options.nameWords,
+          eligibility: options.eligibility,
           earlyLists,
           coords,
           nearYou,
@@ -1659,12 +1692,19 @@ export class HybridSearchService {
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
+      const probeByDesign =
+        dedupeInfo !== undefined && fusedOrder.judges !== undefined;
       if (
-        !probeFallback &&
+        (!probeFallback || probeByDesign) &&
         fusedIds !== undefined &&
         fusedOrder.meters !== undefined
       ) {
-        nearby = nearbyOf(fusedIds, fusedOrder.meters, NEARBY_EDGE_MILES);
+        const kept = probeKeptIds && new Set(probeKeptIds);
+        nearby = nearbyOf(
+          kept ? fusedIds.filter((id) => kept.has(id)) : fusedIds,
+          fusedOrder.meters,
+          NEARBY_EDGE_MILES,
+        );
       }
 
       if (fusedIds === undefined && boostActive && !probeCut) {
@@ -2045,6 +2085,113 @@ export class HybridSearchService {
     });
   }
 
+  private async fetchCrisisPool(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryStr: string;
+    queryVector: number[] | undefined;
+    predicted: PredictedTaxonomy[];
+    wordRarity: WordRarity;
+    keyword: boolean;
+    needs: NeedScore[];
+    coords: number[] | undefined;
+    pool: CrisisPoolSettings;
+    dedupe?: boolean;
+    keysOut?: Map<string, string>;
+    count: number;
+    preferSelfHarm: boolean;
+  }): Promise<string[] | null> {
+    let graded: string[] = [];
+    let poolFailed = false;
+    try {
+      const fused = await this.fetchFusedOrder({
+        ...args,
+        filters: [
+          ...args.filters,
+          { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
+        ],
+        nearYou: false,
+        wantsMeters: false,
+        strictDistance: false,
+        crisisPins: Promise.resolve(null),
+      });
+      const pool = await this.gradedPoolPins(args, fused);
+      graded = pool.pins;
+      poolFailed = pool.allInvalid;
+    } catch (error) {
+      poolFailed = true;
+      noteDegraded();
+      this.logger.warn(`crisis pool failed: ${(error as Error).message}`);
+    }
+    if (graded.length > 0) {
+      this.metrics.recordCrisisPool('graded');
+      return graded;
+    }
+    this.metrics.recordCrisisPool(poolFailed ? 'error' : 'empty_pool');
+    return this.fetchCrisisPins(args);
+  }
+
+  private async gradedPoolPins(
+    args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
+    fused: Awaited<ReturnType<HybridSearchService['fetchFusedOrder']>>,
+  ): Promise<{ pins: string[]; allInvalid: boolean }> {
+    if (fused.failed) throw new Error('crisis pool fusion failed');
+    const poolIds = fused.ids ?? [];
+    const graded = (
+      poolIds.length === 0
+        ? []
+        : await this.gradeCrisisPool(args, poolIds, fused.scores)
+    ).slice(0, CRISIS_PIN_COUNT);
+    for (const id of graded) {
+      const key = fused.dedupe?.keyOfDoc.get(id);
+      if (key !== undefined) args.keysOut?.set(id, key);
+    }
+    return {
+      pins: graded,
+      allInvalid: poolIds.length > 0 && graded.length === 0,
+    };
+  }
+
+  private async gradeCrisisPool(
+    args: {
+      index: string;
+      preference: string;
+      pool: CrisisPoolSettings;
+    },
+    ids: string[],
+    scores: ReadonlyMap<string, number> | undefined,
+  ): Promise<string[]> {
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_rrf_crisis_p',
+      () =>
+        this.elasticsearchService.search({
+          index: args.index,
+          preference: args.preference,
+          size: ids.length,
+          _source: [CRISIS_P_FIELD],
+          track_total_hits: false,
+          query: { bool: { filter: [{ ids: { values: ids } }] } },
+        }),
+    );
+    const crisisPOf = new Map(
+      response.hits.hits.map((h) => [
+        h._id,
+        (h._source as Record<string, unknown> | undefined)?.[CRISIS_P_FIELD],
+      ]),
+    );
+    if (crisisPOf.size < ids.length) noteDegraded();
+    return gradePool(
+      ids.map((id) => ({
+        id,
+        fused: scores?.get(id) ?? 0,
+        crisisP: crisisPOf.get(id),
+      })),
+      args.pool.grade,
+    );
+  }
+
   private async fetchCrisisPins(args: {
     index: string;
     preference: string;
@@ -2221,6 +2368,7 @@ export class HybridSearchService {
     keyword: boolean;
     needs: NeedScore[];
     nameWords?: string[];
+    eligibility?: { values: string[]; unavailable?: boolean };
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
     nearYou: boolean;
@@ -2240,6 +2388,8 @@ export class HybridSearchService {
     dedupe?: DedupeInfo;
     meters?: ReadonlyMap<string, number>;
     relevanceIds?: string[];
+    scores?: ReadonlyMap<string, number>;
+    failed?: true;
     cutScores?: FusedCutScores;
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
@@ -2316,8 +2466,20 @@ export class HybridSearchService {
       if (keywordRes.status === 'fulfilled') {
         names = keywordList?.names ?? { state: 'skipped', hits: [] };
       }
-      const taxonomyList = valueOf(taxonomyRes);
-      const needList = valueOf(needRes);
+      const rawTaxonomyList = valueOf(taxonomyRes);
+      const rawNeedList = valueOf(needRes);
+      const eligibilityById = await this.eligibilityWeightsFor(args, [
+        ...(rawTaxonomyList?.ids ?? []),
+        ...(rawNeedList?.ids ?? []),
+      ]);
+      const taxonomyList = this.withEligibilityWeights(
+        rawTaxonomyList,
+        eligibilityById,
+      );
+      const needList = this.withEligibilityWeights(
+        rawNeedList,
+        eligibilityById,
+      );
 
       // Judges only when the keyword and the vector list both fully succeeded. No
       // lexical clause sends no keyword list: that is a success with top 0.
@@ -2358,7 +2520,7 @@ export class HybridSearchService {
       }
       if (lists.length === 0) {
         this.logger.warn('RRF every list failed, using summed ranking');
-        return { names };
+        return { names, failed: true as const };
       }
       const cutScores: FusedCutScores | undefined =
         keywordRes.status === 'fulfilled' && vectorList !== undefined
@@ -2394,9 +2556,20 @@ export class HybridSearchService {
           : weights;
       const liftedItemWeights =
         lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
+      const fuseKeptScored = (
+        ls: string[][],
+        ws: number[],
+        iw: typeof itemWeights,
+      ) =>
+        reciprocalRankFusionScored(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
       const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
-        reciprocalRankFusion(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
-      const kept = fuseKept(liftedLists, liftedWeights, liftedItemWeights);
+        fuseKeptScored(ls, ws, iw).map((e) => e.id);
+      const keptScored = fuseKeptScored(
+        liftedLists,
+        liftedWeights,
+        liftedItemWeights,
+      );
+      const kept = keptScored.map((e) => e.id);
       if (kept.length === 0) return { judges, names, cutScores, plan };
 
       let ordered = kept;
@@ -2449,6 +2622,7 @@ export class HybridSearchService {
         ...(args.wantsMeters && meters && { meters }),
         relevanceIds: kept,
         cutScores,
+        scores: new Map(keptScored.map((e) => [e.id, e.score])),
         plan,
       };
     } catch (error) {
@@ -2456,7 +2630,7 @@ export class HybridSearchService {
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
-      return { names: { state: 'failed', hits: [] } };
+      return { names: { state: 'failed', hits: [] }, failed: true as const };
     }
   }
 
@@ -2469,6 +2643,7 @@ export class HybridSearchService {
       coords: number[] | undefined;
       nearYou: boolean;
       strictDistance: boolean;
+      wantsMeters: boolean;
     };
     filters: QueryDslQueryContainer[];
     lists: string[][];
@@ -2482,6 +2657,8 @@ export class HybridSearchService {
     relevanceIds?: string[];
     cutScores?: FusedCutScores;
     dedupe?: DedupeInfo;
+    scores?: ReadonlyMap<string, number>;
+    meters?: ReadonlyMap<string, number>;
   }> {
     const {
       args,
@@ -2514,13 +2691,15 @@ export class HybridSearchService {
       ...lists.map((ids, i) => toServiceItemWeights(ids, keys, itemWeights[i])),
       ...(liftActive ? [undefined] : []),
     ];
-    const keptKeys = reciprocalRankFusion(
+    const keptScored = reciprocalRankFusionScored(
       serviceLists,
       RRF_K,
       fuseWeights,
       serviceItemWeights,
     ).slice(0, RRF_LIST_SIZE);
+    const keptKeys = keptScored.map((e) => e.id);
     if (keptKeys.length === 0) return {};
+    const scoreOfKey = new Map(keptScored.map((e) => [e.id, e.score]));
     const inKept = new Set(keptKeys);
 
     const seenByKey = new Map<string, string[]>();
@@ -2637,12 +2816,24 @@ export class HybridSearchService {
       shownByKey.set(key, shown);
       return shown;
     });
+    const scores = new Map(
+      ids.map((id, i) => [id, scoreOfKey.get(orderedKeys[i]) ?? 0]),
+    );
     for (const [id, key] of keys) {
       if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
     }
     const scoredDocs = new Map(
       keptKeys.map((key) => [shownByKey.get(key)!, seenByKey.get(key) ?? []]),
     );
+    const meters =
+      args.wantsMeters && coords && copies
+        ? new Map(
+            ids.flatMap((id, i): [string, number][] => {
+              const nearest = copies.get(orderedKeys[i])?.nearestMeters;
+              return nearest === undefined ? [] : [[id, nearest]];
+            }),
+          )
+        : undefined;
     return {
       ids,
       relevanceIds: [...scoredDocs.keys()],
@@ -2650,6 +2841,8 @@ export class HybridSearchService {
         keyword: bestPerGroup(cutScores.keyword, scoredDocs),
         vector: bestPerGroup(cutScores.vector, scoredDocs),
       },
+      scores,
+      ...(meters && { meters }),
       dedupe: {
         alsoAtByKey,
         keyOfDoc,
@@ -2844,6 +3037,114 @@ export class HybridSearchService {
       }
     }
     return found;
+  }
+
+  /**
+   * The eligibility vote weights (ADR 0042) of the services in the taxonomy
+   * and need lists. Only when the call carries `eligibility`. Unknown stays
+   * safe: no ids, no labelled documents in the index, or a failed read, gives
+   * no weights (a failed read also marks the response degraded). When the
+   * ml-broker eligibility answer failed (`unavailable`), no weight applies;
+   * the response is degraded only if a read service has an eligibility card.
+   */
+  private async eligibilityWeightsFor(
+    args: {
+      index: string;
+      preference: string;
+      eligibility?: { values: string[]; unavailable?: boolean };
+    },
+    candidates: string[],
+  ): Promise<ReadonlyMap<string, number>> {
+    const ids = [...new Set(candidates)];
+    if (!args.eligibility || ids.length === 0) return new Map();
+    return withSpan('hybrid.eligibility_fields', async (span) => {
+      span.setAttribute('hybrid.eligibility.ids', ids.length);
+      if (!(await this.indexHasLabelledDocs(args.index))) {
+        span.setAttribute('hybrid.eligibility.skipped', true);
+        return new Map<string, number>();
+      }
+      try {
+        const res = await this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_eligibility_fields',
+          () =>
+            this.elasticsearchService.search<EligibilityFields>({
+              index: args.index,
+              preference: args.preference,
+              size: ids.length,
+              track_total_hits: false,
+              _source: [...ELIGIBILITY_SOURCE_FIELDS],
+              query: { ids: { values: ids } },
+            }),
+        );
+        const fields = new Map<string, EligibilityFields | undefined>(
+          res.hits.hits.map((h) => [h._id as string, h._source]),
+        );
+        if (args.eligibility.unavailable) {
+          if ([...fields.values()].some((f) => f?.elig_restrictions?.length)) {
+            noteDegraded();
+          }
+          return new Map<string, number>();
+        }
+        const weights = eligibilityWeights(
+          fields,
+          args.eligibility.values,
+          ELIGIBILITY_DEMOTE,
+        );
+        this.logger.debug(`eligibility demoted: ${weights.size}`);
+        return weights;
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(
+          `Eligibility fields read failed, lists unchanged: ${(error as Error).message}`,
+        );
+        return new Map<string, number>();
+      }
+    });
+  }
+
+  private readonly labelledDocsByIndex = new Map<
+    string,
+    { at: number; has: boolean }
+  >();
+
+  /** One count per index and minute; a failed count reads as "has labelled". */
+  private async indexHasLabelledDocs(index: string): Promise<boolean> {
+    const cached = this.labelledDocsByIndex.get(index);
+    if (cached && Date.now() - cached.at < LABELLED_DOCS_TTL_MS) {
+      return cached.has;
+    }
+    try {
+      const { count } = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_eligibility_labelled_count',
+        () =>
+          this.elasticsearchService.count({
+            index,
+            query: { term: { elig_status: 'labelled' } },
+          }),
+      );
+      const has = count > 0;
+      this.labelledDocsByIndex.set(index, { at: Date.now(), has });
+      return has;
+    } catch {
+      return true;
+    }
+  }
+
+  private withEligibilityWeights(
+    list: RankedList | undefined,
+    weights: ReadonlyMap<string, number>,
+  ): RankedList | undefined {
+    if (!list || weights.size === 0) return list;
+    const itemWeights = new Map(list.itemWeights);
+    for (const id of list.ids) {
+      const demote = weights.get(id);
+      if (demote !== undefined) {
+        itemWeights.set(id, (itemWeights.get(id) ?? 1) * demote);
+      }
+    }
+    return { ...list, itemWeights };
   }
 
   /**
@@ -3416,7 +3717,7 @@ export class HybridSearchService {
    */
   private buildHardTaxonomyScopeFilter(
     codes: string[],
-    options: { includeChildren?: boolean } = {},
+    options: { includeChildren?: boolean; anyCase?: boolean } = {},
   ): QueryDslQueryContainer {
     if (!options.includeChildren) {
       return {
@@ -3426,15 +3727,17 @@ export class HybridSearchService {
         },
       };
     }
+    const match = (value: string) =>
+      options.anyCase ? { value, case_insensitive: true } : value;
     return {
       nested: {
         path: 'taxonomies',
         query: {
           bool: {
             should: codes.flatMap((code) => [
-              { term: { 'taxonomies.code': code } },
-              { prefix: { 'taxonomies.code': `${code}.` } },
-              { prefix: { 'taxonomies.code': `${code}-` } },
+              { term: { 'taxonomies.code': match(code) } },
+              { prefix: { 'taxonomies.code': match(`${code}.`) } },
+              { prefix: { 'taxonomies.code': match(`${code}-`) } },
             ]),
             minimum_should_match: 1,
           },
