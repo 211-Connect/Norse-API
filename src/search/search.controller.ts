@@ -35,7 +35,10 @@ import { ApiQueryForComplexSearch } from './api-query-decorator';
 import { SEARCH_QUERY_TYPES } from './dto/search-query-type';
 import { RELEVANCE_CUTOFF_VALUES } from './internal/relevance-cutoff/types';
 import {
+  AREA_DISTANCE_PARAM_DESCRIPTION,
   AREA_MATCH_PARAM_DESCRIPTION,
+  RADIUS_MATCH_PARAM_DESCRIPTION,
+  RADIUS_MATCH_VALUES,
   AREA_MATCH_VALUES,
   UNLOCATED_PARAM_DESCRIPTION,
   UNLOCATED_VALUES,
@@ -114,8 +117,7 @@ const ApiSearchParams = () =>
     ApiQuery({
       name: 'distance',
       required: false,
-      description:
-        'Radius in miles. Only takes effect when `coords` is also set; ignored with `region`.',
+      description: AREA_DISTANCE_PARAM_DESCRIPTION,
       schema: { default: 0, type: 'integer', minimum: 0 },
     }),
     ApiQuery({ name: 'filters', required: false, schema: { type: 'object' } }),
@@ -138,6 +140,13 @@ const ApiSearchParams = () =>
       required: false,
       enum: AREA_MATCH_VALUES,
       description: AREA_MATCH_PARAM_DESCRIPTION,
+      deprecated: true,
+    }),
+    ApiQuery({
+      name: 'radius_match',
+      required: false,
+      enum: RADIUS_MATCH_VALUES,
+      description: RADIUS_MATCH_PARAM_DESCRIPTION,
     }),
     ApiQuery({
       name: 'unlocated',

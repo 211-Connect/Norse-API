@@ -13,7 +13,10 @@ export {
   type NamedRegion,
   type NameSlices,
 } from './region.service';
+export { RegionReachService } from './region-reach.service';
 export {
+  MAX_REACH_MILES,
+  RegionReachQueryDto,
   RegionDetailDto,
   RegionSummaryDto,
   RegionIdParamDto,

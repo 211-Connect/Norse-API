@@ -58,6 +58,29 @@ export class RegionDetailDto extends RegionSummaryDto {
   geometry: Record<string, unknown>;
 
   @ApiProperty({
+    required: false,
+    description:
+      'Miles the outline was grown by, as asked with `distance`. Absent ' +
+      'without `distance` or with 0.',
+    example: 10,
+  })
+  distance?: number;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    required: false,
+    nullable: true,
+    description:
+      'With `distance` > 0: the outline grown by that many miles (GeoJSON ' +
+      'Polygon or MultiPolygon), the shape `GET /search?region=&distance=` ' +
+      'matches locations in. Simplified; it may reach a little past ' +
+      '`distance`, never short of it. `null` when it could not be built (the ' +
+      'search then uses the outline only).',
+  })
+  reach_geometry?: Record<string, unknown> | null;
+
+  @ApiProperty({
     type: RegionAttributionDto,
     required: false,
     description: 'Present when the source licence requires it; show it.',
