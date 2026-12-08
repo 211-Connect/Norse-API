@@ -80,6 +80,7 @@ import {
 import { MetricsService } from 'src/metrics/metrics.service';
 import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-cache-key';
 import {
+  bestPerGroup,
   cutFused,
   FusedCutScores,
   NEAREST_CUT_FLOOR,
@@ -2521,6 +2522,13 @@ export class HybridSearchService {
         this.logger.warn('RRF every list failed, using summed ranking');
         return { names, failed: true as const };
       }
+      const cutScores: FusedCutScores | undefined =
+        keywordRes.status === 'fulfilled' && vectorList !== undefined
+          ? {
+              keyword: keywordList ?? NO_LEXICAL_LIST_SCORES,
+              vector: vectorList,
+            }
+          : undefined;
       if (args.dedupe) {
         const fused = await this.fuseByService({
           args,
@@ -2534,6 +2542,7 @@ export class HybridSearchService {
           itemWeights,
           rankedLists,
           distance: args.distance,
+          cutScores,
         });
         return { ...fused, judges, names, plan };
       }
@@ -2561,13 +2570,6 @@ export class HybridSearchService {
         liftedItemWeights,
       );
       const kept = keptScored.map((e) => e.id);
-      const cutScores: FusedCutScores | undefined =
-        keywordRes.status === 'fulfilled' && vectorList !== undefined
-          ? {
-              keyword: keywordList ?? NO_LEXICAL_LIST_SCORES,
-              vector: vectorList,
-            }
-          : undefined;
       if (kept.length === 0) return { judges, names, cutScores, plan };
 
       let ordered = kept;
@@ -2649,8 +2651,11 @@ export class HybridSearchService {
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
     distance: number | undefined;
+    cutScores: FusedCutScores | undefined;
   }): Promise<{
     ids?: string[];
+    relevanceIds?: string[];
+    cutScores?: FusedCutScores;
     dedupe?: DedupeInfo;
     scores?: ReadonlyMap<string, number>;
     meters?: ReadonlyMap<string, number>;
@@ -2665,6 +2670,7 @@ export class HybridSearchService {
       distance,
       nameLift,
       nameLiftWeight,
+      cutScores,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
@@ -2771,6 +2777,7 @@ export class HybridSearchService {
     const followersByKey = new Map<string, string[]>();
     const capReach =
       coords !== undefined && (distance === undefined || distance <= 0);
+    const shownByKey = new Map<string, string>();
     const ids = orderedKeys.map((key) => {
       const found = copies?.get(key);
       const all = found?.docs ?? seenByKey.get(key) ?? [];
@@ -2806,6 +2813,7 @@ export class HybridSearchService {
       followersByKey.set(key, eligible);
       alsoAtByKey.set(key, eligible.length);
       for (const id of ordered) keyOfDoc.set(id, key);
+      shownByKey.set(key, shown);
       return shown;
     });
     const scores = new Map(
@@ -2814,6 +2822,9 @@ export class HybridSearchService {
     for (const [id, key] of keys) {
       if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
     }
+    const scoredDocs = new Map(
+      keptKeys.map((key) => [shownByKey.get(key)!, seenByKey.get(key) ?? []]),
+    );
     const meters =
       args.wantsMeters && coords && copies
         ? new Map(
@@ -2825,6 +2836,11 @@ export class HybridSearchService {
         : undefined;
     return {
       ids,
+      relevanceIds: [...scoredDocs.keys()],
+      cutScores: cutScores && {
+        keyword: bestPerGroup(cutScores.keyword, scoredDocs),
+        vector: bestPerGroup(cutScores.vector, scoredDocs),
+      },
       scores,
       ...(meters && { meters }),
       dedupe: {

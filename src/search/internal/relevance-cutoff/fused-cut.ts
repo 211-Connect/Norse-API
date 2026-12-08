@@ -41,6 +41,19 @@ export const scoredHits = (
   };
 };
 
+export const bestPerGroup = (
+  list: ListScores,
+  groups: ReadonlyMap<string, readonly string[]>,
+): ListScores => ({
+  ...list,
+  scores: new Map(
+    [...groups].flatMap(([id, members]) => {
+      const found = members.flatMap((m) => list.scores.get(m) ?? []);
+      return found.length > 0 ? [[id, Math.max(...found)] as const] : [];
+    }),
+  ),
+});
+
 const scoreIn = (list: ListScores | undefined, id: string): number => {
   if (!list) return 0;
   const score = list.scores.get(id);
