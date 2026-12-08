@@ -168,6 +168,11 @@ describe('V2SearchQueryDto', () => {
     expect(parse({}).dto.taxonomy).toEqual([]);
   });
 
+  it('upper-cases taxonomy codes so any typed case matches the index', () => {
+    const { dto } = parse({ taxonomy: 'bd-1800.2000,BD-1800.2000,Bd-5000' });
+    expect(dto.taxonomy).toEqual(['BD-1800.2000', 'BD-5000']);
+  });
+
   it('classify is not a request parameter (always on, Lucas 2026-11-18)', () => {
     expect(parse({ classify: 'off' }).dto).not.toHaveProperty('classify');
     expect(parse({ query: 'rent' }).dto).not.toHaveProperty('classify');

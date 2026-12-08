@@ -318,7 +318,8 @@ export class SearchResourcesQueryDto {
             String(code)
               .trim()
               .replace(/^["']+|["']+$/g, '')
-              .trim(),
+              .trim()
+              .toUpperCase(),
           )
           .filter(Boolean),
       ),
