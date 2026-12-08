@@ -2,6 +2,7 @@ import { RegionService } from 'src/region/internal';
 // `@arcjet/nest` ships ESM only; the guard decorator only needs the token.
 jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
 
+import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { createUsageMetricsServiceMock } from 'src/metrics/testing/usage-metrics-service.mock';
@@ -134,5 +135,53 @@ describe('SearchController', () => {
       'match_all',
       'error',
     );
+  });
+  // ISS-2915: the search ID is the request ID of the search call.
+  describe('x-search-id', () => {
+    const requestId = '01938f6a-7b2c-7d3e-8f40-123456789abc';
+    const withResponse = (extra: Record<string, unknown> = {}) => {
+      const setHeader = jest.fn();
+      const searchReq = {
+        ...req,
+        ...extra,
+        id: requestId,
+        res: { setHeader },
+      } as unknown as Request;
+      return { searchReq, setHeader };
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    beforeEach(() => {
+      jest
+        .spyOn(module.get(SearchService), 'searchResources')
+        .mockResolvedValue({
+          search: { hits: { total: { value: 0 }, hits: [] } },
+        } as never);
+    });
+
+    it('GET /search sets x-search-id to the request ID', async () => {
+      const { searchReq, setHeader } = withResponse();
+      await controller.getResources(
+        headers,
+        { query: 'housing', query_type: 'text' } as never,
+        searchReq,
+      );
+      expect(setHeader).toHaveBeenCalledWith('x-search-id', requestId);
+    });
+
+    it('POST /search sets x-search-id to the request ID', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const { searchReq, setHeader } = withResponse({
+        headers: { 'content-type': 'application/json' },
+      });
+      await controller.getResourcesPost(
+        headers,
+        { query: 'housing', query_type: 'text' } as never,
+        {} as never,
+        searchReq,
+      );
+      expect(setHeader).toHaveBeenCalledWith('x-search-id', requestId);
+    });
   });
 });

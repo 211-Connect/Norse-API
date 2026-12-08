@@ -63,6 +63,8 @@ import {
 } from '../metrics/usage-metrics.service';
 import { Request } from 'express';
 import { V1_AND_LEGACY } from '../common/versioning/api-version';
+import { setSearchIdHeader } from '../common/request-id/request-id';
+import { SEARCH_RESPONSE_HEADERS } from '../common/swagger/response-headers';
 
 // Shared Swagger descriptions for params documented identically on both the GET
 // and POST /search handlers — kept here so the two endpoints can't drift.
@@ -227,6 +229,7 @@ export class SearchController {
   @ApiResponse({
     status: 200,
     type: SearchResponseDto,
+    headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiHeader({
     name: 'accept-language',
@@ -253,6 +256,7 @@ export class SearchController {
     @Req() req: Request,
   ): Promise<SearchResponse> {
     try {
+      setSearchIdHeader(req);
       return this.trackSearch(
         req,
         searchTypeFor(query.query_type, query.query),
@@ -288,6 +292,7 @@ export class SearchController {
     status: 200,
     description: 'Search resources (POST)',
     type: SearchResponseDto,
+    headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiHeader({
     name: 'accept-language',
@@ -409,6 +414,7 @@ export class SearchController {
       throw new BadRequestException('Content-Type must be application/json');
     }
 
+    setSearchIdHeader(req);
     return this.trackSearch(
       req,
       searchTypeFor(query.query_type, query.query),

@@ -39,6 +39,8 @@ in the frontend repo). This means:
 
 ## Request lifecycle (order matters)
 
+0. `requestIdMiddleware` (all requests, first in `configureHttp`) — sets `req.id` and
+   `x-request-id` (a UUIDv7) — see [docs/observability.md](docs/observability.md#request-and-search-ids).
 1. `ServiceProviderMiddleware` (all routes) — attaches `req.cacheService`, `req.configService`.
 2. `TenantMiddleware` (only controllers registered in [src/app.module.ts](src/app.module.ts)) —
    validates `x-tenant-id` (must be a UUID) and, if present, that `?tenant_id=` matches it.
