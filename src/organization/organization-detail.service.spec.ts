@@ -4,6 +4,7 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { OrganizationDetailService } from './organization-detail.service';
 import { Organization } from 'src/common/schemas/organization.schema';
 import { Redirect } from 'src/common/schemas/redirect.schema';
+import { EXCLUDE_WRITER_SYNC_STAGE } from 'src/common/schemas/writer-sync';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 
 describe('OrganizationDetailService', () => {
@@ -303,6 +304,22 @@ describe('OrganizationDetailService', () => {
     }
   });
 
+  it('drops _sync in every lookup query', async () => {
+    aggregateExec.mockResolvedValue([]);
+    mockRedirectModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+
+    await expect(service.findById(orgId, { headers })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+
+    expect(seenPipelines.length).toBeGreaterThan(0);
+    for (const pipeline of seenPipelines) {
+      expect(pipeline).toContainEqual(EXCLUDE_WRITER_SYNC_STAGE);
+    }
+  });
+
   it("refuses an organization the caller's tenant does not own", async () => {
     aggregateExec.mockResolvedValue([]);
     mockRedirectModel.findById.mockReturnValue({
@@ -351,6 +368,14 @@ describe('OrganizationDetailService', () => {
         tenant_id: tenantId,
         'services.SERVICE_AT_LOCATIONS.ID': salId,
       });
+    });
+
+    it('drops _sync in the query', async () => {
+      aggregateExec.mockResolvedValueOnce([buildOrg()]);
+
+      await service.findByServiceAtLocation(salId, { headers });
+
+      expect(seenPipelines[0]).toContainEqual(EXCLUDE_WRITER_SYNC_STAGE);
     });
 
     it('throws NotFound for an unknown SAL with no fallback or redirect lookup', async () => {
