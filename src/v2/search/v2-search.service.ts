@@ -6,6 +6,7 @@ import { HeadersDto } from 'src/common/dto/headers.dto';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import {
   EarlyTownSignals,
+  FusionPlan,
   HybridSearchResult,
   HybridSearchService,
   isBoostableUrgency,
@@ -242,6 +243,15 @@ export function tenantHotlines(
 const NO_TOWN_SIGNALS: EarlyTownSignals = { wordDocs: null };
 
 type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
+
+const WEAK_TEXT_WEIGHT = 0.25;
+
+function fusionPlanOf(weak: boolean, picked: boolean): FusionPlan {
+  if (!weak) return { textWeight: 1, cut: 'always' };
+  return picked
+    ? { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' }
+    : { textWeight: 1, cut: 'unless_empty' };
+}
 
 /** The texts of a result page's top hits. */
 export function topTexts(response: {
@@ -613,9 +623,10 @@ export class V2SearchService {
     for (const code of decision.boost_needs) {
       const tier = isTier1(code) ? 'tier1' : isTier2(code) ? 'tier2' : null;
       if (!tier) continue;
-      const score = callerNeeds.includes(code) ? 1 : scores[code];
+      const picked = callerNeeds.includes(code);
+      const score = picked ? 1 : scores[code];
       if (typeof score !== 'number') continue;
-      needScores.push({ code, tier, score });
+      needScores.push({ code, tier, score, ...(picked && { picked }) });
     }
     return {
       signals,
@@ -709,8 +720,8 @@ export class V2SearchService {
     const hasText = text.trim().length > 0;
     const lang = headers['accept-language'] || 'en';
 
-    // Only caller-sent needs make blocks; a model guess never does. N-X never
-    // makes a block. They never filter (Lucas 2026-11-12).
+    // Only caller-sent needs count as picks. N-X is not a pick. Needs never
+    // filter (Lucas 2026-11-12).
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 
@@ -834,6 +845,18 @@ export class V2SearchService {
       ...(resolution && { 'v2.typed_town': resolution.kind }),
     });
 
+    const isWeak = (
+      judges: HybridSearchResult['judges'],
+      crisisPinned: boolean,
+    ) =>
+      rules.isWeakMatch({
+        req: rulesRequest,
+        signals,
+        ai: aiClassification,
+        judges: judges ?? null,
+        has_content_word_raw: contentWords(text, lang).length > 0,
+      }) && !(crisisPinned && callerNeeds.length === 0);
+
     const hybridCall: HybridCall = {
       ...retrievalOptions,
       ...(early && { early }),
@@ -847,22 +870,24 @@ export class V2SearchService {
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
       nullCountsWithoutNeedTags: true,
+      fusionPlanFor: (judges, crisisPinned) =>
+        fusionPlanOf(isWeak(judges, crisisPinned), callerNeeds.length > 0),
     };
-    // The text-free second call (weak match) starts from this call minus the
-    // early handle: the early stage was built for the text query.
-    // The text-free second calls (weak match) drop every boost: needScores
-    // is set to [] below and the urgency boost is left out here (ISS-2867).
+    // The weak-match count call starts from this call minus the text-only
+    // parts and every boost (ISS-2867).
     const {
       early: _early,
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
+      fusionPlanFor: _fusionPlanFor,
       ...withoutEarly
     } = hybridCall;
     void _early;
     void _urgencyBoost;
     void _crisisPins;
     void _nameWords;
+    void _fusionPlanFor;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
     );
@@ -884,16 +909,8 @@ export class V2SearchService {
 
     // Weak match (ISS-2796, Lucas 2026-11-18): the text found nothing the
     // judges trust. Not weak when the search returned no judges.
-    const crisisPinsApplied = (crisisPinned ?? []).length > 0;
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
-    const weak =
-      rules.isWeakMatch({
-        req: rulesRequest,
-        signals,
-        ai: aiClassification,
-        judges: judges ?? null,
-        has_content_word_raw: contentWords(text, lang).length > 0,
-      }) && !(crisisPinsApplied && callerNeeds.length === 0);
+    const weak = isWeak(judges, (crisisPinned ?? []).length > 0);
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
@@ -930,50 +947,8 @@ export class V2SearchService {
       counts = { total: 0, by_code: null };
       if (closest) {
         weakRanked = true;
-        if ((firstResponse.search.hits.hits ?? []).length > 0) {
-          response = firstResponse;
-          counts = { total: countedTotal(first), by_code: null };
-        } else {
-          try {
-            const fallback = await withSpan('v2.retrieval.weak_fallback', () =>
-              this.runSearch(
-                {
-                  ...withoutEarly,
-                  query: {
-                    ...hybridCall.query,
-                    relevance_cutoff: 'off',
-                  } as SearchResourcesQueryDto,
-                  needScores: [],
-                  selectedNeeds: undefined,
-                  countCodes: undefined,
-                },
-                headers,
-              ),
-            );
-            const {
-              needCounts: _fn,
-              judges: _fj,
-              totalCounted: _ft,
-              needCountsFailed: _fc,
-              nameClaim: _fnc,
-              ...fallbackResponse
-            } = fallback;
-            void _fn;
-            void _fj;
-            void _ft;
-            void _fc;
-            void _fnc;
-            response = fallbackResponse;
-            partial ||= isPartial(fallback);
-            counts = { total: countedTotal(fallback), by_code: null };
-          } catch (error) {
-            totalLogger.warn(
-              `weak-match fallback failed: ${(error as Error).message}`,
-            );
-            partial = true;
-            counts = { total: null, by_code: null };
-          }
-        }
+        response = firstResponse;
+        counts = { total: countedTotal(first), by_code: null };
       }
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
@@ -1000,40 +975,6 @@ export class V2SearchService {
           by_code: second.needCounts ?? null,
         };
       }
-    } else if (weak) {
-      // The caller picked needs after a weak match: the text is dropped and
-      // the need tags decide (hard filter).
-      const second = await withSpan('v2.retrieval.weak_pick', () =>
-        this.runSearch(
-          {
-            ...withoutEarly,
-            query: {
-              ...hybridCall.query,
-              query: '',
-              relevance_cutoff: 'off',
-            } as SearchResourcesQueryDto,
-            needScores: [],
-            needFilter: callerNeeds,
-          },
-          headers,
-        ),
-      );
-      const {
-        needCounts: secondCounts,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        judges: _j,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        totalCounted: _tc2,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        serviceTotal: _st2,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        needCountsFailed: _cf2,
-        ...secondResponse
-      } = second;
-      response = secondResponse;
-      groupedBy = undefined;
-      partial ||= isPartial(second);
-      counts = { total: countedTotal(second), by_code: secondCounts ?? null };
     }
 
     // Question rule v1: what the returned hits say about the query. Only the
@@ -1049,7 +990,7 @@ export class V2SearchService {
     // decided that it was weak.
     const nameFailed = orgWords.length > 0 && nameClaim?.status !== 'ok';
     // No text (browse): no match; finalize reads it as `spread`.
-    // A pick after a weak match dropped the text: the page says nothing about it.
+    // A pick after a weak match: the picks lead, so the page says nothing about the text.
     const weakPick = weak && callerNeeds.length > 0;
     if (hasText && !weakPick) {
       match = matchOf({
