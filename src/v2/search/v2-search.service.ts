@@ -352,8 +352,12 @@ function rankingText(
   lang: string,
 ): string {
   if (resolution?.kind !== 'apply') return text;
-  const rest = withoutTownText(text, resolution.matched_text);
-  return contentWords(rest, lang).length > 0 ? rest : text;
+  const rest = withoutTownText(
+    text,
+    resolution.matched_text,
+    resolution.region.state,
+  );
+  return hasContentWord(rest, lang) ? rest : text;
 }
 
 function locationFields(

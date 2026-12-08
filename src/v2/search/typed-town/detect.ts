@@ -53,8 +53,13 @@ export function queryWords(text: string): string[] {
   return (foldName(text).match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, MAX_WORDS);
 }
 
-export function withoutTownText(text: string, matchedText: string): string {
+export function withoutTownText(
+  text: string,
+  matchedText: string,
+  stateCode?: string,
+): string {
   const town = matchedText.split(' ');
+  const state = stateCode?.toLowerCase();
   const tokens = text.split(/\s+/).filter(Boolean);
   const words = tokens.flatMap((token, at) =>
     queryWords(token).map((word) => ({ word, at })),
@@ -63,6 +68,8 @@ export function withoutTownText(text: string, matchedText: string): string {
   for (let i = 0; i + town.length <= words.length; i++) {
     if (town.every((word, k) => words[i + k].word === word)) {
       town.forEach((_, k) => dropped.add(i + k));
+      const next = i + town.length;
+      if (state && words[next]?.word === state) dropped.add(next);
     }
   }
   return tokens

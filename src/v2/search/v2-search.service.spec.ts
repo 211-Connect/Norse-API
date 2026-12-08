@@ -3557,14 +3557,19 @@ describe('V2SearchService typed town (G6)', () => {
       }
     });
 
-    it('keeps the whole text when only the town carries meaning', async () => {
-      const { service, searchHybrid } = build({
-        typedTown: typed(apply),
-        getSummaries: jest.fn().mockResolvedValue([spokane]),
-      });
-      await service.search({ headers, query: dto({ query: 'in Spokane' }) });
-      expect(searchHybrid.mock.calls[0][0].query.query).toBe('in spokane');
-    });
+    it.each(['in Spokane', 'ok Spokane'])(
+      'keeps the whole text when only the town carries meaning: %p',
+      async (text) => {
+        const { service, searchHybrid } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        await service.search({ headers, query: dto({ query: text }) });
+        expect(searchHybrid.mock.calls[0][0].query.query).toBe(
+          text.toLowerCase(),
+        );
+      },
+    );
 
     it('keeps an organization named after its town in the text when the town is only offered', async () => {
       const { service, searchHybrid } = build({

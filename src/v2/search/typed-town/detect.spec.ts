@@ -420,3 +420,14 @@ describe('withoutTownText', () => {
     expect(withoutTownText(text, town)).toBe(left);
   });
 });
+
+describe('withoutTownText with the Region state', () => {
+  it.each([
+    ['food pantry auburn wa', 'food pantry'],
+    ['Auburn, WA food pantry', 'food pantry'],
+    ['Auburn, WA', ''],
+    ['wa food in auburn', 'wa food in'],
+  ])('drops the state code that follows the town in %p', (text, rest) => {
+    expect(withoutTownText(text, 'auburn', 'WA')).toBe(rest);
+  });
+});
