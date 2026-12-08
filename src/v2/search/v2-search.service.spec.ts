@@ -3521,7 +3521,7 @@ describe('V2SearchService typed town (G6)', () => {
   });
 
   describe('typed town', () => {
-    it('applies the town: area region, centroid coords, same classify text', async () => {
+    it('applies the town: area region, caller coords kept, same classify text', async () => {
       const town = typed(apply);
       const getSummaries = jest.fn().mockResolvedValue([spokane]);
       const { service, searchHybrid, classify, startEarlyRetrieval } = build({
@@ -3545,7 +3545,7 @@ describe('V2SearchService typed town (G6)', () => {
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg.area.regionIds).toEqual(['place:5367000']);
       expect(arg.query.region).toEqual(['place:5367000']);
-      expect(arg.query.coords).toEqual([-117.42, 47.65]);
+      expect(arg.query.coords).toEqual([-120, 47]);
       expect(getSummaries).toHaveBeenCalledWith(['place:5367000']);
       expect(startEarlyRetrieval).not.toHaveBeenCalled();
       expect(classify.mock.calls[0][0]).toBe(modelText('Food bank  Spokane?'));
@@ -3556,6 +3556,39 @@ describe('V2SearchService typed town (G6)', () => {
       });
       expect(res).not.toHaveProperty('location_note');
       expect(res.intent.query).toBe('Food bank  Spokane?');
+    });
+
+    it('sets no search point for a typed town', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({ query: 'food in Spokane' });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.region).toEqual(['place:5367000']);
+        expect(arg.query.coords).toBeUndefined();
+      }
+    });
+
+    it('drops a saved distance over the area limit instead of a 400', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({ query: 'food in Spokane', distance: 150 });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.distance).toBe(0);
+      }
     });
 
     it('ranks without the typed town, on the list and on the pins', async () => {
@@ -3604,20 +3637,6 @@ describe('V2SearchService typed town (G6)', () => {
       const [arg] = searchHybrid.mock.calls[0];
       expect(arg.query.query).toBe('spokane food bank');
       expect(arg.nameWords).toContain('spokane');
-    });
-
-    it('applies a Region with no centroid by dropping the caller coords', async () => {
-      const { centroid: _centroid, ...flat } = spokane;
-      void _centroid;
-      const { service, searchHybrid } = build({
-        typedTown: typed({ ...apply, region: flat }),
-        getSummaries: jest.fn().mockResolvedValue([flat]),
-      });
-      await service.search({
-        headers,
-        query: dto({ query: 'food spokane', coords: [-120, 47] }),
-      });
-      expect(searchHybrid.mock.calls[0][0].query.coords).toBeUndefined();
     });
 
     it('town=off: no lookup, a caller location is the source', async () => {
@@ -3742,7 +3761,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
       const call = searchHybrid.mock.calls[0][0];
       expect(call).not.toHaveProperty('early');
-      expect(call.query.coords).toEqual([-117.42, 47.65]);
+      expect(call.query.coords).toEqual([-122.3, 47.6]);
       expect(call.area).toBeDefined();
     });
 
@@ -3883,7 +3902,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(town.resolve).toHaveBeenCalledTimes(1);
       const query = searchPins.mock.calls[0][0].query;
       expect(query.region).toEqual(['place:5367000']);
-      expect(query.coords).toEqual([-117.42, 47.65]);
+      expect(query.coords).toEqual([-120, 47]);
       expect(query).not.toHaveProperty('town');
     });
 

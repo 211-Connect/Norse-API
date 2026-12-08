@@ -2116,7 +2116,7 @@
             "description": "Postal code of the state."
           },
           "centroid": {
-            "description": "A representative point. When the Region applies, the search uses it as `coords`.",
+            "description": "A representative point. The search does not use it as `coords`.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/LatLngDto"

@@ -45,6 +45,7 @@ import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
+import { MAX_AREA_DISTANCE_MI } from 'src/search/internal/area/area-match';
 import {
   noteDegraded,
   runTrackingDegraded,
@@ -332,17 +333,16 @@ function safeForEmergency(
   return emergency ? offerInstead(resolution) : resolution;
 }
 
-/** The query the search runs: a typed town replaces `region` and `coords`. */
+/** The query the search runs: a typed town replaces `region`. */
 function withTown(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
 ): V2SearchQueryDto {
   if (resolution?.kind !== 'apply') return dto;
-  const { centroid } = resolution.region;
   return {
     ...dto,
     region: [resolution.region.id],
-    coords: centroid ? [centroid.lng, centroid.lat] : undefined,
+    ...(dto.distance > MAX_AREA_DISTANCE_MI && { distance: 0 }),
   };
 }
 
