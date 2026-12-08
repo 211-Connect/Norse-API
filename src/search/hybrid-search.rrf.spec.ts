@@ -814,7 +814,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
 
   describe('graded eligibility demote', () => {
-    const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }];
+    const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 1 }];
     const FOD = { sune_need_weights: { 'N-FOD-01': 0.95 } };
     const hivOnly = {
       elig_status: 'labelled',
