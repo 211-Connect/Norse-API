@@ -83,9 +83,10 @@ export class PrintableDirectoryDefaultQueryConfigDto {
     description:
       'Region the directory is scoped to (`region` on GET /search), for an ' +
       'area default location such as a county or city. When set, query ' +
-      'sources without their own location search this Region and `radius` ' +
-      'is not applied; `coords` is then only the origin for distance sort. ' +
-      'See docs/area-search.md.',
+      'sources without their own location search this Region, and `radius` ' +
+      'is miles past its outline (at most 100; null searches the Region ' +
+      'only); `coords` is then only the origin for distance sort. See ' +
+      'docs/area-search.md.',
   })
   @IsOptional()
   @IsString()
@@ -95,8 +96,11 @@ export class PrintableDirectoryDefaultQueryConfigDto {
   @ApiPropertyOptional({
     enum: AREA_MATCH_VALUES,
     nullable: true,
+    deprecated: true,
     description:
-      '`area_match` for `regionId` searches. Null: the tenant default from the CMS.',
+      'Deprecated and ignored (sending it adds a `Deprecation: true` ' +
+      'response header); kept so older clients still validate. Area searches ' +
+      'list resources serving or located in the Region.',
   })
   @IsOptional()
   @IsIn(AREA_MATCH_VALUES)

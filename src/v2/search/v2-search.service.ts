@@ -41,7 +41,7 @@ import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
@@ -386,6 +386,7 @@ export class V2SearchService {
     private readonly hybridSearch: HybridSearchService,
     private readonly tenantConfig: TenantConfigService,
     private readonly regionService: RegionService,
+    private readonly regionReach: RegionReachService,
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
     private readonly answerCache: V2AnswerCache,
@@ -794,6 +795,7 @@ export class V2SearchService {
     const { area, resolved } = await resolveArea(
       searchQuery,
       this.regionService,
+      this.regionReach,
       async () => searchConfig,
       { rankingVersion: 'v2' },
     );
@@ -813,7 +815,11 @@ export class V2SearchService {
     const hybridCall: HybridCall = {
       ...retrievalOptions,
       ...(early && { early }),
-      ...(area && { area }),
+      // The area carries `distance`; ranking stays the same at every radius.
+      ...(area && {
+        area,
+        query: { ...retrievalOptions.query, distance: 0 },
+      }),
       needScores,
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),

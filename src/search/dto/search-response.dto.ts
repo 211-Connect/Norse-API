@@ -3,8 +3,8 @@ import { Geometry } from 'geojson';
 import { ShardsInfo } from '../types';
 import { RegionSummaryDto } from 'src/region/internal';
 import {
-  AREA_MATCH_VALUES,
-  AreaMatch,
+  RADIUS_MATCH_VALUES,
+  RadiusMatch,
   UNLOCATED_VALUES,
   Unlocated,
 } from '../internal/area/area-match';
@@ -299,10 +299,20 @@ export class ResolvedLocationDto {
   regions: RegionSummaryDto[];
 
   @ApiProperty({
-    enum: AREA_MATCH_VALUES,
-    description: 'The `area_match` applied: as sent, else the tenant default.',
+    description:
+      'Miles past the outline that were searched; 0 for the area only. Draw ' +
+      'the grown outline with `GET /regions/:id?distance=`.',
+    example: 10,
   })
-  area_match: AreaMatch;
+  distance: number;
+
+  @ApiProperty({
+    enum: RADIUS_MATCH_VALUES,
+    description:
+      'What the radius reached: as sent, else the tenant default. Applies ' +
+      'only when `distance` > 0.',
+  })
+  radius_match: RadiusMatch;
 
   @ApiProperty({
     enum: UNLOCATED_VALUES,
