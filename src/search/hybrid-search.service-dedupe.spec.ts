@@ -941,7 +941,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       const [near, far] = addGroup('G', 2, 10);
       keywordScores[near] = 1;
       keywordScores[far] = 100;
-      keyword = [...strong, far, near];
+      const weak = manyServices(4, 1, 'w');
+      keyword = [...strong, far, near, ...weak];
       vector = [];
 
       const response = await run({
