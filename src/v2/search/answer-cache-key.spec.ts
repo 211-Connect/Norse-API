@@ -5,6 +5,7 @@ import {
   AnswerCacheRequest,
   answerCacheKey,
 } from './answer-cache-key';
+import { ELIGIBILITY_DEMOTE } from '../rules/config';
 
 const base = (): AnswerCacheRequest => ({
   headers: {
@@ -35,7 +36,7 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 3', () => {
+  it('uses key version 4', () => {
     expect(ANSWER_CACHE_KEY_VERSION).toBe(4);
   });
 
@@ -99,6 +100,42 @@ describe('answerCacheKey', () => {
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
   });
+
+  it.each(['step', 'floor'] as const)(
+    'changes with the eligibility demote %s',
+    (field) => {
+      const before = answerCacheKey(base());
+      const saved = ELIGIBILITY_DEMOTE[field];
+      ELIGIBILITY_DEMOTE[field] = saved / 2;
+      try {
+        expect(answerCacheKey(base())).not.toBe(before);
+      } finally {
+        ELIGIBILITY_DEMOTE[field] = saved;
+      }
+    },
+  );
+
+  it.each(['CHILD_MAX_BELOW', 'OLDER_MIN'])(
+    'changes when %s changes',
+    (name) => {
+      const digestWith = (over: Record<string, number>): string => {
+        let digest = '';
+        try {
+          jest.isolateModules(() => {
+            jest.doMock('../rules/eligibility-settings', () => ({
+              ...jest.requireActual('../rules/eligibility-settings'),
+              ...over,
+            }));
+            digest = require('./answer-cache-key').eligibilityDemoteDigest();
+          });
+        } finally {
+          jest.dontMock('../rules/eligibility-settings');
+        }
+        return digest;
+      };
+      expect(digestWith({ [name]: 1 })).not.toBe(digestWith({ [name]: 2 }));
+    },
+  );
 
   describe('town', () => {
     it('keeps the key of a request with no town field', () => {

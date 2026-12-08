@@ -1,10 +1,13 @@
 import { SearchClassificationResponse } from 'src/ml-broker/ml-broker-http.service';
 import { EmergencySignal, RulesSignals } from '../rules/types';
+import { EligibilitySignal, eligibilityOf } from './eligibility-signal';
 
 export interface ClassifyResult {
   signals: RulesSignals;
   scores: Record<string, number>;
   modelVersion: string | null;
+  /** Not in RulesSignals: the rules engine never reads it. */
+  eligibility: EligibilitySignal;
 }
 
 const orUndefined = <T>(value: T | null | undefined): T | undefined =>
@@ -57,5 +60,6 @@ export function toRulesSignals(
     scores,
     modelVersion:
       typeof body.model_version === 'string' ? body.model_version : null,
+    eligibility: eligibilityOf(body),
   };
 }

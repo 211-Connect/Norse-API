@@ -27,7 +27,12 @@ import {
   SearchSource,
 } from './dto/search-response.dto';
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
-import { CUTOFFS } from 'src/v2/rules/config';
+import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
+import {
+  ELIGIBILITY_SOURCE_FIELDS,
+  EligibilityFields,
+  eligibilityWeights,
+} from './internal/eligibility-demote';
 import {
   NAME_SOURCE,
   NameClaim,
@@ -441,6 +446,12 @@ type HybridSearchOptions = {
    * changes.
    */
   nameWords?: string[];
+  /**
+   * v2 only. The setting values of the eligibility groups the query named
+   * (an empty list: named none). Present: services that serve only an unnamed
+   * group lose vote in the taxonomy and need lists. Absent: no demote.
+   */
+  eligibility?: { values: string[]; unavailable?: boolean };
 };
 
 /**
@@ -692,6 +703,8 @@ interface PredictedTaxonomy {
   name: string;
   score: number;
 }
+
+const LABELLED_DOCS_TTL_MS = 60_000;
 
 @Injectable()
 export class HybridSearchService {
@@ -1602,6 +1615,7 @@ export class HybridSearchService {
           keyword,
           needs: boostActive ? boostTerms : [],
           nameWords: options.nameWords,
+          eligibility: options.eligibility,
           earlyLists,
           coords,
           nearYou,
@@ -2221,6 +2235,7 @@ export class HybridSearchService {
     keyword: boolean;
     needs: NeedScore[];
     nameWords?: string[];
+    eligibility?: { values: string[]; unavailable?: boolean };
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
     nearYou: boolean;
@@ -2316,8 +2331,20 @@ export class HybridSearchService {
       if (keywordRes.status === 'fulfilled') {
         names = keywordList?.names ?? { state: 'skipped', hits: [] };
       }
-      const taxonomyList = valueOf(taxonomyRes);
-      const needList = valueOf(needRes);
+      const rawTaxonomyList = valueOf(taxonomyRes);
+      const rawNeedList = valueOf(needRes);
+      const eligibilityById = await this.eligibilityWeightsFor(args, [
+        ...(rawTaxonomyList?.ids ?? []),
+        ...(rawNeedList?.ids ?? []),
+      ]);
+      const taxonomyList = this.withEligibilityWeights(
+        rawTaxonomyList,
+        eligibilityById,
+      );
+      const needList = this.withEligibilityWeights(
+        rawNeedList,
+        eligibilityById,
+      );
 
       // Judges only when the keyword and the vector list both fully succeeded. No
       // lexical clause sends no keyword list: that is a success with top 0.
@@ -2826,6 +2853,114 @@ export class HybridSearchService {
       }
     }
     return found;
+  }
+
+  /**
+   * The eligibility vote weights (ADR 0042) of the services in the taxonomy
+   * and need lists. Only when the call carries `eligibility`. Unknown stays
+   * safe: no ids, no labelled documents in the index, or a failed read, gives
+   * no weights (a failed read also marks the response degraded). When the
+   * ml-broker eligibility answer failed (`unavailable`), no weight applies;
+   * the response is degraded only if a read service has an eligibility card.
+   */
+  private async eligibilityWeightsFor(
+    args: {
+      index: string;
+      preference: string;
+      eligibility?: { values: string[]; unavailable?: boolean };
+    },
+    candidates: string[],
+  ): Promise<ReadonlyMap<string, number>> {
+    const ids = [...new Set(candidates)];
+    if (!args.eligibility || ids.length === 0) return new Map();
+    return withSpan('hybrid.eligibility_fields', async (span) => {
+      span.setAttribute('hybrid.eligibility.ids', ids.length);
+      if (!(await this.indexHasLabelledDocs(args.index))) {
+        span.setAttribute('hybrid.eligibility.skipped', true);
+        return new Map<string, number>();
+      }
+      try {
+        const res = await this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_eligibility_fields',
+          () =>
+            this.elasticsearchService.search<EligibilityFields>({
+              index: args.index,
+              preference: args.preference,
+              size: ids.length,
+              track_total_hits: false,
+              _source: [...ELIGIBILITY_SOURCE_FIELDS],
+              query: { ids: { values: ids } },
+            }),
+        );
+        const fields = new Map<string, EligibilityFields | undefined>(
+          res.hits.hits.map((h) => [h._id as string, h._source]),
+        );
+        if (args.eligibility.unavailable) {
+          if ([...fields.values()].some((f) => f?.elig_restrictions?.length)) {
+            noteDegraded();
+          }
+          return new Map<string, number>();
+        }
+        const weights = eligibilityWeights(
+          fields,
+          args.eligibility.values,
+          ELIGIBILITY_DEMOTE,
+        );
+        this.logger.debug(`eligibility demoted: ${weights.size}`);
+        return weights;
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(
+          `Eligibility fields read failed, lists unchanged: ${(error as Error).message}`,
+        );
+        return new Map<string, number>();
+      }
+    });
+  }
+
+  private readonly labelledDocsByIndex = new Map<
+    string,
+    { at: number; has: boolean }
+  >();
+
+  /** One count per index and minute; a failed count reads as "has labelled". */
+  private async indexHasLabelledDocs(index: string): Promise<boolean> {
+    const cached = this.labelledDocsByIndex.get(index);
+    if (cached && Date.now() - cached.at < LABELLED_DOCS_TTL_MS) {
+      return cached.has;
+    }
+    try {
+      const { count } = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_eligibility_labelled_count',
+        () =>
+          this.elasticsearchService.count({
+            index,
+            query: { term: { elig_status: 'labelled' } },
+          }),
+      );
+      const has = count > 0;
+      this.labelledDocsByIndex.set(index, { at: Date.now(), has });
+      return has;
+    } catch {
+      return true;
+    }
+  }
+
+  private withEligibilityWeights(
+    list: RankedList | undefined,
+    weights: ReadonlyMap<string, number>,
+  ): RankedList | undefined {
+    if (!list || weights.size === 0) return list;
+    const itemWeights = new Map(list.itemWeights);
+    for (const id of list.ids) {
+      const demote = weights.get(id);
+      if (demote !== undefined) {
+        itemWeights.set(id, (itemWeights.get(id) ?? 1) * demote);
+      }
+    }
+    return { ...list, itemWeights };
   }
 
   /**
