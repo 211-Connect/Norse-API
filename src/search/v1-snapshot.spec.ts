@@ -3,7 +3,7 @@ import { join } from 'path';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -177,6 +177,10 @@ describe('v1 search snapshot (ES request and response body)', () => {
         {
           provide: RegionService,
           useValue: { getSummaries: jest.fn(async () => []) },
+        },
+        {
+          provide: RegionReachService,
+          useValue: { reachOf: jest.fn(async () => null) },
         },
       ],
     }).compile();
