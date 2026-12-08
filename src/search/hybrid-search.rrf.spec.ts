@@ -926,6 +926,16 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(response.judges).toBeUndefined();
     });
 
+    it('pinned-first orders the browse list, not the fused page', async () => {
+      searchConfig = { pinned_resources_mode: 'top' };
+      await run(browse, extra);
+      const tiered = requests.filter((r) =>
+        JSON.stringify(r.sort ?? []).includes('"pinned"'),
+      );
+      expect(tiered).toHaveLength(1);
+      expect(tiered[0]).not.toBe(page());
+    });
+
     it('a browse with no picks does not fuse', async () => {
       await run(browse);
       expect(page().query.pinned).toBeUndefined();

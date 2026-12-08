@@ -698,8 +698,8 @@ export class V2SearchService {
     const hasText = text.trim().length > 0;
     const lang = headers['accept-language'] || 'en';
 
-    // Only caller-sent needs make blocks; a model guess never does. N-X never
-    // makes a block. They never filter (Lucas 2026-11-12).
+    // Only caller-sent needs count as picks. N-X is not a pick. Needs never
+    // filter (Lucas 2026-11-12).
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
 

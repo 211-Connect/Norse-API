@@ -1787,7 +1787,10 @@ export class HybridSearchService {
       limit: limit || 25,
       window,
       aggs,
-      pinnedMode: rankingPinnedMode,
+      pinnedMode:
+        !queryStr.trim() && fusedIds !== undefined
+          ? 'ignore'
+          : rankingPinnedMode,
       sort,
       extraShould: needShould,
       wordRarity,

@@ -191,7 +191,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -519,7 +519,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -865,7 +865,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
