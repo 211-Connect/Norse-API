@@ -54,6 +54,7 @@ const DEFAULT_UNIVERSE = ['a', 'b', 'c', 'x', 'solo'];
 const COORDS = [-87.6, 41.9];
 
 describe('HybridSearchService - service dedupe (service fold)', () => {
+  let keywordScores: Record<string, number> = {};
   let service: HybridSearchService;
   let requests: any[];
   let followersMode: 'ok' | 'reject' | 'missing';
@@ -211,6 +212,10 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
             hits: ids.map((id, i) => ({
               _id: id,
               ...(i === 0 && { _score: 5 }),
+              ...(kind === 'keyword' &&
+                keywordScores[id] !== undefined && {
+                  _score: keywordScores[id],
+                }),
               ...(withKey && { _source: sourceOf(id, true) }),
             })),
           },
@@ -356,6 +361,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
   beforeEach(async () => {
     DOCS = { ...BASE_DOCS };
+    keywordScores = {};
     mockServiceLift.mockReset();
     mockServiceLift.mockReturnValue([]);
     followersMode = 'ok';
@@ -901,6 +907,49 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         }
         expect(groupKeyOfDoc!.has('Gfar')).toBe(false);
       });
+    });
+  });
+
+  describe('relevance cut on the grouped fused search', () => {
+    const manyServices = (count: number, score: number, prefix: string) =>
+      Array.from({ length: count }, (_, i) => {
+        const [id] = addGroup(`${prefix}${i}x`, 1, 100);
+        keywordScores[id] = score;
+        return id;
+      });
+
+    it('drops the weak services the cut reports as dropped', async () => {
+      universe = [];
+      const strong = manyServices(21, 100, 's');
+      const weak = manyServices(4, 1, 'w');
+      keyword = [...strong, ...weak];
+      vector = [];
+
+      const response = await run({ relevance_cutoff: 'on' });
+
+      expect(ids(response).sort()).toEqual([...strong].sort());
+      expect(response.relevance_cutoff).toMatchObject({
+        applied: true,
+        kept: 21,
+        matched_before_cutoff: 25,
+      });
+    });
+
+    it('scores a service by its best location, not the shown one', async () => {
+      universe = [];
+      const strong = manyServices(21, 100, 's');
+      const [near, far] = addGroup('G', 2, 10);
+      keywordScores[near] = 1;
+      keywordScores[far] = 100;
+      keyword = [...strong, far, near];
+      vector = [];
+
+      const response = await run({
+        relevance_cutoff: 'on',
+        coords: COORDS,
+      });
+
+      expect(leaders(response).map((h) => h._id)).toContain(near);
     });
   });
 });
