@@ -191,7 +191,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     type: [String],
     description:
       'Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a ' +
-      'comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.',
+      'comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.',
     example: ['N-HOU-02'],
   })
   @IsOptional()
