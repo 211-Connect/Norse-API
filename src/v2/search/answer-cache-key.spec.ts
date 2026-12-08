@@ -121,10 +121,4 @@ describe('answerCacheKey', () => {
       expect(new Set(keys).size).toBe(keys.length);
     });
   });
-
-  it('keeps the keyword-hit-only pins answer apart from the page answer', () => {
-    expect(
-      answerCacheKey({ ...base(), crisisPinsOnlyOnKeywordHit: true }),
-    ).not.toBe(answerCacheKey(base()));
-  });
 });

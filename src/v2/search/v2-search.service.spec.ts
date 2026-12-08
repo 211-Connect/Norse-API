@@ -3200,47 +3200,6 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     });
   });
 
-  describe('keyword-floor-only crisis pins (printable directory)', () => {
-    const emergency = (floor_hit: boolean) =>
-      okResult(
-        {},
-        {
-          signals: {
-            needs: { status: 'ok', scores: {} },
-            emergency: { status: 'ok', score: 0.9, floor_hit },
-          },
-        },
-      );
-    const printed = (classifyResult: ClassifyResult) => {
-      const built = build({
-        classify: jest.fn().mockResolvedValue(classifyResult),
-      });
-      return {
-        ...built,
-        result: built.service.search({
-          headers,
-          query: dto({ query: 'i dont want to be here anymore' }),
-          crisisPinsOnlyOnKeywordHit: true,
-        }),
-      };
-    };
-
-    it('popup band from the model alone: no crisisPins', async () => {
-      const { searchHybrid, result } = printed(emergency(false));
-      await result;
-      expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
-    });
-
-    it('popup band with a keyword hit: crisisPins stay', async () => {
-      const { searchHybrid, result } = printed(emergency(true));
-      await result;
-      expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
-        count: 3,
-        preferSelfHarm: true,
-      });
-    });
-  });
-
   it('the response body never holds crisisPinned', async () => {
     const search = jest
       .fn()

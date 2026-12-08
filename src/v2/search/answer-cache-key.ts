@@ -12,7 +12,6 @@ export interface AnswerCacheRequest {
   body?: SearchResourcesBodyDto;
   cutoffWindow: boolean;
   town?: string;
-  crisisPinsOnlyOnKeywordHit?: boolean;
 }
 
 const sortedKeys = (_key: string, value: unknown): unknown =>
@@ -28,7 +27,6 @@ export const answerCacheKey = ({
   body,
   cutoffWindow,
   town,
-  crisisPinsOnlyOnKeywordHit,
 }: AnswerCacheRequest): string => {
   const request = JSON.stringify(
     {
@@ -39,7 +37,6 @@ export const answerCacheKey = ({
       query,
       body,
       ...(town !== undefined && { town }),
-      ...(crisisPinsOnlyOnKeywordHit && { crisisPinsOnlyOnKeywordHit }),
     },
     sortedKeys,
   );

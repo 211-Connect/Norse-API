@@ -781,12 +781,7 @@ export class PrintableDirectoryService {
       V2SearchQueryDto,
       this.toV2Params(params),
     );
-    return this.v2SearchService.search({
-      headers,
-      query,
-      body,
-      crisisPinsOnlyOnKeywordHit: true,
-    });
+    return this.v2SearchService.search({ headers, query, body });
   }
 
   private async usesV2Search(tenantId: string): Promise<boolean> {

@@ -1321,7 +1321,7 @@ describe('PrintableDirectoryService', () => {
 
       expect(mockSearchService.searchResources).not.toHaveBeenCalled();
       const call = mockV2SearchService.search.mock.calls[0][0];
-      expect(call.crisisPinsOnlyOnKeywordHit).toBe(true);
+      expect(Object.keys(call).sort()).toEqual(['body', 'headers', 'query']);
       expect(call.query).toEqual(
         expect.objectContaining({
           query: 'food bank',
@@ -1346,6 +1346,27 @@ describe('PrintableDirectoryService', () => {
         'site-c',
         'site-a',
         'site-b',
+      ]);
+    });
+
+    it('prints the crisis pins of a crisis-word source, as the page does', async () => {
+      withSource({ query: 'suicide' });
+      mockV2SearchService.search.mockResolvedValue({
+        search: {
+          hits: {
+            hits: [
+              { _source: { service_at_location_id: 'hotline', pinned: true } },
+              { _source: { service_at_location_id: 'site-a' } },
+            ],
+          },
+        },
+      });
+
+      const result = await preview();
+
+      expect(result.sections[0].resources.map((r) => r.id)).toEqual([
+        'hotline',
+        'site-a',
       ]);
     });
 
