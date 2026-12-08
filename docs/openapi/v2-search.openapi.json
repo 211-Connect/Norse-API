@@ -22,7 +22,7 @@
             "name": "region",
             "required": false,
             "in": "query",
-            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource matching any of them is returned; `area_match` says what matching means. Takes precedence over `coords`: `distance` and `geo_type` are ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
+            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource is returned when its service_area overlaps any of them or its location is inside one; with `distance`, also when its location is within `distance` miles of one (see `radius_match`). Takes precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
             "schema": {
               "example": "county:53077",
               "type": "string"
@@ -32,11 +32,25 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Only with `region`. `located`: the resource is located inside the area; resources without a location are left out. `located_or_serving`: a resource with a location must be inside the area, one without a location matches when its service_area overlaps the area. `serving`: located inside the area OR its service_area overlaps it. Absent: the tenant default from the CMS, else `located_or_serving`.",
+            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "deprecated": true,
             "schema": {
               "enum": [
                 "located",
                 "located_or_serving",
+                "serving"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "radius_match",
+            "required": false,
+            "in": "query",
+            "description": "Only with `region` and `distance` > 0: what the radius reaches. `located`: resources whose location is within `distance` miles of the area. `serving`: resources whose service_area reaches within `distance` miles of it. Absent: the tenant default from the CMS, else `located`.",
+            "schema": {
+              "enum": [
+                "located",
                 "serving"
               ],
               "type": "string"
@@ -98,6 +112,7 @@
             "name": "distance",
             "required": false,
             "in": "query",
+            "description": "Radius in miles. With `coords`: resources within this distance of the point. With `region`: miles past the area's outline (0–100, 0 = the area only); the area grown by this many miles is in `GET /regions/:id?distance=`. Otherwise ignored.",
             "schema": {
               "minimum": 0,
               "default": 0,
@@ -350,7 +365,7 @@
             "name": "region",
             "required": false,
             "in": "query",
-            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource matching any of them is returned; `area_match` says what matching means. Takes precedence over `coords`: `distance` and `geo_type` are ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
+            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource is returned when its service_area overlaps any of them or its location is inside one; with `distance`, also when its location is within `distance` miles of one (see `radius_match`). Takes precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
             "schema": {
               "example": "county:53077",
               "type": "string"
@@ -360,11 +375,25 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Only with `region`. `located`: the resource is located inside the area; resources without a location are left out. `located_or_serving`: a resource with a location must be inside the area, one without a location matches when its service_area overlaps the area. `serving`: located inside the area OR its service_area overlaps it. Absent: the tenant default from the CMS, else `located_or_serving`.",
+            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "deprecated": true,
             "schema": {
               "enum": [
                 "located",
                 "located_or_serving",
+                "serving"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "radius_match",
+            "required": false,
+            "in": "query",
+            "description": "Only with `region` and `distance` > 0: what the radius reaches. `located`: resources whose location is within `distance` miles of the area. `serving`: resources whose service_area reaches within `distance` miles of it. Absent: the tenant default from the CMS, else `located`.",
+            "schema": {
+              "enum": [
+                "located",
                 "serving"
               ],
               "type": "string"
@@ -426,6 +455,7 @@
             "name": "distance",
             "required": false,
             "in": "query",
+            "description": "Radius in miles. With `coords`: resources within this distance of the point. With `region`: miles past the area's outline (0–100, 0 = the area only); the area grown by this many miles is in `GET /regions/:id?distance=`. Otherwise ignored.",
             "schema": {
               "minimum": 0,
               "default": 0,
@@ -696,7 +726,7 @@
             "name": "region",
             "required": false,
             "in": "query",
-            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource matching any of them is returned; `area_match` says what matching means. Takes precedence over `coords`: `distance` and `geo_type` are ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
+            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource is returned when its service_area overlaps any of them or its location is inside one; with `distance`, also when its location is within `distance` miles of one (see `radius_match`). Takes precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
             "schema": {
               "example": "county:53077",
               "type": "string"
@@ -706,11 +736,25 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Only with `region`. `located`: the resource is located inside the area; resources without a location are left out. `located_or_serving`: a resource with a location must be inside the area, one without a location matches when its service_area overlaps the area. `serving`: located inside the area OR its service_area overlaps it. Absent: the tenant default from the CMS, else `located_or_serving`.",
+            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "deprecated": true,
             "schema": {
               "enum": [
                 "located",
                 "located_or_serving",
+                "serving"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "radius_match",
+            "required": false,
+            "in": "query",
+            "description": "Only with `region` and `distance` > 0: what the radius reaches. `located`: resources whose location is within `distance` miles of the area. `serving`: resources whose service_area reaches within `distance` miles of it. Absent: the tenant default from the CMS, else `located`.",
+            "schema": {
+              "enum": [
+                "located",
                 "serving"
               ],
               "type": "string"
@@ -772,6 +816,7 @@
             "name": "distance",
             "required": false,
             "in": "query",
+            "description": "Radius in miles. With `coords`: resources within this distance of the point. With `region`: miles past the area's outline (0–100, 0 = the area only); the area grown by this many miles is in `GET /regions/:id?distance=`. Otherwise ignored.",
             "schema": {
               "minimum": 0,
               "default": 0,
@@ -1128,14 +1173,18 @@
               "$ref": "#/components/schemas/RegionSummaryDto"
             }
           },
-          "area_match": {
+          "distance": {
+            "type": "number",
+            "description": "Miles past the outline that were searched; 0 for the area only. Draw the grown outline with `GET /regions/:id?distance=`.",
+            "example": 10
+          },
+          "radius_match": {
             "type": "string",
             "enum": [
               "located",
-              "located_or_serving",
               "serving"
             ],
-            "description": "The `area_match` applied: as sent, else the tenant default."
+            "description": "What the radius reached: as sent, else the tenant default. Applies only when `distance` > 0."
           },
           "unlocated": {
             "type": "string",
@@ -1149,7 +1198,8 @@
         },
         "required": [
           "regions",
-          "area_match",
+          "distance",
+          "radius_match",
           "unlocated"
         ]
       },

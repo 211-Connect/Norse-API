@@ -29,7 +29,11 @@ import { RequestCacheService } from 'src/common/services/cache/request-cache.ser
 import { DEFAULT_HOTLINES, DEFAULT_TOP_AREAS } from '../rules/config';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
-import { RegionService, RegionSummaryDto } from 'src/region/internal';
+import {
+  RegionReachService,
+  RegionService,
+  RegionSummaryDto,
+} from 'src/region/internal';
 import {
   isMarkedNotStorable,
   markNotStorable,
@@ -125,6 +129,9 @@ function build(opts: {
     } as unknown as HybridSearchService,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
+    {
+      reach: jest.fn(async () => ({ type: 'Polygon', coordinates: [] })),
+    } as unknown as RegionReachService,
     { searchPins } as unknown as SearchService,
     { get: () => undefined } as unknown as ConfigService,
     opts.answerCache ??
@@ -1871,21 +1878,27 @@ describe('V2SearchService area search (region, PR #313)', () => {
     const getSummaries = jest.fn().mockResolvedValue([king]);
     const { service, searchHybrid } = build({
       getSummaries,
-      searchConfig: { area_match: 'located' },
+      searchConfig: { radius_match: 'serving' },
     });
     const result = await service.search({
       headers,
-      query: dto({ query: 'food', region: ['county:53033'] }),
+      query: dto({ query: 'food', region: ['county:53033'], distance: 10 }),
     });
     expect(getSummaries).toHaveBeenCalledWith(['county:53033']);
-    expect(searchHybrid.mock.calls[0][0].area).toEqual({
+    const call = searchHybrid.mock.calls[0][0];
+    expect(call.area).toEqual({
       regionIds: ['county:53033'],
-      match: 'located',
+      distance: 10,
+      radiusMatch: 'serving',
       unlocated: 'virtual',
+      reach: [{ type: 'Polygon', coordinates: [] }],
     });
+    // Ranking is the same at every radius: the area carries the distance.
+    expect(call.query.distance).toBe(0);
     expect(result.resolved_location).toEqual({
       regions: [king],
-      area_match: 'located',
+      distance: 10,
+      radius_match: 'serving',
       unlocated: 'virtual',
     });
   });
@@ -1904,27 +1917,32 @@ describe('V2SearchService area search (region, PR #313)', () => {
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('early');
   });
 
-  it('uses the caller area_match and unlocated over the tenant defaults', async () => {
+  it('uses the caller radius_match and unlocated over the tenant defaults', async () => {
     const { service, searchHybrid } = build({
       getSummaries: jest.fn().mockResolvedValue([king]),
-      searchConfig: { area_match: 'located', unlocated_in_area_search: 'all' },
+      searchConfig: {
+        radius_match: 'located',
+        unlocated_in_area_search: 'all',
+      },
     });
     const result = await service.search({
       headers,
       query: dto({
         query: 'food',
         region: ['county:53033'],
-        area_match: 'serving',
+        area_match: 'located',
+        radius_match: 'serving',
         unlocated: 'none',
       }),
     });
     expect(searchHybrid.mock.calls[0][0].area).toEqual({
       regionIds: ['county:53033'],
-      match: 'serving',
+      distance: 0,
+      radiusMatch: 'serving',
       unlocated: 'none',
     });
     expect(result.resolved_location).toMatchObject({
-      area_match: 'serving',
+      radius_match: 'serving',
       unlocated: 'none',
     });
   });

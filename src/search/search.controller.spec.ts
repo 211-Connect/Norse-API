@@ -1,4 +1,4 @@
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 // `@arcjet/nest` ships ESM only; the guard decorator only needs the token.
 jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
 
@@ -76,6 +76,10 @@ describe('SearchController', () => {
         {
           provide: RegionService,
           useValue: { getSummaries: jest.fn(async () => []) },
+        },
+        {
+          provide: RegionReachService,
+          useValue: { reach: jest.fn(async () => null) },
         },
       ],
     }).compile();
