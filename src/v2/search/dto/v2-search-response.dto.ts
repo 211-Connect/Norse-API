@@ -8,12 +8,34 @@ import {
   TaxonomyDto,
 } from '../../../search/dto/search-response.dto';
 import { ShardsInfo } from '../../../search/types';
+import { LatLngDto } from 'src/region/internal';
 import { CONTRACT_TYPES, Placement, PLACEMENTS } from '../../rules/contract';
 
 // The v1 response DTOs describe the v1 document and feed the frontend SDK, so
 // they stay as they are. The classes below describe what /v2/search returns,
 // checked against real answers. They feed the standalone v2 OpenAPI document
 // (`npm run openapi:v2-search`) only.
+
+export const V2_REGION_TYPES = ['place', 'county', 'zip'] as const;
+export type V2RegionType = (typeof V2_REGION_TYPES)[number];
+
+export class V2RegionDto {
+  @ApiProperty({ example: 'place:5367000' }) id: string;
+  @ApiProperty({ enum: V2_REGION_TYPES }) type: V2RegionType;
+  @ApiProperty({ example: 'Spokane' }) name: string;
+  @ApiProperty({
+    example: 'WA',
+    description: 'Postal code of the state.',
+  })
+  state: string;
+
+  @ApiPropertyOptional({
+    type: LatLngDto,
+    description:
+      'A representative point. The search does not use it as `coords`.',
+  })
+  centroid?: LatLngDto;
+}
 
 export class V2TaxonomyDto extends TaxonomyDto {
   @ApiProperty({ type: [String], description: 'Earlier AIRS/211 codes.' })
@@ -330,6 +352,17 @@ export class V2ErrorDto {
   tenant?: string;
 }
 
+export class V2IntentUrgencyDto {
+  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
+  value: string;
+
+  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
+  source: 'caller' | 'inferred' | 'default';
+
+  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
+  state: 'use' | 'ask' | 'drop';
+}
+
 export class V2IntentNeedDto {
   @ApiProperty({ example: 'N-HOU-02', description: 'SUNE need code.' })
   value: string;
@@ -351,17 +384,13 @@ export class V2IntentNeedDto {
       'The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today).',
   })
   description?: string;
-}
 
-export class V2IntentUrgencyDto {
-  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
-  value: string;
-
-  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
-  source: 'caller' | 'inferred' | 'default';
-
-  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
-  state: 'use' | 'ask' | 'drop';
+  @ApiProperty({
+    type: V2IntentUrgencyDto,
+    description:
+      'How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.',
+  })
+  urgency: V2IntentUrgencyDto;
 }
 
 export class V2IntentTaxonomyDto {
@@ -511,6 +540,53 @@ export class V2ClarificationDto {
   phone_line?: V2HotlineDto;
 }
 
+export class V2LocationUsedDto {
+  @ApiProperty({
+    enum: ['query', 'request', 'none'],
+    description:
+      '`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither.',
+  })
+  source: 'query' | 'request' | 'none';
+
+  @ApiPropertyOptional({
+    type: V2RegionDto,
+    description: 'The Region applied. Only with source `query`.',
+  })
+  region?: V2RegionDto;
+
+  @ApiPropertyOptional({
+    description: 'The words of the query that named the place.',
+  })
+  matched_text?: string;
+
+  @ApiPropertyOptional({
+    enum: [true],
+    description:
+      'Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran.',
+  })
+  town_lookup_failed?: true;
+}
+
+export class V2LocationOptionDto {
+  @ApiProperty({ type: V2RegionDto }) region: V2RegionDto;
+  @ApiProperty({ description: 'The words of the query that named it.' })
+  matched_text: string;
+}
+
+export class V2LocationNoteDto {
+  @ApiProperty({ enum: ['offer'] }) type: 'offer';
+
+  @ApiProperty({
+    enum: ['weak_match', 'several_places'],
+    description:
+      '`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
+  })
+  reason: 'weak_match' | 'several_places';
+
+  @ApiProperty({ type: [V2LocationOptionDto] })
+  options: V2LocationOptionDto[];
+}
+
 /**
  * Draft until the v2 ADR (ISS-2493). No top-level emergency block: the
  * emergency is only the emergency question in `clarification` (ADR 0039
@@ -543,7 +619,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
 
   @ApiProperty({
     description:
-      'True when the text found no good match (ISS-2796). Without `needs` the results are the closest services, ranked without the text (ISS-2890), and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
+      'True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
   @ApiProperty({
@@ -562,4 +638,17 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   })
   model_version: string | null;
   @ApiProperty() rules_version: string;
+
+  @ApiPropertyOptional({
+    type: V2LocationUsedDto,
+    description: 'Where the search was placed.',
+  })
+  location_used?: V2LocationUsedDto;
+
+  @ApiPropertyOptional({
+    type: V2LocationNoteDto,
+    description:
+      'A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.',
+  })
+  location_note?: V2LocationNoteDto;
 }

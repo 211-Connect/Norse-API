@@ -4,9 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import {
   HybridSearchService,
-  buildNeedBlockSort,
   buildMatchedNeedsField,
-  NEED_BLOCK_SCRIPT,
   MATCHED_NEEDS_SCRIPT,
 } from './hybrid-search.service';
 import { SearchUtilsService } from './search-utils.service';
@@ -121,7 +119,8 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
 
   const run = (extra: Record<string, unknown> = {}) =>
     service.searchHybrid({ headers, query: baseQuery, ...extra } as any);
-  const mainRequest = () => requests.find((r) => !r.aggs?.need_counts);
+  const mainRequest = () =>
+    requests.find((r) => !r.aggs?.need_counts && r.track_total_hits === true);
   const countRequest = () => requests.find((r) => r.aggs?.need_counts);
   const filtersOf = (req: any) =>
     (req.query.function_score ? req.query.function_score.query : req.query).bool
@@ -134,30 +133,21 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     expect(JSON.stringify(mainRequest().query)).not.toContain('sune_needs');
   });
 
-  it('sort[0] is the need block sort', async () => {
-    await run({ selectedNeeds: ['A', 'B'] });
-    const first = mainRequest().sort[0];
-    expect(first).toEqual(buildNeedBlockSort(['A', 'B']));
-    expect(first._script.type).toBe('number');
-    expect(first._script.order).toBe('desc');
-    expect(first._script.script.params.codes).toEqual(['A', 'B']);
-  });
-
-  it('removes duplicate codes', async () => {
-    await run({ selectedNeeds: ['A', 'A', 'B'] });
-    expect(mainRequest().sort[0]._script.script.params.codes).toEqual([
-      'A',
-      'B',
-    ]);
-  });
-
-  it('blocks lead the pinned and priority tiers in top mode', async () => {
+  it('sent needs never lead the order: the sort equals the sort with no needs', async () => {
     searchConfig = { pinned_resources_mode: 'top' };
+    await run();
+    const plain = mainRequest().sort;
+    requests = [];
     await run({ selectedNeeds: ['A', 'B'] });
-    const sort = mainRequest().sort;
-    expect(sort[0]).toEqual(buildNeedBlockSort(['A', 'B']));
-    expect(sort[1]).toEqual({ pinned: 'desc' });
-    expect(sort[2]).toEqual({ priority: 'desc' });
+    expect(mainRequest().sort).toEqual(plain);
+    expect(JSON.stringify(plain)).not.toContain('_script');
+  });
+
+  it('removes duplicate codes from the label field', async () => {
+    await run({ selectedNeeds: ['A', 'A', 'B'] });
+    expect(
+      mainRequest().script_fields.matched_needs.script.params.codes,
+    ).toEqual(['A', 'B']);
   });
 
   it('sort=distance with coords: no block tier, strict geo distance leads (decisions 2026-11-19)', async () => {
@@ -300,7 +290,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       ...(sort ? { sort } : {}),
     });
 
-    it('requests a script field built from the same match rule as the sort', async () => {
+    it('requests a script field with the label threshold', async () => {
       await run({ selectedNeeds: ['A', 'B'] });
       const sf = mainRequest().script_fields.matched_needs;
       expect(sf).toEqual(buildMatchedNeedsField(['A', 'B']));
@@ -310,9 +300,6 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       expect(MATCHED_NEEDS_SCRIPT).toContain('sune_need_weights');
       expect(MATCHED_NEEDS_SCRIPT).toContain('params.labelMin');
       expect(MATCHED_NEEDS_SCRIPT).toContain('v instanceof Number');
-      // one rule, one place: both scripts start with the same match fragment
-      const matchPart = NEED_BLOCK_SCRIPT.split(' return ')[0];
-      expect(MATCHED_NEEDS_SCRIPT.startsWith(matchPart)).toBe(true);
       // PR #285 (ISS-2754): SUNE fields stay out of _source; the script reads doc values.
       expect(mainRequest()._source).toEqual({
         excludes: [
@@ -324,6 +311,8 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
           'sune_need_weights',
           'sune_urgency_weights',
           'sune_scorecard_version',
+          'crisis_*',
+          'elig_*',
         ],
       });
     });
@@ -352,8 +341,8 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       ]);
     });
 
-    it('does not return the block number or tag fields', async () => {
-      mainHits = [hit('a', { matched_needs: ['A'] }, [2, 5])];
+    it('returns the sort values and no tag fields', async () => {
+      mainHits = [hit('a', { matched_needs: ['A'] }, [5])];
       const res: any = await run({ selectedNeeds: ['A'] });
       const h = res.search.hits.hits[0];
       expect(h.sort).toEqual([5]);
@@ -394,7 +383,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     },
   });
 
-  it('v2 browse with taxonomy and needs: child-code scope filters results and counts, needs only sort', async () => {
+  it('v2 browse with taxonomy and needs: child-code scope filters results and counts, needs only label', async () => {
     const embed = jest.spyOn(service, 'embedQuery');
     await run({
       query: { ...baseQuery, query: '', taxonomy: ['BD-1800'] },
@@ -406,7 +395,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     expect(embed).not.toHaveBeenCalled();
     expect(filtersOf(mainRequest())).toContainEqual(scope);
     expect(filtersOf(countRequest())).toContainEqual(scope);
-    expect(mainRequest().sort[0]).toEqual(buildNeedBlockSort(['N-FOD-01']));
+    expect(JSON.stringify(mainRequest().sort)).not.toContain('_script');
     expect(needsClause(mainRequest())).toBe(false);
   });
 

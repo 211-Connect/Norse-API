@@ -48,6 +48,7 @@ import { RegionInternalModule } from './region/internal/region.module';
 import { RegionPublicModule } from './region/public/region-public.module';
 import { RegionPublicController } from './region/public/region-public.controller';
 import { CmsConfigModule } from './cms-config/cms-config.module';
+import { AreaMatchDeprecationInterceptor } from './common/interceptors/area-match-deprecation.interceptor';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { GatewayIdentityGuard } from './auth/gateway/gateway-identity.guard';
 import { GatewayPermissionsGuard } from './auth/gateway/gateway-permissions.guard';
@@ -139,6 +140,7 @@ const arcjetKey = configuration().ARCJET_KEY;
     TracingShutdownService,
     { provide: APP_INTERCEPTOR, useClass: CdnCacheControlInterceptor },
     { provide: APP_INTERCEPTOR, useClass: MetricsInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: AreaMatchDeprecationInterceptor },
     // Gateway guard registration order matters (Nest runs global guards in registration order):
     // GatewayIdentityGuard resolves req.authMode first, so GatewayPermissionsGuard and TenantScopeGuard
     // (registered after it) can rely on it having already run.
@@ -183,22 +185,20 @@ export class AppModule implements NestModule {
       ServiceController,
     );
 
-    consumer
-      .apply(LocaleMiddleware)
-      .forRoutes(
-        TaxonomyController,
-        SearchController,
-        V2SearchController,
-        ResourceController,
-        FavoriteListController,
-        SuggestionController,
-        PrintableDirectoryController,
-        PrintableDirectoryPublicController,
-        PrintableDirectoryDeliveryInternalController,
-        OrganizationController,
-        // Checks ?locale= against accept-language on a CDN-cached route that
-        // returns translations (the cache keys on URL, ignoring Vary).
-        ServiceController,
-      );
+    consumer.apply(LocaleMiddleware).forRoutes(
+      TaxonomyController,
+      SearchController,
+      V2SearchController,
+      ResourceController,
+      FavoriteListController,
+      SuggestionController,
+      PrintableDirectoryController,
+      PrintableDirectoryPublicController,
+      PrintableDirectoryDeliveryInternalController,
+      OrganizationController,
+      // Checks ?locale= against accept-language on a CDN-cached route that
+      // returns translations (the cache keys on URL, ignoring Vary).
+      ServiceController,
+    );
   }
 }

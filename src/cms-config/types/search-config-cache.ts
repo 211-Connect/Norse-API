@@ -37,10 +37,17 @@ export interface SearchConfigCache {
   search_engine?: SearchEngineSetting | null;
 
   /**
-   * Default `area_match` for area searches (`region`) when the caller sends
-   * none. Absent or invalid: `located_or_serving`. See docs/area-search.md.
+   * Retired: area searches no longer read it. Payload wrote it before
+   * `radius_match`; a cache written then may still hold it.
    */
   area_match?: 'located' | 'located_or_serving' | 'serving';
+
+  /**
+   * Default `radius_match` for area searches with a radius (`region` and
+   * `distance`) when the caller sends none. Absent or invalid: `located`. See
+   * docs/area-search.md.
+   */
+  radius_match?: 'located' | 'serving';
 
   /**
    * Default `unlocated` for area searches when the caller sends none. Absent

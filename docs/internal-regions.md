@@ -122,6 +122,10 @@ Search filtering against a Region (ISS-1873) does not fetch this geometry:
 it uses `geo_shape` `indexed_shape` against index `regions`, id = the Region
 id (documents are stored with `_id` equal to `id`). See
 [geography-filter.md](geography-filter.md#geography-and-virtual-clauses).
+`GET /internal/regions/:id?distance=<miles>` (and the public
+`GET /regions/:id?distance=`) also returns `reach_geometry`, the outline grown
+by that many miles that a public area search with a radius matches — see
+[area-search.md](area-search.md#the-radius).
 
 ## Place Regions
 

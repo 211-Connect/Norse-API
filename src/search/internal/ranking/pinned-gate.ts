@@ -82,3 +82,45 @@ export function v2RankingPinnedMode(args: {
   if (args.queryStr.trim().length > 0) return 'ignore';
   return (args.sort ?? 'relevance') === 'relevance' ? 'top' : 'ignore';
 }
+
+/** Miles past which a pinned service counts as far when the request names no radius. */
+export const FAR_PIN_DEFAULT_MILES = 25;
+/** Near results that rank before the first far pinned service. */
+export const FAR_PIN_AFTER_NEAR = 2;
+const METERS_PER_MILE = 1609.344;
+
+/**
+ * Pin locality (Lucas, David call 2026-12-01). A named or gated pinned service
+ * farther than the search radius from the searcher does not take rank 1: it
+ * ranks after the first FAR_PIN_AFTER_NEAR other results. Crisis pins stay
+ * first, in place. A pin with no known distance (no map point) is not far.
+ * Returns `ordered` unchanged when no pin is far.
+ */
+export function demoteFarPins(args: {
+  ordered: string[];
+  crisisIds: string[];
+  pinIds: string[];
+  meters: Map<string, number>;
+  radiusMiles: number;
+}): string[] {
+  const { ordered, crisisIds, pinIds, meters, radiusMiles } = args;
+  const limit =
+    (radiusMiles > 0 ? radiusMiles : FAR_PIN_DEFAULT_MILES) * METERS_PER_MILE;
+  const crisis = new Set(crisisIds);
+  const far = new Set(
+    pinIds.filter((id) => {
+      const m = meters.get(id);
+      return !crisis.has(id) && m !== undefined && m > limit;
+    }),
+  );
+  if (far.size === 0) return ordered;
+  const head = ordered.filter((id) => crisis.has(id));
+  const rest = ordered.filter((id) => !crisis.has(id) && !far.has(id));
+  const farInOrder = ordered.filter((id) => far.has(id));
+  return [
+    ...head,
+    ...rest.slice(0, FAR_PIN_AFTER_NEAR),
+    ...farInOrder,
+    ...rest.slice(FAR_PIN_AFTER_NEAR),
+  ];
+}
