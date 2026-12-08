@@ -206,7 +206,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -565,7 +565,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -942,7 +942,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -1812,44 +1812,6 @@
           "source"
         ]
       },
-      "V2IntentNeedDto": {
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "string",
-            "example": "N-HOU-02",
-            "description": "SUNE need code."
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "caller",
-              "inferred"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "use",
-              "ask"
-            ],
-            "description": "`use` boosts results. `ask` is offered as a question option."
-          },
-          "confidence": {
-            "type": "number",
-            "description": "Model score; inferred needs only."
-          },
-          "description": {
-            "type": "string",
-            "description": "The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today)."
-          }
-        },
-        "required": [
-          "value",
-          "source",
-          "state"
-        ]
-      },
       "V2IntentUrgencyDto": {
         "type": "object",
         "properties": {
@@ -1885,6 +1847,53 @@
           "value",
           "source",
           "state"
+        ]
+      },
+      "V2IntentNeedDto": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "example": "N-HOU-02",
+            "description": "SUNE need code."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "caller",
+              "inferred"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "use",
+              "ask"
+            ],
+            "description": "`use` boosts results. `ask` is offered as a question option."
+          },
+          "confidence": {
+            "type": "number",
+            "description": "Model score; inferred needs only."
+          },
+          "description": {
+            "type": "string",
+            "description": "The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today)."
+          },
+          "urgency": {
+            "description": "How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2IntentUrgencyDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "source",
+          "state",
+          "urgency"
         ]
       },
       "V2IntentDto": {
@@ -2116,7 +2125,7 @@
             "description": "Postal code of the state."
           },
           "centroid": {
-            "description": "A representative point. When the Region applies, the search uses it as `coords`.",
+            "description": "A representative point. The search does not use it as `coords`.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/LatLngDto"
@@ -2247,7 +2256,7 @@
           },
           "weak_match": {
             "type": "boolean",
-            "description": "True when the text found no good match (ISS-2796). Without `needs` the results are the closest services, ranked without the text (ISS-2890), and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text."
+            "description": "True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text."
           },
           "nearby": {
             "type": "string",

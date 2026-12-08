@@ -32,7 +32,7 @@ export class V2RegionDto {
   @ApiPropertyOptional({
     type: LatLngDto,
     description:
-      'A representative point. When the Region applies, the search uses it as `coords`.',
+      'A representative point. The search does not use it as `coords`.',
   })
   centroid?: LatLngDto;
 }
@@ -352,6 +352,17 @@ export class V2ErrorDto {
   tenant?: string;
 }
 
+export class V2IntentUrgencyDto {
+  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
+  value: string;
+
+  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
+  source: 'caller' | 'inferred' | 'default';
+
+  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
+  state: 'use' | 'ask' | 'drop';
+}
+
 export class V2IntentNeedDto {
   @ApiProperty({ example: 'N-HOU-02', description: 'SUNE need code.' })
   value: string;
@@ -373,17 +384,13 @@ export class V2IntentNeedDto {
       'The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today).',
   })
   description?: string;
-}
 
-export class V2IntentUrgencyDto {
-  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
-  value: string;
-
-  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
-  source: 'caller' | 'inferred' | 'default';
-
-  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
-  state: 'use' | 'ask' | 'drop';
+  @ApiProperty({
+    type: V2IntentUrgencyDto,
+    description:
+      'How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.',
+  })
+  urgency: V2IntentUrgencyDto;
 }
 
 export class V2IntentTaxonomyDto {
@@ -612,7 +619,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
 
   @ApiProperty({
     description:
-      'True when the text found no good match (ISS-2796). Without `needs` the results are the closest services, ranked without the text (ISS-2890), and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
+      'True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
   @ApiProperty({
