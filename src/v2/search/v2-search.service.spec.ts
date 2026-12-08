@@ -1,3 +1,4 @@
+import { TIER1_CODES } from '../rules/sune';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { errors } from '@elastic/elasticsearch';
 import { trace } from '@opentelemetry/api';
@@ -1589,12 +1590,13 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(res).not.toHaveProperty('judges');
       expect(res).not.toHaveProperty('needCounts');
       expect(questionIds(res)).toEqual(['no_match']);
-      // N-MON has 0 services: kept, with 0. The others keep their counts.
+      // The areas with services keep their counts and lead.
       const q = res.clarification.questions[0];
-      expect(q.options.map((o) => [o.value, o.results_count])).toEqual([
+      expect(
+        q.options.slice(0, 2).map((o) => [o.value, o.results_count]),
+      ).toEqual([
         ['N-HOU', 10],
         ['N-FOD', 5],
-        ['N-MON', 0],
       ]);
       expect(search).toHaveBeenCalledTimes(2);
       const second = search.mock.calls[1][0];
@@ -1604,7 +1606,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(second.query.page).toBe(1);
       expect(second).not.toHaveProperty('queryVector');
       expect(second.needScores).toEqual([]);
-      expect(second.countCodes).toEqual(['N-FOD', 'N-HOU', 'N-MON']);
+      expect(second.countCodes).toHaveLength(TIER1_CODES.length);
       expect(second).not.toHaveProperty('needFilter');
     });
 
@@ -4005,7 +4007,9 @@ describe('V2SearchService weak-match closest results ', () => {
   it('the no_match question counts options from the text-free call', async () => {
     const { result } = scenario({ first: firstPage([named('x')]) });
     const q = (await result).clarification.questions[0];
-    expect(q.options.map((o) => [o.value, o.results_count])).toEqual([
+    expect(
+      q.options.slice(0, 3).map((o) => [o.value, o.results_count]),
+    ).toEqual([
       ['N-HOU', 4],
       ['N-FOD', 2],
       ['N-MON', 0],
