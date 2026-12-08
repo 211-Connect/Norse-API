@@ -22,6 +22,7 @@ import {
   API_VERSION_MIDDLEWARE_ROUTES,
 } from 'src/common/middleware/ApiVersionMiddleware';
 import { configureHttp } from 'src/common/http/configure-http';
+import { isUUID } from 'class-validator';
 import {
   CdnCacheControlInterceptor,
   markNotStorable,
@@ -171,6 +172,21 @@ describe('v2 search versioning (e2e)', () => {
       expect(res.status).toBe(200);
       expect(res.body.route).toBe('v2');
       expect(searchMock).toHaveBeenCalledTimes(1);
+    });
+
+    // ISS-2915: searchId = requestId of the search call.
+    it('/v2/search sets x-search-id equal to a UUIDv7 x-request-id', async () => {
+      const res = await get(`/v2/search?query=rent&${M}`);
+      expect(res.status).toBe(200);
+      expect(isUUID(res.headers['x-request-id'], '7')).toBe(true);
+      expect(res.headers['x-search-id']).toBe(res.headers['x-request-id']);
+    });
+
+    it('POST /v2/search sets x-search-id equal to x-request-id', async () => {
+      const res = await post(`/v2/search?query=rent&${M}`).send({});
+      expect(res.status).toBe(200);
+      expect(isUUID(res.headers['x-request-id'], '7')).toBe(true);
+      expect(res.headers['x-search-id']).toBe(res.headers['x-request-id']);
     });
 
     it('/v2/search with x-api-version: 1 ignores the header', async () => {

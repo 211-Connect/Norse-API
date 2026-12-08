@@ -32,7 +32,7 @@ export class V2RegionDto {
   @ApiPropertyOptional({
     type: LatLngDto,
     description:
-      'A representative point. When the Region applies, the search uses it as `coords`.',
+      'A representative point. The search does not use it as `coords`.',
   })
   centroid?: LatLngDto;
 }

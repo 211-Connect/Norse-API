@@ -29,7 +29,11 @@ import { RequestCacheService } from 'src/common/services/cache/request-cache.ser
 import { DEFAULT_HOTLINES, DEFAULT_TOP_AREAS } from '../rules/config';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
-import { RegionService, RegionSummaryDto } from 'src/region/internal';
+import {
+  RegionReachService,
+  RegionService,
+  RegionSummaryDto,
+} from 'src/region/internal';
 import {
   isMarkedNotStorable,
   markNotStorable,
@@ -125,6 +129,9 @@ function build(opts: {
     } as unknown as HybridSearchService,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
+    {
+      reach: jest.fn(async () => ({ type: 'Polygon', coordinates: [] })),
+    } as unknown as RegionReachService,
     { searchPins } as unknown as SearchService,
     { get: () => undefined } as unknown as ConfigService,
     opts.answerCache ??
@@ -1861,21 +1868,27 @@ describe('V2SearchService area search (region, PR #313)', () => {
     const getSummaries = jest.fn().mockResolvedValue([king]);
     const { service, searchHybrid } = build({
       getSummaries,
-      searchConfig: { area_match: 'located' },
+      searchConfig: { radius_match: 'serving' },
     });
     const result = await service.search({
       headers,
-      query: dto({ query: 'food', region: ['county:53033'] }),
+      query: dto({ query: 'food', region: ['county:53033'], distance: 10 }),
     });
     expect(getSummaries).toHaveBeenCalledWith(['county:53033']);
-    expect(searchHybrid.mock.calls[0][0].area).toEqual({
+    const call = searchHybrid.mock.calls[0][0];
+    expect(call.area).toEqual({
       regionIds: ['county:53033'],
-      match: 'located',
+      distance: 10,
+      radiusMatch: 'serving',
       unlocated: 'virtual',
+      reach: [{ type: 'Polygon', coordinates: [] }],
     });
+    // Ranking is the same at every radius: the area carries the distance.
+    expect(call.query.distance).toBe(0);
     expect(result.resolved_location).toEqual({
       regions: [king],
-      area_match: 'located',
+      distance: 10,
+      radius_match: 'serving',
       unlocated: 'virtual',
     });
   });
@@ -1894,27 +1907,32 @@ describe('V2SearchService area search (region, PR #313)', () => {
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('early');
   });
 
-  it('uses the caller area_match and unlocated over the tenant defaults', async () => {
+  it('uses the caller radius_match and unlocated over the tenant defaults', async () => {
     const { service, searchHybrid } = build({
       getSummaries: jest.fn().mockResolvedValue([king]),
-      searchConfig: { area_match: 'located', unlocated_in_area_search: 'all' },
+      searchConfig: {
+        radius_match: 'located',
+        unlocated_in_area_search: 'all',
+      },
     });
     const result = await service.search({
       headers,
       query: dto({
         query: 'food',
         region: ['county:53033'],
-        area_match: 'serving',
+        area_match: 'located',
+        radius_match: 'serving',
         unlocated: 'none',
       }),
     });
     expect(searchHybrid.mock.calls[0][0].area).toEqual({
       regionIds: ['county:53033'],
-      match: 'serving',
+      distance: 0,
+      radiusMatch: 'serving',
       unlocated: 'none',
     });
     expect(result.resolved_location).toMatchObject({
-      area_match: 'serving',
+      radius_match: 'serving',
       unlocated: 'none',
     });
   });
@@ -3488,7 +3506,7 @@ describe('V2SearchService typed town (G6)', () => {
   });
 
   describe('typed town', () => {
-    it('applies the town: area region, centroid coords, same classify text', async () => {
+    it('applies the town: area region, caller coords kept, same classify text', async () => {
       const town = typed(apply);
       const getSummaries = jest.fn().mockResolvedValue([spokane]);
       const { service, searchHybrid, classify, startEarlyRetrieval } = build({
@@ -3512,7 +3530,7 @@ describe('V2SearchService typed town (G6)', () => {
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg.area.regionIds).toEqual(['place:5367000']);
       expect(arg.query.region).toEqual(['place:5367000']);
-      expect(arg.query.coords).toEqual([-117.42, 47.65]);
+      expect(arg.query.coords).toEqual([-120, 47]);
       expect(getSummaries).toHaveBeenCalledWith(['place:5367000']);
       expect(startEarlyRetrieval).not.toHaveBeenCalled();
       expect(classify.mock.calls[0][0]).toBe(modelText('Food bank  Spokane?'));
@@ -3525,18 +3543,85 @@ describe('V2SearchService typed town (G6)', () => {
       expect(res.intent.query).toBe('Food bank  Spokane?');
     });
 
-    it('applies a Region with no centroid by dropping the caller coords', async () => {
-      const { centroid: _centroid, ...flat } = spokane;
-      void _centroid;
+    it('sets no search point for a typed town', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({ query: 'food in Spokane' });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.region).toEqual(['place:5367000']);
+        expect(arg.query.coords).toBeUndefined();
+      }
+    });
+
+    it('drops a saved distance over the area limit instead of a 400', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({ query: 'food in Spokane', distance: 150 });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.distance).toBe(0);
+      }
+    });
+
+    it('ranks without the typed town, on the list and on the pins', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({ query: 'food pantry in Spokane' });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.query).toBe('food pantry in');
+        expect(arg.nameWords).toEqual(['food', 'pantry']);
+      }
+    });
+
+    it.each(['in Spokane', 'ok Spokane'])(
+      'keeps the whole text when only the town carries meaning: %p',
+      async (text) => {
+        const { service, searchHybrid } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        await service.search({ headers, query: dto({ query: text }) });
+        expect(searchHybrid.mock.calls[0][0].query.query).toBe(
+          text.toLowerCase(),
+        );
+      },
+    );
+
+    it('keeps an organization named after its town in the text when the town is only offered', async () => {
       const { service, searchHybrid } = build({
-        typedTown: typed({ ...apply, region: flat }),
-        getSummaries: jest.fn().mockResolvedValue([flat]),
+        typedTown: typed({
+          kind: 'offer',
+          reason: 'weak_match',
+          options: [{ region: spokane, matched_text: 'spokane' }],
+        }),
       });
       await service.search({
         headers,
-        query: dto({ query: 'food spokane', coords: [-120, 47] }),
+        query: dto({ query: 'Spokane Food Bank' }),
       });
-      expect(searchHybrid.mock.calls[0][0].query.coords).toBeUndefined();
+      const [arg] = searchHybrid.mock.calls[0];
+      expect(arg.query.query).toBe('spokane food bank');
+      expect(arg.nameWords).toContain('spokane');
     });
 
     it('town=off: no lookup, a caller location is the source', async () => {
@@ -3661,7 +3746,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
       const call = searchHybrid.mock.calls[0][0];
       expect(call).not.toHaveProperty('early');
-      expect(call.query.coords).toEqual([-117.42, 47.65]);
+      expect(call.query.coords).toEqual([-122.3, 47.6]);
       expect(call.area).toBeDefined();
     });
 
@@ -3802,7 +3887,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(town.resolve).toHaveBeenCalledTimes(1);
       const query = searchPins.mock.calls[0][0].query;
       expect(query.region).toEqual(['place:5367000']);
-      expect(query.coords).toEqual([-117.42, 47.65]);
+      expect(query.coords).toEqual([-120, 47]);
       expect(query).not.toHaveProperty('town');
     });
 
