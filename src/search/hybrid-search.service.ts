@@ -105,6 +105,7 @@ import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   PINNED_GATE_TIER_BOOST,
+  demoteFarPins,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
   v2RankingPinnedMode,
@@ -700,6 +701,7 @@ export class HybridSearchService {
   private readonly runpodApiKey: string;
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
+  private readonly pinLocalityEnabled: boolean;
   private readonly urgencyBoostEnabled: boolean;
   private wordRarityKeys = new BoundedKeyRegistry(
     MAX_WORD_RARITY_CACHE_ENTRIES,
@@ -727,6 +729,10 @@ export class HybridSearchService {
     // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
+      true,
+    );
+    this.pinLocalityEnabled = envFlag(
+      this.configService.get<string>('V2_PIN_LOCALITY'),
       true,
     );
     this.urgencyBoostEnabled = envFlag(
@@ -1714,6 +1720,28 @@ export class HybridSearchService {
         ...gatedPinnedIds,
         ...fusedIds.filter((id) => !gated.has(id) && !sameServiceAsPinned(id)),
       ].slice(0, RRF_LIST_SIZE);
+      const farCandidates = gatedPinnedIds.filter((id) => !crisisSet.has(id));
+      if (
+        this.pinLocalityEnabled &&
+        (sort ?? 'relevance') === 'relevance' &&
+        coords !== undefined &&
+        coords.length === 2 &&
+        farCandidates.length > 0
+      ) {
+        const meters = await this.fetchPinMeters(
+          { index, preference },
+          baseFilters,
+          farCandidates,
+          coords,
+        );
+        fusedIds = demoteFarPins({
+          ordered: fusedIds,
+          crisisIds,
+          pinIds: farCandidates,
+          meters,
+          radiusMiles: distance ?? 0,
+        });
+      }
     }
     let pinsAtDocumentGrain = false;
     let groupKeyOfDoc: Map<string, string> | undefined;
@@ -2797,6 +2825,50 @@ export class HybridSearchService {
       }
     }
     return found;
+  }
+
+  /**
+   * Distance in meters from `coords` for each of `ids` that has a map point.
+   * Never rejects: on error the map is empty and no pin is treated as far.
+   */
+  private async fetchPinMeters(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    coords: number[],
+  ): Promise<Map<string, number>> {
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_pin_distance',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            _source: false,
+            track_total_hits: false,
+            query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
+            sort: [SearchUtilsService.getGeoDistanceSort(coords)],
+          }),
+      );
+      const meters = new Map<string, number>();
+      for (const hit of response.hits.hits) {
+        const value = hit.sort?.[0];
+        if (
+          hit._id !== undefined &&
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value < NO_POINT_METERS
+        ) {
+          meters.set(hit._id, value);
+        }
+      }
+      return meters;
+    } catch (error) {
+      this.logger.warn(`pin distance failed: ${(error as Error).message}`);
+      return new Map();
+    }
   }
 
   /**
