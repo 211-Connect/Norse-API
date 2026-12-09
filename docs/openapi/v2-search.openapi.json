@@ -300,6 +300,31 @@
             }
           },
           {
+            "name": "x-parent-request-id",
+            "in": "header",
+            "description": "Analytics: the x-search-id of the search this one follows (next page or a refinement). Ignored unless a UUIDv7.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "x-refinement-type",
+            "in": "header",
+            "description": "Analytics: how this search follows x-parent-request-id. Other values are ignored.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "next_page",
+                "refine",
+                "widened_distance",
+                "answered_questions"
+              ]
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",

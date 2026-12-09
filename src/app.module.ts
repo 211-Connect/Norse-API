@@ -33,6 +33,8 @@ import {
 import { ResourceModule } from './resource/resource.module';
 import { MongooseModule } from '@nestjs/mongoose';
 import { TenantMiddleware } from './common/middleware/TenantMiddleware';
+import { AnalyticsContextMiddleware } from './analytics/v2/context/analytics-context.middleware';
+import { ANALYTICS_CONTEXT_CONTROLLERS } from './analytics/v2/context/analytics-context.routes';
 import { LocaleMiddleware } from './common/middleware/LocaleMiddleware';
 import { TaxonomyController } from './taxonomy/taxonomy.controller';
 import { SearchController } from './search/search.controller';
@@ -163,6 +165,11 @@ export class AppModule implements NestModule {
     });
 
     consumer.apply(V2ElasticScopeMiddleware).forRoutes(V2SearchController);
+
+    // Analytics V2 context for the search and resource_fetch events (ISS-2921).
+    consumer
+      .apply(AnalyticsContextMiddleware)
+      .forRoutes(...ANALYTICS_CONTEXT_CONTROLLERS);
 
     consumer.apply(TenantMiddleware).forRoutes(
       TaxonomyController,

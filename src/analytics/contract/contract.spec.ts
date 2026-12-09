@@ -585,6 +585,11 @@ describe('analytics event contract (class-validator)', () => {
       expect(isValid(API, { ...v2(), urgency })).toBe(false);
     });
 
+    it('a refinementType or botVerdict outside its list', () => {
+      expect(isValid(API, { ...v2(), refinementType: 'sort' })).toBe(false);
+      expect(isValid(API, { ...v2(), botVerdict: 'maybe' })).toBe(false);
+    });
+
     it('a malformed zip, county FIPS or state', () => {
       for (const place of [
         { zip: '9890A' },
