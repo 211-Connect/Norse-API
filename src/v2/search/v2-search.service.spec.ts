@@ -108,6 +108,7 @@ function build(opts: {
   classify?: jest.Mock;
   search?: jest.Mock;
   startEarlyRetrieval?: jest.Mock;
+  townWordSignals?: jest.Mock;
   searchConfig?: SearchConfigCache;
   getSummaries?: jest.Mock;
   searchPins?: jest.Mock;
@@ -121,6 +122,8 @@ function build(opts: {
     opts.search ?? jest.fn().mockResolvedValue(hybridResponse());
   const startEarlyRetrieval =
     opts.startEarlyRetrieval ?? jest.fn().mockReturnValue({ stage: undefined });
+  const townWordSignals =
+    opts.townWordSignals ?? jest.fn().mockResolvedValue({ wordDocs: null });
   const getSearchConfig = jest
     .fn()
     .mockResolvedValue(
@@ -142,6 +145,7 @@ function build(opts: {
       searchHybrid,
       startEarlyRetrieval,
       earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
+      townWordSignals,
     } as unknown as HybridSearchService,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
@@ -166,6 +170,7 @@ function build(opts: {
     classify,
     searchHybrid,
     startEarlyRetrieval,
+    townWordSignals,
     getSearchConfig,
     getSummaries,
     typedTown,
@@ -3733,6 +3738,36 @@ describe('V2SearchService typed town (G6)', () => {
   });
 
   describe('typed town', () => {
+    it('a request with region still gets the town word counts, without the early retrieval', async () => {
+      const town = typed(apply);
+      const townWordSignals = jest
+        .fn()
+        .mockResolvedValue({ wordDocs: { food: 40 } });
+      const { service, startEarlyRetrieval } = build({
+        typedTown: town,
+        townWordSignals,
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'food in Spokane', region: ['place:5363000'] }),
+      });
+      expect(startEarlyRetrieval).not.toHaveBeenCalled();
+      expect(townWordSignals).toHaveBeenCalledTimes(1);
+      const signals = town.resolve.mock.calls[0][3];
+      await expect(signals).resolves.toEqual({ wordDocs: { food: 40 } });
+    });
+
+    it('a request without region does not use the counts-only read', async () => {
+      const { service, townWordSignals, startEarlyRetrieval } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.search({ headers, query: dto({ query: 'food in Spokane' }) });
+      expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
+      expect(townWordSignals).not.toHaveBeenCalled();
+    });
+
     it('applies the town: area region, caller coords kept, same classify text', async () => {
       const town = typed(apply);
       const getSummaries = jest.fn().mockResolvedValue([spokane]);

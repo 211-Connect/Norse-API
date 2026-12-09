@@ -829,7 +829,9 @@ export class V2SearchService {
       headers,
       earlyStart
         ? this.hybridSearch.earlyTownSignals(earlyStart)
-        : Promise.resolve(NO_TOWN_SIGNALS),
+        : hasText
+          ? this.hybridSearch.townWordSignals(requestOptions)
+          : Promise.resolve(NO_TOWN_SIGNALS),
     );
     const townPending = townRun.outcome;
 
