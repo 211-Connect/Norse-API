@@ -827,6 +827,7 @@ export class HybridSearchService {
     const {
       request,
       countRequest,
+      facetRequest,
       tenantFacets,
       cutoff,
       lang,
@@ -859,23 +860,22 @@ export class HybridSearchService {
         )
       : Promise.resolve({ counts: undefined, failed: false });
 
-    type Resp = Awaited<
-      ReturnType<
-        typeof this.elasticsearchService.search<
-          SearchSource,
-          Record<string, AggregationsStringTermsAggregate>
-        >
-      >
-    >;
-    const data: Resp = await this.metrics.observeDownstream(
-      'elasticsearch',
-      'hybrid_search',
-      () =>
+    const [data, facetData] = await Promise.all([
+      this.metrics.observeDownstream('elasticsearch', 'hybrid_search', () =>
         this.elasticsearchService.search<
           SearchSource,
           Record<string, AggregationsStringTermsAggregate>
         >(request),
-    );
+      ),
+      facetRequest
+        ? this.metrics.observeDownstream('elasticsearch', 'hybrid_facets', () =>
+            this.elasticsearchService.search<
+              unknown,
+              Record<string, AggregationsStringTermsAggregate>
+            >(facetRequest),
+          )
+        : undefined,
+    ]);
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
     const crisisPinIds = new Set(crisisPinned ?? []);
@@ -914,7 +914,7 @@ export class HybridSearchService {
 
     const facets = SearchUtilsService.transformAggregations(
       tenantFacets,
-      data.aggregations,
+      facetData ? facetData.aggregations : data.aggregations,
       lang,
     );
 
@@ -1210,10 +1210,11 @@ export class HybridSearchService {
     // after a click.
     const cutFilters = buildScopeFilters({});
     const baseFilters = buildScopeFilters(filters);
-    const facetFilters = SearchUtilsService.buildFacetFilters(
+    const facetGroups = SearchUtilsService.buildFacetFilterGroups(
       filters,
       v2 ? 'or-within-facet' : 'and',
     );
+    const facetFilters = Object.values(facetGroups).flat();
 
     // Known before any await. With the probe cut (cut on, no fusion) the lists
     // wait for the cut's `ids` filter, so nothing starts early.
@@ -1374,7 +1375,17 @@ export class HybridSearchService {
           }
         : undefined;
 
-    const aggs = SearchUtilsService.buildFacetAggregations(tenantFacets, lang);
+    const scopedFacets = v2 && facetFilters.length > 0;
+    const aggs = scopedFacets
+      ? undefined
+      : SearchUtilsService.buildFacetAggregations(tenantFacets, lang);
+    const facetAggs = scopedFacets
+      ? SearchUtilsService.buildScopedFacetAggregations(
+          tenantFacets,
+          lang,
+          facetGroups,
+        )
+      : undefined;
     const { predicted: predictedTaxonomies } = await taxonomyStart;
 
     this.logger.log(
@@ -1410,6 +1421,7 @@ export class HybridSearchService {
       facetFilters,
       earlyLists,
       aggs,
+      facetAggs,
       predictedTaxonomies,
     };
   }
@@ -1448,10 +1460,12 @@ export class HybridSearchService {
       dedupe,
       earlyLists,
       aggs,
+      facetAggs,
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
     const { cutFilters, facetFilters } = stage1;
+    const scopeFilters = [...cutFilters];
     const listFilters = fusedCut ? cutFilters : baseFilters;
     const preCutFilters = [...baseFilters];
     const { query: q } = options;
@@ -1567,6 +1581,7 @@ export class HybridSearchService {
         // what keeps this coherent under sort=distance|name|organization,
         // where the returned hits are not in score order at all.
         baseFilters.push({ ids: { values: probed.keptIds } });
+        scopeFilters.push({ ids: { values: probed.keptIds } });
       }
     };
 
@@ -1658,6 +1673,7 @@ export class HybridSearchService {
     }
 
     let fusedIds: string[] | undefined;
+    let cutIds: string[] | undefined;
     let judges: Judges | undefined;
     let nearby: 'some' | 'none' | undefined;
     let probeFallback = false;
@@ -1737,6 +1753,7 @@ export class HybridSearchService {
         }
       }
       if (fusedCut && facetFilters.length > 0 && fusedIds !== undefined) {
+        cutIds = fusedIds;
         const matching = await this.matchingIds({
           index,
           preference,
@@ -1930,6 +1947,27 @@ export class HybridSearchService {
       v2,
     });
 
+    const facetRequest: SearchRequest | undefined =
+      facetAggs && Object.keys(facetAggs).length > 0
+        ? {
+            index,
+            preference,
+            size: 0,
+            track_total_hits: false,
+            query: {
+              bool: {
+                filter: [
+                  ...scopeFilters,
+                  ...(cutIds && queryStr.trim()
+                    ? [{ ids: { values: cutIds } }]
+                    : []),
+                ],
+              },
+            },
+            aggs: facetAggs,
+          }
+        : undefined;
+
     const countCodes = options.countCodes ?? [];
     const countRequest: SearchRequest | undefined =
       countCodes.length > 0
@@ -1996,6 +2034,7 @@ export class HybridSearchService {
     return {
       request,
       countRequest,
+      facetRequest,
       tenantFacets,
       cutoff,
       lang,
@@ -4776,7 +4815,7 @@ export class HybridSearchService {
     page: number;
     limit: number;
     window?: { from: number; size: number };
-    aggs: Aggregations;
+    aggs?: Aggregations;
     pinnedMode: PinnedResourcesMode;
     sort: SearchResourcesQueryDto['sort'];
     extraShould?: QueryDslQueryContainer[];

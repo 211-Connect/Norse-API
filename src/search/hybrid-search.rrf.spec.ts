@@ -1244,6 +1244,29 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(mainIds.ids.values).toEqual(['a', 'c']);
   });
 
+  it('9c. v2 fused cut with a facet filter: the facet counts run over the cut ids, not narrowed by the facet', async () => {
+    fusedCutoffFlag = true;
+    narrowKeeps = ['a'];
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    const res = await run({
+      relevance_cutoff: 'on',
+      filters: { focus_population: 'Single Women' },
+    });
+
+    const facetRequest = requests.find(
+      (r) => r.size === 0 && r.aggs?.scope_focus_population,
+    );
+    const ids = facetRequest.query.bool.filter.find((f: any) => f.ids);
+    expect(ids.ids.values).toEqual(['b', 'a', 'c', 'd']);
+    expect(JSON.stringify(facetRequest.query)).not.toContain('Single Women');
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(mainIds.ids.values).toEqual(['a']);
+    expect(res.facets).toEqual([]);
+  });
+
   it('9b. v2 fused cut without a facet filter: no narrowing call', async () => {
     fusedCutoffFlag = true;
 
