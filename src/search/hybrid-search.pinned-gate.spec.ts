@@ -129,7 +129,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
               top: {
                 hits: {
                   hits: [
-                    { _id: 'p1', _score: 9 },
+                    { _id: 'p1', _score: 9.7 },
                     { _id: 'p2', _score: 3 },
                   ],
                 },
@@ -365,11 +365,14 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     expect(JSON.stringify(main)).not.toContain('"boost":10000');
   });
 
-  it('3. v2 boost with coords: one geo-free gate request; only the gated pinned service leads', async () => {
+  it('3. v2 boost with coords: one gate request with the main query distance functions; only the gated pinned service leads', async () => {
     await run({ coords: SEA });
     expect(gates()).toHaveLength(1);
     const gate = gates()[0];
-    expect(JSON.stringify(gate.query)).not.toContain('gauss');
+    const fns = gate.query.function_score.functions;
+    const gauss = fns.find((f: any) => f.gauss)?.gauss['location.point'];
+    expect(gauss.origin).toEqual({ lat: SEA[1], lon: SEA[0] });
+    expect(fns.some((f: any) => f.filter?.bool?.must_not)).toBe(true);
     expect(JSON.stringify(gate.query)).not.toContain('"pinned":true');
     // Fusion runs with coords too: the gated id leads the kept set, and the
     // organic query has no scoring clause (every kept doc is pinned).
@@ -379,6 +382,11 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     expect(priorityFn(main)).toBe(false);
     expect(JSON.stringify(main.query)).not.toContain('10000');
     expect(pinnedSortTier(main)).toBe(false);
+  });
+
+  it('3b. v2 without coords: the gate request has no distance function', async () => {
+    await run();
+    expect(JSON.stringify(gates()[0].query)).not.toContain('gauss');
   });
 
   it('4. v2 top with coords: the gate replaces the pinned sort tiers', async () => {
