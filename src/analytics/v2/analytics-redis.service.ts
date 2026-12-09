@@ -19,10 +19,8 @@ export const ANALYTICS_REDIS_COMMAND_TIMEOUT_MS = 1_000;
  *
  * - No offline queue: while Redis is down a command fails at once instead of
  *   waiting for the reconnect (ISS-2920).
- * - The app starts when Redis is down: start-up waits for the connection at
- *   most ANALYTICS_REDIS_CONNECT_TIMEOUT_MS, then the client keeps
- *   reconnecting in the background (`connect()` itself only settles once
- *   connected).
+ * - Start-up does not wait for Redis: the client connects and reconnects in
+ *   the background (`connect()` only settles once connected).
  * - With `ANALYTICS_V2_ENABLED` off no client is made and `client` is null.
  */
 @Injectable()
@@ -58,24 +56,9 @@ export class AnalyticsRedisService
     );
     this.redis.on('ready', () => this.logger.log('analytics-redis ready'));
 
-    const connected = this.redis.connect().then(
-      () => true,
-      () => false,
-    );
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<false>((resolve) => {
-      timer = setTimeout(
-        () => resolve(false),
-        ANALYTICS_REDIS_CONNECT_TIMEOUT_MS,
-      );
-    });
-    const ready = await Promise.race([connected, timedOut]);
-    clearTimeout(timer);
-    if (!ready) {
-      this.logger.error(
-        'analytics-redis not reachable at start; reconnecting in the background',
-      );
-    }
+    // Not awaited: with Redis down connect() never settles and would block
+    // start-up. The catch keeps a failed connect from going unhandled.
+    this.redis.connect().catch(() => undefined);
   }
 
   /** `PING`; false when disabled or not reachable. Never throws. */

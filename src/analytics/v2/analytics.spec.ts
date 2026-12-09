@@ -47,7 +47,10 @@ describe('analytics V2 connections, servers down', () => {
   it('starts without throwing and ping answers false quickly', async () => {
     redis = new AnalyticsRedisService(configWith(UNREACHABLE));
     db = new AnalyticsDbService(configWith(UNREACHABLE));
+    const initStarted = Date.now();
     await expect(redis.onModuleInit()).resolves.toBeUndefined();
+    // Start-up does not wait for Redis.
+    expect(Date.now() - initStarted).toBeLessThan(100);
     await expect(db.onModuleInit()).resolves.toBeUndefined();
 
     const started = Date.now();
@@ -80,6 +83,11 @@ it_('analytics V2 connections, local compose (integration)', () => {
   beforeAll(async () => {
     await redis.onModuleInit();
     await db.onModuleInit();
+    // The client connects in the background; wait until it is ready.
+    const deadline = Date.now() + 5_000;
+    while (!redis.client?.isReady && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   });
 
   afterAll(async () => {
