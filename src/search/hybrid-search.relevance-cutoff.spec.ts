@@ -829,4 +829,41 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
       expect(cachedKeys()[0]).not.toMatch(/:v2$/);
     });
   });
+
+  describe('a facet filter narrows the kept set after the cut', () => {
+    const facets = { focus_population: 'Single Women' };
+    const facetClause = (r: any) =>
+      JSON.stringify(r.query ?? r).includes('Single Women');
+
+    it('runs the probe without the facet filter', async () => {
+      await run({ filters: facets });
+
+      const probes = requests.filter(isProbe);
+      expect(probes.length).toBeGreaterThan(0);
+      expect(probes.some(facetClause)).toBe(false);
+    });
+
+    it('applies the facet filter and the kept ids on the main request', async () => {
+      await run({ filters: facets });
+
+      const main = JSON.stringify(mainRequest());
+      expect(main).toContain('Single Women');
+      expect(main).toContain('"ids"');
+    });
+
+    it('keys the probe cache without the facet filter', async () => {
+      const keysOf = async (filters: Record<string, string>) => {
+        await run({ filters });
+        const getOrSet = (service as any).requestCacheService
+          .getOrSet as jest.Mock;
+        return getOrSet.mock.calls.map((c) => c[0]);
+      };
+
+      const withFacet = await keysOf(facets);
+      const withoutFacet = await keysOf({});
+
+      expect(withFacet.length).toBeGreaterThan(0);
+      expect(withFacet).toEqual(withoutFacet);
+    });
+  });
 });
