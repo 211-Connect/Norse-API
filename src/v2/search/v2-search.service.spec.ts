@@ -1288,6 +1288,18 @@ describe('V2SearchService', () => {
       expect(res.model_version).toBeNull();
     });
 
+    it('taxonomy alone: a clear need, so no which-need question', async () => {
+      const { service } = build({});
+      const res = await service.search({
+        headers,
+        query: dto({ taxonomy: ['BD-1800.2000'] }),
+      });
+      const needQuestions = (res.clarification?.questions ?? []).filter(
+        (q) => q.type === 'need',
+      );
+      expect(needQuestions).toEqual([]);
+    });
+
     it('taxonomy plus needs: no classify, the scope stays and the needs label and boost', async () => {
       const { service, classify, searchHybrid } = build({});
       await service.search({

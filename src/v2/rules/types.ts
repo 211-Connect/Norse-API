@@ -7,6 +7,8 @@ export interface RulesRequest {
   has_text: boolean; // query non-empty after trim
   needs: string[]; // confirmed, URL order
   passed_needs: string[];
+  /** A taxonomy code came in the request: the caller named the exact kind of help. */
+  taxonomy_picked?: boolean;
   urgency?: UrgencyCode; // from the URL; U-X means "time not known" (same as none)
   /**
    * The query text has a content word: 2+ letters, not a function word. The

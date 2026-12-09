@@ -130,6 +130,24 @@ describe('R1: the hits are concentrated', () => {
   });
 });
 
+describe('a picked taxonomy is a clear need', () => {
+  it('no text, no need score: no need question, rule R2', () => {
+    const r = run(
+      '',
+      {},
+      { request: { has_text: false, taxonomy_picked: true } },
+    );
+    expect(r.decision.need_level).toBe('kind');
+    expect(r.rule).toBe('R2');
+    expect(r.ids).toEqual([]);
+  });
+  it('no taxonomy: browse still asks start', () => {
+    const r = run('', {}, { request: { has_text: false } });
+    expect(r.rule).toBe('R4');
+    expect(r.ids).toEqual(['start']);
+  });
+});
+
 describe('R2: the kind is clear', () => {
   it('Tier 2 at 0.97: no need question', () => {
     const r = run('food pantry', { 'N-FOD': 0.6, 'N-FOD-01': 0.97 });
