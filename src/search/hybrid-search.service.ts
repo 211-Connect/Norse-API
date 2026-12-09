@@ -1121,6 +1121,50 @@ export class HybridSearchService {
   }
 
   /**
+   * Followers obey the facet filters like leaders: a follower that fails them
+   * leaves its service's fold, so the page and the total count only matching
+   * copies. Returns the followers of the cut services before narrowing, at
+   * most the per-service cap as the total counts them: the population a facet
+   * count reads, so a chip equals the total after a click.
+   */
+  private async narrowFollowers(args: {
+    index: string;
+    preference: string;
+    dedupeInfo: DedupeInfo | undefined;
+    leaderIds: string[];
+    cap: number;
+    filters: QueryDslQueryContainer[] | undefined;
+  }): Promise<string[]> {
+    const { dedupeInfo, leaderIds, cap, filters, index, preference } = args;
+    if (!dedupeInfo || dedupeInfo.degraded) return [];
+    const keys = new Set(
+      leaderIds.flatMap((id) => {
+        const key = dedupeInfo.keyOfDoc.get(id);
+        return key === undefined ? [] : [key];
+      }),
+    );
+    const followersOf = (key: string) =>
+      dedupeInfo.followersByKey.get(key) ?? [];
+    const shown = [
+      ...new Set([...keys].flatMap((key) => followersOf(key).slice(0, cap))),
+    ];
+    if (!filters) return shown;
+    const matching = await this.matchingIds({
+      index,
+      preference,
+      ids: [...new Set([...keys].flatMap(followersOf))],
+      filters,
+    });
+    for (const key of keys) {
+      dedupeInfo.followersByKey.set(
+        key,
+        followersOf(key).filter((id) => matching.has(id)),
+      );
+    }
+    return shown;
+  }
+
+  /**
    * Stage 1 of prepareHybridSearch: everything that depends only on the
    * request and the query vector, never on classify or the rules. The keyword
    * list starts when word rarity resolves, the vector list and the taxonomy
@@ -1378,7 +1422,7 @@ export class HybridSearchService {
           }
         : undefined;
 
-    const scopedFacets = v2 && facetFilters.length > 0;
+    const scopedFacets = v2 && (facetFilters.length > 0 || dedupe);
     const aggs = scopedFacets
       ? undefined
       : SearchUtilsService.buildFacetAggregations(tenantFacets, lang);
@@ -1677,6 +1721,13 @@ export class HybridSearchService {
 
     let fusedIds: string[] | undefined;
     let cutIds: string[] | undefined;
+    let cutFollowerIds: string[] = [];
+    const followerCap = Math.min(
+      options.followersPerService ?? Number.POSITIVE_INFINITY,
+      options.area?.regionIds.length
+        ? FOLLOWERS_PER_GROUP_REGION
+        : FOLLOWERS_PER_GROUP_ADDRESS,
+    );
     let judges: Judges | undefined;
     let nearby: 'some' | 'none' | undefined;
     let probeFallback = false;
@@ -1755,17 +1806,34 @@ export class HybridSearchService {
           }
         }
       }
-      if (fusedCut && facetFilters.length > 0 && fusedIds !== undefined) {
+      const narrowsByFacet = facetFilters.length > 0;
+      if (
+        fusedCut &&
+        fusedIds !== undefined &&
+        (narrowsByFacet || dedupeInfo !== undefined)
+      ) {
         cutIds = fusedIds;
-        const matching = await this.matchingIds({
+        if (narrowsByFacet) {
+          const matching = await this.matchingIds({
+            index,
+            preference,
+            ids: fusedIds,
+            filters: baseFilters,
+          });
+          fusedIds = fusedIds.filter((id) => matching.has(id));
+          claimOrder = claimOrder?.filter((id) => matching.has(id));
+        }
+        cutFollowerIds = await this.narrowFollowers({
           index,
           preference,
-          ids: fusedIds,
-          filters: baseFilters,
+          dedupeInfo,
+          leaderIds: cutIds,
+          cap: followerCap,
+          filters: narrowsByFacet ? baseFilters : undefined,
         });
-        fusedIds = fusedIds.filter((id) => matching.has(id));
-        claimOrder = claimOrder?.filter((id) => matching.has(id));
-        if (fusedIds.length === 0) baseFilters.push({ ids: { values: [] } });
+        if (narrowsByFacet && fusedIds.length === 0) {
+          baseFilters.push({ ids: { values: [] } });
+        }
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
@@ -1903,12 +1971,7 @@ export class HybridSearchService {
           key === undefined ? 0 : (info.followersByKey.get(key)?.length ?? 0),
         ),
         limit: limit || 25,
-        cap: Math.min(
-          options.followersPerService ?? Number.POSITIVE_INFINITY,
-          options.area?.regionIds.length
-            ? FOLLOWERS_PER_GROUP_REGION
-            : FOLLOWERS_PER_GROUP_ADDRESS,
-        ),
+        cap: followerCap,
         pinnedLeaders: gatedPinnedIds.length,
       };
       const plan = planFoldPage({ ...foldArgs, page });
@@ -1966,7 +2029,11 @@ export class HybridSearchService {
                         {
                           ids: {
                             values: [
-                              ...new Set([...cutIds, ...gatedPinnedIds]),
+                              ...new Set([
+                                ...cutIds,
+                                ...cutFollowerIds,
+                                ...gatedPinnedIds,
+                              ]),
                             ],
                           },
                         },
