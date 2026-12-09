@@ -1,4 +1,4 @@
-import { RELATED_NEEDS } from './related-needs';
+import { crisisRank, RELATED_NEEDS } from './related-needs';
 import { TIER2_CODES, tier1Of } from './sune';
 
 describe('related needs map', () => {
@@ -17,5 +17,15 @@ describe('related needs map', () => {
         expect(t.reason.length).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+describe('crisis-first order', () => {
+  it('ranks Mental Health, then Safety, then Substance Use; others after', () => {
+    const rank = (c: string) => crisisRank(c);
+    expect(rank('N-MHS-01')).toBeLessThan(rank('N-SAF-01'));
+    expect(rank('N-SAF-04')).toBeLessThan(rank('N-MHS-03'));
+    expect(rank('N-MHS-03')).toBeLessThan(rank('N-FOD-01'));
+    expect(rank('N-FOD-01')).toBe(rank('N-HLT-02'));
   });
 });

@@ -13,6 +13,7 @@ import {
   placeMentalHealth,
 } from './questions';
 import { Match } from './match';
+import { crisisRank } from './related-needs';
 import { scoreOf } from './scores';
 import {
   effort,
@@ -322,6 +323,8 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       o.score = round3((o.score ?? 0) + bonus);
     }
     options.sort((a, b) => b.score - a.score); // stable: ties keep build order
+    if (broaden)
+      options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
     q.options =
       decision.mental_health_placement && !broaden
         ? placeMentalHealth(options, decision.mental_health_placement)

@@ -200,3 +200,35 @@ describe('broaden questions in Spanish', () => {
     );
   });
 });
+
+describe('broaden crisis-first order and sleep-tonight urgency', () => {
+  const d = decide(req(), sig({ 'N-HOU': 0.99, 'N-HOU-01': 1 }));
+  const rel = (by: Record<string, number>) =>
+    finalize(d, { counts: counts(by), match: 'spread' }).questions.find(
+      (q) => q.id === 'related:N-HOU-01',
+    );
+  it('puts Safety before the other options whatever the counts', () => {
+    const by = {
+      ...allCounted(d, 1),
+      'N-FOD-04': 90,
+      'N-HLT-01': 50,
+      'N-SAF-01': 2,
+    };
+    expect(values(rel(by))[0]).toBe('N-SAF-01');
+    expect(values(rel(by))).toEqual(['N-SAF-01', 'N-FOD-04', 'N-HLT-01']);
+  });
+  it('the sleep-tonight option carries urgency U-1; others carry none', () => {
+    const e = decide(req(), sig({ 'N-HOU': 0.99, 'N-HOU-02': 1 }));
+    const q = finalize(e, {
+      counts: counts(allCounted(e)),
+      match: 'spread',
+    }).questions.find((x) => x.id === 'broaden:N-HOU-02');
+    const sleep = q.options.find((o) => o.value === 'N-HOU-01');
+    expect(sleep.urgency).toBe('U-1');
+    expect(q.options.filter((o) => o.urgency).length).toBe(1);
+    const contract = toContractClarification(
+      finalize(e, { counts: counts(allCounted(e)), match: 'spread' }),
+    );
+    expect(JSON.stringify(contract)).toContain('"urgency":"U-1"');
+  });
+});

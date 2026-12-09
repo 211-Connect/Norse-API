@@ -331,3 +331,28 @@ export const RELATED_NEEDS: Record<
 
 export const relatedNeeds = (code: string): readonly string[] =>
   (RELATED_NEEDS[code] ?? []).map((r) => r.code);
+
+/**
+ * Lucas 2026-12-09 (T4 rule, 18:43 answer): broaden options start with Mental
+ * Health, then Safety, then Substance Use, in that order. He named the three
+ * areas, so no data rule picks them. A group is a code prefix.
+ */
+const CRISIS_FIRST: readonly string[] = [
+  'N-MHS-01',
+  'N-MHS-02',
+  'N-SAF-',
+  'N-MHS-03',
+];
+
+export const crisisRank = (code: string): number => {
+  const i = CRISIS_FIRST.findIndex((p) => code.startsWith(p));
+  return i === -1 ? CRISIS_FIRST.length : i;
+};
+
+/**
+ * Needs that also set the urgency of the search when picked ("A Place to Sleep
+ * Tonight" means help today: U-1, Lucas 2026-12-07).
+ */
+export const NEED_URGENCY: Readonly<Record<string, 'U-1'>> = {
+  'N-HOU-01': 'U-1',
+};

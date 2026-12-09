@@ -472,6 +472,13 @@ export class V2QuestionOptionDto {
       'Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs.',
   })
   preselected?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['U-1'],
+    description:
+      'Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it.',
+  })
+  urgency?: 'U-1';
 }
 
 export class V2HotlineDto {

@@ -366,7 +366,7 @@ describe('option shape (Decision 55)', () => {
     const q = d.candidates.find((c) => c.type === 'find_need');
     expect(q).toBeDefined();
     for (const o of q.options) {
-      expect(Object.keys(o)).toEqual([
+      expect(Object.keys(o).filter((k) => k !== 'urgency')).toEqual([
         'label',
         'description',
         'parameter',

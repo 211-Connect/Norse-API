@@ -10,7 +10,7 @@ import {
 import { coverageTokens, topicText } from './match';
 import { effort, priorityOf, uncertainty, valueOf } from './importance';
 import { needDescription, needText } from './need-text';
-import { relatedNeeds } from './related-needs';
+import { NEED_URGENCY, relatedNeeds } from './related-needs';
 import { scoreOf } from './scores';
 import {
   childrenOf,
@@ -110,6 +110,7 @@ const needOption = (
     parameter: 'needs',
     value: code,
     score,
+    ...(NEED_URGENCY[code] && { urgency: NEED_URGENCY[code] }),
   };
 };
 
