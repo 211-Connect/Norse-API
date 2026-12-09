@@ -4006,6 +4006,22 @@ describe('V2SearchService typed town (G6)', () => {
         expect(classify.mock.calls[0][0]).toBe('food');
       });
 
+      it('strips near before the town and keeps other words', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food near tacoma' }),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food for tacoma' }),
+        });
+        expect(classify.mock.calls[0][0]).toBe('food');
+        expect(classify.mock.calls[1][0]).toBe('food for');
+      });
+
       it('classifies the full text when the town is all the text', async () => {
         const { service, classify } = build({
           typedTown: quickTown(tacomaQuick, tacoma),
