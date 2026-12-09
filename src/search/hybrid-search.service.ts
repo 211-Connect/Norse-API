@@ -1959,7 +1959,15 @@ export class HybridSearchService {
                 filter: [
                   ...scopeFilters,
                   ...(cutIds && queryStr.trim()
-                    ? [{ ids: { values: cutIds } }]
+                    ? [
+                        {
+                          ids: {
+                            values: [
+                              ...new Set([...cutIds, ...gatedPinnedIds]),
+                            ],
+                          },
+                        },
+                      ]
                     : []),
                 ],
               },
