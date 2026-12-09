@@ -1059,6 +1059,27 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(fusedIds()).toEqual(['n1', ...FUSED]);
     });
 
+    it('a plan with its own vector weight: keyword and taxonomy follow textWeight, vector follows vectorWeight', async () => {
+      await run(
+        {},
+        {
+          fusionPlanFor: jest
+            .fn()
+            .mockReturnValue({
+              textWeight: 0.25,
+              vectorWeight: 1,
+              cut: 'always',
+            }),
+        },
+      );
+      expect(fusedIds()).toEqual(['b', 'a', 'd', 'c']);
+    });
+
+    it('a plan without a vector weight: vector follows textWeight', async () => {
+      await run({}, { fusionPlanFor: planOf(0.25, 'always') });
+      expect(fusedIds()).toEqual(FUSED);
+    });
+
     it('the plan reads the judges and whether crisis pins lead', async () => {
       const fusionPlanFor = planOf(1, 'always');
       await run({}, { fusionPlanFor });
