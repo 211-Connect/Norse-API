@@ -1,6 +1,11 @@
 import { scoreOf } from '../rules/scores';
 import type { CrisisPoolSettings } from './crisis-pool';
-import type { Decision, RulesRequest, RulesSignals } from '../rules/types';
+import type {
+  Decision,
+  RulesRequest,
+  RulesSignals,
+  UrgencyCode,
+} from '../rules/types';
 
 export const CRISIS_PIN_COUNT = 3;
 
@@ -17,12 +22,19 @@ export function dvContext(signals: RulesSignals): boolean {
   return scoreOf(scores, 'N-SAF') > scoreOf(scores, 'N-MHS');
 }
 
+const NOT_IN_DANGER = new Set<UrgencyCode>(['U-1', 'U-2', 'U-3', 'U-4']);
+
+function answeredNotInDanger(urgency: UrgencyCode | undefined): boolean {
+  return urgency !== undefined && NOT_IN_DANGER.has(urgency);
+}
+
 export function crisisPinsFor(
   decision: Pick<Decision, 'emergency_band'>,
   rulesRequest: Pick<RulesRequest, 'urgency'>,
   signals: RulesSignals,
   pool: CrisisPoolSettings,
 ): CrisisPins | undefined {
+  if (answeredNotInDanger(rulesRequest.urgency)) return undefined;
   const crisis =
     decision.emergency_band === 'popup' || rulesRequest.urgency === 'U-0';
   if (!crisis) return undefined;

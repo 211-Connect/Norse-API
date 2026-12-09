@@ -122,4 +122,21 @@ describe('crisisPinsFor', () => {
       ),
     ).toEqual({ count: 3, preferSelfHarm: true, pool: CRISIS_POOL });
   });
+
+  it.each(['U-1', 'U-2', 'U-3', 'U-4'] as const)(
+    'pins nothing once the caller answered urgency %s, even in the popup band',
+    (urgency) => {
+      expect(
+        pinsFor(decisionWith('popup'), request(urgency), signals()),
+      ).toBeUndefined();
+    },
+  );
+
+  it('still pins for the popup band when urgency is U-X (time not known)', () => {
+    expect(pinsFor(decisionWith('popup'), request('U-X'), signals())).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+      pool: CRISIS_POOL,
+    });
+  });
 });
