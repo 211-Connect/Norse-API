@@ -41,6 +41,7 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
+import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
 import { CRISIS_POOL } from './crisis-pool';
@@ -54,8 +55,12 @@ import {
   runTrackingDegraded,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
-import { TownResolution, withoutTownText } from './typed-town/detect';
-import { TypedTownService } from './typed-town/typed-town.service';
+import {
+  QuickTown,
+  TownResolution,
+  withoutTownText,
+} from './typed-town/detect';
+import { TownRun, TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
 import { EligibilitySignal } from './eligibility-signal';
 import { V2AnswerCache } from './v2-answer-cache';
@@ -379,6 +384,23 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
+/** The text the needs, emergency and urgency model reads: the town and the words just before it ("in") are out. A text that is only a town stays whole. */
+function modelInputText(
+  text: string,
+  town: QuickTown | undefined,
+  lang: string,
+): string {
+  if (!town) return text;
+  const functionWords = functionWordsFor(lang);
+  const rest = withoutTownText(
+    text,
+    town.matched_text,
+    town.state,
+    (word) => functionWords?.has(word) ?? false,
+  );
+  return hasContentWord(rest, lang) ? rest : text;
+}
+
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
@@ -432,11 +454,14 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
     signals: Promise<EarlyTownSignals>,
-  ): Promise<TownOutcome> {
+  ): TownRun {
     if (dto.town === 'off' || dto.query.trim().length === 0) {
-      return Promise.resolve({ kind: 'none' });
+      return {
+        quick: Promise.resolve(undefined),
+        outcome: Promise.resolve({ kind: 'none' }),
+      };
     }
-    return this.typedTown.resolve(
+    return this.typedTown.begin(
       dto.query,
       headers['x-tenant-id'],
       headers['accept-language'] || 'en',
@@ -487,11 +512,8 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    const townPending = this.townOf(
-      dto,
-      headers,
-      Promise.resolve(NO_TOWN_SIGNALS),
-    );
+    const townRun = this.townOf(dto, headers, Promise.resolve(NO_TOWN_SIGNALS));
+    const townPending = townRun.outcome;
     // Read for an empty query too: the ranking below uses the same settings.
     const searchConfig = await this.tenantConfig.getSearchConfig(
       headers['x-tenant-id'],
@@ -505,6 +527,11 @@ export class V2SearchService {
         headers,
         dto,
         text,
+        modelInput: modelInputText(
+          text,
+          await townRun.quick,
+          headers['accept-language'] || 'en',
+        ),
         searchConfig,
       });
       needScores = decided.needScores;
@@ -567,11 +594,13 @@ export class V2SearchService {
     headers,
     dto,
     text,
+    modelInput = text,
     searchConfig,
   }: {
     headers: HeadersDto;
     dto: V2SearchQueryDto;
     text: string;
+    modelInput?: string;
     searchConfig: SearchConfigCache;
   }) {
     const hasText = text.trim().length > 0;
@@ -590,7 +619,7 @@ export class V2SearchService {
     const classified = hasText
       ? await withSpan('v2.classify', async (classifySpan) => {
           const result = await this.classifier.classify(
-            cutWholeCharacters(modelText(text), CLASSIFY_MAX_TEXT_LENGTH),
+            cutWholeCharacters(modelText(modelInput), CLASSIFY_MAX_TEXT_LENGTH),
             headers['x-tenant-id'],
             aiClassification,
           );
@@ -791,13 +820,14 @@ export class V2SearchService {
       hasText && !dto.region
         ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
-    const townPending = this.townOf(
+    const townRun = this.townOf(
       dto,
       headers,
       earlyStart
         ? this.hybridSearch.earlyTownSignals(earlyStart)
         : Promise.resolve(NO_TOWN_SIGNALS),
     );
+    const townPending = townRun.outcome;
 
     // `off`: one classify call still runs for the emergency check; the rules
     // engine drops its need and urgency guesses (question 14). getSearchConfig
@@ -818,6 +848,11 @@ export class V2SearchService {
       headers,
       dto,
       text,
+      modelInput: modelInputText(
+        text,
+        await townRun.quick,
+        headers['accept-language'] || 'en',
+      ),
       searchConfig,
     });
 
