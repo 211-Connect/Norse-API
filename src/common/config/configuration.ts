@@ -76,7 +76,6 @@ export default () => ({
     },
     v2Enabled: envFlag(process.env.ANALYTICS_V2_ENABLED, false),
     redisUrl: process.env.ANALYTICS_REDIS_URL || '',
-    databaseUrl: process.env.ANALYTICS_DATABASE_URL || '',
   },
   permissionsSideChannelUrl:
     process.env.PERMISSIONS_SIDECHANNEL_BASE_URL || 'http://unkey-auth:8081',
