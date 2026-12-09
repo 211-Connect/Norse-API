@@ -1123,9 +1123,11 @@ export class HybridSearchService {
   /**
    * Followers obey the facet filters like leaders: a follower that fails them
    * leaves its service's fold, so the page and the total count only matching
-   * copies. Returns the followers of the cut services before narrowing, at
-   * most the per-service cap as the total counts them: the population a facet
-   * count reads, so a chip equals the total after a click.
+   * copies. A leader that fails them while a follower matches hands the group
+   * to the best-ranked matching follower, who becomes the leader. Returns the
+   * followers of the cut services before narrowing, at most the per-service
+   * cap as the total counts them (the population a facet count reads, so a
+   * chip equals the total after a click), and the promoted leaders.
    */
   private async narrowFollowers(args: {
     index: string;
@@ -1134,12 +1136,15 @@ export class HybridSearchService {
     leaderIds: string[];
     cap: number;
     filters: QueryDslQueryContainer[] | undefined;
-  }): Promise<string[]> {
+    matchingLeaders: Set<string> | undefined;
+  }): Promise<{ shown: string[]; promoted: Map<string, string> }> {
     const { dedupeInfo, leaderIds, cap, filters, index, preference } = args;
-    if (!dedupeInfo || dedupeInfo.degraded) return [];
+    const promoted = new Map<string, string>();
+    if (!dedupeInfo || dedupeInfo.degraded) return { shown: [], promoted };
+    const keyOf = (id: string) => dedupeInfo.keyOfDoc.get(id);
     const keys = new Set(
       leaderIds.flatMap((id) => {
-        const key = dedupeInfo.keyOfDoc.get(id);
+        const key = keyOf(id);
         return key === undefined ? [] : [key];
       }),
     );
@@ -1148,20 +1153,29 @@ export class HybridSearchService {
     const shown = [
       ...new Set([...keys].flatMap((key) => followersOf(key).slice(0, cap))),
     ];
-    if (!filters) return shown;
+    if (!filters) return { shown, promoted };
     const matching = await this.matchingIds({
       index,
       preference,
       ids: [...new Set([...keys].flatMap(followersOf))],
       filters,
     });
-    for (const key of keys) {
-      dedupeInfo.followersByKey.set(
-        key,
-        followersOf(key).filter((id) => matching.has(id)),
-      );
+    for (const leader of leaderIds) {
+      const key = keyOf(leader);
+      if (key === undefined) continue;
+      const kept = followersOf(key).filter((id) => matching.has(id));
+      const [best, ...rest] = kept;
+      if (args.matchingLeaders?.has(leader) !== false || best === undefined) {
+        dedupeInfo.followersByKey.set(key, kept);
+        continue;
+      }
+      promoted.set(leader, best);
+      dedupeInfo.followersByKey.set(key, rest);
+      dedupeInfo.copiesByKey.set(key, [best, ...rest]);
+      dedupeInfo.alsoAtByKey.set(key, rest.length);
+      if (!shown.includes(best)) shown.push(best);
     }
-    return shown;
+    return { shown, promoted };
   }
 
   /**
@@ -1813,26 +1827,33 @@ export class HybridSearchService {
         (narrowsByFacet || dedupeInfo !== undefined)
       ) {
         cutIds = fusedIds;
-        if (narrowsByFacet) {
-          const matching = await this.matchingIds({
-            index,
-            preference,
-            ids: fusedIds,
-            filters: baseFilters,
-          });
-          fusedIds = fusedIds.filter((id) => matching.has(id));
-          claimOrder = claimOrder?.filter((id) => matching.has(id));
-        }
-        cutFollowerIds = await this.narrowFollowers({
+        const matching = narrowsByFacet
+          ? await this.matchingIds({
+              index,
+              preference,
+              ids: fusedIds,
+              filters: baseFilters,
+            })
+          : undefined;
+        const narrowed = await this.narrowFollowers({
           index,
           preference,
           dedupeInfo,
           leaderIds: cutIds,
           cap: followerCap,
           filters: narrowsByFacet ? baseFilters : undefined,
+          matchingLeaders: matching,
         });
-        if (narrowsByFacet && fusedIds.length === 0) {
-          baseFilters.push({ ids: { values: [] } });
+        cutFollowerIds = narrowed.shown;
+        if (matching) {
+          const promotedIds = new Set(narrowed.promoted.values());
+          const promote = (id: string) =>
+            matching.has(id) ? id : (narrowed.promoted.get(id) ?? id);
+          const survives = (id: string) =>
+            matching.has(id) || promotedIds.has(id);
+          fusedIds = fusedIds.map(promote).filter(survives);
+          claimOrder = claimOrder?.map(promote).filter(survives);
+          if (fusedIds.length === 0) baseFilters.push({ ids: { values: [] } });
         }
       }
       // The weak-match test needs the keyword judge; without it no weak match.

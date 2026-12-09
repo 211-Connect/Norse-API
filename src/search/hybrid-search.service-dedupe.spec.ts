@@ -998,6 +998,23 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect(response.search.hits.total.value).toBe(2);
     });
 
+    it('promotes the best matching follower when the leader fails the filter', async () => {
+      DOCS.a = { service: 'S', meters: 9000 };
+      DOCS.b = { service: 'S', meters: 100, lang: 'Spanish' };
+      const response = await filtered();
+
+      expect(ids(response)).toEqual(['b', 'c']);
+      expect(response.search.hits.total.value).toBe(2);
+    });
+
+    it('drops the group when no member matches the filter', async () => {
+      DOCS.a = { service: 'S', meters: 9000 };
+      const response = await filtered();
+
+      expect(ids(response)).toEqual(['c']);
+      expect(response.search.hits.total.value).toBe(1);
+    });
+
     it('counts the followers of the kept services in the facet scope', async () => {
       await filtered();
 
