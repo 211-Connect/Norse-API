@@ -1568,6 +1568,9 @@ export class HybridSearchService {
           filters: [...baseFilters],
           wordRarity,
           keyword,
+          coords,
+          distance: distance ?? 0,
+          v2,
         })
       : Promise.resolve([]);
 
@@ -4536,9 +4539,9 @@ export class HybridSearchService {
   }
 
   /**
-   * v2 pinned gate (Lucas 2026-11-18). One request, size 0: relevance only
-   * (lexical, taxonomy, vector; no geography, no pinned bonus), the same query
-   * the cutoff probe uses minus its pinned clause. Returns pinned ids whose
+   * v2 pinned gate (Lucas 2026-11-18; 2026-12-09 option B). One request,
+   * size 0: the main summed query's score (lexical, taxonomy, vector and the
+   * distance functions; no pinned bonus). Returns pinned ids whose
    * relevance reaches PINNED_GATE_FRACTION x the best non-pinned relevance.
    * Never rejects: on error [] (no pinned bonus).
    */
@@ -4552,6 +4555,9 @@ export class HybridSearchService {
     wordRarity: WordRarity;
     keyword: boolean;
     keysOut: Map<string, string>;
+    coords: number[] | undefined;
+    distance: number;
+    v2: boolean;
   }): Promise<string[]> {
     const {
       index,
@@ -4563,6 +4569,9 @@ export class HybridSearchService {
       wordRarity,
       keyword,
       keysOut,
+      coords,
+      distance,
+      v2,
     } = args;
     try {
       const innerBool: QueryDslQueryContainer = {
@@ -4579,8 +4588,9 @@ export class HybridSearchService {
       };
       const scoreFunctions = this.buildScoreFunctions(
         queryVector,
-        undefined,
-        0,
+        coords,
+        distance,
+        v2,
       );
       const query: QueryDslQueryContainer =
         scoreFunctions.length > 0
