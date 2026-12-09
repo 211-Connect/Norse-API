@@ -209,4 +209,14 @@ describe('HybridSearchService, disjunctive facet counts', () => {
     expect(facetRequestOf()).toBeUndefined();
     expect(mainOf().aggs).toBeDefined();
   });
+  it('routes the search to the same shards with and without a facet filter', async () => {
+    await run({});
+    const withoutFilter = new Set(requests.map((r) => r.preference));
+    requests.length = 0;
+    await run({ languages: ['Spanish'] });
+    const withFilter = new Set(requests.map((r) => r.preference));
+
+    expect(withoutFilter.size).toBe(1);
+    expect(withFilter).toEqual(withoutFilter);
+  });
 });

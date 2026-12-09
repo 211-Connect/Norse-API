@@ -1165,7 +1165,10 @@ export class HybridSearchService {
       geometry,
       area: options.area,
     };
-    const preference = shardPreference('hybrid', searchFingerprint(identity));
+    const preference = shardPreference(
+      'hybrid',
+      searchFingerprint({ ...identity, filters: {} }),
+    );
 
     this.logger.debug(
       `Hybrid search — tenant=${tenantId}, index=${index}, query: ${describeQueryForLog(queryStr)}`,
