@@ -74,6 +74,9 @@ export default () => ({
         parseInt(process.env.ANALYTICS_SESSION_CACHE_TTL_MS, 10) || 60_000,
       l1Enabled: process.env.ANALYTICS_L1_CACHE_ENABLED !== 'false',
     },
+    v2Enabled: envFlag(process.env.ANALYTICS_V2_ENABLED, false),
+    redisUrl: process.env.ANALYTICS_REDIS_URL || '',
+    databaseUrl: process.env.ANALYTICS_DATABASE_URL || '',
   },
   permissionsSideChannelUrl:
     process.env.PERMISSIONS_SIDECHANNEL_BASE_URL || 'http://unkey-auth:8081',
