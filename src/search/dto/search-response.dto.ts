@@ -26,8 +26,13 @@ export class ServiceDto {
   @ApiProperty({ nullable: true })
   alert?: string | null;
 
-  @ApiProperty({ nullable: true })
-  alert_date?: string | null;
+  @ApiProperty({
+    nullable: true,
+    description:
+      "The alert's post date (the service's alert_start custom attribute), ISO YYYY-MM-DD.",
+    example: '2026-09-08',
+  })
+  alert_start_date?: string | null;
 
   @ApiProperty({ nullable: true })
   alternate_name?: string | null;
