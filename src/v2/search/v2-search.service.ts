@@ -41,7 +41,6 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
-import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
 import { CRISIS_POOL } from './crisis-pool';
@@ -384,19 +383,24 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
-/** The text the needs, emergency and urgency model reads: the town and the words just before it ("in") are out. A text that is only a town stays whole. */
+const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  en: new Set(['in', 'near']),
+  es: new Set(['en']),
+};
+
+/** The text the needs, emergency and urgency model reads: the town and an "in" or "near" right before it are out. A text that is only a town stays whole. */
 function modelInputText(
   text: string,
   town: QuickTown | undefined,
   lang: string,
 ): string {
   if (!town) return text;
-  const functionWords = functionWordsFor(lang);
+  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
   const rest = withoutTownText(
     text,
     town.matched_text,
     town.state,
-    (word) => functionWords?.has(word) ?? false,
+    (word) => leads?.has(word) ?? false,
   );
   return hasContentWord(rest, lang) ? rest : text;
 }
