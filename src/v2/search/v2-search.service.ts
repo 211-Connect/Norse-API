@@ -384,11 +384,11 @@ function rankingText(
 }
 
 const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  en: new Set(['in', 'near']),
-  es: new Set(['en']),
+  en: new Set(['in', 'near', 'for', 'at']),
+  es: new Set(['en', 'para']),
 };
 
-/** The text the needs, emergency and urgency model reads: the town and an "in" or "near" right before it are out. A text that is only a town stays whole. */
+/** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
 function modelInputText(
   text: string,
   town: QuickTown | undefined,
