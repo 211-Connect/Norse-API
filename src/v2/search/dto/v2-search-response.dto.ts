@@ -466,6 +466,12 @@ export class V2QuestionOptionDto {
   })
   // Optional in TS only: the rules engine's finalize always sets it (null when not counted).
   results_count?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs.',
+  })
+  preselected?: boolean;
 }
 
 export class V2HotlineDto {

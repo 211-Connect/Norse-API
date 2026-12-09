@@ -1,4 +1,4 @@
-import { confirmedCodes, passedCodes } from './bands';
+import { confirmedCodes, needStates, passedCodes } from './bands';
 import { likelyAreas, needLevel, openAreas } from './need-level';
 import {
   CUTOFFS,
@@ -10,6 +10,7 @@ import {
 import { coverageTokens, topicText } from './match';
 import { effort, priorityOf, uncertainty, valueOf } from './importance';
 import { needDescription, needText } from './need-text';
+import { relatedNeeds } from './related-needs';
 import { scoreOf } from './scores';
 import {
   childrenOf,
@@ -458,13 +459,18 @@ export function buildCandidates(
         );
     }
 
+    // 6. broaden: the needs the search uses are clear; offer the rest of their
+    // areas (kind 1), then the needs that often come with them (kind 2).
+    out.push(...broadenQuestions(req, signals, tenant));
+
     const placement = mentalHealthPlacement(band, req);
     if (placement) {
       const option = mentalHealthEligible(req)
         ? needOption(MENTAL_HEALTH, sc(MENTAL_HEALTH), tenant)
         : null;
       out.forEach((q, i) => {
-        if (asksNeeds(q)) out[i] = withMentalHealthOption(q, placement, option);
+        if (asksNeeds(q) && !isBroadenId(q.id))
+          out[i] = withMentalHealthOption(q, placement, option);
       });
     }
   }
@@ -477,6 +483,93 @@ export function buildCandidates(
 
   // 7. clarify never
   if (req.clarify === 'never') return out.filter((q) => q.id === 'emergency');
+  return out;
+}
+
+export const isBroadenId = (id: string): boolean =>
+  id.startsWith('broaden:') || id.startsWith('related:');
+
+/**
+ * The Tier 2 needs the search uses, best first: the caller's picks, then the
+ * guesses at `needs.use` or more. `guessed` marks the ones the caller did not pick.
+ */
+const usedKinds = (
+  req: RulesRequest,
+  signals: RulesSignals,
+): { code: string; guessed: boolean }[] =>
+  needStates(req, signals)
+    .needs.filter((n) => n.state === 'use' && isTier2(n.code))
+    .map((n) => ({ code: n.code, guessed: n.source === 'inferred' }));
+
+/**
+ * Rule 12-09 (two broaden questions). Built for every decision with a used
+ * kind; finalize keeps them by the grid rule, drops options without services
+ * and pre-selects the guessed kinds when the kind is clear.
+ */
+function broadenQuestions(
+  req: RulesRequest,
+  signals: RulesSignals,
+  tenant: TenantContext,
+): Question[] {
+  const sources = usedKinds(req, signals);
+  if (sources.length === 0) return [];
+  const sourceCodes = sources.map((s) => s.code);
+  const sourceAreas = new Set(sourceCodes.map((c) => tier1Of(c)));
+  const confirmed = confirmedCodes(req);
+  const passed = passedCodes(req);
+  const scores = signals.needs.scores ?? {};
+  const open = (c: string) => !confirmed.includes(c) && !passed.has(c);
+  const option = (c: string, preselected = false): QuestionOption => ({
+    ...needOption(c, scoreOf(scores, c), tenant),
+    ...(preselected && { preselected }),
+  });
+  const best = sourceCodes[0];
+  const out: Question[] = [];
+
+  const same = [
+    ...sources
+      .filter((s) => s.guessed && open(s.code))
+      .map((s) => option(s.code, true)),
+    ...[...sourceAreas]
+      .flatMap((t1) => childrenOf(t1))
+      .filter((c) => open(c) && !sourceCodes.includes(c))
+      .map((c) => option(c)),
+  ];
+  if (same.length >= MIN_OPTIONS) {
+    out.push(
+      question({
+        id: `broaden:${best}`,
+        type: 'find_need',
+        importance: 'low',
+        reason: 'broaden_same',
+        step: 4,
+        stem: STEMS.broaden.replace(
+          '{area}',
+          () => needText(tier1Of(best), { locale: tenant.locale }).display,
+        ),
+        options: same,
+        ...needsFlags,
+      }),
+    );
+  }
+
+  const related = [...new Set(sourceCodes.flatMap((c) => relatedNeeds(c)))]
+    .filter((c) => open(c) && !sourceAreas.has(tier1Of(c)))
+    .map((c) => option(c));
+  if (related.length >= MIN_OPTIONS) {
+    out.push(
+      question({
+        id: `related:${best}`,
+        type: 'find_need',
+        importance: 'low',
+        reason: 'broaden_related',
+        step: 4,
+        stem: STEMS.related,
+        options: related,
+        ...needsFlags,
+      }),
+    );
+  }
   return out;
 }
 

@@ -12,6 +12,7 @@ Rules (`gridRule`; switch on only). No results or a weak match comes first, then
 - no results: the `no_match` question only, and the `phone_line` (`Call 211`, number 211).
 - R1 (`match` concentrated, the keyword list names an org): no needs question.
 - R2 (need level kind or likely): results, and a quiet `area:<T1>` question for a likely kind.
+- R1 and R2 with need level kind: two broaden questions after the other questions, one shown at a time (Lucas 2026-12-09). `broaden:<tier 2 code>` offers the guessed needs (pre-selected, `preselected: true`, R2 only) and the other needs of the same area. `related:<tier 2 code>` offers the needs of other areas from `rules/related-needs.ts` (a reasoned map, at most 3 per need). Options with 0 services are dropped (a pre-selected guess stays); a question with fewer than 2 options, or with `counts.by_code` null, is dropped.
 - R3 (need level area): one `area:<T1>` question per open area.
 - R4 (no clear need, hits spread): the `spread` question, else the one in-play area question, else `start`.
 - R5 (no clear need, `match` none): the `start` question only, with `notice` (`may_not_match`, R5 only) and the `phone_line`.

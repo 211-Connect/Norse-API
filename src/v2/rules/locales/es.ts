@@ -12,6 +12,8 @@ export const es: RawTable = {
     notice:
       'Es posible que estos resultados no coincidan con lo que escribió. Elija lo que necesita abajo, o pruebe con otras palabras.',
     spread: "¿Qué tipo de '{word}' quiere decir?",
+    broaden: '¿Busca {area}? Agregue lo que le sirva:',
+    related: '¿También necesita ayuda con alguno de estos?',
     phoneLine: 'Llame al 211',
   },
   urgency: {
