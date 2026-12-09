@@ -31,6 +31,7 @@ import { SearchResourcesBodyDto } from './dto/search-body.dto';
 import { HeadersDto, headersSchema } from '../common/dto/headers.dto';
 import { CustomHeaders } from '../common/decorators/CustomHeaders';
 import { ApiTenantIdQuery, ApiLocaleQuery } from '../common/decorators';
+import { ApiSearchNavigationHeaders } from '../analytics/v2/context/analytics-context.swagger';
 import { ApiQueryForComplexSearch } from './api-query-decorator';
 import { SEARCH_QUERY_TYPES } from './dto/search-query-type';
 import { RELEVANCE_CUTOFF_VALUES } from './internal/relevance-cutoff/types';
@@ -258,6 +259,7 @@ export class SearchController {
   })
   @ApiQuery({ name: 'page', required: false, schema: { default: 1 } })
   @ApiSearchParams()
+  @ApiSearchNavigationHeaders()
   getResources(
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
     @Query(new ValidationPipe({ transform: true, whitelist: true }))

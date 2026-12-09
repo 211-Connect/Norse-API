@@ -16,7 +16,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  BOT_VERDICTS,
+  BotVerdict,
   ID_MAX_LENGTH,
+  REFINEMENT_TYPES,
+  RefinementType,
   SEARCH_API_VERSIONS,
   SEARCH_LIMIT_MAX,
   SearchApiVersion,
@@ -60,14 +64,14 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
   parentRequestId?: string | null;
 
   @ApiPropertyOptional({
-    type: String,
+    enum: REFINEMENT_TYPES,
     nullable: true,
     description:
-      "Why this search follows parentRequestId, e.g. next_page, answered_questions, widened_distance. Open string: values come from Norse's nav-from cookie.",
+      "Why this search follows parentRequestId (x-refinement-type, from Norse's nav-from cookie). Closed: a new type is added here and in Norse together.",
   })
   @IsOptional()
-  @IsString()
-  refinementType?: string | null;
+  @IsIn(REFINEMENT_TYPES)
+  refinementType?: RefinementType | null;
 
   @ApiPropertyOptional({
     type: String,
@@ -112,14 +116,14 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
   purpose?: string | null;
 
   @ApiPropertyOptional({
-    type: String,
+    enum: BOT_VERDICTS,
     nullable: true,
     description:
-      "Norse's Arcjet verdict from x-bot-verdict, e.g. allow; null for partners. Open string.",
+      "Norse's Arcjet verdict from x-bot-verdict; null for partners and when Norse had no decision. Closed: a new verdict is added here and in Norse together.",
   })
   @IsOptional()
-  @IsString()
-  botVerdict?: string | null;
+  @IsIn(BOT_VERDICTS)
+  botVerdict?: BotVerdict | null;
 
   @ApiProperty({ minimum: 1 })
   @IsInt()

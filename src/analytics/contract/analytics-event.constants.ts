@@ -27,6 +27,27 @@ export const NEED_SOURCES = ['caller', 'inferred'] as const;
 export const URGENCY_SOURCES = ['caller', 'inferred', 'default'] as const;
 export const URGENCY_STATES = ['use', 'ask', 'drop'] as const;
 
+/**
+ * Norse's Arcjet verdict (x-bot-verdict): allow, bot (an allowed crawler),
+ * challenge, error (no decision, served anyway). Closed: a new verdict starts
+ * in Norse and is added here in the same change.
+ */
+export const BOT_VERDICTS = ['allow', 'bot', 'challenge', 'error'] as const;
+export type BotVerdict = (typeof BOT_VERDICTS)[number];
+
+/**
+ * Why a search follows parentRequestId (x-refinement-type, from Norse's
+ * nav-from cookie). Closed: a new type starts in Norse and is added here in
+ * the same change.
+ */
+export const REFINEMENT_TYPES = [
+  'next_page',
+  'refine',
+  'widened_distance',
+  'answered_questions',
+] as const;
+export type RefinementType = (typeof REFINEMENT_TYPES)[number];
+
 /** found: returned; not_found: 404; error: the fetch failed. Closed. */
 export const RESOURCE_FETCH_OUTCOMES = ['found', 'not_found', 'error'] as const;
 export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];

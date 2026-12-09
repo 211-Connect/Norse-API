@@ -76,6 +76,13 @@ export default () => ({
     },
     v2Enabled: envFlag(process.env.ANALYTICS_V2_ENABLED, false),
     redisUrl: process.env.ANALYTICS_REDIS_URL || '',
+    // Dev only (ISS-2921): trust Norse's context headers without the gateway's
+    // x-connect211-consumer: norse-web. On only for `true` (any case), and only
+    // with NODE_ENV=development (AnalyticsContextMiddleware).
+    trustContextHeaders: envFlag(
+      process.env.ANALYTICS_TRUST_CONTEXT_HEADERS,
+      false,
+    ),
   },
   permissionsSideChannelUrl:
     process.env.PERMISSIONS_SIDECHANNEL_BASE_URL || 'http://unkey-auth:8081',
