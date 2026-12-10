@@ -204,6 +204,9 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
           },
         });
       }
+      if (isList(req) && JSON.stringify(req.query).includes('crisis_p')) {
+        return Promise.resolve({ hits: { hits: [] } });
+      }
       if (isList(req)) {
         const kind = kindOf(req);
         const ids =

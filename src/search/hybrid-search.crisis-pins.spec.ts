@@ -745,10 +745,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(tracked.degraded).toBe(true);
     });
 
-    it('a document with no crisis_p is never pinned', async () => {
+    it('a document with no crisis_p counts as 1 and keeps its fused place', async () => {
       poolCrisisP = { n1: 0.9, a: 0.5, b: undefined, c: 0.1, d: 0.8 };
       const result = await run({ crisisPins: pins() });
-      expect(result.crisisPinned).not.toContain('b');
+      expect(result.crisisPinned).toContain('b');
     });
 
     it('tags each pinned hit crisis_pin: true and leaves every other hit without the key', async () => {
@@ -765,7 +765,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
 
     it('all-invalid crisis_p counts as error, falls back to the development pins and is not degraded', async () => {
-      poolCrisisP = { a: 'high', b: null, c: 7, d: Number.NaN };
+      poolCrisisP = { a: 'high', b: -1, c: 7, d: Number.NaN };
       plainCrisisIds = ['x1', 'x2', 'x3'];
       const tracked = await runTrackingDegraded(() =>
         run({ crisisPins: pins() }),

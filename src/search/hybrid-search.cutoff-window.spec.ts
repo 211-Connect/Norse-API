@@ -90,6 +90,9 @@ describe('HybridSearchService, fused-window relevance cut', () => {
           hits: { hits: [{ _id: 'x1', _score: 0.5 }, { _id: 'x2' }] },
         });
       }
+      if (isList(req) && JSON.stringify(req.query).includes('crisis_p')) {
+        return Promise.resolve({ hits: { hits: [] } });
+      }
       if (isList(req)) {
         if (mode === 'reject-all') {
           return Promise.reject(new Error('es down'));
