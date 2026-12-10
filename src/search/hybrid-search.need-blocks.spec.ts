@@ -305,6 +305,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
         excludes: [
           'embedding',
           'service_area',
+          'service_area_core',
           'taxonomies.use_references',
           'taxonomies.see_also_references',
           'sune_needs',
