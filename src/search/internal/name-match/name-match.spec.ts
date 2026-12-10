@@ -843,21 +843,21 @@ describe('serviceLift (P1 + typo, a fusion lift, never a claim)', () => {
 });
 
 describe('liftMatchingNeed (the name lift needs a need match when the search has a clear need)', () => {
-  const keyOf = (id: string) => id.replace(/-copy$/, '');
   it('keeps the whole lift when the search has no clear need', () => {
-    expect(liftMatchingNeed(['a', 'b'], undefined, keyOf)).toEqual(['a', 'b']);
+    expect(liftMatchingNeed(['a', 'b'], undefined)).toEqual(['a', 'b']);
   });
-  it('keeps only services the need list holds', () => {
-    expect(liftMatchingNeed(['pet', 'bank'], new Set(['bank']), keyOf)).toEqual(
-      ['bank'],
-    );
-  });
-  it('matches a lifted copy to its service key', () => {
-    expect(liftMatchingNeed(['bank-copy'], new Set(['bank']), keyOf)).toEqual([
-      'bank-copy',
+  it('keeps only services that match the need', () => {
+    expect(liftMatchingNeed(['pet', 'bank'], (id) => id === 'bank')).toEqual([
+      'bank',
     ]);
   });
   it('drops the whole lift when no lifted service matches the need', () => {
-    expect(liftMatchingNeed(['pet'], new Set(['bank']), keyOf)).toEqual([]);
+    expect(liftMatchingNeed(['pet'], () => false)).toEqual([]);
+  });
+  it('nameHit carries the need weights the match reads', () => {
+    expect(
+      nameHit('s1', { name: 'x', sune_need_weights: { 'N-FOD-01': 1 } })
+        .need_weights,
+    ).toEqual({ 'N-FOD-01': 1 });
   });
 });
