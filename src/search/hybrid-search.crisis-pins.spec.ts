@@ -68,6 +68,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let poolList: string[];
   let poolFails: boolean;
   let poolCrisisP: Record<string, unknown>;
+  let lineContacts: Record<string, { phone?: string; url?: string }>;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -118,6 +119,22 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
             df: {
               buckets: new Proxy({}, { get: () => ({ doc_count: 1 }) }),
             },
+          },
+        });
+      }
+      if (
+        Array.isArray(req._source) &&
+        req._source.includes('phone') &&
+        req._source.includes('url')
+      ) {
+        return Promise.resolve({
+          hits: {
+            hits: req.query.bool.filter
+              .find((f: any) => f.ids)
+              .ids.values.map((id: string) => ({
+                _id: id,
+                _source: lineContacts[id] ?? {},
+              })),
           },
         });
       }
@@ -278,6 +295,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     poolList = [];
     poolFails = false;
     poolCrisisP = {};
+    lineContacts = {};
     await build();
   });
 
@@ -401,6 +419,26 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       const result = await run({ crisisPins: pins({ more: 7 }) });
       expect(result.crisisMore).toBeUndefined();
       expect(result.crisisPinsFailed).toBe(true);
+    });
+
+    it('lists a crisis line once: a record that shares a phone or website with a kept line leaves the pins and the more list', async () => {
+      plainCrisisIds = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'];
+      lineContacts = {
+        x1: { phone: '1-800-273-8255', url: 'https://one.org/line' },
+        x2: { phone: '(800) 273-8255' },
+        x3: { phone: '555-000-1111', url: 'https://www.one.org/line/' },
+        x4: { phone: '555-000-2222' },
+        x5: { phone: '555-000-2222' },
+        x6: { phone: '555-000-3333' },
+      };
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x4', 'x6']);
+      expect(result.crisisMore).toBeUndefined();
+    });
+
+    it('keeps every line when the records carry no phone or website', async () => {
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
 
     it('takes the graded pool order for the extra lines too', async () => {

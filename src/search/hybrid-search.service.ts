@@ -72,6 +72,7 @@ import {
   toServiceItemWeights,
   toServiceList,
 } from './internal/ranking/service-dedupe';
+import { dropRepeatedLines } from './internal/ranking/line-dedupe';
 import { shardPreference } from 'src/common/elasticsearch/shard-preference';
 import {
   SearchIdentity,
@@ -509,6 +510,7 @@ const PRIORITY_SCORE_WEIGHT = 1;
  */
 const RRF_K = 60;
 const RRF_LIST_SIZE = 100;
+const CRISIS_CANDIDATE_FACTOR = 3;
 
 const CRISIS_SCOPE = ['RP-1500'];
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
@@ -1568,6 +1570,7 @@ export class HybridSearchService {
       : Promise.resolve([]);
 
     const crisisPins = options.crisisPins;
+    const crisisLineCount = (crisisPins?.count ?? 0) + (crisisPins?.more ?? 0);
     const crisisKeys = new Map<string, string>();
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
@@ -1585,8 +1588,16 @@ export class HybridSearchService {
             pool: crisisPins.pool,
             dedupe,
             keysOut: crisisKeys,
-            count: crisisPins.count + (crisisPins.more ?? 0),
-          })
+            count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
+          }).then((ids) =>
+            ids === null
+              ? null
+              : this.dropRepeatedCrisisLines(
+                  { index, preference },
+                  ids,
+                  crisisLineCount,
+                ),
+          )
         : Promise.resolve([]);
 
     let needShould: QueryDslQueryContainer[] = [];
@@ -2134,6 +2145,36 @@ export class HybridSearchService {
     }
     this.metrics.recordCrisisPool(poolFailed ? 'error' : 'empty_pool');
     return this.fetchCrisisPins(args);
+  }
+
+  private async dropRepeatedCrisisLines(
+    args: { index: string; preference: string },
+    ids: string[],
+    limit: number,
+  ): Promise<string[]> {
+    if (ids.length === 0) return ids;
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_crisis_lines',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            _source: ['phone', 'url'],
+            track_total_hits: false,
+            query: { bool: { filter: [{ ids: { values: ids } }] } },
+          }),
+      );
+      const sources = new Map(
+        response.hits.hits.map((h) => [h._id as string, h._source]),
+      );
+      return dropRepeatedLines(ids, sources).slice(0, limit);
+    } catch (error) {
+      this.logger.warn(`crisis line check failed: ${(error as Error).message}`);
+      return ids.slice(0, limit);
+    }
   }
 
   private crisisMoreIds(
