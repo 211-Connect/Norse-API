@@ -346,6 +346,7 @@ export type Judges = { keyword_top: number; vector_top: number };
 
 export type FusionPlan = {
   textWeight: number;
+  vectorWeight?: number;
   cut: 'always' | 'never';
 };
 
@@ -2741,7 +2742,7 @@ export class HybridSearchService {
       for (const [list, weight] of [
         [valueOf(baseRes), 1],
         [keywordList, textWeight],
-        [vectorList, textWeight],
+        [vectorList, plan?.vectorWeight ?? textWeight],
         [taxonomyList, textWeight],
         [needList, needListWeightOf(needs)],
       ] as const) {

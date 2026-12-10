@@ -253,10 +253,14 @@ type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
 const WEAK_TEXT_WEIGHT = 0.25;
 
-function fusionPlanOf(weakWithPicks: boolean): FusionPlan {
-  return weakWithPicks
-    ? { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' }
-    : { textWeight: 1, cut: 'always' };
+const PICKED_TEXT_WEIGHT = 0.5;
+
+function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
+  if (weakWithPicks) return { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
+  if (picked) {
+    return { textWeight: PICKED_TEXT_WEIGHT, vectorWeight: 1, cut: 'always' };
+  }
+  return { textWeight: 1, cut: 'always' };
 }
 
 /** The texts of a result page's top hits. */
@@ -960,7 +964,10 @@ export class V2SearchService {
         }),
       nullCountsWithoutNeedTags: true,
       fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(isWeak(judges, crisisPinned) && callerNeeds.length > 0),
+        fusionPlanOf(
+          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
+          selectedNeeds.length > 0,
+        ),
     };
     // The weak-match count call starts from this call minus the text-only
     // parts and every boost (ISS-2867).
