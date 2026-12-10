@@ -1059,6 +1059,19 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(fusedIds()).toEqual(['n1', ...FUSED]);
     });
 
+    const planWith = (needWeight: number) =>
+      jest.fn().mockReturnValue({ textWeight: 1, needWeight, cut: 'always' });
+
+    it('a plan needWeight of 2 keeps the picked service first', async () => {
+      await run({}, { needScores: PICK, fusionPlanFor: planWith(2) });
+      expect(fusedIds()[0]).toBe('n1');
+    });
+
+    it('a plan needWeight of 0.5 lets text agreement lead', async () => {
+      await run({}, { needScores: PICK, fusionPlanFor: planWith(0.5) });
+      expect(fusedIds()[0]).toBe('b');
+    });
+
     it('the plan reads the judges and whether crisis pins lead', async () => {
       const fusionPlanFor = planOf(1, 'always');
       await run({}, { fusionPlanFor });

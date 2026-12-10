@@ -6,6 +6,9 @@
  * Each list can carry a weight (default 1) and a per-id item weight (default 1):
  * the vote is weight * itemWeight / (k + rank).
  *
+ * A list can carry tie scores (id to raw score). Ids with equal adjacent
+ * scores then share the rank of the first id of their run.
+ *
  * Order: score descending. A tie goes to the id with the smaller best rank,
  * then to the id whose best rank sits in the earlier list, then to the id
  * string in ascending order.
@@ -36,12 +39,16 @@ export function reciprocalRankFusionScored(
   k: number,
   weights?: readonly number[],
   itemWeights?: readonly (ReadonlyMap<string, number> | undefined)[],
+  tieScores?: readonly (ReadonlyMap<string, number> | undefined)[],
 ): { id: string; score: number }[] {
   if (weights !== undefined && weights.length !== lists.length) {
     throw new Error('weights must match lists');
   }
   if (itemWeights !== undefined && itemWeights.length !== lists.length) {
     throw new Error('itemWeights must match lists');
+  }
+  if (tieScores !== undefined && tieScores.length !== lists.length) {
+    throw new Error('tieScores must match lists');
   }
   const entries = new Map<
     string,
@@ -51,11 +58,23 @@ export function reciprocalRankFusionScored(
   lists.forEach((list, listIndex) => {
     const weight = weights?.[listIndex] ?? 1;
     const itemMap = itemWeights?.[listIndex];
+    const tieMap = tieScores?.[listIndex];
     const seen = new Set<string>();
+    let runScore: number | undefined;
+    let runRank = 0;
     list.forEach((id, i) => {
       if (seen.has(id)) return;
       seen.add(id);
-      const rank = i + 1;
+      const score = tieMap?.get(id);
+      if (
+        score === undefined ||
+        runScore === undefined ||
+        Math.abs(score - runScore) > SCORE_EPSILON
+      ) {
+        runRank = i + 1;
+      }
+      runScore = score;
+      const rank = tieMap ? runRank : i + 1;
       const vote = (weight * itemWeightOf(itemMap, id)) / (k + rank);
       const entry = entries.get(id);
       if (!entry) {

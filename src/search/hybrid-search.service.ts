@@ -346,6 +346,12 @@ export type Judges = { keyword_top: number; vector_top: number };
 
 export type FusionPlan = {
   textWeight: number;
+  /** The need list's fusion weight; default: the pick-aware weight of the need scores. */
+  needWeight?: number;
+  /** The name-lift list's fusion weight; default: RRF_SERVICE_NAME_LIST_WEIGHT x textWeight. */
+  nameLiftWeight?: number;
+  /** Equal need scores take equal ranks in the need list. */
+  tieAwareNeeds?: boolean;
   cut: 'always' | 'never';
 };
 
@@ -2499,23 +2505,29 @@ export class HybridSearchService {
         ((await args.crisisPins) ?? []).length > 0,
       );
       const textWeight = plan?.textWeight ?? 1;
+      const nameLiftWeight =
+        plan?.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
 
       // Order: browse, keyword, vector, taxonomy, need. The weights follow the lists.
       const lists: string[][] = [];
       const weights: number[] = [];
       const itemWeights: (ReadonlyMap<string, number> | undefined)[] = [];
+      const tieScores: (ReadonlyMap<string, number> | undefined)[] = [];
       const rankedLists: RankedList[] = [];
       for (const [list, weight] of [
         [valueOf(baseRes), 1],
         [keywordList, textWeight],
         [vectorList, textWeight],
         [taxonomyList, textWeight],
-        [needList, needListWeightOf(needs)],
+        [needList, plan?.needWeight ?? needListWeightOf(needs)],
       ] as const) {
         if (list === undefined) continue;
         lists.push(list.ids);
         weights.push(weight);
         itemWeights.push(list.itemWeights);
+        tieScores.push(
+          plan?.tieAwareNeeds && list === needList ? list.scores : undefined,
+        );
         rankedLists.push(list);
       }
       if (lists.length === 0) {
@@ -2538,8 +2550,9 @@ export class HybridSearchService {
           filters,
           lists,
           weights,
-          nameLiftWeight: RRF_SERVICE_NAME_LIST_WEIGHT * textWeight,
+          nameLiftWeight,
           itemWeights,
+          tieScores,
           rankedLists,
           distance: args.distance,
           cutScores,
@@ -2551,23 +2564,32 @@ export class HybridSearchService {
         : [];
       const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
       const liftedWeights =
-        lift.length > 0
-          ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT * textWeight]
-          : weights;
+        lift.length > 0 ? [...weights, nameLiftWeight] : weights;
       const liftedItemWeights =
         lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
+      const liftedTieScores =
+        lift.length > 0 ? [...tieScores, undefined] : tieScores;
       const fuseKeptScored = (
         ls: string[][],
         ws: number[],
         iw: typeof itemWeights,
+        ts: typeof tieScores,
       ) =>
-        reciprocalRankFusionScored(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
-      const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
-        fuseKeptScored(ls, ws, iw).map((e) => e.id);
+        reciprocalRankFusionScored(ls, RRF_K, ws, iw, ts).slice(
+          0,
+          RRF_LIST_SIZE,
+        );
+      const fuseKept = (
+        ls: string[][],
+        ws: number[],
+        iw: typeof itemWeights,
+        ts: typeof tieScores,
+      ) => fuseKeptScored(ls, ws, iw, ts).map((e) => e.id);
       const keptScored = fuseKeptScored(
         liftedLists,
         liftedWeights,
         liftedItemWeights,
+        liftedTieScores,
       );
       const kept = keptScored.map((e) => e.id);
       if (kept.length === 0) return { judges, names, cutScores, plan };
@@ -2575,7 +2597,9 @@ export class HybridSearchService {
       let ordered = kept;
       let meters: ReadonlyMap<string, number> | undefined;
       let claimOrder =
-        lift.length > 0 ? fuseKept(lists, weights, itemWeights) : undefined;
+        lift.length > 0
+          ? fuseKept(lists, weights, itemWeights, tieScores)
+          : undefined;
       if ((args.nearYou || args.wantsMeters) && args.coords?.length === 2) {
         const proximity = await this.runProximityList(
           args,
@@ -2649,6 +2673,7 @@ export class HybridSearchService {
     lists: string[][];
     weights: number[];
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
+    tieScores: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
     distance: number | undefined;
     cutScores: FusedCutScores | undefined;
@@ -2666,6 +2691,7 @@ export class HybridSearchService {
       lists,
       weights,
       itemWeights,
+      tieScores,
       rankedLists,
       distance,
       nameLift,
@@ -2691,11 +2717,16 @@ export class HybridSearchService {
       ...lists.map((ids, i) => toServiceItemWeights(ids, keys, itemWeights[i])),
       ...(liftActive ? [undefined] : []),
     ];
+    const serviceTieScores = [
+      ...lists.map((ids, i) => toServiceItemWeights(ids, keys, tieScores[i])),
+      ...(liftActive ? [undefined] : []),
+    ];
     const keptScored = reciprocalRankFusionScored(
       serviceLists,
       RRF_K,
       fuseWeights,
       serviceItemWeights,
+      serviceTieScores,
     ).slice(0, RRF_LIST_SIZE);
     const keptKeys = keptScored.map((e) => e.id);
     if (keptKeys.length === 0) return {};
