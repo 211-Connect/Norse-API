@@ -511,15 +511,6 @@ const RRF_K = 60;
 const RRF_LIST_SIZE = 100;
 
 const CRISIS_SCOPE = ['RP-1500'];
-const ABUSE_HOTLINE_CODES = [
-  'RP-1500.1400-150',
-  'RP-1500.1400-190',
-  'RP-1500.1400-200',
-  'RP-1500.1400-210',
-  'RP-1500.1400-300',
-  'RP-1500.1400-740',
-  'RP-1500.1400-750',
-];
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
@@ -1595,7 +1586,6 @@ export class HybridSearchService {
             dedupe,
             keysOut: crisisKeys,
             count: crisisPins.count + (crisisPins.more ?? 0),
-            preferSelfHarm: crisisPins.preferSelfHarm,
           })
         : Promise.resolve([]);
 
@@ -2115,7 +2105,6 @@ export class HybridSearchService {
     dedupe?: boolean;
     keysOut?: Map<string, string>;
     count: number;
-    preferSelfHarm: boolean;
   }): Promise<string[] | null> {
     let graded: string[] = [];
     let poolFailed = false;
@@ -2266,23 +2255,19 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     queryVector: number[] | undefined;
     count: number;
-    preferSelfHarm: boolean;
     dedupe?: boolean;
     keysOut?: Map<string, string>;
   }): Promise<string[] | null> {
-    const { count, preferSelfHarm } = args;
+    const { count } = args;
     const crisisFilters = [
       ...args.filters,
       this.buildHardTaxonomyScopeFilter(CRISIS_SCOPE, {
         includeChildren: true,
       }),
     ];
-    const idsFor = async (mustNot: QueryDslQueryContainer[]) => {
+    const idsFor = async () => {
       const bool: QueryDslQueryContainer = {
-        bool: {
-          filter: crisisFilters,
-          ...(mustNot.length > 0 && { must_not: mustNot }),
-        },
+        bool: { filter: crisisFilters },
       };
       const list = await this.runRankedList(
         args,
@@ -2304,15 +2289,7 @@ export class HybridSearchService {
       return list.ids.slice(0, count);
     };
     try {
-      const first = await idsFor(
-        preferSelfHarm
-          ? [this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES)]
-          : [],
-      );
-      if (!preferSelfHarm || first.length >= count) return first;
-      const taken = new Set(first);
-      const rest = (await idsFor([])).filter((id) => !taken.has(id));
-      return [...first, ...rest].slice(0, count);
+      return await idsFor();
     } catch (error) {
       this.logger.warn(`crisis pins failed: ${(error as Error).message}`);
       return null;

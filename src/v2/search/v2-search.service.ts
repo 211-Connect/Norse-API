@@ -823,12 +823,7 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
-    const crisisPins = crisisPinsFor(
-      decision,
-      rulesRequest,
-      signals,
-      CRISIS_POOL,
-    );
+    const crisisPins = crisisPinsFor(decision, rulesRequest, CRISIS_POOL);
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
