@@ -58,6 +58,13 @@ import {
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
 import { envFlag } from 'src/common/config/configuration';
+import type { ReachGeometry } from './internal/area/area-match';
+import {
+  lonLatOf,
+  milesToOutlines,
+  orderByRegion,
+  REGION_PROXIMITY_WEIGHT,
+} from './internal/area/region-distance';
 import {
   FOLLOWER_MAX_METERS,
   FOLLOWERS_PER_GROUP_ADDRESS,
@@ -367,6 +374,8 @@ type ServiceCopies = {
   meters: Map<string, number>;
   nearestWithPoint?: string;
   nearestMeters?: number;
+  nearestToOutline?: string;
+  nearestOutlineMiles?: number;
 };
 
 export type DedupeInfo = {
@@ -1543,6 +1552,10 @@ export class HybridSearchService {
     // or distance without a point (it falls back to relevance).
     const orderedByFusion = ordersByFusion(sort, coords);
     // Near-you list: sort relevance with a point and no area (plan rule 2).
+    const presentOutlines = options.area?.outlines?.filter(
+      (outline): outline is ReachGeometry => outline !== null,
+    );
+    const outlines = presentOutlines?.length ? presentOutlines : undefined;
     const nearYou =
       (sort ?? 'relevance') === 'relevance' &&
       coords !== undefined &&
@@ -1640,6 +1653,10 @@ export class HybridSearchService {
           nearYou,
           dedupe,
           distance,
+          ...(outlines && {
+            outlines,
+            outlineBandMiles: options.area?.distance,
+          }),
           wantsMeters,
           strictDistance: nearestStrict,
           fusionPlanFor: options.fusionPlanFor,
@@ -2374,6 +2391,8 @@ export class HybridSearchService {
     nearYou: boolean;
     dedupe?: boolean;
     distance?: number;
+    outlines?: ReachGeometry[];
+    outlineBandMiles?: number;
     wantsMeters: boolean;
     strictDistance: boolean;
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
@@ -2542,6 +2561,8 @@ export class HybridSearchService {
           itemWeights,
           rankedLists,
           distance: args.distance,
+          outlines: args.outlines,
+          outlineBandMiles: args.outlineBandMiles ?? 0,
           cutScores,
         });
         return { ...fused, judges, names, plan };
@@ -2651,6 +2672,8 @@ export class HybridSearchService {
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
     distance: number | undefined;
+    outlines?: ReachGeometry[];
+    outlineBandMiles?: number;
     cutScores: FusedCutScores | undefined;
   }): Promise<{
     ids?: string[];
@@ -2671,6 +2694,8 @@ export class HybridSearchService {
       nameLift,
       nameLiftWeight,
       cutScores,
+      outlines,
+      outlineBandMiles,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
@@ -2714,7 +2739,13 @@ export class HybridSearchService {
     let copies: Map<string, ServiceCopies> | undefined;
     try {
       const seenDocIds = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
-      copies = await this.fetchServiceCopies(args, filters, seenDocIds, coords);
+      copies = await this.fetchServiceCopies(
+        args,
+        filters,
+        seenDocIds,
+        coords,
+        outlines,
+      );
       if (keptKeys.some((key) => !copies!.has(key))) {
         throw new Error('a kept service has no copy');
       }
@@ -2771,6 +2802,20 @@ export class HybridSearchService {
       }
     }
 
+    if (outlines && copies) {
+      const found = copies;
+      orderedKeys = orderByRegion({
+        order: orderedKeys,
+        relevance: scoreOfKey,
+        miles: new Map(
+          orderedKeys.map((key) => [key, found.get(key)?.nearestOutlineMiles]),
+        ),
+        bandMiles: outlineBandMiles ?? 0,
+        weight: REGION_PROXIMITY_WEIGHT,
+        k: RRF_K,
+      });
+    }
+
     const alsoAtByKey = new Map<string, number>();
     const keyOfDoc = new Map<string, string>();
     const copiesByKey = new Map<string, string[]>();
@@ -2784,9 +2829,11 @@ export class HybridSearchService {
       const shown = pickShown({
         key,
         copiesNearestFirst:
-          coords && found?.nearestWithPoint !== undefined
-            ? [found.nearestWithPoint]
-            : undefined,
+          outlines && found?.nearestToOutline !== undefined
+            ? [found.nearestToOutline]
+            : coords && found?.nearestWithPoint !== undefined
+              ? [found.nearestWithPoint]
+              : undefined,
         docRank,
         seenCopies: seenByKey.get(key) ?? [],
       });
@@ -2983,6 +3030,7 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[],
     seenDocIds: string[],
     coords: number[] | undefined,
+    outlines?: ReachGeometry[],
   ): Promise<Map<string, ServiceCopies>> {
     const response = await this.metrics.observeDownstream(
       'elasticsearch',
@@ -2992,7 +3040,9 @@ export class HybridSearchService {
           index: args.index,
           preference: args.preference,
           size: SERVICE_COPIES_LIMIT,
-          _source: SERVICE_KEY_SOURCE,
+          _source: outlines
+            ? [...SERVICE_KEY_SOURCE, 'location.point']
+            : SERVICE_KEY_SOURCE,
           track_total_hits: true,
           query: {
             bool: {
@@ -3022,6 +3072,21 @@ export class HybridSearchService {
         found.set(key, entry);
       }
       entry.docs.push(hit._id);
+      if (outlines) {
+        const point = lonLatOf(
+          (hit._source as { location?: { point?: unknown } } | undefined)
+            ?.location?.point,
+        );
+        const miles = point ? milesToOutlines(point, outlines) : undefined;
+        if (
+          miles !== undefined &&
+          (entry.nearestOutlineMiles === undefined ||
+            miles < entry.nearestOutlineMiles)
+        ) {
+          entry.nearestToOutline = hit._id;
+          entry.nearestOutlineMiles = miles;
+        }
+      }
       const value = hit.sort?.[0];
       if (
         coords &&

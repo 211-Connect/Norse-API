@@ -35,7 +35,12 @@ const taxonomyResponse = {
   },
 };
 
-type Doc = { service?: string; meters?: number; content?: string };
+type Doc = {
+  service?: string;
+  meters?: number;
+  content?: string;
+  point?: { lat: number; lon: number };
+};
 
 const BASE_DOCS: Record<string, Doc> = {
   a: { service: 'S', meters: 9000 },
@@ -153,7 +158,13 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
             },
             hits: ids.map((id) => ({
               _id: id,
-              _source: sourceOf(id, true),
+              _source: {
+                ...sourceOf(id, true),
+                ...(DOCS[id].point &&
+                  req._source.includes('location.point') && {
+                    location: { point: DOCS[id].point },
+                  }),
+              },
               ...(geo && { sort: [distanceOf(id)] }),
             })),
           },
@@ -404,6 +415,75 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       far(40);
       copiesMode = 'reject';
       expect((await run({ coords: COORDS })).nearby).toBeUndefined();
+    });
+  });
+
+  describe('area outlines', () => {
+    const outline = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122.5, 47.2],
+          [-122.4, 47.2],
+          [-122.4, 47.3],
+          [-122.5, 47.3],
+          [-122.5, 47.2],
+        ],
+      ],
+    };
+    const area = (distance = 0) => ({
+      regionIds: ['city:tacoma'],
+      distance,
+      radiusMatch: 'located',
+      unlocated: 'virtual',
+      outlines: [outline],
+    });
+    const inTown = { lat: 47.25, lon: -122.45 };
+    const farAway = { lat: 47.6, lon: -122.45 };
+    const setup = () => {
+      universe = ['far', 'in'];
+      keyword = ['far', 'in'];
+      vector = ['far', 'in'];
+      DOCS.far = { service: 'F', point: farAway };
+      DOCS.in = { service: 'I', point: inTown };
+    };
+
+    it('ranks an in-town service above a far one of equal relevance', async () => {
+      setup();
+      const plain = await run({}, {});
+      const withOutline = await run({}, { area: area() });
+      expect(leaders(plain).map((h: any) => h._id)).toEqual(['far', 'in']);
+      expect(leaders(withOutline).map((h: any) => h._id)).toEqual([
+        'in',
+        'far',
+      ]);
+    });
+
+    it('shows the copy nearest the outline', async () => {
+      universe = ['a', 'b'];
+      keyword = ['a', 'b'];
+      vector = ['a', 'b'];
+      DOCS.a = { service: 'S', point: farAway };
+      DOCS.b = { service: 'S', point: inTown };
+      expect(ids(await run({}, {}))[0]).toBe('a');
+      expect(ids(await run({}, { area: area() }))[0]).toBe('b');
+    });
+
+    it('makes no extra Elasticsearch call', async () => {
+      setup();
+      await run({}, {});
+      const before = requests.length;
+      requests = [];
+      await run({}, { area: area() });
+      expect(requests.length).toBe(before);
+      expect(requests.filter(isCopies)[0]._source).toContain('location.point');
+    });
+
+    it('keeps relevance order when the copies read fails', async () => {
+      setup();
+      copiesMode = 'reject';
+      const response = await run({}, { area: area() });
+      expect(ids(response)).toEqual(['far', 'in']);
     });
   });
 
