@@ -58,6 +58,14 @@ import {
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
 import { envFlag } from 'src/common/config/configuration';
+import type { ReachGeometry } from './internal/area/area-match';
+import {
+  lonLatOf,
+  milesToOutlines,
+  orderByRegion,
+  orderByRegionDistance,
+  REGION_PROXIMITY_WEIGHT,
+} from './internal/area/region-distance';
 import {
   FOLLOWER_MAX_METERS,
   FOLLOWERS_PER_GROUP_ADDRESS,
@@ -371,11 +379,15 @@ type RankedList = {
   keys?: Map<string, string>;
 };
 
+type PinnedGate = { ids: string[]; outlineMeters?: Map<string, number> };
+
 type ServiceCopies = {
   docs: string[];
   meters: Map<string, number>;
   nearestWithPoint?: string;
   nearestMeters?: number;
+  nearestToOutline?: string;
+  nearestOutlineMiles?: number;
 };
 
 export type DedupeInfo = {
@@ -900,7 +912,21 @@ export class HybridSearchService {
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
     const crisisPinIds = new Set(crisisPinned ?? []);
+    const areaOutlines = options.area?.outlines?.filter(
+      (outline): outline is ReachGeometry => outline !== null,
+    );
+    const milesOf = (source: SearchSource): number | undefined => {
+      if (!areaOutlines?.length) return undefined;
+      const lonLat = lonLatOf(
+        (source as { location?: { point?: unknown } } | undefined)?.location
+          ?.point,
+      );
+      return lonLat
+        ? Math.round(milesToOutlines(lonLat, areaOutlines) * 10) / 10
+        : undefined;
+    };
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
+      const miles = milesOf(hit._source);
       const normalizedFacets = SearchUtilsService.normalizeDocFacets(
         hit._source,
         lang,
@@ -921,6 +947,7 @@ export class HybridSearchService {
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
+        ...(miles !== undefined ? { distance_miles: miles } : {}),
         ...(crisisPinIds.has(hit._id) ? { crisis_pin: true as const } : {}),
       };
     };
@@ -1746,6 +1773,10 @@ export class HybridSearchService {
     // or distance without a point (it falls back to relevance).
     const orderedByFusion = ordersByFusion(sort, coords);
     // Near-you list: sort relevance with a point and no area (plan rule 2).
+    const presentOutlines = options.area?.outlines?.filter(
+      (outline): outline is ReachGeometry => outline !== null,
+    );
+    const outlines = presentOutlines?.length ? presentOutlines : undefined;
     const nearYou =
       (sort ?? 'relevance') === 'relevance' &&
       coords !== undefined &&
@@ -1758,7 +1789,7 @@ export class HybridSearchService {
 
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
     // parallel with the need-boost top score and the fused order.
-    const gatePromise: Promise<string[]> = gateActive
+    const gatePromise: Promise<PinnedGate> = gateActive
       ? this.fetchPinnedGate({
           index,
           preference,
@@ -1771,8 +1802,9 @@ export class HybridSearchService {
           coords,
           distance: distance ?? 0,
           v2,
+          outlines,
         })
-      : Promise.resolve([]);
+      : Promise.resolve({ ids: [] });
 
     const crisisPins = options.crisisPins;
     const crisisKeys = new Map<string, string>();
@@ -1854,6 +1886,13 @@ export class HybridSearchService {
           nearYou,
           dedupe,
           distance,
+          ...(outlines && {
+            outlines,
+            outlineBandMiles: options.area?.distance,
+            sortByOutline:
+              sort === 'distance' &&
+              (coords === undefined || coords.length !== 2),
+          }),
           wantsMeters,
           strictDistance: nearestStrict,
           fusionPlanFor: options.fusionPlanFor,
@@ -1967,7 +2006,7 @@ export class HybridSearchService {
       }
     }
 
-    const gatedOnlyIds = await gatePromise;
+    const { ids: gatedOnlyIds, outlineMeters } = await gatePromise;
     const nameClaim =
       nameHits && (options.nameWords ?? []).length > 0
         ? claimName({
@@ -2015,23 +2054,41 @@ export class HybridSearchService {
       if (
         this.pinLocalityEnabled &&
         (sort ?? 'relevance') === 'relevance' &&
-        coords !== undefined &&
-        coords.length === 2 &&
         farCandidates.length > 0
       ) {
-        const meters = await this.fetchPinMeters(
-          { index, preference },
-          baseFilters,
-          farCandidates,
-          coords,
-        );
-        fusedIds = demoteFarPins({
-          ordered: fusedIds,
-          crisisIds,
-          pinIds: farCandidates,
-          meters,
-          radiusMiles: distance ?? 0,
-        });
+        let meters: Map<string, number> | undefined;
+        let radiusMiles = distance ?? 0;
+        if (coords !== undefined && coords.length === 2) {
+          meters = await this.fetchPinMeters(
+            { index, preference },
+            baseFilters,
+            farCandidates,
+            coords,
+          );
+        } else if (outlines) {
+          radiusMiles = options.area?.distance ?? 0;
+          const fromGate = new Set(gatedOnlyIds);
+          const missing = farCandidates.filter((id) => !fromGate.has(id));
+          meters = new Map(outlineMeters);
+          if (missing.length > 0) {
+            const read = await this.fetchPinOutlineMeters(
+              { index, preference },
+              baseFilters,
+              missing,
+              outlines,
+            );
+            for (const [id, value] of read) meters.set(id, value);
+          }
+        }
+        if (meters) {
+          fusedIds = demoteFarPins({
+            ordered: fusedIds,
+            crisisIds,
+            pinIds: farCandidates,
+            meters,
+            radiusMiles,
+          });
+        }
       }
     }
     let pinsAtDocumentGrain = false;
@@ -2669,6 +2726,9 @@ export class HybridSearchService {
     nearYou: boolean;
     dedupe?: boolean;
     distance?: number;
+    outlines?: ReachGeometry[];
+    outlineBandMiles?: number;
+    sortByOutline?: boolean;
     wantsMeters: boolean;
     strictDistance: boolean;
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
@@ -2844,6 +2904,8 @@ export class HybridSearchService {
           tieScores,
           rankedLists,
           distance: args.distance,
+          outlines: args.outlines,
+          outlineBandMiles: args.outlineBandMiles ?? 0,
           cutScores,
         });
         return { ...fused, judges, names, plan };
@@ -2884,6 +2946,22 @@ export class HybridSearchService {
       if (kept.length === 0) return { judges, names, cutScores, plan };
 
       let ordered = kept;
+      if (args.sortByOutline && args.outlines) {
+        try {
+          const miles = await this.fetchOutlineMiles(
+            args,
+            filters,
+            kept,
+            args.outlines,
+          );
+          ordered = orderByRegionDistance({ order: kept, miles });
+        } catch (error) {
+          noteDegraded();
+          this.logger.warn(
+            `RRF outline distance failed, using relevance fusion: ${(error as Error).message}`,
+          );
+        }
+      }
       let meters: ReadonlyMap<string, number> | undefined;
       let claimOrder =
         lift.length > 0
@@ -2965,6 +3043,8 @@ export class HybridSearchService {
     tieScores: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
     distance: number | undefined;
+    outlines?: ReachGeometry[];
+    outlineBandMiles?: number;
     cutScores: FusedCutScores | undefined;
   }): Promise<{
     ids?: string[];
@@ -2986,6 +3066,8 @@ export class HybridSearchService {
       nameLift,
       nameLiftWeight,
       cutScores,
+      outlines,
+      outlineBandMiles,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
@@ -3034,7 +3116,13 @@ export class HybridSearchService {
     let copies: Map<string, ServiceCopies> | undefined;
     try {
       const seenDocIds = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
-      copies = await this.fetchServiceCopies(args, filters, seenDocIds, coords);
+      copies = await this.fetchServiceCopies(
+        args,
+        filters,
+        seenDocIds,
+        coords,
+        outlines,
+      );
       if (keptKeys.some((key) => !copies!.has(key))) {
         throw new Error('a kept service has no copy');
       }
@@ -3091,6 +3179,20 @@ export class HybridSearchService {
       }
     }
 
+    if (outlines && copies) {
+      const found = copies;
+      orderedKeys = orderByRegion({
+        order: orderedKeys,
+        relevance: scoreOfKey,
+        miles: new Map(
+          orderedKeys.map((key) => [key, found.get(key)?.nearestOutlineMiles]),
+        ),
+        bandMiles: outlineBandMiles ?? 0,
+        weight: REGION_PROXIMITY_WEIGHT,
+        k: RRF_K,
+      });
+    }
+
     const alsoAtByKey = new Map<string, number>();
     const keyOfDoc = new Map<string, string>();
     const copiesByKey = new Map<string, string[]>();
@@ -3104,9 +3206,11 @@ export class HybridSearchService {
       const shown = pickShown({
         key,
         copiesNearestFirst:
-          coords && found?.nearestWithPoint !== undefined
-            ? [found.nearestWithPoint]
-            : undefined,
+          outlines && found?.nearestToOutline !== undefined
+            ? [found.nearestToOutline]
+            : coords && found?.nearestWithPoint !== undefined
+              ? [found.nearestWithPoint]
+              : undefined,
         docRank,
         seenCopies: seenByKey.get(key) ?? [],
       });
@@ -3303,6 +3407,7 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[],
     seenDocIds: string[],
     coords: number[] | undefined,
+    outlines?: ReachGeometry[],
   ): Promise<Map<string, ServiceCopies>> {
     const response = await this.metrics.observeDownstream(
       'elasticsearch',
@@ -3312,7 +3417,9 @@ export class HybridSearchService {
           index: args.index,
           preference: args.preference,
           size: SERVICE_COPIES_LIMIT,
-          _source: SERVICE_KEY_SOURCE,
+          _source: outlines
+            ? [...SERVICE_KEY_SOURCE, 'location.point']
+            : SERVICE_KEY_SOURCE,
           track_total_hits: true,
           query: {
             bool: {
@@ -3342,6 +3449,21 @@ export class HybridSearchService {
         found.set(key, entry);
       }
       entry.docs.push(hit._id);
+      if (outlines) {
+        const point = lonLatOf(
+          (hit._source as { location?: { point?: unknown } } | undefined)
+            ?.location?.point,
+        );
+        const miles = point ? milesToOutlines(point, outlines) : undefined;
+        if (
+          miles !== undefined &&
+          (entry.nearestOutlineMiles === undefined ||
+            miles < entry.nearestOutlineMiles)
+        ) {
+          entry.nearestToOutline = hit._id;
+          entry.nearestOutlineMiles = miles;
+        }
+      }
       const value = hit.sort?.[0];
       if (
         coords &&
@@ -3507,6 +3629,55 @@ export class HybridSearchService {
       return meters;
     } catch (error) {
       this.logger.warn(`pin distance failed: ${(error as Error).message}`);
+      return new Map();
+    }
+  }
+
+  private async fetchOutlineMiles(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    outlines: ReachGeometry[],
+  ): Promise<Map<string, number>> {
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_outline_point',
+      () =>
+        this.elasticsearchService.search({
+          index: args.index,
+          preference: args.preference,
+          size: ids.length,
+          _source: ['location.point'],
+          track_total_hits: false,
+          query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
+        }),
+    );
+    const miles = new Map<string, number>();
+    for (const hit of response.hits.hits) {
+      const point = lonLatOf(
+        (hit._source as { location?: { point?: unknown } } | undefined)
+          ?.location?.point,
+      );
+      if (hit._id !== undefined && point) {
+        miles.set(hit._id, milesToOutlines(point, outlines));
+      }
+    }
+    return miles;
+  }
+
+  private async fetchPinOutlineMeters(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    outlines: ReachGeometry[],
+  ): Promise<Map<string, number>> {
+    try {
+      const miles = await this.fetchOutlineMiles(args, filters, ids, outlines);
+      return new Map(
+        [...miles].map(([id, value]) => [id, value * METERS_PER_MILE]),
+      );
+    } catch (error) {
+      this.logger.warn(`pin outline read failed: ${(error as Error).message}`);
       return new Map();
     }
   }
@@ -4866,7 +5037,8 @@ export class HybridSearchService {
     coords: number[] | undefined;
     distance: number;
     v2: boolean;
-  }): Promise<string[]> {
+    outlines?: ReachGeometry[];
+  }): Promise<PinnedGate> {
     const {
       index,
       preference,
@@ -4879,6 +5051,7 @@ export class HybridSearchService {
       coords,
       distance,
       v2,
+      outlines,
     } = args;
     try {
       const innerBool: QueryDslQueryContainer = {
@@ -4926,7 +5099,10 @@ export class HybridSearchService {
                 filter: { term: { pinned: true } },
                 aggs: {
                   top: {
-                    top_hits: { size: PINNED_GATE_MAX_HITS, _source: false },
+                    top_hits: {
+                      size: PINNED_GATE_MAX_HITS,
+                      _source: outlines ? ['location.point'] : false,
+                    },
                   },
                 },
               },
@@ -4939,7 +5115,15 @@ export class HybridSearchService {
       );
 
       type GateAgg = {
-        top?: { hits?: { hits?: { _id?: string; _score?: number | null }[] } };
+        top?: {
+          hits?: {
+            hits?: {
+              _id?: string;
+              _score?: number | null;
+              _source?: { location?: { point?: unknown } };
+            }[];
+          };
+        };
       };
       const aggregations = response.aggregations as
         { pinned?: GateAgg; other?: GateAgg } | undefined;
@@ -4951,10 +5135,22 @@ export class HybridSearchService {
       this.logger.debug(
         `Pinned gate: pinned hits=${pinnedHits.length}, top other=${topOther}, gated=${gated.length}`,
       );
-      return gated;
+      if (!outlines) return { ids: gated };
+      const wanted = new Set(gated);
+      const outlineMeters = new Map<string, number>();
+      for (const hit of aggregations?.pinned?.top?.hits?.hits ?? []) {
+        const point = lonLatOf(hit._source?.location?.point);
+        if (hit._id !== undefined && wanted.has(hit._id) && point) {
+          outlineMeters.set(
+            hit._id,
+            milesToOutlines(point, outlines) * METERS_PER_MILE,
+          );
+        }
+      }
+      return { ids: gated, outlineMeters };
     } catch (error) {
       this.logger.warn(`Pinned gate skipped: ${(error as Error).message}`);
-      return [];
+      return { ids: [] };
     }
   }
 

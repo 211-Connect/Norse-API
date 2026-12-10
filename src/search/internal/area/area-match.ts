@@ -95,6 +95,12 @@ export interface AreaFilter {
    * derived from `regionIds` and `distance`.
    */
   reach?: (ReachGeometry | null)[];
+  /**
+   * Each Region's own outline, in `regionIds` order; `null` when it could not
+   * be loaded. Only on a v2 area search with region distance on. Not part of
+   * the search's identity, like `reach`.
+   */
+  outlines?: (ReachGeometry | null)[];
 }
 
 /** A Region grown by some miles: GeoJSON Polygon or MultiPolygon. */

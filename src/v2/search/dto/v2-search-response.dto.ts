@@ -258,6 +258,13 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
+      'Miles from the hit\'s map point to the searched area\'s outline (0 inside it), one decimal. Present only on an area search (`region`) and only when the hit has a map point.',
+  })
+  distance_miles?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
       'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
   })
   group_size?: number;

@@ -58,6 +58,20 @@ export class RegionReachService {
     return loading;
   }
 
+  async outline(id: string): Promise<OutlineGeometry | null> {
+    const key = `region_outline:${KEY_VERSION}:${id}`;
+    const remembered = memory.get(key);
+    if (remembered) return remembered.geometry;
+
+    const pending = this.inFlight.get(key);
+    if (pending) return pending;
+    const loading = this.loadOutline(key, id).finally(() =>
+      this.inFlight.delete(key),
+    );
+    this.inFlight.set(key, loading);
+    return loading;
+  }
+
   /**
    * `GET /regions/:id`: the Region and, with `miles` > 0, its outline grown by
    * that many miles. Throws like `RegionService.get` (404 for an unknown id).
@@ -102,6 +116,29 @@ export class RegionReachService {
     } catch (error) {
       this.logger.warn(
         `Region ${id} could not be loaded for a ${miles} mi radius: ${(error as Error)?.message}`,
+      );
+      return null;
+    }
+  }
+
+  private async loadOutline(
+    key: string,
+    id: string,
+  ): Promise<OutlineGeometry | null> {
+    const stored = await this.fromRedis(key);
+    if (stored) return stored.geometry;
+    try {
+      const region = await this.regionService.get(id);
+      const geometry =
+        (region.geometry as unknown as OutlineGeometry | undefined) ?? null;
+      if (geometry) {
+        memory.set(key, { geometry });
+        await this.store(key, geometry);
+      }
+      return geometry;
+    } catch (error) {
+      this.logger.warn(
+        `Region ${id} outline could not be loaded: ${(error as Error)?.message}`,
       );
       return null;
     }
