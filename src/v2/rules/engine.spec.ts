@@ -90,12 +90,11 @@ describe('finalize', () => {
     });
     expect(r.questions.map((q) => q.id)).toEqual([
       'emergency',
-      'urgency_ask',
       'start',
     ]);
     expect(r.questions.find((q) => q.id === 'start')?.importance).toBe('low');
   });
-  it('match concentrated with a picked need keeps emergency + time, drops needs', () => {
+  it('match concentrated with a picked need keeps emergency + time, and need questions quiet', () => {
     const d = withNeed(
       dec([
         mk('emergency', 0, ['U-3'], 'urgency'),
@@ -107,7 +106,12 @@ describe('finalize', () => {
       counts: counts(10, { 'N-HOU': 5 }),
       match: 'concentrated',
     });
-    expect(r.questions.map((q) => q.id)).toEqual(['emergency', 'urgency_ask']);
+    expect(r.questions.map((q) => q.id)).toEqual([
+      'emergency',
+      'urgency_ask',
+      'start',
+    ]);
+    expect(r.questions.find((q) => q.id === 'start')?.importance).toBe('low');
   });
   it('sets counts and keeps 0-count options; a code missing from counted by_code is 0', () => {
     // An Elasticsearch aggregation can leave out a code with no matches, so a
