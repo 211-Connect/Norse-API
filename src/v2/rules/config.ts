@@ -42,14 +42,14 @@ export const STEMS = {
   emergency: 'Are you in danger right now?',
   today: 'Do you need this today?',
   time: 'When do you need this?',
-  start: 'What do you need help with most?',
+  start: 'What do you need most?',
   noMatch: 'What do you need help with?',
   area: 'What kind of help with {area}?',
   notice:
     'These results may not match what you typed. Pick what you need below, or try different words.',
   spread: "Which kind of '{word}' do you mean?",
-  broaden: 'Looking for {area}? Add anything that fits:',
-  related: 'Do you also need help with any of these?',
+  broaden: 'Need other {area} help too?',
+  broadenAreas: 'Need help with anything else?',
   // The label of PHONE_LINE; localizeClarification translates it by this text.
   phoneLine: 'Call 211',
 };

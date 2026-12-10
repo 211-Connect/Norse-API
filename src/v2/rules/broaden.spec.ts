@@ -1,234 +1,233 @@
-import { placementOf, toContractClarification } from './contract';
+import { toContractClarification } from './contract';
+import { STEMS } from './config';
 import { decide, finalize } from './engine';
 import { localizeClarification } from './localize';
+import { childrenOf, TIER1_CODES } from './sune';
 import { Decision } from './types';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 
 const soft = { status: 'ok' as const, score: 0.3, floor_hit: false };
-const popup = { status: 'ok' as const, score: 0.9, floor_hit: false };
 const byId = (d: Decision, id: string) => d.candidates.find((q) => q.id === id);
 const values = (q: { options: { value: string | null }[] } | undefined) =>
   q?.options.map((o) => o.value) ?? [];
+const ticked = (q: {
+  options: { value: string | null; preselected?: boolean }[];
+}) => q.options.filter((o) => o.preselected).map((o) => o.value);
 const counts = (by_code: Record<string, number> | null, total = 100) => ({
   total,
   by_code,
 });
 const allCounted = (d: Decision, n = 5) =>
   Object.fromEntries(d.count_codes.map((c) => [c, n]));
+const areasQ = (d: Decision) =>
+  d.candidates.find((q) => q.reason === 'broaden_areas');
+const ids = (d: Decision) => d.candidates.map((q) => q.id);
+const shown = (d: Decision, o = {}) =>
+  finalize(d, { counts: counts(allCounted(d)), match: 'spread', ...o });
 
-describe('broaden questions (candidates)', () => {
-  const d = decide(req(), sig({ 'N-FOD': 0.99, 'N-FOD-02': 1 }));
-  it('kind 1 offers the guessed need and the other needs of its area', () => {
+const foodBank = sig({ 'N-FOD': 0.99, 'N-FOD-02': 1 });
+const foodAndShelter = sig({ 'N-FOD': 0.99, 'N-HOU': 0.99, 'N-HOU-01': 0.984 });
+
+describe('tier-2 broaden: a guessed area offers every kind of the area', () => {
+  const d = decide(req(), foodBank);
+  it('lists every kind of the area, the guess ticked', () => {
     const q = byId(d, 'broaden:N-FOD-02');
-    expect(q.type).toBe('find_need');
     expect(q.reason).toBe('broaden_same');
-    expect(values(q)).toEqual(
-      expect.arrayContaining([
-        'N-FOD-02',
-        'N-FOD-01',
-        'N-FOD-03',
-        'N-FOD-04',
-        'N-FOD-05',
-        'N-FOD-06',
-      ]),
-    );
-    expect(values(q).every((v) => v.startsWith('N-FOD-'))).toBe(true);
+    expect(values(q).sort()).toEqual([...childrenOf('N-FOD')].sort());
+    expect(ticked(q)).toEqual(['N-FOD-02']);
   });
-  it('kind 2 offers the related needs of another area', () => {
-    const q = byId(d, 'related:N-FOD-02');
-    expect(q.reason).toBe('broaden_related');
-    expect(values(q).sort()).toEqual(['N-HLT-02', 'N-MON-03']);
+  it('builds no tier-1 broaden while an area is only guessed, and no related question', () => {
+    expect(ids(d)).toEqual(['broaden:N-FOD-02']);
   });
-  it('the guessed need is a pre-selected option of kind 1 only', () => {
-    const q = byId(d, 'broaden:N-FOD-02');
-    expect(q.options.filter((o) => o.preselected).map((o) => o.value)).toEqual([
-      'N-FOD-02',
-    ]);
-    expect(byId(d, 'related:N-FOD-02').options.some((o) => o.preselected)).toBe(
-      false,
-    );
-  });
-  it('a caller pick is not offered again; its area still offers the others', () => {
-    const c = decide(req({ needs: ['N-FOD-02'] }), sig({}));
-    const q = byId(c, 'broaden:N-FOD-02');
-    expect(values(q)).not.toContain('N-FOD-02');
+  it('keeps a 0-count kind and the same list as narrow', () => {
+    const by = { ...allCounted(d), 'N-FOD-01': 0, 'N-FOD-03': 0 };
+    const q = shown(d, { counts: counts(by) }).questions[0];
     expect(values(q)).toContain('N-FOD-01');
-    expect(q.options.some((o) => o.preselected)).toBe(false);
+    expect(values(q)).toContain('N-FOD-03');
+    expect(values(q)).toHaveLength(childrenOf('N-FOD').length);
   });
-  it('passed needs are never offered; an answered kind 1 leaves kind 2', () => {
-    const siblings = [
-      'N-FOD-01',
-      'N-FOD-03',
-      'N-FOD-04',
-      'N-FOD-05',
-      'N-FOD-06',
-    ];
-    const c = decide(
-      req({ needs: ['N-FOD-02'], passed_needs: siblings }),
-      sig({}),
-    );
-    expect(byId(c, 'broaden:N-FOD-02')).toBeUndefined();
-    expect(values(byId(c, 'related:N-FOD-02'))).toEqual([
-      'N-MON-03',
-      'N-HLT-02',
-    ]);
+  it('a name match keeps the guess ticked too', () => {
+    const q = shown(d, { match: 'concentrated' }).questions[0];
+    expect(ticked(q)).toEqual(['N-FOD-02']);
   });
-  it('no broaden question when no need is clear, or when the kind is only likely', () => {
-    expect(decide(req(), sig({})).candidates.map((q) => q.id)).not.toContain(
-      'broaden:N-FOD-02',
-    );
-    const likely = decide(req(), sig({ 'N-FOD': 0.9, 'N-FOD-01': 0.96 }));
-    expect(likely.candidates.some((q) => q.id.startsWith('broaden:'))).toBe(
+  it('a caller pick in the area ends the tier-2 question', () => {
+    const c = decide(req({ needs: ['N-FOD-02'] }), foodBank);
+    expect(ids(c).some((i) => byId(c, i).reason === 'broaden_same')).toBe(
       false,
     );
-    const area = decide(req(), sig({ 'N-FOD': 0.85 }));
+  });
+  it('a passed kind is not offered', () => {
+    const c = decide(req({ passed_needs: ['N-FOD-05'] }), foodBank);
+    expect(values(byId(c, 'broaden:N-FOD-02'))).not.toContain('N-FOD-05');
+  });
+  it('is dropped when the counts failed (null is never zero)', () => {
     expect(
-      area.candidates.some(
-        (q) => q.id.startsWith('broaden:') || q.id.startsWith('related:'),
+      finalize(d, { counts: counts(null), match: 'spread' }).questions,
+    ).toEqual([]);
+  });
+  it('no question when no need is clear, or when the kind is only likely', () => {
+    expect(ids(decide(req(), sig({})))).not.toContain('broaden:N-FOD');
+    expect(
+      decide(req(), sig({})).candidates.some((q) =>
+        q.id.startsWith('broaden:'),
+      ),
+    ).toBe(false);
+    expect(
+      ids(decide(req(), sig({ 'N-FOD': 0.9, 'N-FOD-01': 0.96 }))).some((i) =>
+        i.startsWith('broaden:'),
       ),
     ).toBe(false);
   });
   it('clarify never drops it', () => {
-    const c = decide(req({ clarify: 'never' }), sig({ 'N-FOD-02': 1 }));
-    expect(c.candidates.some((q) => q.id.startsWith('broaden:'))).toBe(false);
-  });
-  it('the count codes cover the broaden options', () => {
-    expect(d.count_codes).toEqual(
-      expect.arrayContaining(['N-FOD-01', 'N-MON-03', 'N-HLT-02']),
-    );
+    expect(ids(decide(req({ clarify: 'never' }), foodBank))).toEqual([]);
   });
 });
 
-describe('broaden questions (finalize)', () => {
-  const d = decide(req(), sig({ 'N-FOD': 0.99, 'N-FOD-02': 1 }));
-  const run = (by: Record<string, number> | null, o = {}) =>
-    finalize(d, { counts: counts(by), match: 'spread', ...o });
-
-  it('kind 1 shows first, kind 2 after the answer; one at a time', () => {
-    const r = run(allCounted(d));
-    const ids = r.questions.map((q) => q.id);
-    expect(ids[0]).toBe('broaden:N-FOD-02');
-    expect(ids).toContain('related:N-FOD-02');
-    expect(ids.indexOf('broaden:N-FOD-02')).toBeLessThan(
-      ids.indexOf('related:N-FOD-02'),
-    );
+describe('tier-1 broaden: every area settled, the areas in use ticked', () => {
+  const picked = decide(req({ needs: ['N-FOD-02'] }), sig({}));
+  it("lists every tier 1 need and ticks the person's area", () => {
+    const q = byId(picked, 'broaden:N-FOD');
+    expect(q.reason).toBe('broaden_areas');
+    expect(values(q).sort()).toEqual([...TIER1_CODES].sort());
+    expect(ticked(q)).toEqual(['N-FOD']);
   });
-  it('drops a 0-count offer but keeps the pre-selected guess', () => {
-    const by = { ...allCounted(d), 'N-FOD-02': 0, 'N-FOD-01': 0 };
-    const q = run(by).questions.find((x) => x.id === 'broaden:N-FOD-02');
-    expect(values(q)).toContain('N-FOD-02');
-    expect(values(q)).not.toContain('N-FOD-01');
+  it('a tier 1 pick ends it (the list was seen); a new area gets the narrow question', () => {
+    const c = decide(req({ needs: ['N-FOD-02', 'N-FOD', 'N-HOU'] }), sig({}));
+    expect(ids(c)).toEqual(['area:N-HOU']);
   });
-  it('drops the question when fewer than 2 options have services', () => {
-    const by = Object.fromEntries(d.count_codes.map((c) => [c, 0]));
-    by['N-MON-03'] = 3;
-    const r = run(by);
-    expect(r.questions.map((q) => q.id)).not.toContain('related:N-FOD-02');
+  it('housing: narrow first, then the tier-1 broaden after the kind is picked', () => {
+    const open = decide(req(), sig({ 'N-HOU': 0.99 }));
+    expect(ids(open)).toEqual(['area:N-HOU']);
+    const done = decide(req({ needs: ['N-HOU-01'] }), sig({ 'N-HOU': 0.99 }));
+    expect(ids(done)).toEqual(['broaden:N-HOU']);
   });
-  it('drops both when the counts failed (null is never zero)', () => {
-    const r = run(null);
-    expect(r.questions.some((q) => /^(broaden|related):/.test(q.id))).toBe(
-      false,
-    );
+  it('help: the start question picks a tier 1 need, narrow follows, no broaden', () => {
+    const c = decide(req({ needs: ['N-FOD', 'N-FOD-01'] }), sig({}));
+    expect(ids(c)).toEqual([]);
   });
-  it('kind clear pre-selects the guess; a name-match answer does not offer it', () => {
-    const clear = run(allCounted(d)).questions.find((q) =>
-      q.id.startsWith('broaden:'),
-    );
-    expect(clear.options.find((o) => o.value === 'N-FOD-02').preselected).toBe(
-      true,
-    );
-    const named = run(allCounted(d), { match: 'concentrated' }).questions.find(
-      (q) => q.id.startsWith('broaden:'),
-    );
-    expect(values(named)).not.toContain('N-FOD-02');
-    expect(named.options.some((o) => o.preselected)).toBe(false);
+  it('two picked kinds in two areas tick both areas', () => {
+    const c = decide(req({ needs: ['N-FOD-02', 'N-HOU-01'] }), sig({}));
+    expect(ticked(areasQ(c)).sort()).toEqual(['N-FOD', 'N-HOU']);
   });
-  it('a likely kind, an open area and no results keep no broaden question', () => {
-    const likely = decide(req(), sig({ 'N-FOD': 0.9, 'N-FOD-01': 0.96 }));
-    const r = finalize(likely, {
-      counts: counts(allCounted(likely)),
-      match: 'spread',
-    });
-    expect(r.questions.some((q) => /^(broaden|related):/.test(q.id))).toBe(
-      false,
-    );
-    const none = finalize(d, { counts: counts(allCounted(d), 0) });
-    expect(none.questions.some((q) => /^(broaden|related):/.test(q.id))).toBe(
-      false,
-    );
-  });
-  it('the soft emergency question stays first; the question sits beside the results', () => {
-    const s = decide(req(), sig({ 'N-FOD-02': 1 }, { emergency: soft }));
-    const r = finalize(s, { counts: counts(allCounted(s)), match: 'spread' });
-    expect(r.questions[0].id).toBe('emergency');
-    const q = r.questions.find((x) => x.id === 'broaden:N-FOD-02');
-    expect(placementOf(q)).toBe('with_results');
-  });
-  it('a popup search keeps the question (it shows after the card closes)', () => {
-    const s = decide(req(), sig({ 'N-FOD-02': 1 }, { emergency: popup }));
-    const r = finalize(s, { counts: counts(allCounted(s)), match: 'spread' });
-    expect(r.questions.map((q) => q.id)).toEqual(
-      expect.arrayContaining(['emergency', 'broaden:N-FOD-02']),
-    );
-  });
-  it('the contract carries preselected and nothing else new', () => {
-    const c = toContractClarification(run(allCounted(d)));
-    const o = c.questions[0].options.find((x) => x.value === 'N-FOD-02');
-    expect(o.preselected).toBe(true);
-    const other = c.questions[0].options.find((x) => x.value === 'N-FOD-01');
-    expect('preselected' in other).toBe(false);
-  });
-  it('the cap of 3 questions holds', () => {
-    expect(run(allCounted(d)).questions.length).toBeLessThanOrEqual(3);
+  it('is not offered when the counts failed', () => {
+    expect(
+      finalize(picked, { counts: counts(null), match: 'spread' }).questions,
+    ).toEqual([]);
   });
 });
 
-describe('broaden questions in Spanish', () => {
-  it('translate the stems and keep the area name', () => {
-    const d = decide(req(), sig({ 'N-FOD-02': 1 }));
-    const r = finalize(d, {
-      counts: { total: 100, by_code: allCounted(d) },
-      match: 'spread',
-    });
-    const es = localizeClarification(r, 'es');
-    expect(es.questions[0].stem).toBe(
-      '¿Busca Comida y agua? Agregue lo que le sirva:',
+describe('two needs: narrow each before any broaden', () => {
+  const d = decide(req(), foodAndShelter);
+  it('narrow Food first, then the guessed Housing, with Sleep Tonight ticked', () => {
+    expect(ids(d)).toEqual(
+      expect.arrayContaining(['area:N-FOD', 'broaden:N-HOU-01']),
     );
-    expect(es.questions[1].stem).toBe(
-      '¿También necesita ayuda con alguno de estos?',
-    );
+    const r = shown(d);
+    expect(r.questions.map((q) => q.id)).toEqual([
+      'area:N-FOD',
+      'broaden:N-HOU-01',
+    ]);
+    const housing = r.questions[1];
+    expect(values(housing).sort()).toEqual([...childrenOf('N-HOU')].sort());
+    expect(ticked(housing)).toEqual(['N-HOU-01']);
+  });
+  it('one area per question: no mixed list', () => {
+    for (const q of shown(d).questions) {
+      const areas = new Set(q.options.map((o) => o.value.slice(0, 5)));
+      expect(areas.size).toBe(1);
+    }
+  });
+  it('after a Food pick the Housing guess still asks; the tier-1 list waits', () => {
+    const c = decide(req({ needs: ['N-FOD-04'] }), foodAndShelter);
+    expect(ids(c)).toEqual(['broaden:N-HOU-01']);
+  });
+  it('after both picks the tier-1 broaden shows with both areas ticked', () => {
+    const c = decide(req({ needs: ['N-FOD-04', 'N-HOU-01'] }), foodAndShelter);
+    expect(ids(c)).toEqual([areasQ(c).id]);
+    expect(ticked(areasQ(c)).sort()).toEqual(['N-FOD', 'N-HOU']);
   });
 });
 
-describe('broaden crisis-first order and sleep-tonight urgency', () => {
-  const d = decide(req(), sig({ 'N-HOU': 0.99, 'N-HOU-01': 1 }));
-  const rel = (by: Record<string, number>) =>
-    finalize(d, { counts: counts(by), match: 'spread' }).questions.find(
-      (q) => q.id === 'related:N-HOU-01',
-    );
-  it('puts Safety before the other options whatever the counts', () => {
-    const by = {
-      ...allCounted(d, 1),
-      'N-FOD-04': 90,
-      'N-HLT-01': 50,
-      'N-SAF-01': 2,
-    };
-    expect(values(rel(by))[0]).toBe('N-SAF-01');
-    expect(values(rel(by))).toEqual(['N-SAF-01', 'N-FOD-04', 'N-HLT-01']);
+describe('question order and the cap', () => {
+  it('narrow, then tier-2 broaden, then tier-1 broaden; at most 3', () => {
+    const d = decide(req(), foodAndShelter);
+    expect(shown(d).questions.length).toBeLessThanOrEqual(3);
+    const e = decide(req(), sig({ 'N-FOD-02': 1 }, { emergency: soft }));
+    expect(shown(e).questions[0].id).toBe('emergency');
   });
+});
+
+describe('stems', () => {
+  const words = (s: string) => s.replace('{area}', 'Area').split(/\s+/).length;
+  it('every need question stem has at most 6 words', () => {
+    for (const k of [
+      'area',
+      'broaden',
+      'broadenAreas',
+      'start',
+      'noMatch',
+    ] as const) {
+      expect(words(STEMS[k])).toBeLessThanOrEqual(6);
+    }
+  });
+  it('narrow and broaden differ', () => {
+    expect(STEMS.area).not.toBe(STEMS.broaden);
+    expect(STEMS.broaden).not.toBe(STEMS.broadenAreas);
+  });
+  it('Spanish stems are as short and keep the area name', () => {
+    const d = decide(req(), foodBank);
+    const es = localizeClarification(shown(d), 'es');
+    expect(es.questions[0].stem).toBe('¿Necesita más ayuda con Comida y agua?');
+    const t1 = decide(req({ needs: ['N-FOD-02'] }), sig({}));
+    const es1 = localizeClarification(shown(t1), 'es');
+    expect(es1.questions[0].stem).toBe('¿Necesita ayuda con algo más?');
+    for (const q of [...es.questions, ...es1.questions]) {
+      expect(
+        q.stem.replace('Comida y agua', 'X').split(/\s+/).length,
+      ).toBeLessThanOrEqual(6);
+    }
+  });
+});
+
+describe('crisis-first order only on crisis searches', () => {
+  const by = (d: Decision) => ({
+    ...allCounted(d, 1),
+    'N-FOD': 90,
+    'N-HLT': 50,
+    'N-SAF': 2,
+    'N-MHS': 1,
+  });
+  it('no crisis: order follows score and counts', () => {
+    const d = decide(req({ needs: ['N-HOU-01'] }), sig({}));
+    const q = shown(d, { counts: counts(by(d)) }).questions[0];
+    expect(values(q)[0]).toBe('N-FOD');
+  });
+  it('soft crisis: Mental Health, then Safety, then the rest', () => {
+    const d = decide(
+      req({ needs: ['N-HOU-01'] }),
+      sig({}, { emergency: soft }),
+    );
+    const q = shown(d, { counts: counts(by(d)) }).questions.find((x) =>
+      x.id.startsWith('broaden:'),
+    );
+    expect(values(q).slice(0, 3)).toEqual(['N-MHS', 'N-SAF', 'N-FOD']);
+  });
+});
+
+describe('sleep-tonight urgency and the contract', () => {
+  const e = decide(req(), sig({ 'N-HOU': 0.99, 'N-HOU-02': 1 }));
   it('the sleep-tonight option carries urgency U-1; others carry none', () => {
-    const e = decide(req(), sig({ 'N-HOU': 0.99, 'N-HOU-02': 1 }));
-    const q = finalize(e, {
-      counts: counts(allCounted(e)),
-      match: 'spread',
-    }).questions.find((x) => x.id === 'broaden:N-HOU-02');
-    const sleep = q.options.find((o) => o.value === 'N-HOU-01');
-    expect(sleep.urgency).toBe('U-1');
+    const q = shown(e).questions.find((x) => x.id === 'broaden:N-HOU-02');
+    expect(q.options.find((o) => o.value === 'N-HOU-01').urgency).toBe('U-1');
     expect(q.options.filter((o) => o.urgency).length).toBe(1);
-    const contract = toContractClarification(
-      finalize(e, { counts: counts(allCounted(e)), match: 'spread' }),
+    expect(JSON.stringify(toContractClarification(shown(e)))).toContain(
+      '"urgency":"U-1"',
     );
-    expect(JSON.stringify(contract)).toContain('"urgency":"U-1"');
+  });
+  it('the contract carries preselected on ticked options only', () => {
+    const c = toContractClarification(shown(e));
+    const o = c.questions[0].options;
+    expect(o.find((x) => x.value === 'N-HOU-02').preselected).toBe(true);
+    expect('preselected' in o.find((x) => x.value === 'N-HOU-03')).toBe(false);
   });
 });

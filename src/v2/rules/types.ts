@@ -79,7 +79,7 @@ export type QuestionReason =
   | 'weak_match'
   | 'several_areas'
   | 'broaden_same'
-  | 'broaden_related';
+  | 'broaden_areas';
 /** The URL parameter that a pick of an option adds (ADR 0039 Decision 55). */
 export type OptionParameter = 'needs' | 'passed_needs' | 'urgency';
 export interface QuestionOption {

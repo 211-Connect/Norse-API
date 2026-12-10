@@ -29,7 +29,6 @@ import {
   FinalizeInput,
   GridRule,
   Hotline,
-  NeedLevel,
   Question,
   RulesRequest,
   RulesSignals,
@@ -202,13 +201,11 @@ function filterByRule(
   questions: Question[],
   rule: GridRule,
   likely: string[],
-  needLevel: NeedLevel,
 ): Question[] {
   const keepNeed = (q: Question): boolean => {
-    // Broaden questions: the need is clear by the kind (R2) or by a name match (R1).
-    if (isBroadenId(q.id)) {
-      return rule === 'R1' || (rule === 'R2' && needLevel === 'kind');
-    }
+    // Broaden questions are built only for areas the search is sure of.
+    if (isBroadenId(q.id))
+      return rule === 'R1' || rule === 'R2' || rule === 'R3';
     switch (rule) {
       case 'no_results':
         return q.id === 'no_match';
@@ -282,12 +279,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   if (rule === 'R5') {
     ({ questions, notice, phone_line } = applyR5(questions));
   } else {
-    questions = filterByRule(
-      questions,
-      rule,
-      decision.likely_areas,
-      decision.need_level,
-    );
+    questions = filterByRule(questions, rule, decision.likely_areas);
     if (rule === 'no_results') phone_line = PHONE_LINE;
   }
 
@@ -302,12 +294,10 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     if (broaden && counts.by_code === null) continue;
     const options = [];
     for (const o of q.options) {
-      if (broaden && o.preselected && rule === 'R1') continue;
       if (counts.by_code !== null) {
         // A 0-count option stays: the person still sees it, with its 0.
         o.results_count = counts.by_code[o.value] ?? 0;
       }
-      if (broaden && !o.preselected && !o.results_count) continue;
       options.push(o);
     }
     // Option score = classifier confidence + 0.3 * log(1+count) / log(1+max
@@ -323,7 +313,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       o.score = round3((o.score ?? 0) + bonus);
     }
     options.sort((a, b) => b.score - a.score); // stable: ties keep build order
-    if (broaden)
+    if (broaden && decision.mental_health_placement)
       options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
     q.options =
       decision.mental_health_placement && !broaden
@@ -369,7 +359,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   // only `high`, so priority alone could rank another question above it).
   const emergencyFirst = (q: Question) => (q.type === 'emergency' ? 0 : 1);
   const broadenLast = (q: Question) =>
-    q.id.startsWith('broaden:') ? 1 : q.id.startsWith('related:') ? 2 : 0;
+    q.reason === 'broaden_same' ? 1 : q.reason === 'broaden_areas' ? 2 : 0;
   kept.sort(
     (a, b) =>
       emergencyFirst(a) - emergencyFirst(b) ||
