@@ -30,11 +30,14 @@ function answeredNotInDanger(urgency: UrgencyCode | undefined): boolean {
 
 export function crisisPinsFor(
   decision: Pick<Decision, 'emergency_band'>,
-  rulesRequest: Pick<RulesRequest, 'urgency'>,
+  rulesRequest: Pick<RulesRequest, 'urgency' | 'crisis_declined'>,
   signals: RulesSignals,
   pool: CrisisPoolSettings,
 ): CrisisPins | undefined {
   if (answeredNotInDanger(rulesRequest.urgency)) return undefined;
+  if (rulesRequest.crisis_declined && rulesRequest.urgency !== 'U-0') {
+    return undefined;
+  }
   const crisis =
     decision.emergency_band === 'popup' || rulesRequest.urgency === 'U-0';
   if (!crisis) return undefined;
