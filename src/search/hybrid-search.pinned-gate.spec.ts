@@ -78,6 +78,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   let keywordMode: 'ok' | 'reject' | 'timed-out' | 'shard-failed';
   let pinMeters: number | 'reject' | undefined;
   let pinLocality: string | undefined;
+  let gatePinned: { _id: string; _score: number; _source?: unknown }[];
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -128,10 +129,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
             pinned: {
               top: {
                 hits: {
-                  hits: [
-                    { _id: 'p1', _score: 9 },
-                    { _id: 'p2', _score: 3 },
-                  ],
+                  hits: gatePinned,
                 },
               },
             },
@@ -338,6 +336,10 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     keywordMode = 'ok';
     pinMeters = undefined;
     pinLocality = 'true';
+    gatePinned = [
+      { _id: 'p1', _score: 9 },
+      { _id: 'p2', _score: 3 },
+    ];
     searchConfig = { pinned_resources_mode: 'boost' };
     await build();
   });
@@ -396,6 +398,41 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     await run();
     expect(gates()).toHaveLength(1);
     expect(mainRequest().query.pinned.ids).toEqual(['p1', 'b', 'a', 'c', 'd']);
+  });
+
+  describe('one pin slot per service (K-DUPPIN)', () => {
+    const rent = (name: string, org: string, id?: string) => ({
+      service_id: id,
+      service: { name, summary: 'Help with rent' },
+      organization: { name: org },
+    });
+
+    it('D1. three gated copies of one service take one slot; the next service follows', async () => {
+      const same = rent('Rent Assistance', 'St Vincent de Paul District');
+      gatePinned = [
+        { _id: 'p1', _score: 9, _source: same },
+        { _id: 'p1b', _score: 8.9, _source: same },
+        { _id: 'p1c', _score: 8.8, _source: same },
+        { _id: 'p2', _score: 8.7, _source: rent('Eviction Help', 'Legal Aid') },
+      ];
+      await run();
+      const ids = mainRequest().query.pinned.ids as string[];
+      expect(ids.slice(0, 2)).toEqual(['p1', 'p2']);
+      expect(ids).not.toContain('p1b');
+      expect(ids).not.toContain('p1c');
+    });
+
+    it('D2. two services with different service ids keep their own slots', async () => {
+      gatePinned = [
+        { _id: 'p1', _score: 9, _source: rent('A', 'Org', 's1') },
+        { _id: 'p2', _score: 8.9, _source: rent('B', 'Org', 's2') },
+      ];
+      await run();
+      expect((mainRequest().query.pinned.ids as string[]).slice(0, 2)).toEqual([
+        'p1',
+        'p2',
+      ]);
+    });
   });
 
   it('5c0. flag false, pin 120 mi away: the pin keeps rank 1 and no distance request is sent', async () => {

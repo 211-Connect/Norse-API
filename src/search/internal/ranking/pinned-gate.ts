@@ -124,3 +124,31 @@ export function demoteFarPins(args: {
     ...rest.slice(FAR_PIN_AFTER_NEAR),
   ];
 }
+
+/** The `_source` fields `serviceKeyOf` reads. */
+export const SERVICE_KEY_SOURCE_FIELDS = [
+  'service_id',
+  'summary',
+  'service.name',
+  'service.summary',
+  'service.description',
+  'organization.name',
+];
+
+/**
+ * One pin slot per service: keeps the first id of each service key, in order.
+ * An id with no known key keeps its own slot.
+ */
+export function foldPinsByService(
+  ids: string[],
+  keyOf: (id: string) => string | undefined,
+): string[] {
+  const seen = new Set<string>();
+  return ids.filter((id) => {
+    const key = keyOf(id);
+    if (key === undefined) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
