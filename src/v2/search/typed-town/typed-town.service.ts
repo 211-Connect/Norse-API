@@ -108,9 +108,14 @@ export class TypedTownService {
     ) {
       throw new Error('Tenant places unreadable');
     }
-    const states = buckets
-      .filter((b) => b.doc_count >= total * TENANT_STATE_MIN_SHARE)
-      .map((b) => b.key);
+    const stateDocs = new Map<string, number>();
+    for (const { key, doc_count } of buckets) {
+      const state = key.trim();
+      stateDocs.set(state, (stateDocs.get(state) ?? 0) + doc_count);
+    }
+    const states = [...stateDocs]
+      .filter(([, docs]) => docs >= total * TENANT_STATE_MIN_SHARE)
+      .map(([state]) => state);
     const cityDocs = new Map<string, number>();
     for (const { key, doc_count } of cityBuckets) {
       const city = foldName(key);
