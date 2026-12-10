@@ -248,7 +248,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   it('b) crisis pins outside the kept set stay in the page ids', async () => {
     await run(
       { relevance_cutoff: 'on' },
-      { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
+      { crisisPins: { count: 2, pool: CRISIS_POOL } },
     );
 
     expect(probeRequests()).toHaveLength(0);

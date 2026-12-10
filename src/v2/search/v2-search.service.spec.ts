@@ -3208,7 +3208,6 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
       more: 7,
-      preferSelfHarm: true,
       pool: CRISIS_POOL,
     });
   });
@@ -3225,7 +3224,6 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
       more: 7,
-      preferSelfHarm: true,
       pool: CRISIS_POOL,
     });
   });
