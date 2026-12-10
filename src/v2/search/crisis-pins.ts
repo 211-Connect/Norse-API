@@ -8,9 +8,11 @@ import type {
 } from '../rules/types';
 
 export const CRISIS_PIN_COUNT = 3;
+export const CRISIS_MORE_COUNT = 7;
 
 export type CrisisPins = {
   count: number;
+  more?: number;
   preferSelfHarm: boolean;
   pool: CrisisPoolSettings;
 };
@@ -43,6 +45,7 @@ export function crisisPinsFor(
   if (!crisis) return undefined;
   return {
     count: CRISIS_PIN_COUNT,
+    more: CRISIS_MORE_COUNT,
     preferSelfHarm: !dvContext(signals),
     pool,
   };

@@ -953,6 +953,7 @@ export class V2SearchService {
       needCountsFailed: _cf1,
       nameClaim,
       crisisPinned,
+      crisisMore,
       crisisPinsFailed,
       groupedBy: firstGroupedBy,
       ...firstResponse
@@ -1093,6 +1094,11 @@ export class V2SearchService {
       ...response,
       grouped_by: groupedBy ?? 'location',
       weak_match: weak,
+      ...(crisisMore &&
+        !(weak && callerNeeds.length === 0) &&
+        (dto.page ?? 1) === 1 && {
+          crisis_more: crisisMore as V2SearchResponseDto['crisis_more'],
+        }),
       ...(resolved && { resolved_location: resolved }),
       ...locationFields(dto, resolution),
       intent: {

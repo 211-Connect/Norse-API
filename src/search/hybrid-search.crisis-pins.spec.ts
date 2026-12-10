@@ -385,6 +385,51 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
   });
 
+  describe('show more crisis lines', () => {
+    beforeEach(() => {
+      plainCrisisIds = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'];
+    });
+
+    it('returns the lines after the pins as crisisMore hits, in rank order, and does not pin them', async () => {
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+      expect(result.crisisMore.map((h: any) => h._id)).toEqual(['x4', 'x5']);
+      expect(mainRequest().query.pinned.ids.slice(0, 4)).toEqual([
+        'x1',
+        'x2',
+        'x3',
+        'a',
+      ]);
+    });
+
+    it('returns no crisisMore when the request asks for none', async () => {
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisMore).toBeUndefined();
+    });
+
+    it('returns no crisisMore when the crisis search finds no extra line', async () => {
+      plainCrisisIds = ['x1', 'x2', 'x3'];
+      const result = await run({ crisisPins: pins({ more: 7 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+      expect(result.crisisMore).toBeUndefined();
+    });
+
+    it('returns no crisisMore and keeps the search when the crisis query rejects', async () => {
+      crisisFails = true;
+      const result = await run({ crisisPins: pins({ more: 7 }) });
+      expect(result.crisisMore).toBeUndefined();
+      expect(result.crisisPinsFailed).toBe(true);
+    });
+
+    it('takes the graded pool order for the extra lines too', async () => {
+      poolList = ['a', 'b', 'c', 'd'];
+      poolCrisisP = { a: 0.5, b: 0.9, c: 0.1, d: 0.8 };
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
+      expect(result.crisisMore.map((h: any) => h._id)).toEqual(['c']);
+    });
+  });
+
   describe('no crisis option', () => {
     it('sends no crisis query and returns no crisisPinned', async () => {
       const result = await run();
