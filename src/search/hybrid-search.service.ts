@@ -4846,7 +4846,7 @@ export class HybridSearchService {
       const taggedFilter: QueryDslQueryContainer = {
         bool: {
           should: needs.map((n) => ({
-            exists: { field: boostFeatureField(n) },
+            rank_feature: { field: boostFeatureField(n), linear: {} },
           })),
           minimum_should_match: 1,
         },
