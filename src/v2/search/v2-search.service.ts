@@ -831,6 +831,8 @@ export class V2SearchService {
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
+    const countUrgent =
+      dto.clarify !== 'never' && rules.wantsUrgencyCount(decision);
 
     // An area search (`region`, PR #313): an unknown Region is a 400 before
     // the search runs. The tenant config read above gives the defaults.
@@ -908,6 +910,7 @@ export class V2SearchService {
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
+      ...(countUrgent && { countUrgent }),
       ...(eligibility.status === 'ok' && {
         eligibility: {
           values: eligibility.codes,
@@ -944,6 +947,7 @@ export class V2SearchService {
     const {
       judges,
       needCounts: firstCounts,
+      urgentCount: firstUrgent,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       totalCounted: _tc1,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -970,15 +974,13 @@ export class V2SearchService {
     let clarifyDecision = decision;
     let partial = isPartial(first);
     let groupedBy = firstGroupedBy;
-    let counts: {
-      total: number | null;
-      by_code: Record<string, number> | null;
-    } = {
+    let counts: rules.SearchCounts = {
       total: countedTotal(first),
       // by_code null means "not counted" (clarify=never, no codes asked, or
       // the count failed): every option is kept. An object means "counted";
       // the search fills 0 for each requested code the aggregation omits.
       by_code: firstCounts ?? null,
+      urgent: firstUrgent ?? null,
     };
 
     if (weak && callerNeeds.length === 0) {

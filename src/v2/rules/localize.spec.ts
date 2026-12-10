@@ -51,7 +51,7 @@ const hand = (): Clarification => ({
       uncertainty: 0,
       reason: 'urgency_unsure',
       step: 1,
-      stem: STEMS.time,
+      stem: STEMS.urgencyAsk,
       options: [
         { label: LABELS.urgency['U-1'], parameter: 'urgency', value: 'U-1' },
         { label: LABELS.urgency['U-3'], parameter: 'urgency', value: 'U-3' },
