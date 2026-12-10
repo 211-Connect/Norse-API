@@ -211,6 +211,8 @@ function filterByRule(
         return q.id === 'no_match';
       case 'R3':
         return q.id.startsWith('area:');
+      case 'R1':
+        return q.id === 'start' || q.id.startsWith('area:');
       case 'R2':
         // Rule C: a likely kind keeps its quiet question beside the results.
         return likely.some((t) => q.id === `area:${t}`);
@@ -222,7 +224,7 @@ function filterByRule(
           questions.find((c) => c.id === 'start');
         return q === pick;
       }
-      default: // R1, R2, R5 (start only, see applyR5)
+      default: // R5 (start only, see applyR5)
         return false;
     }
   };
@@ -344,6 +346,13 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     for (const q of kept) {
       if (q.id.startsWith('area:') && q !== first) q.importance = 'medium';
     }
+  }
+
+  // R1: a name match never blocks the named org; the need questions only
+  // show the way to every need, beside the results.
+  if (rule === 'R1') {
+    for (const q of kept)
+      if (asksNeeds(q) && !isBroadenId(q.id)) q.importance = 'low';
   }
 
   for (const q of kept) {

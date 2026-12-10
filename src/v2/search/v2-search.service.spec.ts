@@ -2538,12 +2538,12 @@ describe('match in the service (tenant on)', () => {
     return res.clarification.questions.map((q) => q.id);
   };
 
-  it('a named org: concentrated (R1), no need question; one org that only fills the page is not', async () => {
+  it('a named org: concentrated (R1), only the quiet start question; one org that only fills the page is not', async () => {
     const orgs = [
       ...Array.from({ length: 9 }, () => 'YMCA of Seattle'),
       'Other Org',
     ];
-    expect(await ask('ymca', orgs, named)).toEqual([]);
+    expect(await ask('ymca', orgs, named)).toEqual(['start']);
     expect(await ask('ymca', orgs)).not.toEqual([]);
   });
   it('the words are only in org names, not in the hits: none (R5), start stays with notice', async () => {
@@ -2845,8 +2845,12 @@ describe('V2SearchService name match (question rule v1)', () => {
     return { res, ...b };
   };
   const call = (m: jest.Mock) => m.mock.calls[0][0];
-  const asked = (r: { res: { clarification: { questions: unknown[] } } }) =>
-    r.res.clarification.questions.length;
+  const asked = (r: {
+    res: { clarification: { questions: { placement?: string }[] } };
+  }) =>
+    r.res.clarification.questions.filter(
+      (q) => q.placement === 'before_results',
+    ).length;
 
   it('the early start and the search get the same content words', async () => {
     const { searchHybrid, startEarlyRetrieval } = await ask({
@@ -2868,7 +2872,7 @@ describe('V2SearchService name match (question rule v1)', () => {
     expect(call(searchHybrid)).not.toHaveProperty('nameWords');
   });
 
-  it('a named org: no question, stored; the claim never reaches the response', async () => {
+  it('a named org: no blocking question, stored; the claim never reaches the response', async () => {
     const r = await ask({ claim: claim() });
     expect(asked(r)).toBe(0);
     expect(isMarkedNotStorable(r.res)).toBe(false);
@@ -2876,7 +2880,7 @@ describe('V2SearchService name match (question rule v1)', () => {
   });
 
   it.each(['relevance', 'distance', 'name'])(
-    'sort=%s: a named org in the radius asks nothing, one outside it runs the grid',
+    'sort=%s: a named org in the radius blocks nothing, one outside it runs the grid',
     async (sort) => {
       expect(asked(await ask({ sort, claim: claim() }))).toBe(0);
       // Outside the radius the keyword list has no hit of it: no claim.
@@ -2932,7 +2936,9 @@ describe('V2SearchService name match (question rule v1)', () => {
     expect((await at({}, none)).notice?.kind).toBe('may_not_match');
     expect((await at({ page: 2 }, none)).notice).toBeUndefined();
     expect((await at({ sort: 'distance' }, none)).notice).toBeUndefined();
-    expect((await at({ page: 9 }, claim())).questions).toEqual([]);
+    expect(
+      (await at({ page: 9 }, claim())).questions.map((q) => q.placement),
+    ).toEqual(['with_results']);
     for (const lang of ['ru', 'ko'])
       expect((await at({}, none, lang)).notice).toBeUndefined();
   });
