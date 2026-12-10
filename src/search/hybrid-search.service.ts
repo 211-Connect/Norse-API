@@ -116,7 +116,6 @@ import {
 } from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
-  SERVICE_KEY_SOURCE_FIELDS,
   foldPinsByService,
   PINNED_GATE_TIER_BOOST,
   demoteFarPins,
@@ -1749,7 +1748,10 @@ export class HybridSearchService {
         ...namedIds.filter((id) => !crisisSet.has(id)),
         ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
       ],
-      (id) => dedupeInfo?.keyOfDoc.get(id) ?? gateKeys.get(id),
+      (id) =>
+        dedupeInfo
+          ? (dedupeInfo.keyOfDoc.get(id) ?? gateKeys.get(id))
+          : undefined,
     ).slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);
@@ -4610,7 +4612,7 @@ export class HybridSearchService {
                   top: {
                     top_hits: {
                       size: PINNED_GATE_MAX_HITS,
-                      _source: SERVICE_KEY_SOURCE_FIELDS,
+                      _source: SERVICE_KEY_SOURCE,
                     },
                   },
                 },
