@@ -1409,7 +1409,6 @@ export class HybridSearchService {
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
-    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
