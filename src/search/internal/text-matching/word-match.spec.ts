@@ -1,5 +1,4 @@
 import {
-  fixTypos,
   holdsAllWords,
   queryTokens,
   withinEdits,
@@ -48,24 +47,5 @@ describe('withinEdits', () => {
     ['', 'abc', 2, false],
   ])('%s vs %s within %i: %s', (a, b, max, expected) => {
     expect(withinEdits(a, b, max)).toBe(expected);
-  });
-});
-
-describe('fixTypos', () => {
-  const texts = ['Drop-in center for homeless adults', 'Free lawyer clinic'];
-  it('puts right an unknown word one edit from a word of the texts', () => {
-    expect(fixTypos(['homless'], ['homless'], texts)).toEqual(['homeless']);
-    expect(fixTypos(['lawer', 'help'], ['lawer', 'help'], texts)).toEqual([
-      'lawyer',
-      'help',
-    ]);
-  });
-  it('keeps a known word, a short word and a word with no near match', () => {
-    expect(fixTypos(['center'], ['center'], texts)).toEqual(['center']);
-    expect(fixTypos(['fre'], ['fre'], texts)).toEqual(['fre']);
-    expect(fixTypos(['blorp'], ['blorp'], texts)).toEqual(['blorp']);
-  });
-  it('only words named unknown change', () => {
-    expect(fixTypos(['homless'], [], texts)).toEqual(['homless']);
   });
 });

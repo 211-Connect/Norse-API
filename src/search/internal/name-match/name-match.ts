@@ -3,11 +3,9 @@ import { fuzzyFallbackFor } from '../text-matching/fuzzy-match';
 import { hitText, taxonomyNames } from '../text-matching/hit-text';
 import { queryWords } from '../text-matching/query-words';
 import {
-  fixTypos,
   holdsAllWords,
   holdsWord,
   queryTokens,
-  TYPO_MIN_LENGTH,
   withinEdits,
   withinOneEdit,
 } from '../text-matching/word-match';
@@ -36,7 +34,8 @@ const NAME = {
   // A taxonomy term is the query phrase when the query covers this much of it
   // (offline 2026-11-24: 0.5 to 0.75 lose no held name, 0.4 loses 'red cross').
   topicTermMin: 0.6,
-  typoMinLength: TYPO_MIN_LENGTH,
+  // Shortest word that is checked for a typo.
+  typoMinLength: 5,
 };
 
 const LIFT = {
@@ -132,6 +131,22 @@ export function nameTypoClauses(
   });
   // One edit, the same as `fixTypos`: with two, 'worksource' finds 'Workforce'.
   return [{ multi_match: { ...fuzzy.multi_match!, fuzziness: 1 } }];
+}
+
+/** Unknown words one edit away from a word of the org names, put right. */
+function fixTypos(
+  words: string[],
+  unknownWords: string[],
+  names: string[],
+): string[] {
+  const known = queryWords(names.join(' '));
+  return words.map((w) =>
+    w.length >= NAME.typoMinLength &&
+    unknownWords.includes(w) &&
+    !known.includes(w)
+      ? (known.find((k) => k.length >= 4 && withinOneEdit(w, k)) ?? w)
+      : w,
+  );
 }
 
 const NAME_FUNCTION = new Set([
