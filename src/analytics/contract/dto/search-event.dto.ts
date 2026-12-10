@@ -106,16 +106,6 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
   referrerHost?: string | null;
 
   @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    description:
-      'Separates people searching (list) from map and export loads. Open string.',
-  })
-  @IsOptional()
-  @IsString()
-  purpose?: string | null;
-
-  @ApiPropertyOptional({
     enum: BOT_VERDICTS,
     nullable: true,
     description:
@@ -144,7 +134,7 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
     type: UserPlaceDto,
     nullable: true,
     description:
-      'Where the person is, at zip and county level only. null in M1 (comes from browser events in M2).',
+      'Where the person is, at zip and county level only, never coordinates: Norse-API reverse-geocodes x-user-coords (the browser location the visitor shared, rounded to about 1 km). null when unknown.',
   })
   @IsOptional()
   @ValidateNested()
@@ -204,35 +194,12 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
-    description: 'e.g. free_text. Open string.',
-  })
-  @IsOptional()
-  @IsString()
-  queryShape?: string | null;
-
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
     description:
       'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept.',
   })
   @IsOptional()
   @IsString()
   query?: string | null;
-
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    description: 'e.g. enhanced. Open string.',
-  })
-  @IsOptional()
-  @IsString()
-  queryPolicy?: string | null;
-
-  @ApiPropertyOptional({ type: Boolean, nullable: true })
-  @IsOptional()
-  @IsBoolean()
-  queryScrubbed?: boolean | null;
 
   @ApiProperty({
     minLength: 1,
@@ -332,15 +299,6 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @IsString({ each: true })
   @Length(1, ID_MAX_LENGTH, { each: true })
   results: string[];
-
-  @ApiProperty({
-    type: [String],
-    description: 'The pinned ones among results.',
-  })
-  @IsArray()
-  @IsString({ each: true })
-  @Length(1, ID_MAX_LENGTH, { each: true })
-  pinned: string[];
 
   @ApiPropertyOptional({
     type: CacheHitsDto,

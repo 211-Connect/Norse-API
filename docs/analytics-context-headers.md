@@ -17,6 +17,7 @@ The Envoy gateway removes any `x-connect211-*` header the caller sent, then sets
 | `x-utm-source`          | `norse-web` only | `utmSource`                    |
 | `x-referrer-host`       | `norse-web` only | `referrerHost`                 |
 | `x-bot-verdict`         | `norse-web` only | `botVerdict`                   |
+| `x-user-coords`         | `norse-web` only | `userPlace` on `search`        |
 | `x-search-id`           | any caller       | `searchId` on `resource_fetch` |
 | `x-rank`                | any caller       | `rank`                         |
 | `x-parent-request-id`   | any caller       | `parentRequestId` on `search`  |
@@ -39,6 +40,7 @@ A header that fails its check is stored as `null` and logged at debug level. The
 | `x-utm-source`                          | always percent-encoded by Norse: `decodeURIComponent`, then trimmed, 1-100 characters; a value that fails to decode or holds NUL (`%00`, refused by Postgres) is `null`; other control characters are kept |
 | `x-referrer-host`                       | a lower-cased hostname (letters, digits, `-`, `_`), no scheme, path or port, no IPv4 or IPv6 address, at most 253 characters                                      |
 | `x-bot-verdict`                         | `BOT_VERDICTS`: `allow`, `bot`, `challenge`, `error`                                                                                                 |
+| `x-user-coords`                         | `longitude,latitude` as plain decimals in range, rounded to 2 decimals (about 1 km); only reverse-geocoded to zip, city, county and state, never stored |
 | `x-search-id`, `x-parent-request-id`    | a UUIDv7, lower-cased (the event contract requires v7; Norse-API issues only v7)                                                                     |
 | `x-rank`                                | an integer from 1 to 2147483647 (Postgres `int4`)                                                                                                    |
 | `x-refinement-type`                     | `REFINEMENT_TYPES`: `next_page`, `refine`, `widened_distance`, `answered_questions`                                                                  |

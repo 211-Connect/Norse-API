@@ -30,6 +30,7 @@ export const NORSE_CONTEXT_HEADERS = {
   utmSource: 'x-utm-source',
   referrerHost: 'x-referrer-host',
   botVerdict: 'x-bot-verdict',
+  userCoords: 'x-user-coords',
 } as const;
 
 /** Sent by Norse (from the nav-from cookie) or by a partner app; read from any caller. */
@@ -75,6 +76,11 @@ export interface AnalyticsRequestContext {
   utmSource: string | null;
   referrerHost: string | null;
   botVerdict: BotVerdict | null;
+  /**
+   * Where the visitor is, `[longitude, latitude]` rounded to 2 decimals (about
+   * 1 km): only for the userPlace lookup, never stored as such.
+   */
+  userCoords: [number, number] | null;
   searchId: string | null;
   rank: number | null;
   parentRequestId: string | null;
@@ -139,6 +145,7 @@ export function readAnalyticsContext(
       NORSE_CONTEXT_HEADERS.botVerdict,
       parseOneOf(BOT_VERDICTS),
     ),
+    userCoords: fromNorse(NORSE_CONTEXT_HEADERS.userCoords, parseUserCoords),
     searchId: read(NAVIGATION_HEADERS.searchId, parseUuidV7),
     rank: read(NAVIGATION_HEADERS.rank, parseRank),
     parentRequestId: read(NAVIGATION_HEADERS.parentRequestId, parseUuidV7),
@@ -158,6 +165,22 @@ function header(req: Pick<Request, 'get'>, name: string): string | null {
   }
   const trimmed = raw.trim();
   return trimmed ? trimmed : null;
+}
+
+/** `"longitude,latitude"` as plain decimals in range, rounded to 2 decimals. */
+const COORDS = /^(-?\d{1,3}(?:\.\d+)?),(-?\d{1,2}(?:\.\d+)?)$/;
+
+function parseUserCoords(raw: string): [number, number] | null {
+  const match = COORDS.exec(raw);
+  if (!match) {
+    return null;
+  }
+  const [lng, lat] = [Number(match[1]), Number(match[2])];
+  if (Math.abs(lng) > 180 || Math.abs(lat) > 90) {
+    return null;
+  }
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return [round(lng), round(lat)];
 }
 
 function parseOpaqueId(raw: string): string | null {
