@@ -40,7 +40,7 @@ type Doc = {
   meters?: number;
   content?: string;
   lang?: string;
-  point?: [number, number] | null;
+  point?: [number, number] | { lat: number; lon: number } | null;
   needs?: string[];
 };
 
