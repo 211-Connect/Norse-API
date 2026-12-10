@@ -1163,9 +1163,14 @@ export class HybridSearchService {
     for (const leader of leaderIds) {
       const key = keyOf(leader);
       if (key === undefined) continue;
-      const kept = followersOf(key).filter((id) => matching.has(id));
-      const [best, ...rest] = kept;
-      if (args.matchingLeaders?.has(leader) !== false || best === undefined) {
+      const all = followersOf(key);
+      const kept = all.slice(0, cap).filter((id) => matching.has(id));
+      const leaderFails = args.matchingLeaders?.has(leader) === false;
+      const [best, ...rest] =
+        leaderFails && kept.length === 0
+          ? all.filter((id) => matching.has(id)).slice(0, 1)
+          : kept;
+      if (!leaderFails || best === undefined) {
         dedupeInfo.followersByKey.set(key, kept);
         continue;
       }
