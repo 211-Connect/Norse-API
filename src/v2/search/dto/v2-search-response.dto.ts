@@ -610,6 +610,14 @@ export class V2PinDto {
   lng: number;
 
   @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Service name of the location, so a group-pin popup lists names for locations whose card is not loaded yet.',
+  })
+  name: string | null;
+
+  @ApiProperty({
     required: false,
     description:
       'Pins and hits with the same `group_key` are locations of one service. Present on a folded search.',

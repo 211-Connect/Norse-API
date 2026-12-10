@@ -182,6 +182,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
                 _id: id,
                 _source: {
                   ...sourceOf(id, true),
+                  name: `Name of ${id}`,
                   sune_needs: DOCS[id]?.needs ?? [],
                   location: { point: DOCS[id]?.point ?? [-87.6, 41.9] },
                 },
@@ -1021,6 +1022,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         id: 'G0',
         lat: 47.6,
         lng: -122.3,
+        name: 'Name of G0',
         group_key: keyOf('G'),
         needs: ['N-FOD', 'N-FOD-01'],
       });
