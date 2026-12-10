@@ -5,49 +5,79 @@ point, and how a geocoder hit becomes that area. Point searches (`coords` +
 `distance`) are unchanged and described in [location-search.md](location-search.md).
 
 The code: `SearchUtilsService.buildRegionFilter`
-(`src/search/search-utils.service.ts`), `SearchService.withArea`
+(`src/search/search-utils.service.ts`), `resolveArea`
+(`src/search/internal/area/resolve-area.ts`), `SearchService.withArea`
 (`src/search/search.service.ts`), `RegionService.regionOf` / `getSummaries`
-(`src/region/internal/region.service.ts`) and the constants in
-`src/search/internal/area/area-match.ts`.
+(`src/region/internal/region.service.ts`), the grown outlines in
+`src/region/internal/region-reach.ts` and `region-reach.service.ts`, and the
+constants in `src/search/internal/area/area-match.ts`.
 
 ## Request
 
-| Param        | Meaning                                                                                                                                                                                                                     |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `region`     | One or more Region ids, comma list, up to 20: `state:WA`, `county:53033` (5-digit FIPS), `place:5363000` (7-digit Census place GEOID), `zip:98101`. A resource matching **any** of them is returned. Unknown ids are a 400. |
-| `area_match` | `located`, `located_or_serving` or `serving` — see [Modes](#modes). Absent: the tenant default, else `located_or_serving`.                                                                                                  |
-| `unlocated`  | Which resources with neither a location nor a service area are also returned: `none`, `virtual` (only virtual services) or `all`. Absent: the tenant default, else `virtual`.                                               |
+| Param          | Meaning                                                                                                                                                                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `region`       | One or more Region ids, comma list, up to 20: `state:WA`, `county:53033` (5-digit FIPS), `place:5363000` (7-digit Census place GEOID), `zip:98101`. A resource matching **any** of them is returned. Unknown ids are a 400. |
+| `distance`     | Miles past the Region's outline, 0–100 (above 100 is a 400). 0 or absent: the area only. See [The radius](#the-radius).                                                                                                     |
+| `radius_match` | What the radius reaches: `located` (locations) or `serving` (service areas). Absent: the tenant default, else `located`.                                                                                                    |
+| `unlocated`    | Which resources with neither a location nor a service area are also returned: `none`, `virtual` (only virtual services) or `all`. Absent: the tenant default, else `virtual`.                                               |
+| `area_match`   | **Deprecated and ignored.** Accepted so old callers still validate; a request that sends it gets a `Deprecation: true` response header.                                                                                     |
 
-With `region` set, `distance` and `geo_type` are ignored: an area is searched
-as its shape, never as a radius. `coords`, if also sent, only sets the origin
-for `sort=distance` (and hybrid's distance score); Norse sends the Region's
-centroid.
+With `region` set, `geo_type` is ignored. `coords`, if also sent, only sets
+the origin for `sort=distance`; Norse sends the Region's centroid. Ranking is
+the same at every radius: with a Region, `distance` widens which resources
+match but is not the scale of hybrid's distance score (`withArea` hands the
+area the miles and sets the query's own `distance` to 0).
 
 Every search path uses the same filter: keyword, taxonomy, more-like-this,
-hybrid, `GET /search/pins` and printable directories. `SearchService.withArea`
-settles the area once per request (it checks the ids exist and fills the
-defaults), then both builders pass it to `buildFilters`.
+hybrid, `/v2/search`, `GET /search/pins`, `GET /v2/search/pins` and printable
+directories. `resolveArea` settles the area once per request (it checks the
+ids exist, fills the defaults and loads the grown outlines), then the builders
+pass it to `buildFilters`. The internal services geography filter
+(`/internal/services/search`) has its own model
+([geography-filter.md](geography-filter.md)).
 
-The Region shapes live in the global `regions` index (Dagster loads it, see
-[internal-regions.md](internal-regions.md)). The filter names a shape by id
-with `indexed_shape`, so no geometry travels in the request and `GET /search`
-stays CDN-cacheable.
-
-## Modes
+## The rule
 
 A resource has up to two geographic fields: a **location** (`location.point`,
-where it is) and a **service area** (`service_area`, where it serves). In the
-diagrams the dashed outline is the searched Region, a dot is a resource's
-location and a shaded shape is its service area. Green resources match.
+where it is) and a **service area** (`service_area`, where it serves). Each
+shape of an area search has one job:
 
-| Mode                           | Resource **with** a location                               | Resource **without** a location, with a service area |
-| ------------------------------ | ---------------------------------------------------------- | ---------------------------------------------------- |
-| `located`                      | location inside the Region                                 | never                                                |
-| `located_or_serving` (default) | location inside the Region                                 | service area overlaps the Region                     |
-| `serving`                      | location inside the Region **or** service area overlaps it | service area overlaps the Region                     |
+- the **Region outline** asks who serves this place: a resource whose service
+  area overlaps the Region, or whose location is inside it, is listed —
+  wherever its office is;
+- the **radius** asks how far the visitor will drive past the outline: with
+  `distance` > 0, a resource whose location is inside the Region grown by that
+  many miles is listed too (`radius_match=located`). With
+  `radius_match=serving` the radius reaches service areas instead: a resource
+  whose service area reaches into the grown Region.
 
-`unlocated` adds, in every mode, resources with **neither** field. They cannot
-be placed anywhere, so they match every area search or none:
+A resource is listed when either test passes, in one result list. Adding
+miles never removes results. By default the radius only reaches locations, so
+widening it to 25 miles never pulls in a service whose office is 80 miles
+away just because its service area is large.
+
+<svg viewBox="0 0 560 230" width="560" height="230" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" font-size="12">
+  <rect x="60" y="20" width="440" height="190" rx="60" fill="#2563eb" fill-opacity="0.04" stroke="#93c5fd" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="72" y="40" fill="#3b82f6">Region + 10 mi</text>
+  <rect x="160" y="70" width="240" height="90" rx="8" fill="#2563eb" fill-opacity="0.08" stroke="#2563eb" stroke-width="2"/>
+  <text x="170" y="88" fill="#2563eb">Region (e.g. Toppenish)</text>
+  <circle cx="250" cy="125" r="7" fill="#2e7d32"/>
+  <text x="262" y="129" fill="#2e7d32">A ✓</text>
+  <circle cx="440" cy="120" r="7" fill="#2e7d32"/>
+  <text x="430" y="145" fill="#2e7d32">B ✓</text>
+  <circle cx="540" cy="80" r="7" fill="#c62828"/>
+  <rect x="380" y="140" width="170" height="60" rx="8" fill="#2e7d32" fill-opacity="0.15" stroke="#2e7d32"/>
+  <text x="520" y="65" fill="#c62828">D ✗</text>
+  <text x="400" y="190" fill="#2e7d32">C: serves the Region ✓</text>
+</svg>
+
+A: located in the Region. B: located within 10 miles of it. C: its service
+area overlaps the Region (wherever its office is). D: located 30 miles away,
+with a service area that misses the Region — out with the default
+`radius_match=located`. With `distance=0` B is out too.
+
+`unlocated` adds resources with **neither** field. They cannot be placed
+anywhere, so they match every area search or none:
 
 | `unlocated`         | Resources with neither a location nor a service area              |
 | ------------------- | ----------------------------------------------------------------- |
@@ -55,83 +85,64 @@ be placed anywhere, so they match every area search or none:
 | `virtual` (default) | only virtual services (`location.physical_address.type: virtual`) |
 | `all`               | all of them, including physical services missing their address    |
 
-A virtual service with no service area usually serves everyone, so `virtual`
-lists it; a physical one with neither field is missing data, not a claim to
-serve the area.
-
-### `located` — physically in the area
-
-<svg viewBox="0 0 520 200" width="520" height="200" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" font-size="12">
-  <rect x="140" y="30" width="240" height="140" rx="10" fill="none" stroke="#555" stroke-width="2" stroke-dasharray="6 4"/>
-  <text x="150" y="48" fill="#555">Region (e.g. King County)</text>
-  <circle cx="220" cy="110" r="7" fill="#2e7d32"/>
-  <text x="232" y="114" fill="#2e7d32">A: office inside ✓</text>
-  <circle cx="440" cy="110" r="7" fill="#c62828"/>
-  <rect x="340" y="70" width="160" height="90" rx="8" fill="#c62828" fill-opacity="0.12" stroke="#c62828"/>
-  <text x="400" y="185" fill="#c62828">B: office outside, serves the Region ✗</text>
-  <rect x="20" y="60" width="150" height="80" rx="8" fill="#c62828" fill-opacity="0.12" stroke="#c62828" stroke-dasharray="2 3"/>
-  <text x="26" y="155" fill="#c62828">C: no office, serves it ✗</text>
-</svg>
-
-Only A. Use it for a brochure of places a person can walk into.
-
-### `located_or_serving` — in the area, plus virtual services for it (default)
-
-<svg viewBox="0 0 520 200" width="520" height="200" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" font-size="12">
-  <rect x="140" y="30" width="240" height="140" rx="10" fill="none" stroke="#555" stroke-width="2" stroke-dasharray="6 4"/>
-  <text x="150" y="48" fill="#555">Region</text>
-  <circle cx="220" cy="110" r="7" fill="#2e7d32"/>
-  <text x="232" y="114" fill="#2e7d32">A: office inside ✓</text>
-  <circle cx="440" cy="110" r="7" fill="#c62828"/>
-  <rect x="340" y="70" width="160" height="90" rx="8" fill="#c62828" fill-opacity="0.12" stroke="#c62828"/>
-  <text x="400" y="185" fill="#c62828">B: office outside ✗</text>
-  <rect x="20" y="60" width="150" height="80" rx="8" fill="#2e7d32" fill-opacity="0.15" stroke="#2e7d32" stroke-dasharray="2 3"/>
-  <text x="26" y="155" fill="#2e7d32">C: no office, serves it ✓</text>
-</svg>
-
-A and C. A resource with an office is judged only by where the office is, so
-B (an office in the next county that also serves this one) is left out. A
-resource with no office (a hotline, a PO box) is judged by its service area.
-
-### `serving` — anyone who serves the area
-
-<svg viewBox="0 0 520 200" width="520" height="200" xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" font-size="12">
-  <rect x="140" y="30" width="240" height="140" rx="10" fill="none" stroke="#555" stroke-width="2" stroke-dasharray="6 4"/>
-  <text x="150" y="48" fill="#555">Region</text>
-  <circle cx="220" cy="110" r="7" fill="#2e7d32"/>
-  <text x="232" y="114" fill="#2e7d32">A: office inside ✓</text>
-  <circle cx="440" cy="110" r="7" fill="#2e7d32"/>
-  <rect x="340" y="70" width="160" height="90" rx="8" fill="#2e7d32" fill-opacity="0.15" stroke="#2e7d32"/>
-  <text x="400" y="185" fill="#2e7d32">B: office outside, serves it ✓</text>
-  <rect x="20" y="60" width="150" height="80" rx="8" fill="#2e7d32" fill-opacity="0.15" stroke="#2e7d32" stroke-dasharray="2 3"/>
-  <text x="26" y="155" fill="#2e7d32">C: no office, serves it ✓</text>
-</svg>
-
-A, B and C. B's statewide-style service area overlaps the Region, so it is in
-even though its office is not. Expect many more results than the other modes
-for small Regions: a county search includes every service whose area reaches
-over the county line.
+A virtual service with a service area passes the outline test like any other.
+It has no location, so the radius never reaches it, and it sorts last under
+`sort=distance`.
 
 "Overlaps" is Elasticsearch `intersects`: sharing any part of the Region, not
 covering all of it. "Inside" is the same relation on a point, so a location
 on the Region's border counts as inside.
 
+## The radius
+
+The Region's outline grown by `distance` miles on every side (a buffer with
+round corners): it always contains the Region, and reads as "Toppenish +
+10 mi". `RegionReachService` builds it once per Region and miles and keeps it
+in memory (500 entries, 1 h) and Redis (`region_reach:v1:<id>:<miles>`,
+7 days; outlines change only when Dagster reloads them, with the same ids).
+
+How it is built (`reachGeometry`, Turf `@turf/simplify` and `@turf/buffer`):
+
+1. Simplify the outline (Douglas–Peucker, 0.001°, about 110 m).
+2. Buffer it by `distance` plus the simplify tolerance in miles, times
+   1/cos(half an arc step) so the straight segments of each round corner
+   stay outside the true circle.
+3. If the result has more than 2,000 points, start again with a coarser
+   tolerance (0.005°, 0.02°, 0.05°); the padding grows with it.
+
+So the grown outline always covers every point within `distance` miles of
+the Region, and may reach up to the tolerance (about 0.1 mi with the first
+one) plus 0.5 % further: errors only ever add results, never drop them. Turf
+buffers in an azimuthal projection centred on the Region, so for a very large
+Region (Alaska) distances far from its centre stretch by a few percent.
+
+Real outlines (Washington data): a county or a place grows to 40–200 points
+(1–6 KB), Washington to 100–420 points (4–17 KB), in 3–150 ms on a cache miss.
+
+The outline test still names each Region by id (`indexed_shape`); the grown
+outlines are sent inline (`geo_shape` with `shape`), because they are not in
+any index. The request a client sends is still only `region` + `distance`, so
+`GET /search` stays CDN-cacheable. A Region whose grown outline cannot be
+built (Turf throws, Elasticsearch is down) is searched as its outline only,
+with a warning in the log.
+
+Draw the same shape with `GET /regions/:id?distance=<miles>`: it returns the
+Region plus `distance` and `reach_geometry`, the grown outline (or `null`
+when it could not be built).
+
 ## Tenant defaults
 
-`area_match` and `unlocated` default per tenant from the CMS search
+`radius_match` and `unlocated` default per tenant from the CMS search
 settings (Payload, search tab), which Payload writes to Redis DB 2 under
-`search_config:<tenantId>` as `area_match` and `unlocated_in_area_search`
+`search_config:<tenantId>` as `radius_match` and `unlocated_in_area_search`
 (`SearchConfigCache`). A caller's params always win. An unset or invalid
-tenant value falls back to `located_or_serving` / `virtual`. A cache written
+tenant value falls back to `located` / `virtual`. A cache written
 before `unlocated_in_area_search` existed holds the boolean
-`include_unlocated_in_area_search` instead: `true` reads as `all`. Norse
-sends both params explicitly; the
-defaults matter for other callers (Keeper, agents) so they get the tenant's
-behavior. `/v2/search` ignores the tenant `unlocated_in_area_search` default and uses `virtual` unless the caller sends `unlocated` (Lucas 2026-11-18).
-
-A printable directory can override the mode with
-`defaultQueryConfig.areaMatch` (null: tenant default), applied with its
-`defaultQueryConfig.regionId` — see below.
+`include_unlocated_in_area_search` instead: `true` reads as `all`. A cache
+may still hold the retired `area_match`; it is not read. The defaults matter
+for callers that send neither param (Keeper, agents) so they get the tenant's
+behavior. `/v2/search` ignores the tenant `unlocated_in_area_search` default
+and uses `virtual` unless the caller sends `unlocated` (Lucas 2026-11-18).
 
 ## Response
 
@@ -149,7 +160,8 @@ An area search adds `resolved_location`:
         "centroid": { "lat": 47.49, "lng": -121.83 }
       }
     ],
-    "area_match": "located_or_serving",
+    "distance": 10,
+    "radius_match": "located",
     "unlocated": "virtual"
   }
 }
@@ -159,15 +171,35 @@ It is absent for `coords` searches and searches with no location. The
 outline is not in the search response (2–40 KB per Region, and it would repeat
 on every page and on `/search/pins`): fetch it once from
 `GET /regions/:id` (`x-tenant-id` required, like every public route), which
-returns `{ id, type, name, state, centroid, geometry, fips?, zip?, attribution? }`.
-Compute the bounding box from `geometry` to fit the map.
+returns `{ id, type, name, state, centroid, geometry, fips?, zip?, attribution? }`,
+plus `distance` and `reach_geometry` with `?distance=`. Compute the bounding
+box from `reach_geometry` (else `geometry`) to fit the map.
+
+## A state's counties and places
+
+`GET /regions?state=WA&types=county,place` (`x-tenant-id` required) lists every
+county and/or place of one state, without geometry, sorted by name. Norse's
+SEO landing-page settings use it to let an admin pick the Regions that get
+pages (Norse `docs/landing-pages.md`). `types` takes `county` and `place`
+(a comma list or repeated params; absent means both). ZIPs and states are not
+listed.
+
+Each item is `{ id, type, name, state }`. Places add `slug` and `place_type`
+from the catalog, and `county_id`: the county whose boundary contains the
+place's centroid (a `geo_point`), so a place spanning two counties has exactly
+one, and `null` when none contains it. `county_id` costs one search per county
+of the state (an `indexed_shape` `within` query on `centroid`), eight at a
+time; plain searches, as the read-only Elasticsearch guard rejects
+`_msearch`. Washington (39 counties, 616 places) takes about 3 s, so callers
+cache the answer; the catalog changes only when Dagster publishes. The list
+is the global catalog: it does not say which Regions a tenant serves.
 
 ## Geocoder hit → Region
 
 `GET /geocoding/forward` (Mapbox) adds to each hit its own `name`, its
 `state_code` and `region_id`, the Region it is an area of. A client that
-lets a person pick a place sends `region=<region_id>` when it is set, and
-`coords` (with a radius) when it is null.
+lets a person pick a place sends `region=<region_id>` (with `distance` for
+miles past it) when it is set, and `coords` (with a radius) when it is null.
 
 | Mapbox `place_type`                                                     | Region        | How                                                                                                                                                                          |
 | ----------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -197,10 +229,13 @@ hit a point rather than failing the geocode. OpenCage hits get no
 ## Printable directories
 
 `defaultQueryConfig.regionId` scopes a directory to a Region. Query sources
-with no location of their own (`region` or `coords`) then search that Region
-with `defaultQueryConfig.areaMatch` (if set), and `defaultQueryConfig.radius`
-is not applied; `defaultQueryConfig.coords` stays as the distance-sort
-origin. Directories without `regionId` behave as before.
+with no location of their own (`region` or `coords`) then search that Region,
+and `defaultQueryConfig.radius` (when the source has no `distance`) is miles
+past its outline, capped at 100; null searches the Region only.
+`defaultQueryConfig.coords` stays as the distance-sort origin.
+`defaultQueryConfig.areaMatch` is deprecated and ignored: it is still stored
+and returned, and a request that sends it gets `Deprecation: true`.
+Directories without `regionId` behave as before.
 
 ## POST /search
 

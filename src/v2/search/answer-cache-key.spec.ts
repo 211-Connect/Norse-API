@@ -1,6 +1,12 @@
 import { HeadersDto } from '../../common/dto/headers.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
-import { AnswerCacheRequest, answerCacheKey } from './answer-cache-key';
+import { CRISIS_POOL } from './crisis-pool';
+import {
+  ANSWER_CACHE_KEY_VERSION,
+  AnswerCacheRequest,
+  answerCacheKey,
+} from './answer-cache-key';
+import { ELIGIBILITY_DEMOTE } from '../rules/config';
 
 const base = (): AnswerCacheRequest => ({
   headers: {
@@ -15,9 +21,8 @@ const base = (): AnswerCacheRequest => ({
     page: 1,
     limit: 25,
   }),
-  ruleV1: true,
   cutoffWindow: false,
-  nearFirst: true,
+  crisisPool: CRISIS_POOL,
 });
 
 const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
@@ -27,6 +32,16 @@ const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
 };
 
 describe('answerCacheKey', () => {
+  it('changes between group_by service and location', () => {
+    expect(answerCacheKey(withQuery({ group_by: 'service' }))).not.toBe(
+      answerCacheKey(withQuery({ group_by: 'location' })),
+    );
+  });
+
+  it('uses key version 4', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(4);
+  });
+
   it('is stable for equal requests, whatever the field order', () => {
     const reordered = base();
     reordered.query = Object.assign(
@@ -51,6 +66,8 @@ describe('answerCacheKey', () => {
     ['passed_needs', { passed_needs: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
     ['clarify', { clarify: 'never' }],
+    ['group_by', { group_by: 'location' }],
+    ['followers_per_service', { followers_per_service: 0 }],
     ['page', { page: 2 }],
     ['limit', { limit: 26 }],
     ['sort', { sort: 'distance' }],
@@ -63,7 +80,7 @@ describe('answerCacheKey', () => {
     expect(answerCacheKey(withQuery(over))).not.toBe(answerCacheKey(base()));
   });
 
-  it('changes with the tenant, the locale, the body and the rule switch', () => {
+  it('changes with the tenant, the locale, the body, the rule switch and the crisis pool values', () => {
     const tenant = base();
     tenant.headers = {
       ...tenant.headers,
@@ -81,10 +98,68 @@ describe('answerCacheKey', () => {
       locale,
       body(1),
       body(2),
-      { ...base(), ruleV1: false },
       { ...base(), cutoffWindow: true },
-      { ...base(), nearFirst: false },
+      { ...base(), crisisPool: { ...CRISIS_POOL, cutoff: 0.4 } },
+      { ...base(), crisisPool: { ...CRISIS_POOL, grade: 0.25 } },
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it.each(['step', 'floor'] as const)(
+    'changes with the eligibility demote %s',
+    (field) => {
+      const before = answerCacheKey(base());
+      const saved = ELIGIBILITY_DEMOTE[field];
+      ELIGIBILITY_DEMOTE[field] = saved / 2;
+      try {
+        expect(answerCacheKey(base())).not.toBe(before);
+      } finally {
+        ELIGIBILITY_DEMOTE[field] = saved;
+      }
+    },
+  );
+
+  it.each(['CHILD_MAX_BELOW', 'OLDER_MIN'])(
+    'changes when %s changes',
+    (name) => {
+      const digestWith = (over: Record<string, number>): string => {
+        let digest = '';
+        try {
+          jest.isolateModules(() => {
+            jest.doMock('../rules/eligibility-settings', () => ({
+              ...jest.requireActual('../rules/eligibility-settings'),
+              ...over,
+            }));
+            digest = require('./answer-cache-key').eligibilityDemoteDigest();
+          });
+        } finally {
+          jest.dontMock('../rules/eligibility-settings');
+        }
+        return digest;
+      };
+      expect(digestWith({ [name]: 1 })).not.toBe(digestWith({ [name]: 2 }));
+    },
+  );
+
+  describe('town', () => {
+    it('keeps the key of a request with no town field', () => {
+      expect(answerCacheKey(base())).toMatch(
+        /^answer:v2:11111111-1111-4111-8111-111111111111:[0-9a-f]{64}$/,
+      );
+      expect(answerCacheKey({ ...base(), town: undefined })).toBe(
+        answerCacheKey(base()),
+      );
+    });
+
+    it('changes with the town and its kind', () => {
+      const keys = [
+        undefined,
+        'none',
+        'apply:place:5367000',
+        'apply:place:5380010',
+        'offer:place:5301920,place:5325160',
+      ].map((town) => answerCacheKey({ ...base(), town }));
+      expect(new Set(keys).size).toBe(keys.length);
+    });
   });
 });

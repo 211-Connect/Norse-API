@@ -275,9 +275,18 @@ export class SearchUtilsService {
   }
 
   /**
-   * Matches resources in any of the Regions, as `area.match` says — see
-   * docs/area-search.md. ES reads each shape from the `regions` index by id
-   * (`indexed_shape`), so no geometry is sent.
+   * Matches resources in any of the Regions — see docs/area-search.md:
+   *
+   * - its `service_area` overlaps a Region, or its location is inside one;
+   * - with `area.distance` > 0, also its location (`radiusMatch: located`) or
+   *   its `service_area` (`serving`) inside a Region grown by that many miles;
+   * - resources with neither a location nor a service_area, as
+   *   `area.unlocated` says.
+   *
+   * ES reads each outline from the `regions` index by id (`indexed_shape`).
+   * The grown outlines are sent inline: `SearchService` loaded them, cached by
+   * Region and miles. A Region whose grown outline could not be built is
+   * searched as its outline only.
    */
   static buildRegionFilter(area: AreaFilter): QueryDslQueryContainer {
     const inRegions = (field: 'location.point' | 'service_area') =>
@@ -296,21 +305,20 @@ export class SearchUtilsService {
     const hasLocation = { exists: { field: 'location.point' } };
     const hasServiceArea = { exists: { field: 'service_area' } };
 
-    const located = inRegions('location.point');
-    const serving = inRegions('service_area');
-    const should: QueryDslQueryContainer[] = [...located];
+    const should: QueryDslQueryContainer[] = [
+      ...inRegions('location.point'),
+      ...inRegions('service_area'),
+    ];
 
-    if (area.match === 'serving') {
-      should.push(...serving);
-    } else if (area.match === 'located_or_serving') {
-      // Only a resource with no location is judged by its service area.
-      should.push({
-        bool: {
-          must_not: [hasLocation],
-          should: serving,
-          minimum_should_match: 1,
-        },
-      });
+    if (area.distance > 0) {
+      const field =
+        area.radiusMatch === 'serving' ? 'service_area' : 'location.point';
+      for (const shape of area.reach ?? []) {
+        if (!shape) continue;
+        should.push({
+          geo_shape: { [field]: { shape, relation: 'intersects' } },
+        });
+      }
     }
 
     if (area.unlocated !== 'none') {

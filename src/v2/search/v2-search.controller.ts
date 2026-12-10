@@ -42,6 +42,9 @@ import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
 import { V2SearchService } from './v2-search.service';
+import { setSearchIdHeader } from '../../common/request-id/request-id';
+import { SEARCH_RESPONSE_HEADERS } from '../../common/swagger/response-headers';
+import { ApiSearchNavigationHeaders } from '../../analytics/v2/context/analytics-context.swagger';
 
 const OK_DESCRIPTION =
   'The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.';
@@ -98,6 +101,7 @@ export class V2SearchController {
     status: 200,
     type: V2SearchResponseDto,
     description: OK_DESCRIPTION,
+    headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
@@ -114,12 +118,14 @@ export class V2SearchController {
     description:
       'Required. Exactly one supported language code, for example `en` or `es`; a region tag (`en-US`) or a weighted list is a 400. v2 reads it from the URL only; the accept-language header is not read.',
   })
+  @ApiSearchNavigationHeaders()
   async getResources(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
     @Query(new ValidationPipe({ transform: true, whitelist: true }))
     query: V2SearchQueryDto,
     @Req() req: Request,
   ): Promise<V2SearchResponseDto> {
+    setSearchIdHeader(req);
     return this.trackSearch(req, () =>
       this.v2SearchService.search({
         headers,
@@ -181,6 +187,7 @@ export class V2SearchController {
     status: 200,
     type: V2SearchResponseDto,
     description: OK_DESCRIPTION,
+    headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
@@ -217,6 +224,7 @@ export class V2SearchController {
     if (!contentType || !contentType.includes('application/json')) {
       throw new BadRequestException('Content-Type must be application/json');
     }
+    setSearchIdHeader(req);
     return this.trackSearch(req, () =>
       this.v2SearchService.search({
         headers,

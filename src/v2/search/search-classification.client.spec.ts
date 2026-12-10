@@ -9,6 +9,7 @@ const ERROR_RESULT = {
   signals: { needs: { status: 'error' }, emergency: { status: 'error' } },
   scores: {},
   modelVersion: null,
+  eligibility: { status: 'unknown', cause: 'failed' },
 };
 
 const brokerBody = (over: Record<string, unknown> = {}) => ({
@@ -95,36 +96,10 @@ describe('SearchClassificationClient', () => {
       needs: { scores: [] },
       urgency: null,
     });
-    it('not sent when the flag is off, even for AI off', async () => {
+    it('not sent, even for AI off', async () => {
       fetchMock.mockResolvedValue(jsonResponse(brokerBody()));
       await build(fullConfig).classify('q', 't1', 'off');
       expect(sentBody()).not.toHaveProperty('emergency_only');
-    });
-    it('not sent for AI on, even with the flag', async () => {
-      fetchMock.mockResolvedValue(jsonResponse(brokerBody()));
-      await build({
-        ...fullConfig,
-        ML_BROKER_EMERGENCY_ONLY_SUPPORTED: 'true',
-      }).classify('q', 't1', 'on');
-      expect(sentBody()).not.toHaveProperty('emergency_only');
-    });
-    it('sent for AI off with the flag; the emergency_only response maps to no guess', async () => {
-      fetchMock.mockResolvedValue(jsonResponse(emergencyOnlyBody));
-      const r = await build({
-        ...fullConfig,
-        ML_BROKER_EMERGENCY_ONLY_SUPPORTED: 'true',
-      }).classify('q', 't1', 'off');
-      expect(sentBody().emergency_only).toBe(true);
-      expect(r.signals).toEqual({
-        needs: { status: 'ok', scores: {} },
-        emergency: {
-          status: 'ok',
-          score: 0.1,
-          floor_hit: false,
-          calm_context: undefined,
-          dv_shelter: true,
-        },
-      });
     });
     it('urgency null without emergency_only sent is still malformed', async () => {
       fetchMock.mockResolvedValue(jsonResponse(emergencyOnlyBody));
@@ -160,6 +135,7 @@ describe('SearchClassificationClient', () => {
 
     expect(result).toEqual({
       modelVersion: 'mv-1',
+      eligibility: { status: 'unknown', cause: 'missing' },
       scores: { 'N-HOU-02': 0.98, 'N-HOU': 0.9, 'N-X': 0.01 },
       signals: {
         needs: {

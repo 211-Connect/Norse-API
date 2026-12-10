@@ -1,0 +1,379 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  Equals,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Max,
+  Min,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import {
+  BOT_VERDICTS,
+  BotVerdict,
+  ID_MAX_LENGTH,
+  REFINEMENT_TYPES,
+  RefinementType,
+  SEARCH_API_VERSIONS,
+  SEARCH_LIMIT_MAX,
+  SearchApiVersion,
+} from '../analytics-event.constants';
+import { AnalyticsEventPayloadDto } from './analytics-event-payload.dto';
+import {
+  CacheHitsDto,
+  NeedStateDto,
+  SearchPlaceDto,
+  SearchRequestDto,
+  UrgencyStateDto,
+  UserPlaceDto,
+} from './search-parts.dto';
+
+/**
+ * Fields both kinds of `search` event carry. Not validated on its own: a search
+ * is a SearchFromApiEventDto or a SearchFromCacheEventDto, told apart by `servedFrom`.
+ */
+export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
+  @ApiProperty({ enum: ['search'] })
+  @Equals('search')
+  event: 'search';
+
+  @ApiProperty({
+    format: 'uuid',
+    description:
+      'This showing of results. Norse-API: equals requestId. Norse cache hit: a new id Norse made.',
+  })
+  @IsUUID('7')
+  searchId: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    type: String,
+    nullable: true,
+    description:
+      'The searchId this search follows (refinement or next page), from x-parent-request-id.',
+  })
+  @IsOptional()
+  @IsUUID('7')
+  parentRequestId?: string | null;
+
+  @ApiPropertyOptional({
+    enum: REFINEMENT_TYPES,
+    nullable: true,
+    description:
+      "Why this search follows parentRequestId (x-refinement-type, from Norse's nav-from cookie). Closed: a new type is added here and in Norse together.",
+  })
+  @IsOptional()
+  @IsIn(REFINEMENT_TYPES)
+  refinementType?: RefinementType | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Widget id when surface is widget.',
+  })
+  @IsOptional()
+  @IsString()
+  widgetId?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "Tenant's Umami website id (x-website-id).",
+  })
+  @IsOptional()
+  @IsString()
+  websiteId?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  @IsOptional()
+  @IsString()
+  utmSource?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Host of the referring site, never a full URL.',
+  })
+  @IsOptional()
+  @IsString()
+  referrerHost?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Separates people searching (list) from map and export loads. Open string.',
+  })
+  @IsOptional()
+  @IsString()
+  purpose?: string | null;
+
+  @ApiPropertyOptional({
+    enum: BOT_VERDICTS,
+    nullable: true,
+    description:
+      "Norse's Arcjet verdict from x-bot-verdict; null for partners and when Norse had no decision. Closed: a new verdict is added here and in Norse together.",
+  })
+  @IsOptional()
+  @IsIn(BOT_VERDICTS)
+  botVerdict?: BotVerdict | null;
+
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  page: number;
+
+  @ApiProperty({
+    minimum: 1,
+    maximum: SEARCH_LIMIT_MAX,
+    description: 'Results asked for: 25-300 on v1, 1-300 on v2.',
+  })
+  @IsInt()
+  @Min(1)
+  @Max(SEARCH_LIMIT_MAX)
+  limit: number;
+
+  @ApiPropertyOptional({
+    type: UserPlaceDto,
+    nullable: true,
+    description:
+      'Where the person is, at zip and county level only. null in M1 (comes from browser events in M2).',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => UserPlaceDto)
+  userPlace?: UserPlaceDto | null;
+}
+
+/**
+ * A search Norse-API answered (v1 and v2, every caller). Keeps the request and
+ * what v2 returned, raw: statuses such as offered or confirmed are worked out in reports.
+ */
+export class SearchFromApiEventDto extends SearchEventDto {
+  @ApiProperty({ enum: ['norse_api'] })
+  @Equals('norse_api')
+  servedFrom: 'norse_api';
+
+  @ApiProperty({
+    format: 'uuid',
+    description: 'Norse-API request id (x-request-id).',
+  })
+  @IsUUID('7')
+  requestId: string;
+
+  @ApiProperty({ enum: SEARCH_API_VERSIONS })
+  @IsIn(SEARCH_API_VERSIONS)
+  apiVersion: SearchApiVersion;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Search engine that answered, e.g. v2 or classic. Open string.',
+  })
+  @IsOptional()
+  @IsString()
+  engine?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  @IsOptional()
+  @IsString()
+  modelVersion?: string | null;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  @IsOptional()
+  @IsString()
+  rulesVersion?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'e.g. text. Open string.',
+  })
+  @IsOptional()
+  @IsString()
+  queryType?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'e.g. free_text. Open string.',
+  })
+  @IsOptional()
+  @IsString()
+  queryShape?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept.',
+  })
+  @IsOptional()
+  @IsString()
+  query?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'e.g. enhanced. Open string.',
+  })
+  @IsOptional()
+  @IsString()
+  queryPolicy?: string | null;
+
+  @ApiPropertyOptional({ type: Boolean, nullable: true })
+  @IsOptional()
+  @IsBoolean()
+  queryScrubbed?: boolean | null;
+
+  @ApiProperty({
+    minLength: 1,
+    description:
+      'Language of the search: primary subtag of accept-language / the locale parameter (es-MX -> es), the value that picks the Elasticsearch index.',
+  })
+  @IsString()
+  @MinLength(1)
+  locale: string;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    nullable: true,
+    description:
+      'v2: true outside the full-v2 languages (isFullV2Locale). null on v1.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  limitedLocale?: boolean | null;
+
+  @ApiPropertyOptional({
+    type: SearchRequestDto,
+    nullable: true,
+    description:
+      'v2 needs, passed_needs and urgency parameters as sent; null on v1.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SearchRequestDto)
+  request?: SearchRequestDto | null;
+
+  @ApiProperty({
+    type: [NeedStateDto],
+    description: 'Needs v2 returned (use and ask only), in order; empty on v1.',
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => NeedStateDto)
+  needs: NeedStateDto[];
+
+  @ApiPropertyOptional({
+    type: UrgencyStateDto,
+    nullable: true,
+    description: 'The urgency v2 returned; null on v1.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => UrgencyStateDto)
+  urgency?: UrgencyStateDto | null;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'Questions v2 returned, ranked, by their type as the response gives it (emergency, urgency, need; legacy confirm_urgency, find_need, narrow). Open strings. Empty on v1.',
+  })
+  @IsArray()
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  questions: string[];
+
+  @ApiPropertyOptional({
+    type: SearchPlaceDto,
+    nullable: true,
+    description: 'Where help is wanted; null when the search had no place.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SearchPlaceDto)
+  place?: SearchPlaceDto | null;
+
+  @ApiPropertyOptional({ type: [String], nullable: true })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  filters?: string[] | null;
+
+  @ApiProperty({ minimum: 0, description: 'Results the search returned.' })
+  @IsInt()
+  @Min(0)
+  resultCount: number;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    nullable: true,
+    description: 'null means not measured (v1), never false.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  weakMatch?: boolean | null;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'serviceAtLocationId of every returned result, in order: the rank is the position (1-based).',
+  })
+  @IsArray()
+  @IsString({ each: true })
+  @Length(1, ID_MAX_LENGTH, { each: true })
+  results: string[];
+
+  @ApiProperty({
+    type: [String],
+    description: 'The pinned ones among results.',
+  })
+  @IsArray()
+  @IsString({ each: true })
+  @Length(1, ID_MAX_LENGTH, { each: true })
+  pinned: string[];
+
+  @ApiPropertyOptional({
+    type: CacheHitsDto,
+    nullable: true,
+    description: 'Norse-API internal caches that answered.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CacheHitsDto)
+  cacheHits?: CacheHitsDto | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true, minimum: 0 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  latencyMs?: number | null;
+}
+
+/**
+ * A search Norse answered from its Redis cache; no call reached Norse-API.
+ * Query, locale, needs and results are not copied (they are rejected as unknown
+ * fields): they come from the search resultsFromSearchId points to.
+ */
+export class SearchFromCacheEventDto extends SearchEventDto {
+  @ApiProperty({ enum: ['norse_cache'] })
+  @Equals('norse_cache')
+  servedFrom: 'norse_cache';
+
+  @ApiProperty({
+    format: 'uuid',
+    description:
+      "searchId of the Norse-API search whose results were cached, possibly another visitor's.",
+  })
+  @IsUUID('7')
+  resultsFromSearchId: string;
+}

@@ -37,10 +37,17 @@ export interface SearchConfigCache {
   search_engine?: SearchEngineSetting | null;
 
   /**
-   * Default `area_match` for area searches (`region`) when the caller sends
-   * none. Absent or invalid: `located_or_serving`. See docs/area-search.md.
+   * Retired: area searches no longer read it. Payload wrote it before
+   * `radius_match`; a cache written then may still hold it.
    */
   area_match?: 'located' | 'located_or_serving' | 'serving';
+
+  /**
+   * Default `radius_match` for area searches with a radius (`region` and
+   * `distance`) when the caller sends none. Absent or invalid: `located`. See
+   * docs/area-search.md.
+   */
+  radius_match?: 'located' | 'serving';
 
   /**
    * Default `unlocated` for area searches when the caller sends none. Absent
@@ -60,6 +67,13 @@ export interface SearchConfigCache {
    * Payload does not write this field yet.
    */
   ai_classification?: 'on' | 'off' | null;
+
+  /**
+   * v2 only: the tenant's relevance cutoff default for `/v2/search` when the
+   * caller sends no `relevance_cutoff`. Only exactly `off` turns it off;
+   * absent, null or any other value is on. Payload does not write this field yet.
+   */
+  cutoff_window?: 'on' | 'off' | null;
 
   /**
    * Tenant emergency hotlines, an ordered array written by Payload. Shown only

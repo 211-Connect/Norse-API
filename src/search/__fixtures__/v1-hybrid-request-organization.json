@@ -13,7 +13,9 @@
       "sune_needs",
       "sune_need_weights",
       "sune_urgency_weights",
-      "sune_scorecard_version"
+      "sune_scorecard_version",
+      "crisis_*",
+      "elig_*"
     ]
   },
   "aggs": {},

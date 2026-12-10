@@ -93,4 +93,15 @@ describe('GET /v2/search query: filters and v1 fields through the ValidationPipe
       BadRequestException,
     );
   });
+
+  it.each(['auto', 'off'])('accepts town=%s', async (town) => {
+    expect((await run(`query=food&town=${town}`)).town).toBe(town);
+  });
+
+  it('leaves town unset by default and rejects an unknown value', async () => {
+    expect((await run('query=food')).town).toBeUndefined();
+    await expect(run('query=food&town=maybe')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
 });

@@ -5,7 +5,7 @@ Pure, deterministic TypeScript that decides what `/v2/search` asks after the mod
 ## Two calls around the search
 
 - `decide(request, signals, tenant)` runs before Elasticsearch. It returns the internal emergency band (`emergency_band`, never in the response) and the cache rule (`cacheable`), the need states (`use` boosts, `ask` becomes an option, the rest is dropped), the urgency state, the candidate questions, and `count_codes`: the need codes the search must count.
-- `finalize(decision, { counts, match, weak })` runs after the search (switch `V2_QUESTION_RULE_V1` on; off, development's engine in `legacy/` runs with `{ counts, strong_text_match: false }`). `match` (`concentrated`, `spread` or `none`, from `match.ts`) says what the returned hits say about the query words; `weak` is the weak-match flag. `finalize` picks the grid rule, keeps the questions of that rule, adds the counts to the options, ranks, and returns at most 3 questions. A 0-count option stays, shown with its 0 (switch off: it is dropped). `counts.by_code` is either an object (the codes were counted: a code missing from it has 0 results, since an Elasticsearch terms aggregation leaves out zero-count buckets) or `null` (not counted: not built yet, `clarify=never`, or the count failed; every option is kept, without a count). A needs question with fewer than 2 options is dropped. The emergency and time questions stay with every rule.
+- `finalize(decision, { counts, match, weak })` runs after the search. `match` (`concentrated`, `spread` or `none`, from `match.ts`) says what the returned hits say about the query words; `weak` is the weak-match flag. `finalize` picks the grid rule, keeps the questions of that rule, adds the counts to the options, ranks, and returns at most 3 questions. A 0-count option stays, shown with its 0. `counts.by_code` is either an object (the codes were counted: a code missing from it has 0 results, since an Elasticsearch terms aggregation leaves out zero-count buckets) or `null` (not counted: not built yet, `clarify=never`, or the count failed; every option is kept, without a count). A needs question with fewer than 2 options is dropped. The emergency and time questions stay with every rule.
 
 Rules (`gridRule`; switch on only). No results or a weak match comes first, then the match and the need level pick one:
 
@@ -22,16 +22,16 @@ Needs never filter results; a used or confirmed need only boosts (`boost_needs`,
 
 - Request: `has_text`, `needs` (confirmed, URL order; Tier 1 or Tier 2 codes only, `N-X` is rejected with 400), `passed_needs` (same rule: an unknown code or `N-X` is a 400 that names it), `urgency` (`U-X` means "time not known" and counts as absent: the engine behaves as if none was sent), `has_content_word` (the text has a 2+ letter token that is not a function word; the soft card needs it), `clarify` (`never` keeps only the emergency question).
 - Signals from ml-broker `search-classification`: 91 need scores (74 Tier 2, 16 Tier 1, `N-X`), top-level `urgency` `{level, score}` (beside `needs`, as ml-broker sends it; read only when the needs call succeeded), emergency `{status, score, floor_hit, calm_context, dv_shelter}`; `emergency: null` when there is no typed text.
-- Tenant: `hotlines`, `ai_classification`. Start and no-match questions use the global default areas (Housing, Food, Money).
+- Tenant: `hotlines`, `ai_classification`. Start and no-match questions offer every need area.
   - `hotlines` come from the Payload `search_config:<tenant>` Redis value, field `hotlines` (`tenantHotlines`: trimmed, at most 4). Empty or malformed: the engine's `DEFAULT_HOTLINES` (988, 911).
-  - The start question's areas are the global defaults (`DEFAULT_TOP_AREAS`: Housing, Food, Money) for every tenant. There is no per-tenant count.
+  - When the model cannot rank, the global defaults (`DEFAULT_TOP_AREAS`: Housing, Food, Money) lead the list before counts re-sort it. This is the same for every tenant.
 
 ## Cutoffs (`config.ts`, `RULES_VERSION`)
 - Emergency, in order: floor hit -> popup at score >= 0.65, else soft; calm context -> soft at >= 0.217, else none; DV shelter below 0.65 -> soft; >= 0.65 popup; >= 0.217 soft; else none. Error -> `unknown`, not cacheable.
 - Cache rule (`cacheable`, ADR 0039 Decision 28): true only when the band is `none`, there is no emergency question (a caller `urgency=U-0` adds one with band `none`), and the needs call succeeded.
 - Urgency: a caller level other than `U-X` is confirmed (`use`); `U-X` from the caller is ignored. From the model: < 0.8 drop (U-X); 0.8 to 0.93 ask; >= 0.93 use the model level.
 - Needs: Tier 2 >= 0.97 use, 0.12 to 0.97 ask, below 0.12 drop. Tier 1 >= 0.8 (`tier1Use`) use, else drop; a Tier 1 code is never asked. The v1 hybrid need boost gate (`NEED_BOOST_GATE`) stays 0.97 for both tiers, so a Tier 1 need between 0.8 and 0.97 is `use` in the intent and the area question fires, but it adds no ranking boost.
-- Area rule: each Tier 1 >= 0.8 whose own area has no Tier 2 >= 0.5 and none in use gets a which-kind question (per area, so a named need that already leans to a kind does not hide the others); every open area keeps its question, most uncertain first (`V2_QUESTION_RULE_V1`; off: `finalize` keeps the most uncertain one). When the keyword list names an org (`src/search/internal/name-match/name-match.ts`), no need question is asked.
+- Area rule: each Tier 1 >= 0.8 whose own area has no Tier 2 >= 0.5 and none in use gets a which-kind question (per area, so a named need that already leans to a kind does not hide the others); every open area keeps its question, most uncertain first. When the keyword list names an org (`src/search/internal/name-match/name-match.ts`), no need question is asked.
 - N-X means "need not yet known". It is internal: it is never an option and has no label. `nx` in the decision is true when no need is used and N-X scores >= 0.07, or the engine is given `N-X` as a confirmed need.
   A cutoff or rule change bumps `RULES_VERSION`.
 
@@ -78,11 +78,11 @@ Each question has a `priority`. The engine sorts high to low, then by id, and ke
 
 `npx jest src/v2/rules`. `engine.spec.ts` runs the 40 real model outputs in `__fixtures__/golden-scores.json` (copied from ml-broker's golden file) 1,000 times each and checks the output never changes.
 
-The question has no `level` field (Lucas, 2026-11-13). With `V2_QUESTION_RULE_V1` off, a client reads `importance` and `type` to choose the display. The popup and soft bands of the emergency question give the same `type`, `reason`, stem, options and hotlines; `importance` tells them apart (`critical` = strong band, `high` = soft band).
+The question has no `level` field (Lucas, 2026-11-13). A client reads `placement` and `type` to choose the display. The popup and soft bands of the emergency question give the same `type`, stem, options and hotlines; `placement` tells them apart (`popup` = strong band, `before_results` = soft band).
 
 ## Response contract (question contract v2)
 
-With `V2_QUESTION_RULE_V1=true`, `src/v2/rules/contract.ts` maps the engine's question to the response shape. It only maps: `buildCandidates` and `finalize` decide which questions come. Off: the legacy shape, with `importance`.
+`src/v2/rules/contract.ts` maps the engine's question to the response shape. It only maps: `buildCandidates` and `finalize` decide which questions come.
 
 A question is `{id, type, placement, stem, options, multi_select, allow_other, none_of_these, hotlines?}`.
 

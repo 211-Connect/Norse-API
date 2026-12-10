@@ -6,7 +6,6 @@ import {
   HybridSearchService,
   VIRTUAL_DISTANCE_IN_SCALES,
   virtualDistanceWeight,
-  parseKeywordLocales,
 } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { SearchUtilsService } from './search-utils.service';
@@ -331,7 +330,7 @@ describe('HybridSearchService', () => {
     });
 
     it('pins request', async () => {
-      const request: any = await service.buildPinsRequest({
+      const { request }: any = await service.buildPinsRequest({
         headers,
         query: { ...proximity, limit: 10000 },
       });
@@ -633,12 +632,12 @@ describe('HybridSearchService', () => {
               .sort((a, b) => miles(a) - miles(b))
               .map((p) => p.id);
             expect(ids).toEqual(expected);
-            // Returned sort values are the distance first, not the block number.
+            // Returned sort values are the distance first.
             expect(res.hits.hits[0].sort[0]).toBeCloseTo(miles(points[1]), 6);
           },
         );
 
-        it('selectedNeeds with sort=relevance still lead as a block tier', async () => {
+        it('selectedNeeds with sort=relevance add no sort tier', async () => {
           useSortingEs(['N-A']);
           await service.searchHybrid({
             headers,
@@ -651,7 +650,9 @@ describe('HybridSearchService', () => {
             selectedNeeds: ['N-A'],
           } as any);
 
-          expect(capturedMainRequest.sort[0]._script).toBeDefined();
+          expect(JSON.stringify(capturedMainRequest.sort)).not.toContain(
+            '_script',
+          );
         });
       });
 
@@ -817,7 +818,7 @@ describe('HybridSearchService', () => {
     it('skips the embedding and taxonomy lookup, keeping the same filters', async () => {
       const embed = jest.spyOn(service, 'embedQuery');
 
-      const request: any = await service.buildPinsRequest({
+      const { request }: any = await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, filters: { language: 'en' } },
       });
@@ -830,11 +831,11 @@ describe('HybridSearchService', () => {
     });
 
     it('v2 pins match taxonomy child codes; v1 pins match the exact code only', async () => {
-      const v1: any = await service.buildPinsRequest({
+      const { request: v1 }: any = await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, taxonomy: ['BH-1800'] },
       });
-      const v2: any = await service.buildPinsRequest({
+      const { request: v2 }: any = await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, taxonomy: ['BH-1800'] },
         rankingVersion: 'v2',
@@ -847,10 +848,10 @@ describe('HybridSearchService', () => {
         '"prefix":{"taxonomies.code"',
       );
       expect(JSON.stringify(v2.query)).toContain(
-        '"prefix":{"taxonomies.code":"BH-1800."}',
+        '"prefix":{"taxonomies.code":{"value":"BH-1800.","case_insensitive":true}}',
       );
       expect(JSON.stringify(v2.query)).toContain(
-        '"prefix":{"taxonomies.code":"BH-1800-"}',
+        '"prefix":{"taxonomies.code":{"value":"BH-1800-","case_insensitive":true}}',
       );
     });
 
@@ -1139,7 +1140,7 @@ describe('HybridSearchService', () => {
     });
   });
 
-  describe('V2_KEYWORD_LOCALES switch (keyword leg per locale, v2 only)', () => {
+  describe('keyword leg per locale (v2 only)', () => {
     const isKeywordList = (req: any) =>
       req.query?.bool?.minimum_should_match === 1 &&
       Array.isArray(req.query?.bool?.should);
@@ -1158,7 +1159,7 @@ describe('HybridSearchService', () => {
       return esSearch.mock.calls.map(([r]) => r);
     };
 
-    it('unset: fused v2 search runs the keyword and the vector list for every locale', async () => {
+    it('fused v2 search runs the keyword and the vector list for every locale', async () => {
       for (const lang of ['en', 'vi']) {
         const calls = await run(lang);
         expect(calls.some(isKeywordList)).toBe(true);
@@ -1166,105 +1167,20 @@ describe('HybridSearchService', () => {
       }
     });
 
-    it('parseKeywordLocales: a malformed entry is ignored; no valid entry means all', () => {
-      expect([...parseKeywordLocales('en es, fr')!]).toEqual(['fr']);
-      expect(parseKeywordLocales('en es;ru')).toBeNull();
-    });
-
-    it('parseKeywordLocales: unset or blank means all locales', () => {
-      expect(parseKeywordLocales(undefined)).toBeNull();
-      expect(parseKeywordLocales('  , ')).toBeNull();
-      expect([...parseKeywordLocales('en, ES')!]).toEqual(['en', 'es']);
-    });
-
-    it('parseKeywordLocales: an underscore entry matches the dashed tag', () => {
-      (service as any).keywordLocales = parseKeywordLocales('zh_hans');
-      expect((service as any).keywordEnabledForLocale('zh-Hans')).toBe(true);
-      expect((service as any).keywordEnabledForLocale('zh_Hans')).toBe(true);
-    });
-
-    it('a full tag matches before the primary subtag (zh-hans, es-MX)', () => {
-      (service as any).keywordLocales = parseKeywordLocales('zh-hans,es');
-      const on = (l: string) => (service as any).keywordEnabledForLocale(l);
-      expect(on('zh-hans')).toBe(true);
-      expect(on('ZH_Hans')).toBe(true);
-      expect(on('es-MX')).toBe(true);
-      expect(on('zh-hant')).toBe(false);
-      expect(on('ru')).toBe(false);
-    });
-
-    describe('set to en,es,ru', () => {
-      beforeEach(() => {
-        (service as any).keywordLocales = parseKeywordLocales('en, ES ,ru');
-      });
-
-      it('keeps the keyword leg for listed locales, including a regional tag', async () => {
-        for (const lang of ['en', 'es', 'ru', 'es-MX']) {
-          const calls = await run(lang);
-          expect(calls.some(isKeywordList)).toBe(true);
-        }
-      });
-
-      it('drops the keyword list for other locales and keeps the vector list', async () => {
-        for (const lang of ['vi', 'am']) {
-          const calls = await run(lang);
-          expect(calls.some(isKeywordList)).toBe(false);
-          expect(calls.some(isVectorList)).toBe(true);
-        }
-      });
-
-      it('summed path (coords given): lexical clauses are gone for vi, present for en', async () => {
-        await run('en', { coords: [-122.3, 47.6] });
+    it('summed path (coords given): the lexical clauses are in for every locale', async () => {
+      for (const lang of ['en', 'vi']) {
+        await run(lang, { coords: [-122.3, 47.6] });
         expect(mainHasLexical()).toBe(true);
-        await run('vi', { coords: [-122.3, 47.6] });
-        expect(mainHasLexical()).toBe(false);
-      });
+      }
+    });
 
-      it('embedding failed for vi: the keyword leg runs after all', async () => {
-        jest
-          .spyOn(service, 'embedQuery')
-          .mockRejectedValue(new Error('embedding down'));
-        await run('vi', { coords: [-122.3, 47.6] });
-        expect(mainHasLexical()).toBe(true);
-      });
-
-      it('embedding failed for vi on the fused path (no coords): the keyword list runs after all', async () => {
-        jest
-          .spyOn(service, 'embedQuery')
-          .mockRejectedValue(new Error('embedding down'));
-        const calls = await run('vi');
-        expect(calls.some(isKeywordList)).toBe(true);
-        expect(calls.some(isVectorList)).toBe(false);
-      });
-
-      it('returns no weak-match judges when the keyword leg is off', async () => {
-        // The ranked lists are off in this spec (see the esSearch mock), so
-        // the fused order is stubbed with judges; the gate under test is the
-        // keyword leg switch.
-        jest.spyOn(service as any, 'fetchFusedOrder').mockResolvedValue({
-          ids: undefined,
-          judges: { keyword_top: 1, vector_top: 1 },
-        });
-        const off = await service.searchHybrid({
-          headers: { ...headers, 'accept-language': 'vi' },
-          query: { ...baseQuery },
-          rankingVersion: 'v2' as const,
-        });
-        expect(off.judges).toBeUndefined();
-        (service as any).keywordLocales = null;
-        cacheStore.clear();
-        const on = await service.searchHybrid({
-          headers: { ...headers, 'accept-language': 'vi' },
-          query: { ...baseQuery },
-          rankingVersion: 'v2' as const,
-        });
-        expect(on.judges).toBeDefined();
-      });
-
-      it('v1 is unchanged: keyword stays on for vi without rankingVersion', async () => {
-        await run('vi', {}, false);
-        expect(mainHasLexical()).toBe(true);
-      });
+    it('embedding failed: the keyword list still runs', async () => {
+      jest
+        .spyOn(service, 'embedQuery')
+        .mockRejectedValue(new Error('embedding down'));
+      const calls = await run('vi');
+      expect(calls.some(isKeywordList)).toBe(true);
+      expect(calls.some(isVectorList)).toBe(false);
     });
   });
 
@@ -1372,6 +1288,56 @@ describe('HybridSearchService', () => {
     expect(source).not.toHaveProperty('sune_needs');
     expect(source).not.toHaveProperty('sune_need_weights');
     expect(source).not.toHaveProperty('sune_scorecard_version');
+  });
+
+  it('never returns crisis_* or elig_* label fields even if ES sends them', async () => {
+    esSearch.mockImplementation((req: any) => {
+      if (req.index === 'hybrid_taxonomies') {
+        return Promise.resolve(taxonomyResponse);
+      }
+      return Promise.resolve({
+        ...mainResponse,
+        hits: {
+          ...mainResponse.hits,
+          hits: [
+            {
+              _index: 'hybrid_search_resources_en',
+              _id: 'doc-1',
+              _score: 42,
+              _source: {
+                name: 'Shelter',
+                facets: {},
+                facets_en: {},
+                crisis_p: 0.91,
+                elig_status: 'labelled',
+                elig_restrictions: ['E-VET-01'],
+                elig_version: 'v1',
+              },
+            },
+          ],
+        },
+      });
+    });
+
+    const result = await service.searchHybrid({ headers, query: baseQuery });
+    const source = result.search.hits.hits[0]._source as any;
+
+    expect(source.name).toBe('Shelter');
+    for (const field of [
+      'crisis_p',
+      'elig_status',
+      'elig_restrictions',
+      'elig_version',
+    ])
+      expect(source).not.toHaveProperty(field);
+  });
+
+  it('excludes crisis_* and elig_* from _source in the request', async () => {
+    await service.searchHybrid({ headers, query: baseQuery });
+
+    expect(capturedMainRequest._source.excludes).toEqual(
+      expect.arrayContaining(['crisis_*', 'elig_*']),
+    );
   });
 
   // Dagster publishes a tenant by pointing `{tenant}-hybrid_search_resources_{lang}`

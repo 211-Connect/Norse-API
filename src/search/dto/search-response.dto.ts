@@ -3,8 +3,8 @@ import { Geometry } from 'geojson';
 import { ShardsInfo } from '../types';
 import { RegionSummaryDto } from 'src/region/internal';
 import {
-  AREA_MATCH_VALUES,
-  AreaMatch,
+  RADIUS_MATCH_VALUES,
+  RadiusMatch,
   UNLOCATED_VALUES,
   Unlocated,
 } from '../internal/area/area-match';
@@ -26,8 +26,13 @@ export class ServiceDto {
   @ApiProperty({ nullable: true })
   alert?: string | null;
 
-  @ApiProperty({ nullable: true })
-  alert_date?: string | null;
+  @ApiProperty({
+    nullable: true,
+    description:
+      "The alert's post date (the service's alert_start custom attribute), ISO YYYY-MM-DD.",
+    example: '2026-09-08',
+  })
+  alert_start_date?: string | null;
 
   @ApiProperty({ nullable: true })
   alternate_name?: string | null;
@@ -198,6 +203,18 @@ export class SearchHit {
       'v2 only. Sent need codes this service matches, in sent order. Present only when the call sent needs.',
   })
   matched_needs?: string[];
+
+  also_at_count?: number;
+
+  group_key?: string;
+
+  folded?: true;
+
+  crisis_pin?: true;
+
+  group_size?: number;
+
+  group_total?: number;
 }
 
 export class SearchHitsContainer {
@@ -289,10 +306,20 @@ export class ResolvedLocationDto {
   regions: RegionSummaryDto[];
 
   @ApiProperty({
-    enum: AREA_MATCH_VALUES,
-    description: 'The `area_match` applied: as sent, else the tenant default.',
+    description:
+      'Miles past the outline that were searched; 0 for the area only. Draw ' +
+      'the grown outline with `GET /regions/:id?distance=`.',
+    example: 10,
   })
-  area_match: AreaMatch;
+  distance: number;
+
+  @ApiProperty({
+    enum: RADIUS_MATCH_VALUES,
+    description:
+      'What the radius reached: as sent, else the tenant default. Applies ' +
+      'only when `distance` > 0.',
+  })
+  radius_match: RadiusMatch;
 
   @ApiProperty({
     enum: UNLOCATED_VALUES,

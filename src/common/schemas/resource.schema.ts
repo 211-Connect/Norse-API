@@ -162,7 +162,7 @@ export class Resource {
     serviceDescription: string;
     organizationDescription: string;
     alert?: string;
-    alertDate?: string;
+    alertStartDate?: string;
     accessibility?: string;
     transportation?: string;
     facets?: Facet[];

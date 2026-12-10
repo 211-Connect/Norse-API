@@ -8,12 +8,34 @@ import {
   TaxonomyDto,
 } from '../../../search/dto/search-response.dto';
 import { ShardsInfo } from '../../../search/types';
+import { LatLngDto } from 'src/region/internal';
 import { CONTRACT_TYPES, Placement, PLACEMENTS } from '../../rules/contract';
 
 // The v1 response DTOs describe the v1 document and feed the frontend SDK, so
 // they stay as they are. The classes below describe what /v2/search returns,
 // checked against real answers. They feed the standalone v2 OpenAPI document
 // (`npm run openapi:v2-search`) only.
+
+export const V2_REGION_TYPES = ['place', 'county', 'zip'] as const;
+export type V2RegionType = (typeof V2_REGION_TYPES)[number];
+
+export class V2RegionDto {
+  @ApiProperty({ example: 'place:5367000' }) id: string;
+  @ApiProperty({ enum: V2_REGION_TYPES }) type: V2RegionType;
+  @ApiProperty({ example: 'Spokane' }) name: string;
+  @ApiProperty({
+    example: 'WA',
+    description: 'Postal code of the state.',
+  })
+  state: string;
+
+  @ApiPropertyOptional({
+    type: LatLngDto,
+    description:
+      'A representative point. The search does not use it as `coords`.',
+  })
+  centroid?: LatLngDto;
+}
 
 export class V2TaxonomyDto extends TaxonomyDto {
   @ApiProperty({ type: [String], description: 'Earlier AIRS/211 codes.' })
@@ -203,6 +225,49 @@ export class V2SearchHitDto {
       'Need codes sent in `needs` that this service matches, in sent order. Present only when the request sent `needs`.',
   })
   matched_needs?: string[];
+
+  @ApiPropertyOptional({
+    type: Number,
+    deprecated: true,
+    description:
+      'Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back.',
+  })
+  also_at_count?: number;
+
+  @ApiPropertyOptional({
+    type: String,
+    description:
+      'Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names. One group can hold hits with different `service_id`s: copies with the same service name, organization and summary fold together. Do not group by `service_id` and expect the same groups.',
+  })
+  group_key?: string;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader.',
+  })
+  folded?: true;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Always true when present: the hit is one of the crisis pins, pinned to the top because the search shows the crisis popup or the caller sent urgency U-0. Absent on every other hit and on every search without crisis pins.',
+  })
+  crisis_pin?: true;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
+  })
+  group_size?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
+      'Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules, the leader included. Larger than `group_size`. So the service is also offered at `group_total - 1` other locations; with `followers_per_service=0` none of them is in the response. It is not every location of the service: with `coords` and no `distance`, only locations within 50 miles of `coords` (and locations with no map point) count, and every request filter applies. Absent with `group_size` present: every location that passed is in the response, and `group_size` counts them (with `followers_per_service=0`, `group_size` 1 means no other location passed). Absent with the answer marked partial: the other locations could not be read, which never means none.',
+  })
+  group_total?: number;
 }
 
 export class V2HitsTotalDto {
@@ -294,6 +359,17 @@ export class V2ErrorDto {
   tenant?: string;
 }
 
+export class V2IntentUrgencyDto {
+  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
+  value: string;
+
+  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
+  source: 'caller' | 'inferred' | 'default';
+
+  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
+  state: 'use' | 'ask' | 'drop';
+}
+
 export class V2IntentNeedDto {
   @ApiProperty({ example: 'N-HOU-02', description: 'SUNE need code.' })
   value: string;
@@ -315,17 +391,13 @@ export class V2IntentNeedDto {
       'The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today).',
   })
   description?: string;
-}
 
-export class V2IntentUrgencyDto {
-  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
-  value: string;
-
-  @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
-  source: 'caller' | 'inferred' | 'default';
-
-  @ApiProperty({ enum: ['use', 'ask', 'drop'] })
-  state: 'use' | 'ask' | 'drop';
+  @ApiProperty({
+    type: V2IntentUrgencyDto,
+    description:
+      'How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.',
+  })
+  urgency: V2IntentUrgencyDto;
 }
 
 export class V2IntentTaxonomyDto {
@@ -390,7 +462,7 @@ export class V2QuestionOptionDto {
     type: Number,
     nullable: true,
     description:
-      'Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included (V2_QUESTION_RULE_V1 off: an option with count 0 is never offered).',
+      'Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included.',
   })
   // Optional in TS only: the rules engine's finalize always sets it (null when not counted).
   results_count?: number | null;
@@ -411,29 +483,16 @@ export class V2QuestionDto {
   })
   id: string;
   @ApiProperty({
-    enum: [...CONTRACT_TYPES, 'confirm_urgency', 'find_need', 'narrow'],
-    description:
-      'What it asks about: `emergency`, `urgency` or `need`. The legacy names (`confirm_urgency`, `find_need`, `narrow`) come only when V2_QUESTION_RULE_V1 is off.',
+    enum: CONTRACT_TYPES,
+    description: 'What it asks about: `emergency`, `urgency` or `need`.',
   })
   type: string;
-  @ApiPropertyOptional({
+  @ApiProperty({
     enum: PLACEMENTS,
     description:
-      'Where it shows: popup over everything; the find page before results; the refine card beside results. Absent when V2_QUESTION_RULE_V1 is off (legacy shape).',
+      'Where it shows: popup over everything; the find page before results; the refine card beside results.',
   })
-  placement?: Placement;
-  @ApiPropertyOptional({
-    enum: ['critical', 'high', 'medium', 'low'],
-    description:
-      'Legacy shape only (V2_QUESTION_RULE_V1 off). Removed from the new shape: read `placement`.',
-  })
-  importance?: string;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) value?: number;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) priority?: number;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' })
-  uncertainty?: number;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) reason?: string;
-  @ApiPropertyOptional({ description: 'Legacy shape only.' }) step?: number;
+  placement: Placement;
   @ApiProperty() stem: string;
   @ApiProperty({
     type: [V2QuestionOptionDto],
@@ -488,6 +547,53 @@ export class V2ClarificationDto {
   phone_line?: V2HotlineDto;
 }
 
+export class V2LocationUsedDto {
+  @ApiProperty({
+    enum: ['query', 'request', 'none'],
+    description:
+      '`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither.',
+  })
+  source: 'query' | 'request' | 'none';
+
+  @ApiPropertyOptional({
+    type: V2RegionDto,
+    description: 'The Region applied. Only with source `query`.',
+  })
+  region?: V2RegionDto;
+
+  @ApiPropertyOptional({
+    description: 'The words of the query that named the place.',
+  })
+  matched_text?: string;
+
+  @ApiPropertyOptional({
+    enum: [true],
+    description:
+      'Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran.',
+  })
+  town_lookup_failed?: true;
+}
+
+export class V2LocationOptionDto {
+  @ApiProperty({ type: V2RegionDto }) region: V2RegionDto;
+  @ApiProperty({ description: 'The words of the query that named it.' })
+  matched_text: string;
+}
+
+export class V2LocationNoteDto {
+  @ApiProperty({ enum: ['offer'] }) type: 'offer';
+
+  @ApiProperty({
+    enum: ['weak_match', 'several_places'],
+    description:
+      '`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
+  })
+  reason: 'weak_match' | 'several_places';
+
+  @ApiProperty({ type: [V2LocationOptionDto] })
+  options: V2LocationOptionDto[];
+}
+
 /**
  * Draft until the v2 ADR (ISS-2493). No top-level emergency block: the
  * emergency is only the emergency question in `clarification` (ADR 0039
@@ -512,8 +618,15 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   facets: V2FacetDto[];
 
   @ApiProperty({
+    enum: ['service', 'location'],
     description:
-      'True when the text found no good match (ISS-2796). Without `needs` the results are empty and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
+      'The unit of `search.hits`, `facets` and the need counts in `clarification`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
+  })
+  grouped_by: 'service' | 'location';
+
+  @ApiProperty({
+    description:
+      'True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
   @ApiProperty({
@@ -532,4 +645,17 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   })
   model_version: string | null;
   @ApiProperty() rules_version: string;
+
+  @ApiPropertyOptional({
+    type: V2LocationUsedDto,
+    description: 'Where the search was placed.',
+  })
+  location_used?: V2LocationUsedDto;
+
+  @ApiPropertyOptional({
+    type: V2LocationNoteDto,
+    description:
+      'A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.',
+  })
+  location_note?: V2LocationNoteDto;
 }

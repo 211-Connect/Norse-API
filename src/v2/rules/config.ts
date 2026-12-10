@@ -1,3 +1,4 @@
+import { ELIGIBILITY_CUTOFFS } from './eligibility-settings';
 import { Hotline } from './types';
 
 export const RULES_VERSION = 'rules-2026-12-01.1';
@@ -16,6 +17,7 @@ export const CUTOFFS = {
   // asks a quiet 'medium' question. When the hits do not hold the query words (match
   // 'none') such a score makes neither area nor kind clear.
   area: { tier1Min: TIER1_USE, tier2Max: 0.5, kindClearMin: 0.45 },
+  eligibility: ELIGIBILITY_CUTOFFS,
   needTags: { label: 0.9, vote: 0.7, midVoteFactor: 1.0 },
   nx: { label: 0.07 },
   start: { modelAreasMin: 0.3 },
@@ -41,12 +43,8 @@ export const STEMS = {
   today: 'Do you need this today?',
   time: 'When do you need this?',
   start: 'What do you need help with most?',
-  noMatch: 'We could not find a good match. What do you need help with?',
-  area: 'Which kind of help with {area}?',
-  // The two narrow stems belong to development's engine (V2_QUESTION_RULE_V1 off);
-  // localizeClarification reads this table for both engines.
-  narrow: 'Which of these fits best?',
-  narrowAlso: 'Do any of these also fit?',
+  noMatch: 'What do you need help with?',
+  area: 'What kind of help with {area}?',
   notice:
     'These results may not match what you typed. Pick what you need below, or try different words.',
   spread: "Which kind of '{word}' do you mean?",
@@ -71,4 +69,20 @@ export const LABELS = {
     safeToday: "No, I'm safe, but I need help today",
     safeSoon: "No, I'm safe, I need help soon (within a week)",
   },
+};
+
+export interface EligibilityDemoteConfig {
+  /** Share of a service's vote removed per unmet restriction clause. */
+  step: number;
+  /** Least share of the vote a demoted service keeps. */
+  floor: number;
+}
+
+/**
+ * Launch placeholders (Lucas 2026-12-03): Lucas picks the final values after
+ * a measurement on real labels. Until then 0.6 and 0.1 stay as they are.
+ */
+export const ELIGIBILITY_DEMOTE: EligibilityDemoteConfig = {
+  step: 0.6,
+  floor: 0.1,
 };

@@ -7,10 +7,8 @@ export const es: RawTable = {
     today: '¿Necesita esto hoy?',
     time: '¿Cuándo lo necesita?',
     start: '¿Con qué necesita más ayuda?',
-    noMatch: 'No encontramos una buena coincidencia. ¿Con qué necesita ayuda?',
+    noMatch: '¿Con qué necesita ayuda?',
     area: '¿Qué tipo de ayuda con {area}?',
-    narrow: '¿Cuál de estas opciones se ajusta mejor?',
-    narrowAlso: '¿Alguna de estas también se ajusta?',
     notice:
       'Es posible que estos resultados no coincidan con lo que escribió. Elija lo que necesita abajo, o pruebe con otras palabras.',
     spread: "¿Qué tipo de '{word}' quiere decir?",

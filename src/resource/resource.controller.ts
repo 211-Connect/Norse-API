@@ -46,6 +46,7 @@ import { TransformedResourceOpenApiDto } from './dto/transformed-resource.openap
 import { ArcjetGuard } from 'src/common/guards/arcjet.guard';
 import { X_TENANT_ID_HEADER_DESCRIPTION } from 'src/common/swagger/header-descriptions';
 import { V1_AND_LEGACY } from '../common/versioning/api-version';
+import { ApiResourceNavigationHeaders } from '../analytics/v2/context/analytics-context.swagger';
 
 @ApiTags('Resource')
 @ApiExtraModels(TransformedResourceOpenApiDto)
@@ -70,6 +71,7 @@ export class ResourceController {
     description: X_TENANT_ID_HEADER_DESCRIPTION,
   })
   @ApiParam({ name: 'id' })
+  @ApiResourceNavigationHeaders()
   @ApiResponse({
     status: 200,
     type: TransformedResourceOpenApiDto,
@@ -100,6 +102,7 @@ export class ResourceController {
     description: X_TENANT_ID_HEADER_DESCRIPTION,
   })
   @ApiParam({ name: 'id', description: 'Original Resource ID' }) // Updated description
+  @ApiResourceNavigationHeaders()
   @ApiResponse({
     status: 200,
     type: TransformedResourceOpenApiDto,

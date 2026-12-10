@@ -5,7 +5,8 @@ uses a caller's location: which results it filters out, how it ranks the rest,
 and how it sorts. ServiceNet's internal services search has its own rules, in
 [geography-filter.md](geography-filter.md). Searching an area (state, county,
 city, ZIP) with `region` instead of a point is in [area-search.md](area-search.md);
-with `region` set, nothing on this page applies except the sort origin.
+with `region` set, nothing on this page applies except the sort origin, and
+`distance` means miles past the Region's outline instead.
 
 The code is `SearchUtilsService.buildFilters` and `buildSortClause`
 (`src/search/search-utils.service.ts`), shared by keyword and hybrid search, and
@@ -139,8 +140,9 @@ the text and semantic scores (`boost_mode: sum`):
 
 Everything here is v2 with a text query. v1 and an empty query do not change.
 
-- **Filter:** a region filters by its shape, `coords` with `distance` above 0
-  filter by radius, and with neither the tenant is the only scope.
+- **Filter:** a region filters by its shape (grown by `distance` miles when
+  above 0), `coords` with `distance` above 0 filter by radius, and with
+  neither the tenant is the only scope.
 - **Fusion always:** every text query fuses the keyword, vector, taxonomy and
   need lists, under every sort, with or without `coords`. A failed list is
   logged and the other lists fuse. The weak-match judges need the keyword and
@@ -149,21 +151,20 @@ Everything here is v2 with a text query. v1 and an empty query do not change.
 - **Near you:** with `sort=relevance`, `coords` and no region, a low-weight
   (0.5) proximity list joins the fusion. Services with no map point get no
   vote. Region searches have no such list.
-- **Nearest first (`V2_NEAR_FIRST`, on unless `false`, 2026-12-02):** v2
+- **Nearest first (2026-12-02):** v2
   `sort=distance` with `coords` first cuts the fused top 100 with a stricter
   version of the fused cut (keep score >= 0.5 of the top score, at least the
   first 10 ids stay; relevance sort keeps 0.2 and 20), then sorts the kept set
   by pure miles (`_geo_distance`; services with no map point last). On 212
   labelled searches this lifted P@10 from .265 to .421, with no search under
   10 results (median kept 39 of 100). The relevance sort has no distance
-  bands: near-you stays a low-weight nudge. With the switch off, `sort=distance`
-  uses the relevance cut (0.2 and 20) and no `nearby` is sent. The cut also
-  needs `V2_CUTOFF_WINDOW` on and `relevance_cutoff` not `off`.
-- **`nearby` notice (same switch):** with a point and no region, in both sorts,
+  bands: near-you stays a low-weight nudge. The cut also
+  needs the tenant `cutoff_window` on and `relevance_cutoff` not `off`.
+- **`nearby` notice:** with a point and no region, in both sorts,
   `nearby` is `none` when no service of the kept (cut) set with a map point is
   under 25 miles (Norse shows "We didn't find good matches nearby."), else
   `some`. Phone and online services do not count. Absent when there is no
-  point, an area search, another sort, a weak match, the switch off or the
+  point, an area search, another sort, a weak match or the
   distance read failed or was unreadable (a failed read is never `none`), or the cut fell back to the probe. Crisis and name-claim pins are not counted.
 - **Kept set:** the first 100 ids of the fused order. The page request filters
   to those ids, so `hits.total` is the kept count and a page past the 100th

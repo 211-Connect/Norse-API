@@ -22,7 +22,7 @@
             "name": "region",
             "required": false,
             "in": "query",
-            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource matching any of them is returned; `area_match` says what matching means. Takes precedence over `coords`: `distance` and `geo_type` are ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
+            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource is returned when its service_area overlaps any of them or its location is inside one; with `distance`, also when its location is within `distance` miles of one (see `radius_match`). Takes precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
             "schema": {
               "example": "county:53077",
               "type": "string"
@@ -32,11 +32,25 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Only with `region`. `located`: the resource is located inside the area; resources without a location are left out. `located_or_serving`: a resource with a location must be inside the area, one without a location matches when its service_area overlaps the area. `serving`: located inside the area OR its service_area overlaps it. Absent: the tenant default from the CMS, else `located_or_serving`.",
+            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "deprecated": true,
             "schema": {
               "enum": [
                 "located",
                 "located_or_serving",
+                "serving"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "radius_match",
+            "required": false,
+            "in": "query",
+            "description": "Only with `region` and `distance` > 0: what the radius reaches. `located`: resources whose location is within `distance` miles of the area. `serving`: resources whose service_area reaches within `distance` miles of it. Absent: the tenant default from the CMS, else `located`.",
+            "schema": {
+              "enum": [
+                "located",
                 "serving"
               ],
               "type": "string"
@@ -98,6 +112,7 @@
             "name": "distance",
             "required": false,
             "in": "query",
+            "description": "Radius in miles. With `coords`: resources within this distance of the point. With `region`: miles past the area's outline (0–100, 0 = the area only); the area grown by this many miles is in `GET /regions/:id?distance=`. Otherwise ignored.",
             "schema": {
               "minimum": 0,
               "default": 0,
@@ -117,6 +132,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts every hit the pages show, leaders and followers, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -166,7 +182,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the server sets `V2_CUTOFF_WINDOW=false`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
             "schema": {
               "enum": [
                 "off",
@@ -190,7 +206,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -245,6 +261,70 @@
             }
           },
           {
+            "name": "town",
+            "required": false,
+            "in": "query",
+            "description": "`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "service",
+              "enum": [
+                "location",
+                "service"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "followers_per_service",
+            "required": false,
+            "in": "query",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "schema": {
+              "minimum": 0,
+              "maximum": 10,
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-parent-request-id",
+            "in": "header",
+            "description": "Analytics: the x-search-id of the search this one follows (next page or a refinement). Ignored unless a UUIDv7.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "x-refinement-type",
+            "in": "header",
+            "description": "Analytics: how this search follows x-parent-request-id. Other values are ignored.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "next_page",
+                "refine",
+                "widened_distance",
+                "answered_questions"
+              ]
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -264,6 +344,22 @@
         "responses": {
           "200": {
             "description": "The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.",
+            "headers": {
+              "x-request-id": {
+                "description": "UUIDv7 Norse-API issues for this request.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "x-search-id": {
+                "description": "ID of this search, equal to x-request-id.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -310,7 +406,7 @@
             "name": "region",
             "required": false,
             "in": "query",
-            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource matching any of them is returned; `area_match` says what matching means. Takes precedence over `coords`: `distance` and `geo_type` are ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
+            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource is returned when its service_area overlaps any of them or its location is inside one; with `distance`, also when its location is within `distance` miles of one (see `radius_match`). Takes precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
             "schema": {
               "example": "county:53077",
               "type": "string"
@@ -320,11 +416,25 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Only with `region`. `located`: the resource is located inside the area; resources without a location are left out. `located_or_serving`: a resource with a location must be inside the area, one without a location matches when its service_area overlaps the area. `serving`: located inside the area OR its service_area overlaps it. Absent: the tenant default from the CMS, else `located_or_serving`.",
+            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "deprecated": true,
             "schema": {
               "enum": [
                 "located",
                 "located_or_serving",
+                "serving"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "radius_match",
+            "required": false,
+            "in": "query",
+            "description": "Only with `region` and `distance` > 0: what the radius reaches. `located`: resources whose location is within `distance` miles of the area. `serving`: resources whose service_area reaches within `distance` miles of it. Absent: the tenant default from the CMS, else `located`.",
+            "schema": {
+              "enum": [
+                "located",
                 "serving"
               ],
               "type": "string"
@@ -386,6 +496,7 @@
             "name": "distance",
             "required": false,
             "in": "query",
+            "description": "Radius in miles. With `coords`: resources within this distance of the point. With `region`: miles past the area's outline (0–100, 0 = the area only); the area grown by this many miles is in `GET /regions/:id?distance=`. Otherwise ignored.",
             "schema": {
               "minimum": 0,
               "default": 0,
@@ -405,6 +516,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts every hit the pages show, leaders and followers, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -454,7 +566,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the server sets `V2_CUTOFF_WINDOW=false`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
             "schema": {
               "enum": [
                 "off",
@@ -478,7 +590,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -533,6 +645,45 @@
             }
           },
           {
+            "name": "town",
+            "required": false,
+            "in": "query",
+            "description": "`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "service",
+              "enum": [
+                "location",
+                "service"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "followers_per_service",
+            "required": false,
+            "in": "query",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "schema": {
+              "minimum": 0,
+              "maximum": 10,
+              "type": "number"
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -568,6 +719,22 @@
         "responses": {
           "200": {
             "description": "The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.",
+            "headers": {
+              "x-request-id": {
+                "description": "UUIDv7 Norse-API issues for this request.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "x-search-id": {
+                "description": "ID of this search, equal to x-request-id.",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -616,7 +783,7 @@
             "name": "region",
             "required": false,
             "in": "query",
-            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource matching any of them is returned; `area_match` says what matching means. Takes precedence over `coords`: `distance` and `geo_type` are ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
+            "description": "Search an area instead of a point: one or more Region ids (comma list, up to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, `county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 digits>`. A resource is returned when its service_area overlaps any of them or its location is inside one; with `distance`, also when its location is within `distance` miles of one (see `radius_match`). Takes precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.",
             "schema": {
               "example": "county:53077",
               "type": "string"
@@ -626,11 +793,25 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Only with `region`. `located`: the resource is located inside the area; resources without a location are left out. `located_or_serving`: a resource with a location must be inside the area, one without a location matches when its service_area overlaps the area. `serving`: located inside the area OR its service_area overlaps it. Absent: the tenant default from the CMS, else `located_or_serving`.",
+            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "deprecated": true,
             "schema": {
               "enum": [
                 "located",
                 "located_or_serving",
+                "serving"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "radius_match",
+            "required": false,
+            "in": "query",
+            "description": "Only with `region` and `distance` > 0: what the radius reaches. `located`: resources whose location is within `distance` miles of the area. `serving`: resources whose service_area reaches within `distance` miles of it. Absent: the tenant default from the CMS, else `located`.",
+            "schema": {
+              "enum": [
+                "located",
                 "serving"
               ],
               "type": "string"
@@ -692,6 +873,7 @@
             "name": "distance",
             "required": false,
             "in": "query",
+            "description": "Radius in miles. With `coords`: resources within this distance of the point. With `region`: miles past the area's outline (0–100, 0 = the area only); the area grown by this many miles is in `GET /regions/:id?distance=`. Otherwise ignored.",
             "schema": {
               "minimum": 0,
               "default": 0,
@@ -711,6 +893,7 @@
             "name": "limit",
             "required": false,
             "in": "query",
+            "description": "Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts every hit the pages show, leaders and followers, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.",
             "schema": {
               "minimum": 1,
               "maximum": 300,
@@ -760,7 +943,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the server sets `V2_CUTOFF_WINDOW=false`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
             "schema": {
               "enum": [
                 "off",
@@ -784,7 +967,7 @@
             "name": "needs",
             "required": false,
             "in": "query",
-            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. They boost results and order them in blocks: services with every sent need first, then services with some, then the rest.",
+            "description": "Confirmed need codes. Repeat the parameter (`needs=A&needs=B`) or send a comma-separated list (`needs=A,B`). They never filter. In a relevance order, a sent need counts more than a model guess in the ranking. Name and distance sorts do not use them for order.",
             "schema": {
               "example": [
                 "N-HOU-02"
@@ -836,6 +1019,45 @@
                 "never"
               ],
               "type": "string"
+            }
+          },
+          {
+            "name": "town",
+            "required": false,
+            "in": "query",
+            "description": "`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "required": false,
+            "in": "query",
+            "description": "`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.",
+            "schema": {
+              "default": "service",
+              "enum": [
+                "location",
+                "service"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "followers_per_service",
+            "required": false,
+            "in": "query",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "schema": {
+              "minimum": 0,
+              "maximum": 10,
+              "type": "number"
             }
           },
           {
@@ -1008,14 +1230,18 @@
               "$ref": "#/components/schemas/RegionSummaryDto"
             }
           },
-          "area_match": {
+          "distance": {
+            "type": "number",
+            "description": "Miles past the outline that were searched; 0 for the area only. Draw the grown outline with `GET /regions/:id?distance=`.",
+            "example": 10
+          },
+          "radius_match": {
             "type": "string",
             "enum": [
               "located",
-              "located_or_serving",
               "serving"
             ],
-            "description": "The `area_match` applied: as sent, else the tenant default."
+            "description": "What the radius reached: as sent, else the tenant default. Applies only when `distance` > 0."
           },
           "unlocated": {
             "type": "string",
@@ -1029,7 +1255,8 @@
         },
         "required": [
           "regions",
-          "area_match",
+          "distance",
+          "radius_match",
           "unlocated"
         ]
       },
@@ -1063,9 +1290,11 @@
             "type": "string",
             "nullable": true
           },
-          "alert_date": {
+          "alert_start_date": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "The alert's post date (the service's alert_start custom attribute), ISO YYYY-MM-DD.",
+            "example": "2026-09-08"
           },
           "alternate_name": {
             "type": "string",
@@ -1091,7 +1320,7 @@
         "required": [
           "name",
           "alert",
-          "alert_date",
+          "alert_start_date",
           "alternate_name",
           "description",
           "summary",
@@ -1454,6 +1683,31 @@
             "items": {
               "type": "string"
             }
+          },
+          "also_at_count": {
+            "type": "number",
+            "deprecated": true,
+            "description": "Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back."
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names. One group can hold hits with different `service_id`s: copies with the same service name, organization and summary fold together. Do not group by `service_id` and expect the same groups."
+          },
+          "folded": {
+            "type": "boolean",
+            "description": "Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader."
+          },
+          "crisis_pin": {
+            "type": "boolean",
+            "description": "Always true when present: the hit is one of the crisis pins, pinned to the top because the search shows the crisis popup or the caller sent urgency U-0. Absent on every other hit and on every search without crisis pins."
+          },
+          "group_size": {
+            "type": "number",
+            "description": "Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1."
+          },
+          "group_total": {
+            "type": "number",
+            "description": "Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules, the leader included. Larger than `group_size`. So the service is also offered at `group_total - 1` other locations; with `followers_per_service=0` none of them is in the response. It is not every location of the service: with `coords` and no `distance`, only locations within 50 miles of `coords` (and locations with no map point) count, and every request filter applies. Absent with `group_size` present: every location that passed is in the response, and `group_size` counts them (with `followers_per_service=0`, `group_size` 1 means no other location passed). Absent with the answer marked partial: the other locations could not be read, which never means none."
           }
         },
         "required": [
@@ -1589,44 +1843,6 @@
           "source"
         ]
       },
-      "V2IntentNeedDto": {
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "string",
-            "example": "N-HOU-02",
-            "description": "SUNE need code."
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "caller",
-              "inferred"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "use",
-              "ask"
-            ],
-            "description": "`use` boosts results. `ask` is offered as a question option."
-          },
-          "confidence": {
-            "type": "number",
-            "description": "Model score; inferred needs only."
-          },
-          "description": {
-            "type": "string",
-            "description": "The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today)."
-          }
-        },
-        "required": [
-          "value",
-          "source",
-          "state"
-        ]
-      },
       "V2IntentUrgencyDto": {
         "type": "object",
         "properties": {
@@ -1662,6 +1878,53 @@
           "value",
           "source",
           "state"
+        ]
+      },
+      "V2IntentNeedDto": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "example": "N-HOU-02",
+            "description": "SUNE need code."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "caller",
+              "inferred"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "use",
+              "ask"
+            ],
+            "description": "`use` boosts results. `ask` is offered as a question option."
+          },
+          "confidence": {
+            "type": "number",
+            "description": "Model score; inferred needs only."
+          },
+          "description": {
+            "type": "string",
+            "description": "The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today)."
+          },
+          "urgency": {
+            "description": "How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2IntentUrgencyDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "source",
+          "state",
+          "urgency"
         ]
       },
       "V2IntentDto": {
@@ -1726,7 +1989,7 @@
           "results_count": {
             "type": "number",
             "nullable": true,
-            "description": "Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included (V2_QUESTION_RULE_V1 off: an option with count 0 is never offered)."
+            "description": "Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included."
           }
         },
         "required": [
@@ -1763,12 +2026,9 @@
             "enum": [
               "emergency",
               "urgency",
-              "need",
-              "confirm_urgency",
-              "find_need",
-              "narrow"
+              "need"
             ],
-            "description": "What it asks about: `emergency`, `urgency` or `need`. The legacy names (`confirm_urgency`, `find_need`, `narrow`) come only when V2_QUESTION_RULE_V1 is off."
+            "description": "What it asks about: `emergency`, `urgency` or `need`."
           },
           "placement": {
             "type": "string",
@@ -1777,37 +2037,7 @@
               "before_results",
               "with_results"
             ],
-            "description": "Where it shows: popup over everything; the find page before results; the refine card beside results. Absent when V2_QUESTION_RULE_V1 is off (legacy shape)."
-          },
-          "importance": {
-            "type": "string",
-            "enum": [
-              "critical",
-              "high",
-              "medium",
-              "low"
-            ],
-            "description": "Legacy shape only (V2_QUESTION_RULE_V1 off). Removed from the new shape: read `placement`."
-          },
-          "value": {
-            "type": "number",
-            "description": "Legacy shape only."
-          },
-          "priority": {
-            "type": "number",
-            "description": "Legacy shape only."
-          },
-          "uncertainty": {
-            "type": "number",
-            "description": "Legacy shape only."
-          },
-          "reason": {
-            "type": "string",
-            "description": "Legacy shape only."
-          },
-          "step": {
-            "type": "number",
-            "description": "Legacy shape only."
+            "description": "Where it shows: popup over everything; the find page before results; the refine card beside results."
           },
           "stem": {
             "type": "string"
@@ -1840,6 +2070,7 @@
         "required": [
           "id",
           "type",
+          "placement",
           "stem",
           "options",
           "multi_select",
@@ -1900,6 +2131,128 @@
           "questions"
         ]
       },
+      "V2RegionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "place:5367000"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "place",
+              "county",
+              "zip"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "example": "Spokane"
+          },
+          "state": {
+            "type": "string",
+            "example": "WA",
+            "description": "Postal code of the state."
+          },
+          "centroid": {
+            "description": "A representative point. The search does not use it as `coords`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LatLngDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "state"
+        ]
+      },
+      "V2LocationUsedDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "query",
+              "request",
+              "none"
+            ],
+            "description": "`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither."
+          },
+          "region": {
+            "description": "The Region applied. Only with source `query`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2RegionDto"
+              }
+            ]
+          },
+          "matched_text": {
+            "type": "string",
+            "description": "The words of the query that named the place."
+          },
+          "town_lookup_failed": {
+            "type": "number",
+            "enum": [
+              true
+            ],
+            "description": "Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran."
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "V2LocationOptionDto": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "$ref": "#/components/schemas/V2RegionDto"
+          },
+          "matched_text": {
+            "type": "string",
+            "description": "The words of the query that named it."
+          }
+        },
+        "required": [
+          "region",
+          "matched_text"
+        ]
+      },
+      "V2LocationNoteDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "offer"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "weak_match",
+              "several_places"
+            ],
+            "description": "`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2LocationOptionDto"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "reason",
+          "options"
+        ]
+      },
       "V2SearchResponseDto": {
         "type": "object",
         "properties": {
@@ -1924,9 +2277,17 @@
               "$ref": "#/components/schemas/V2FacetDto"
             }
           },
+          "grouped_by": {
+            "type": "string",
+            "enum": [
+              "service",
+              "location"
+            ],
+            "description": "The unit of `search.hits`, `facets` and the need counts in `clarification`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations."
+          },
           "weak_match": {
             "type": "boolean",
-            "description": "True when the text found no good match (ISS-2796). Without `needs` the results are empty and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text."
+            "description": "True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text."
           },
           "nearby": {
             "type": "string",
@@ -1949,11 +2310,28 @@
           },
           "rules_version": {
             "type": "string"
+          },
+          "location_used": {
+            "description": "Where the search was placed.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2LocationUsedDto"
+              }
+            ]
+          },
+          "location_note": {
+            "description": "A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2LocationNoteDto"
+              }
+            ]
           }
         },
         "required": [
           "search",
           "facets",
+          "grouped_by",
           "weak_match",
           "intent",
           "clarification",
@@ -2046,6 +2424,11 @@
             "type": "string",
             "description": "Document id, the same `_id` as a list hit."
           },
+          "service_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Present on v2 pins only. The service this location belongs to. Pins that share it are copies of one service."
+          },
           "service_at_location_id": {
             "type": "string",
             "nullable": true
@@ -2074,6 +2457,10 @@
             "items": {
               "type": "number"
             }
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Present on a folded search. Pins and hits with the same `group_key` are locations of one service."
           }
         },
         "required": [
