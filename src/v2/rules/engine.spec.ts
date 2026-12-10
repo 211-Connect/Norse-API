@@ -78,7 +78,24 @@ describe('finalize', () => {
     by_code,
     urgent: 1,
   });
-  it('match concentrated keeps emergency + time, drops needs', () => {
+  it('match concentrated keeps emergency + time, and need questions quiet', () => {
+    const d = dec([
+      mk('emergency', 0, ['U-3'], 'urgency'),
+      mk('urgency_ask', 1, ['U-1'], 'urgency'),
+      mk('start', 2, ['N-HOU', 'N-FOD']),
+    ]);
+    const r = finalize(d, {
+      counts: counts(10, { 'N-HOU': 5 }),
+      match: 'concentrated',
+    });
+    expect(r.questions.map((q) => q.id)).toEqual([
+      'emergency',
+      'urgency_ask',
+      'start',
+    ]);
+    expect(r.questions.find((q) => q.id === 'start')?.importance).toBe('low');
+  });
+  it('match concentrated with a picked need keeps emergency + time, drops needs', () => {
     const d = withNeed(
       dec([
         mk('emergency', 0, ['U-3'], 'urgency'),

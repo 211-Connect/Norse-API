@@ -2,6 +2,7 @@ import { contentWords } from '../../search/internal/text-matching/word-rarity';
 import { decide, finalize, gridRule, weakMatchDecision } from './engine';
 import { Match } from './match';
 import { areasInPlay, hasEnoughOptions, isBroadenId } from './questions';
+import { placementOf } from './contract';
 import { localizeClarification } from './localize';
 import { clearAreas, needLevel } from './need-level';
 import { childrenOf } from './sune';
@@ -108,25 +109,54 @@ describe('step 2: no results', () => {
 });
 
 describe('R1: the hits are concentrated', () => {
-  it('a clear area but no need question', () => {
+  const need = (r: ReturnType<typeof run>) =>
+    r.clar.questions.filter((q) => q.type === 'find_need');
+  it('a clear area keeps its kind question beside the results', () => {
     const r = run('ymca', { 'N-HLT': 0.9 }, { match: 'concentrated' });
     expect(r.rule).toBe('R1');
-    expect(r.ids).toEqual([]);
+    const area = need(r).find((q) => q.id === 'area:N-HLT');
+    expect(area?.importance).toBe('low');
   });
-  it('an unclear need: start is built but dropped', () => {
-    const r = run('ymca', { 'N-HLT': 0.02 }, { match: 'concentrated' });
-    expect(r.decision.candidates.map((q) => q.id)).toContain('start');
+  it('an unclear need keeps start, quiet, nothing ticked (YMCA)', () => {
+    const r = run('ymca', {}, { match: 'concentrated' });
     expect(r.rule).toBe('R1');
-    expect(r.ids).toEqual([]);
+    const start = need(r).find((q) => q.id === 'start');
+    expect(start).toBeDefined();
+    expect(start?.importance).toBe('low');
+    expect(start?.options.some((o) => o.preselected)).toBe(false);
+    expect(start?.options.length).toBeGreaterThanOrEqual(16);
+  });
+  it('no need question blocks the results', () => {
+    const r = run('ymca', { 'N-HLT': 0.02 }, { match: 'concentrated' });
+    for (const q of need(r)) expect(placementOf(q)).toBe('with_results');
+  });
+  it('a caller pick keeps that area narrow question beside the results', () => {
+    const r = run(
+      'ymca',
+      {},
+      { match: 'concentrated', request: { needs: ['N-FOD'] } },
+    );
+    const q = need(r).find((c) => c.id === 'area:N-FOD');
+    expect(q).toBeDefined();
+    expect(placementOf(q!)).toBe('with_results');
   });
   it('no phone line, no notice', () => {
     const r = run('ymca', {}, { match: 'concentrated' });
     expect('phone_line' in r.clar).toBe(false);
     expect('notice' in r.clar).toBe(false);
   });
-  it('emergency stays first', () => {
+  it('emergency stays first and the only blocking question', () => {
     const r = run('ymca', {}, { match: 'concentrated', signals: danger({}) });
-    expect(r.ids).toEqual(['emergency']);
+    expect(r.ids[0]).toBe('emergency');
+    expect(r.ids.slice(1).every((id) => id === 'start')).toBe(true);
+  });
+  it('the spread question is never kept under R1', () => {
+    const r = run(
+      'ymca',
+      { 'N-FOD': 0.5, 'N-HOU': 0.5 },
+      { match: 'concentrated' },
+    );
+    expect(r.ids).not.toContain('spread');
   });
 });
 
