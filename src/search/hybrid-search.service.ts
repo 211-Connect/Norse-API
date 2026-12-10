@@ -33,7 +33,7 @@ import {
   EligibilityFields,
   eligibilityWeights,
 } from './internal/eligibility-demote';
-import { CRISIS_PIN_COUNT, type CrisisPins } from 'src/v2/search/crisis-pins';
+import { type CrisisPins } from 'src/v2/search/crisis-pins';
 import {
   CRISIS_P_FIELD,
   CrisisPoolSettings,
@@ -318,6 +318,8 @@ export type HybridSearchResult = SearchResponse & {
    */
   nameClaim?: NameClaim;
   crisisPinned?: string[];
+  /** v2 only: the crisis lines after the pins, for "Show more crisis lines". Never pinned. */
+  crisisMore?: SearchHit[];
   crisisPinsFailed?: true;
   /** v2 only, internal. Present when the hits are one per service. */
   groupedBy?: 'service';
@@ -836,6 +838,7 @@ export class HybridSearchService {
       fusedOrder,
       nameClaim,
       crisisPinned,
+      crisisMoreIds,
       crisisPinsFailed,
       dedupeInfo,
     } = await withSpan('hybrid.prepare', async (span) => {
@@ -911,6 +914,10 @@ export class HybridSearchService {
       leaderHits,
       toHit,
     });
+    const crisisMore =
+      crisisMoreIds && crisisMoreIds.length > 0
+        ? await this.fetchCrisisMore(request, crisisMoreIds, toHit)
+        : [];
 
     const facets = SearchUtilsService.transformAggregations(
       tenantFacets,
@@ -973,6 +980,7 @@ export class HybridSearchService {
       ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisPinned ? { crisisPinned } : {}),
+      ...(crisisMore.length > 0 ? { crisisMore } : {}),
       ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
       ...(dedupeInfo ? { groupedBy: 'service' as const } : {}),
     };
@@ -1586,7 +1594,7 @@ export class HybridSearchService {
             pool: crisisPins.pool,
             dedupe,
             keysOut: crisisKeys,
-            count: crisisPins.count,
+            count: crisisPins.count + (crisisPins.more ?? 0),
             preferSelfHarm: crisisPins.preferSelfHarm,
           })
         : Promise.resolve([]);
@@ -1736,7 +1744,13 @@ export class HybridSearchService {
         if (!dedupeInfo.keyOfDoc.has(id)) dedupeInfo.keyOfDoc.set(id, key);
       }
     }
-    const crisisIds = crisisRead ?? [];
+    const pinCount = crisisPins?.count ?? 0;
+    const crisisIds = (crisisRead ?? []).slice(0, pinCount);
+    const crisisMoreIds = this.crisisMoreIds(
+      (crisisRead ?? []).slice(pinCount),
+      crisisIds,
+      crisisKeys,
+    );
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
     const gatedPinnedIds = [
@@ -1950,6 +1964,7 @@ export class HybridSearchService {
       ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
+      ...(crisisMoreIds.length > 0 ? { crisisMoreIds } : {}),
       ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
       ...(dedupeInfo ? { dedupeInfo } : {}),
       ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}),
@@ -2132,6 +2147,59 @@ export class HybridSearchService {
     return this.fetchCrisisPins(args);
   }
 
+  private crisisMoreIds(
+    ids: string[],
+    pinIds: string[],
+    keys: ReadonlyMap<string, string>,
+  ): string[] {
+    const seen = new Set(
+      pinIds.flatMap((id) => {
+        const key = keys.get(id);
+        return key === undefined ? [] : [key];
+      }),
+    );
+    return ids.filter((id) => {
+      const key = keys.get(id);
+      if (key === undefined) return true;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  private async fetchCrisisMore(
+    request: SearchRequest,
+    ids: string[],
+    toHit: (hit: EsHit<SearchSource>) => SearchHit,
+  ): Promise<SearchHit[]> {
+    try {
+      const data = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_crisis_more',
+        () =>
+          this.elasticsearchService.search<SearchSource>({
+            index: request.index,
+            preference: request.preference,
+            size: ids.length,
+            _source: request._source,
+            track_total_hits: false,
+            query: { bool: { filter: [{ ids: { values: ids } }] } },
+          }),
+      );
+      const byId = new Map(
+        (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
+      );
+      return ids.flatMap((id) => {
+        const hit = byId.get(id);
+        return hit ? [hit] : [];
+      });
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(`crisis more failed: ${(error as Error).message}`);
+      return [];
+    }
+  }
+
   private async gradedPoolPins(
     args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
     fused: Awaited<ReturnType<HybridSearchService['fetchFusedOrder']>>,
@@ -2142,7 +2210,7 @@ export class HybridSearchService {
       poolIds.length === 0
         ? []
         : await this.gradeCrisisPool(args, poolIds, fused.scores)
-    ).slice(0, CRISIS_PIN_COUNT);
+    ).slice(0, args.count);
     for (const id of graded) {
       const key = fused.dedupe?.keyOfDoc.get(id);
       if (key !== undefined) args.keysOut?.set(id, key);

@@ -70,6 +70,7 @@ describe('crisisPinsFor', () => {
   it('pins 3 services for the popup band, prefers self-harm and carries the pool settings', () => {
     expect(pinsFor(decisionWith('popup'), request(), signals())).toEqual({
       count: 3,
+      more: 7,
       preferSelfHarm: true,
       pool: CRISIS_POOL,
     });
@@ -86,6 +87,7 @@ describe('crisisPinsFor', () => {
   it('pins when the caller sent urgency U-0, even with band none', () => {
     expect(pinsFor(decisionWith('none'), request('U-0'), signals())).toEqual({
       count: 3,
+      more: 7,
       preferSelfHarm: true,
       pool: CRISIS_POOL,
     });
@@ -98,7 +100,7 @@ describe('crisisPinsFor', () => {
         request(),
         signals({ emergency: { status: 'ok', score: 0.9, dv_shelter: true } }),
       ),
-    ).toEqual({ count: 3, preferSelfHarm: false, pool: CRISIS_POOL });
+    ).toEqual({ count: 3, more: 7, preferSelfHarm: false, pool: CRISIS_POOL });
   });
 
   it('does not prefer self-harm when N-SAF 0.9 beats N-MHS 0.2', () => {
@@ -110,7 +112,7 @@ describe('crisisPinsFor', () => {
           needs: { status: 'ok', scores: { 'N-SAF': 0.9, 'N-MHS': 0.2 } },
         }),
       ),
-    ).toEqual({ count: 3, preferSelfHarm: false, pool: CRISIS_POOL });
+    ).toEqual({ count: 3, more: 7, preferSelfHarm: false, pool: CRISIS_POOL });
   });
 
   it('prefers self-harm when the needs call failed', () => {
@@ -120,7 +122,7 @@ describe('crisisPinsFor', () => {
         request(),
         signals({ needs: { status: 'error' } }),
       ),
-    ).toEqual({ count: 3, preferSelfHarm: true, pool: CRISIS_POOL });
+    ).toEqual({ count: 3, more: 7, preferSelfHarm: true, pool: CRISIS_POOL });
   });
 
   it.each(['U-1', 'U-2', 'U-3', 'U-4'] as const)(
@@ -149,12 +151,13 @@ describe('crisisPinsFor', () => {
         { ...request('U-0'), crisis_declined: true },
         signals(),
       ),
-    ).toEqual({ count: 3, preferSelfHarm: true, pool: CRISIS_POOL });
+    ).toEqual({ count: 3, more: 7, preferSelfHarm: true, pool: CRISIS_POOL });
   });
 
   it('still pins for the popup band when urgency is U-X (time not known)', () => {
     expect(pinsFor(decisionWith('popup'), request('U-X'), signals())).toEqual({
       count: 3,
+      more: 7,
       preferSelfHarm: true,
       pool: CRISIS_POOL,
     });
