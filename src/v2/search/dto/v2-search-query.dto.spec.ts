@@ -108,6 +108,14 @@ describe('V2SearchQueryDto', () => {
     expect(JSON.stringify(r.errors[0].constraints)).toContain('N-X');
   });
 
+  it('accepts crisis=declined and rejects other crisis values', () => {
+    const ok = parse({ crisis: 'declined' });
+    expect(ok.errors).toEqual([]);
+    expect(ok.dto.crisis).toBe('declined');
+    expect(parse({ crisis: 'yes' }).props).toContain('crisis');
+    expect(parse({}).dto.crisis).toBeUndefined();
+  });
+
   it('still accepts urgency=U-X (counts as absent in the engine)', () => {
     expect(parse({ urgency: 'U-X' }).errors).toEqual([]);
   });

@@ -132,6 +132,26 @@ describe('crisisPinsFor', () => {
     },
   );
 
+  it('pins nothing once the caller declined the crisis, even in the popup band', () => {
+    expect(
+      pinsFor(
+        decisionWith('popup'),
+        { ...request(), crisis_declined: true },
+        signals(),
+      ),
+    ).toBeUndefined();
+  });
+
+  it('pins when the caller sent urgency U-0 although crisis was declined (explicit crisis wins)', () => {
+    expect(
+      pinsFor(
+        decisionWith('none'),
+        { ...request('U-0'), crisis_declined: true },
+        signals(),
+      ),
+    ).toEqual({ count: 3, preferSelfHarm: true, pool: CRISIS_POOL });
+  });
+
   it('still pins for the popup band when urgency is U-X (time not known)', () => {
     expect(pinsFor(decisionWith('popup'), request('U-X'), signals())).toEqual({
       count: 3,

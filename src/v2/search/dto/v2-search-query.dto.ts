@@ -33,6 +33,8 @@ export const V2_URGENCY_CODES = [
   'U-4',
   'U-X',
 ] as const;
+export const V2_CRISIS_VALUES = ['declined'] as const;
+
 export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
@@ -221,6 +223,15 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_URGENCY_CODES)
   urgency?: (typeof V2_URGENCY_CODES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_CRISIS_VALUES,
+    description:
+      '`declined` means the person answered "not in a crisis". The crisis pins are dropped. An explicit `urgency=U-0` still pins.',
+  })
+  @IsOptional()
+  @IsIn(V2_CRISIS_VALUES)
+  crisis?: (typeof V2_CRISIS_VALUES)[number];
 
   @ApiPropertyOptional({
     enum: V2_CLARIFY_VALUES,
