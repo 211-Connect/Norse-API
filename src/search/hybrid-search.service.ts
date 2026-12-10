@@ -63,6 +63,7 @@ import {
   lonLatOf,
   milesToOutlines,
   orderByRegion,
+  orderByRegionDistance,
   REGION_PROXIMITY_WEIGHT,
 } from './internal/area/region-distance';
 import {
@@ -1656,6 +1657,9 @@ export class HybridSearchService {
           ...(outlines && {
             outlines,
             outlineBandMiles: options.area?.distance,
+            sortByOutline:
+              sort === 'distance' &&
+              (coords === undefined || coords.length !== 2),
           }),
           wantsMeters,
           strictDistance: nearestStrict,
@@ -2405,6 +2409,7 @@ export class HybridSearchService {
     distance?: number;
     outlines?: ReachGeometry[];
     outlineBandMiles?: number;
+    sortByOutline?: boolean;
     wantsMeters: boolean;
     strictDistance: boolean;
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
@@ -2606,6 +2611,22 @@ export class HybridSearchService {
       if (kept.length === 0) return { judges, names, cutScores, plan };
 
       let ordered = kept;
+      if (args.sortByOutline && args.outlines) {
+        try {
+          const miles = await this.fetchOutlineMiles(
+            args,
+            filters,
+            kept,
+            args.outlines,
+          );
+          ordered = orderByRegionDistance({ order: kept, miles });
+        } catch (error) {
+          noteDegraded();
+          this.logger.warn(
+            `RRF outline distance failed, using relevance fusion: ${(error as Error).message}`,
+          );
+        }
+      }
       let meters: ReadonlyMap<string, number> | undefined;
       let claimOrder =
         lift.length > 0 ? fuseKept(lists, weights, itemWeights) : undefined;
@@ -3268,6 +3289,38 @@ export class HybridSearchService {
     }
   }
 
+  private async fetchOutlineMiles(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    outlines: ReachGeometry[],
+  ): Promise<Map<string, number>> {
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_outline_point',
+      () =>
+        this.elasticsearchService.search({
+          index: args.index,
+          preference: args.preference,
+          size: ids.length,
+          _source: ['location.point'],
+          track_total_hits: false,
+          query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
+        }),
+    );
+    const miles = new Map<string, number>();
+    for (const hit of response.hits.hits) {
+      const point = lonLatOf(
+        (hit._source as { location?: { point?: unknown } } | undefined)
+          ?.location?.point,
+      );
+      if (hit._id !== undefined && point) {
+        miles.set(hit._id, milesToOutlines(point, outlines));
+      }
+    }
+    return miles;
+  }
+
   private async fetchPinOutlineMeters(
     args: { index: string; preference: string },
     filters: QueryDslQueryContainer[],
@@ -3275,33 +3328,10 @@ export class HybridSearchService {
     outlines: ReachGeometry[],
   ): Promise<Map<string, number>> {
     try {
-      const response = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_pin_outline_point',
-        () =>
-          this.elasticsearchService.search({
-            index: args.index,
-            preference: args.preference,
-            size: ids.length,
-            _source: ['location.point'],
-            track_total_hits: false,
-            query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
-          }),
+      const miles = await this.fetchOutlineMiles(args, filters, ids, outlines);
+      return new Map(
+        [...miles].map(([id, value]) => [id, value * METERS_PER_MILE]),
       );
-      const meters = new Map<string, number>();
-      for (const hit of response.hits.hits) {
-        const point = lonLatOf(
-          (hit._source as { location?: { point?: unknown } } | undefined)
-            ?.location?.point,
-        );
-        if (hit._id !== undefined && point) {
-          meters.set(
-            hit._id,
-            milesToOutlines(point, outlines) * METERS_PER_MILE,
-          );
-        }
-      }
-      return meters;
     } catch (error) {
       this.logger.warn(`pin outline read failed: ${(error as Error).message}`);
       return new Map();
