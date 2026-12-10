@@ -69,6 +69,9 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let poolFails: boolean;
   let poolCrisisP: Record<string, unknown>;
   let lineContacts: Record<string, { phone?: string; url?: string }>;
+  let poolEmptyWith: string | null;
+  let gateHits: { id: string; score: number }[];
+  let pinnedMode: string;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -150,7 +153,24 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           },
         });
       }
+      if (req.aggs?.pinned && req.size === 0) {
+        return Promise.resolve({
+          hits: { hits: [] },
+          aggregations: {
+            pinned: {
+              top: {
+                hits: {
+                  hits: gateHits.map((h) => ({ _id: h.id, _score: h.score })),
+                },
+              },
+            },
+            other: { top: { hits: { hits: [{ _id: 'o', _score: 1 }] } } },
+          },
+        });
+      }
       if (isPoolList(req)) {
+        if (poolEmptyWith && JSON.stringify(req.query).includes(poolEmptyWith))
+          return Promise.resolve(hitsOf([]));
         if (poolFails) return Promise.reject(new Error('pool down'));
         return Promise.resolve(hitsOf(poolList));
       }
@@ -239,7 +259,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           useValue: {
             getFacets: jest.fn().mockResolvedValue([]),
             getSearchConfig: jest.fn(() =>
-              Promise.resolve({ pinned_resources_mode: 'ignore' }),
+              Promise.resolve({ pinned_resources_mode: pinnedMode }),
             ),
           },
         },
@@ -296,6 +316,9 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     poolFails = false;
     poolCrisisP = {};
     lineContacts = {};
+    poolEmptyWith = null;
+    gateHits = [];
+    pinnedMode = 'ignore';
     await build();
   });
 
@@ -447,6 +470,84 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       const result = await run({ crisisPins: pins({ more: 2 }) });
       expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
       expect(result.crisisMore.map((h: any) => h._id)).toEqual(['c']);
+    });
+  });
+
+  describe('crisis search judges (plan section 8 item 2-3)', () => {
+    const point = { coords: [-122.3, 47.6], distance: 5 };
+    const served = '"relation":"contains"';
+    beforeEach(() => {
+      poolList = ['a', 'b', 'c', 'd'];
+      poolCrisisP = { a: 0.5, b: 0.9, c: 0.1, d: 0.8 };
+    });
+
+    it('serves by area, not radius: the pool lists carry the served clause (area contains the point, or no area) and no radius filter', async () => {
+      await run({ crisisPins: pins() }, point);
+      expect(poolLists().length).toBeGreaterThan(0);
+      for (const r of poolLists()) {
+        const q = JSON.stringify(r.query);
+        expect(q).toContain(served);
+        expect(q).toContain('"must_not":{"exists":{"field":"service_area"}}');
+        expect(q).not.toContain('geo_distance');
+        expect(q).not.toContain('"location.point"');
+      }
+    });
+
+    it('sends no served clause when the person gives no point', async () => {
+      await run({ crisisPins: pins() });
+      for (const r of poolLists()) {
+        expect(JSON.stringify(r.query)).not.toContain(served);
+      }
+    });
+
+    it('runs the pool once more without the served clause when it leaves nothing', async () => {
+      poolEmptyWith = served;
+      const result = await run({ crisisPins: pins() }, point);
+      expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
+      expect(
+        poolLists().some((r) => !JSON.stringify(r.query).includes(served)),
+      ).toBe(true);
+    });
+
+    it('applies the eligibility demote to the crisis pool lists', async () => {
+      poolList = ['p1', 'p2'];
+      poolCrisisP = { p1: 0.9, p2: 0.8 };
+      await run({
+        crisisPins: pins(),
+        needScores: [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }],
+        eligibility: { values: [] },
+      });
+      const reads = requests.filter(
+        (r) =>
+          Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+      );
+      expect(reads.some((r) => r.query.ids.values.includes('p1'))).toBe(true);
+    });
+
+    it('lifts a tenant-pinned crisis service that passes the gate on the crisis search', async () => {
+      pinnedMode = 'top';
+      gateHits = [{ id: 'g1', score: 5 }];
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+      const gateReads = requests.filter((r) => r.aggs?.pinned);
+      expect(
+        gateReads.some((r) => JSON.stringify(r.query).includes('crisis_p')),
+      ).toBe(true);
+    });
+
+    it('sets the main fusion flag from the crisis request, not from its result', async () => {
+      poolList = [];
+      plainCrisisIds = [];
+      const fusionPlanFor = jest.fn();
+      const result = await run({ crisisPins: pins(), fusionPlanFor });
+      expect(result.crisisPinned).toBeUndefined();
+      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), true);
+    });
+
+    it('sets the flag false when no crisis search is requested', async () => {
+      const fusionPlanFor = jest.fn();
+      await run({ fusionPlanFor });
+      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), false);
     });
   });
 
