@@ -1752,6 +1752,7 @@ export class HybridSearchService {
         dedupeInfo
           ? (dedupeInfo.keyOfDoc.get(id) ?? gateKeys.get(id))
           : undefined,
+      crisisSet,
     ).slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);

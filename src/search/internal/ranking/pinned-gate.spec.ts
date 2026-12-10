@@ -1,6 +1,7 @@
 import {
   PINNED_GATE_FRACTION,
   demoteFarPins,
+  foldPinsByService,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
   v2PinnedState,
@@ -227,5 +228,26 @@ describe('demoteFarPins', () => {
         ]),
       }),
     ).toEqual(['near', 'a', 'f1', 'f2', 'b']);
+  });
+});
+
+describe('foldPinsByService', () => {
+  const keys: Record<string, string> = { a: 'S', b: 'S', c: 'S', d: 'T' };
+  const keyOf = (id: string) => keys[id];
+
+  it('keeps the first id of each service and ids with no key', () => {
+    expect(foldPinsByService(['a', 'b', 'x', 'd', 'c'], keyOf)).toEqual([
+      'a',
+      'x',
+      'd',
+    ]);
+  });
+
+  it('never drops a kept id, and it still claims its service', () => {
+    expect(foldPinsByService(['a', 'b', 'c'], keyOf, new Set(['b']))).toEqual([
+      'a',
+      'b',
+    ]);
+    expect(foldPinsByService(['a', 'c'], keyOf, new Set(['a']))).toEqual(['a']);
   });
 });

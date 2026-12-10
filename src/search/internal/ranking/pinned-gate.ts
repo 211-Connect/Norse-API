@@ -127,18 +127,20 @@ export function demoteFarPins(args: {
 
 /**
  * One pin slot per service: keeps the first id of each service key, in order.
- * An id with no known key keeps its own slot.
+ * An id with no known key keeps its own slot. An id in `keep` is never dropped
+ * (crisis pins have their own selection) but still claims its service key.
  */
 export function foldPinsByService(
   ids: string[],
   keyOf: (id: string) => string | undefined,
+  keep: ReadonlySet<string> = new Set(),
 ): string[] {
   const seen = new Set<string>();
   return ids.filter((id) => {
     const key = keyOf(id);
     if (key === undefined) return true;
-    if (seen.has(key)) return false;
+    const first = !seen.has(key);
     seen.add(key);
-    return true;
+    return first || keep.has(id);
   });
 }
