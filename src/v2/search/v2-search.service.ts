@@ -620,6 +620,7 @@ export class V2SearchService {
       needs: callerNeeds,
       passed_needs: dto.passed_needs ?? [],
       urgency: dto.urgency,
+      crisis_declined: dto.crisis === 'declined',
       clarify: dto.clarify ?? 'auto',
       query: hasText ? modelText(text) : undefined,
       content_words: contentWords(text, lang),
