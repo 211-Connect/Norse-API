@@ -1920,6 +1920,11 @@
             "type": "number",
             "description": "Longitude."
           },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "description": "Service name of the location, so a group-pin popup lists names for locations whose card is not loaded yet."
+          },
           "group_key": {
             "type": "string",
             "description": "Pins and hits with the same `group_key` are locations of one service. Present on a folded search."
@@ -1936,6 +1941,7 @@
           "id",
           "lat",
           "lng",
+          "name",
           "needs"
         ]
       },
