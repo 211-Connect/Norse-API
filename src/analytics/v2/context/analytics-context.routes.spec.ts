@@ -28,6 +28,7 @@ import { V2UrlMirrorsGuard } from '../../../v2/search/v2-url-mirrors.guard';
 import { AnalyticsRequestContext } from './analytics-context';
 import { AnalyticsContextMiddleware } from './analytics-context.middleware';
 import { ANALYTICS_CONTEXT_CONTROLLERS } from './analytics-context.routes';
+import { SearchEventService } from '../events/search-event.service';
 
 // ESM-only, which ts-jest cannot load; ArcjetGuard is overridden below anyway.
 jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
@@ -69,6 +70,7 @@ describe('AnalyticsContextMiddleware routes (ISS-2921)', () => {
         { provide: V2SearchService, useValue: {} },
         { provide: ResourceService, useValue: {} },
         { provide: UsageMetricsService, useValue: {} },
+        { provide: SearchEventService, useValue: {} },
         { provide: ConfigService, useValue: { get: jest.fn() } },
         { provide: APP_INTERCEPTOR, useClass: ProbeInterceptor },
       ],

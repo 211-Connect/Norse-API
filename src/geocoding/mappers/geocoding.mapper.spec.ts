@@ -136,6 +136,28 @@ describe('geocoding.mapper', () => {
       expect(mapped.district).toBe('Cook County');
     });
 
+    it('reads county and state code on their own, without the district fallbacks', () => {
+      const mapped = mapOpenCageResultToGeocodeResponse({
+        formatted: 'Yakima, Washington',
+        geometry: { lat: 46.6, lng: -120.51 },
+        components: {
+          suburb: 'Downtown',
+          county: 'Yakima County',
+          state_code: 'WA',
+        },
+      });
+      const noCounty = mapOpenCageResultToGeocodeResponse({
+        formatted: 'Seattle',
+        geometry: { lat: 47.6, lng: -122.33 },
+        components: { suburb: 'First Hill' },
+      });
+
+      expect(mapped.county).toBe('Yakima County');
+      expect(mapped.state_code).toBe('WA');
+      expect(noCounty.district).toBe('First Hill');
+      expect(noCounty.county).toBeUndefined();
+    });
+
     it('handles missing components and bounds gracefully', () => {
       const result = {
         formatted: 'Unknown place',
