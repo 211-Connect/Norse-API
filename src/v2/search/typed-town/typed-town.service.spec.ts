@@ -138,6 +138,19 @@ describe('TypedTownService', () => {
       ]);
     });
 
+    it('drops a state key that is empty after the trim', async () => {
+      const { service, search } = build();
+      search.mockResolvedValue(
+        statesResponse(1000, [
+          { key: ' ', doc_count: 50 },
+          { key: 'AZ ', doc_count: 900 },
+        ]),
+      );
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
+        'AZ',
+      ]);
+    });
+
     it('answers from the cache for an hour', async () => {
       const { service, search } = build();
       search.mockResolvedValue(
