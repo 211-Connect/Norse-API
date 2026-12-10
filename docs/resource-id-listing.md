@@ -9,8 +9,16 @@ whole list on a schedule, caches it in Redis with a version key, and
 **It is never on Norse's request path.** Norse serves 50+ requests per second;
 the sitemap routes read Redis only. This route is for the nightly job.
 
-Measurements, the options weighed and the decisions behind this shape are in
-[research/resource-id-listing.md](research/resource-id-listing.md).
+Decisions (Michał, 2026-12-09):
+
+- `lastmod` comes from `_sync.contentChangedAt`, not `updatedAt` (an ISO
+  string, missing on some tenants). The loader writes the field and the
+  covering index on every tenant. Records still carrying the backfill time
+  show that date as `lastmod`; no special handling.
+- Shared records stay in each tenant's sitemap under that tenant's own URL;
+  no cross-domain canonical.
+- An id re-key (ISS-2514/2517) needs nothing here: old ids redirect, and the
+  next job run lists the new ones.
 
 ## Contract
 
@@ -62,6 +70,9 @@ db.resources.find(
   provided does not correspond to an existing index") and the service retries
   with `{tenant_id: 1, serviceAtLocationId: 1}`. That is correct but reads
   each document; measured at ~19 s for WA211 and ~120 s for MBOA end to end.
+  With the covering index, the same walk read no documents: about 16 ms of
+  server time per 5,000 rows (measured 2026-12-07 as an ids-only covered
+  walk).
 - Keyset on `_id` is not an option: there is no `{tenant_id, _id}` index, and
   some tenants have ObjectId `_id`s that a string `$gt` skips.
 
