@@ -2545,19 +2545,21 @@ export class HybridSearchService {
       const rawLift = args.nameWords?.length
         ? serviceLift(args.nameWords, names)
         : [];
-      const keyById = new Map<string, string>();
-      for (const list of rankedLists) {
-        for (const [id, key] of list.keys ?? []) keyById.set(id, key);
-      }
-      const hasClearNeed =
-        !needs.some((n) => n.picked) &&
-        needs.some((n) => n.tier === 'tier1' || n.tier === 'tier2');
+      const clearNeeds = needs.some((n) => n.picked)
+        ? []
+        : needs.filter((n) => n.tier === 'tier1' || n.tier === 'tier2');
+      const needWeightsById = new Map(
+        names.hits.map((h) => [h.id, h.need_weights]),
+      );
       const nameLift = liftMatchingNeed(
         rawLift,
-        hasClearNeed
-          ? new Set((needList?.ids ?? []).map((id) => keyById.get(id) ?? id))
+        clearNeeds.length > 0
+          ? (id) =>
+              needTagMultiplier(
+                { sune_need_weights: needWeightsById.get(id) },
+                clearNeeds,
+              ) > 0
           : undefined,
-        (id) => keyById.get(id) ?? id,
       );
       if (args.dedupe) {
         const fused = await this.fuseByService({
