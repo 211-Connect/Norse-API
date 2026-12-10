@@ -80,4 +80,35 @@ describe('RegionReachService', () => {
     expect(grown.distance).toBe(5);
     expect(grown.reach_geometry).toMatchObject({ type: 'Polygon' });
   });
+
+  it('outline builds once, then serves from memory', async () => {
+    const { service, get, cache } = build();
+    const [a, b] = await Promise.all([
+      service.outline('zip:00007'),
+      service.outline('zip:00007'),
+    ]);
+    expect(a).toBe(outline);
+    expect(b).toBe(a);
+    expect(await service.outline('zip:00007')).toBe(a);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(cache.set).toHaveBeenCalledWith(
+      'region_outline:v1:zip:00007',
+      outline,
+      expect.any(Number),
+    );
+  });
+
+  it('outline reads Redis first and is null when the Region fails', async () => {
+    const stored = { type: 'Polygon', coordinates: [] };
+    const cached = build({ stored });
+    expect(await cached.service.outline('zip:00008')).toBe(stored);
+    expect(cached.get).not.toHaveBeenCalled();
+
+    const failing = build({
+      get: jest.fn(async () => {
+        throw new Error('ES down');
+      }),
+    });
+    expect(await failing.service.outline('zip:00009')).toBeNull();
+  });
 });

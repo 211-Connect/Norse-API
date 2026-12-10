@@ -27,9 +27,9 @@ export async function resolveArea(
     'region' | 'distance' | 'radius_match' | 'unlocated'
   >,
   regionService: Pick<RegionService, 'getSummaries'>,
-  regionReach: Pick<RegionReachService, 'reach'>,
+  regionReach: Pick<RegionReachService, 'reach' | 'outline'>,
   searchConfig: () => Promise<SearchConfigCache>,
-  opts: { rankingVersion?: 'v1' | 'v2' } = {},
+  opts: { rankingVersion?: 'v1' | 'v2'; regionDistance?: boolean } = {},
 ): Promise<{ area?: AreaFilter; resolved?: ResolvedLocationDto }> {
   if (!query.region?.length) return {};
 
@@ -40,9 +40,13 @@ export async function resolveArea(
     );
   }
 
-  const [regions, config] = await Promise.all([
+  const withOutlines = opts.rankingVersion === 'v2' && opts.regionDistance;
+  const [regions, config, outlines] = await Promise.all([
     regionService.getSummaries(query.region),
     searchConfig(),
+    withOutlines
+      ? Promise.all(query.region.map((id) => regionReach.outline(id)))
+      : undefined,
   ]);
   // After getSummaries: an unknown id is a 400 before any outline is grown.
   const reach =
@@ -61,6 +65,7 @@ export async function resolveArea(
         ? DEFAULT_UNLOCATED
         : tenantUnlocated(config)),
     ...(reach && { reach }),
+    ...(outlines && { outlines }),
   };
   return {
     area,

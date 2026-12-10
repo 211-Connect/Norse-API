@@ -2,17 +2,22 @@ import { resolveArea } from './resolve-area';
 
 const regionService = { getSummaries: jest.fn(async () => []) };
 const grown = { type: 'Polygon', coordinates: [[[0, 0]]] };
-const regionReach = {
+const regionReach: any = {
   reach: jest.fn(async (_id: string, miles: number) =>
     miles > 0 ? (grown as any) : null,
   ),
 };
+const regionOutline = { type: 'Polygon', coordinates: [[[1, 1]]] };
+const outlineFor = jest.fn(async (id: string) =>
+  id === 'zip:bad' ? null : ({ ...regionOutline, id } as any),
+);
+Object.assign(regionReach, { outline: outlineFor });
 const query = (extra: Record<string, unknown> = {}) =>
   ({ region: ['county:53033'], ...extra }) as any;
 const run = (
   config: Record<string, unknown>,
   q: Record<string, unknown> = {},
-  opts?: { rankingVersion?: 'v1' | 'v2' },
+  opts?: { rankingVersion?: 'v1' | 'v2'; regionDistance?: boolean },
 ) =>
   resolveArea(query(q), regionService, regionReach, async () => config, opts);
 
@@ -106,5 +111,34 @@ describe('resolveArea radius', () => {
   it('more than 100 miles with a Region is a 400', async () => {
     await expect(run({}, { distance: 101 })).rejects.toThrow(/at most 100/);
     expect(regionReach.reach).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveArea outlines', () => {
+  beforeEach(() => outlineFor.mockClear());
+
+  it('v2 with the flag loads outlines in regionIds order, null for a failed one', async () => {
+    const out = await run(
+      {},
+      { region: ['county:1', 'zip:bad'] },
+      { rankingVersion: 'v2', regionDistance: true },
+    );
+    expect(out.area?.outlines).toEqual([
+      { ...regionOutline, id: 'county:1' },
+      null,
+    ]);
+    expect(outlineFor.mock.calls).toEqual([['county:1'], ['zip:bad']]);
+  });
+
+  it('v1, v2 without the flag, and flag without v2 load none', async () => {
+    for (const opts of [
+      { rankingVersion: 'v1' as const, regionDistance: true },
+      { rankingVersion: 'v2' as const },
+      { rankingVersion: 'v2' as const, regionDistance: false },
+      { regionDistance: true },
+    ]) {
+      expect((await run({}, {}, opts)).area?.outlines).toBeUndefined();
+    }
+    expect(outlineFor).not.toHaveBeenCalled();
   });
 });
