@@ -1633,6 +1633,95 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(second).not.toHaveProperty('needFilter');
     });
 
+    it('the default top areas lead the no_match question; an area with no services goes last', async () => {
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(firstResponse())
+        .mockResolvedValueOnce(
+          secondResponse(40, {
+            'N-HLT': 5390,
+            'N-REL': 4022,
+            'N-HOU': 10,
+            'N-FOD': 5,
+            'N-MON': 3,
+          }),
+        );
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text }),
+      });
+      const options = res.clarification.questions[0].options;
+      expect(options.slice(0, 3).map((o) => o.value)).toEqual([
+        'N-HOU',
+        'N-FOD',
+        'N-MON',
+      ]);
+      expect(options[options.length - 1].results_count).toBe(0);
+    });
+
+    it('a word one edit from a word of the top hits is put right, and the search runs once more', async () => {
+      const typoHit = {
+        _id: 'a',
+        _score: null,
+        _source: {
+          name: 'Drop-In Center',
+          description: 'For homeless adults.',
+        },
+      };
+      const weakFirst = firstResponse() as unknown as {
+        search: { hits: { hits: unknown[] } };
+      };
+      weakFirst.search.hits.hits = [typoHit];
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(weakFirst)
+        .mockResolvedValueOnce(hybridResponse());
+      const classify = jest
+        .fn()
+        .mockResolvedValueOnce(okResult({ 'N-FOD': 0.1 }))
+        .mockResolvedValueOnce(okResult({ 'N-HOU': 0.99 }));
+      const { service } = build({ classify, search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: 'homless' }),
+      });
+      expect(classify).toHaveBeenCalledTimes(2);
+      expect(classify.mock.calls[1][0]).toBe('homeless');
+      expect(search).toHaveBeenCalledTimes(2);
+      expect(search.mock.calls[1][0].query.query).toBe('homeless');
+      expect(res.weak_match).toBe(false);
+      expect(res.search.hits.hits).toHaveLength(1);
+    });
+
+    it('a put-right search that is still weak runs no third time', async () => {
+      const typoHit = {
+        _id: 'a',
+        _score: null,
+        _source: { description: 'For homeless adults.' },
+      };
+      const weakWith = () => {
+        const r = firstResponse() as unknown as {
+          search: { hits: { hits: unknown[] } };
+        };
+        r.search.hits.hits = [typoHit];
+        return r;
+      };
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(weakWith())
+        .mockResolvedValueOnce(weakWith())
+        .mockResolvedValueOnce(secondResponse(40, { 'N-HOU': 10 }));
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: 'homless' }),
+      });
+      expect(res.weak_match).toBe(true);
+      expect(search).toHaveBeenCalledTimes(3);
+      expect(search.mock.calls[2][0].query.query).toBe('');
+    });
+
     it('a used urgency boosts the first call only, never the text-free second call (ISS-2867)', async () => {
       const search = jest
         .fn()

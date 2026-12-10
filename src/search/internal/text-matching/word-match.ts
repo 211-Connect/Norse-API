@@ -135,3 +135,22 @@ export function holdsWord(t: string, words: Set<string>): boolean {
   }
   return false;
 }
+
+/** Shortest word that is checked for a typo. */
+export const TYPO_MIN_LENGTH = 5;
+
+/** Unknown words one edit away from a word of the texts, put right. */
+export function fixTypos(
+  words: string[],
+  unknownWords: string[],
+  texts: string[],
+): string[] {
+  const known = queryWords(texts.join(' '));
+  return words.map((w) =>
+    w.length >= TYPO_MIN_LENGTH &&
+    unknownWords.includes(w) &&
+    !known.includes(w)
+      ? (known.find((k) => k.length >= 4 && withinOneEdit(w, k)) ?? w)
+      : w,
+  );
+}

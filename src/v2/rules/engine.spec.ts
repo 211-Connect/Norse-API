@@ -115,11 +115,24 @@ describe('finalize', () => {
   });
   it('a counted option keeps its number; no question carries level', () => {
     const d = dec([mk('start', 2, ['N-HOU', 'N-FOD'])]);
+    for (const o of d.candidates[0].options) o.score = 0.4;
     const [q] = finalize(d, {
       counts: counts(10, { 'N-HOU': 4, 'N-FOD': 6 }),
     }).questions;
     expect(q.options.map((o) => o.results_count)).toEqual([6, 4]); // sorted by score: the larger count first
     expect(q).not.toHaveProperty('level');
+  });
+  it('options with no model score keep build order; a 0 count goes last', () => {
+    const d = dec([mk('start', 2, ['N-HOU', 'N-FOD', 'N-MON', 'N-HLT'])]);
+    const [q] = finalize(d, {
+      counts: counts(10, { 'N-HOU': 0, 'N-FOD': 2, 'N-MON': 1, 'N-HLT': 9 }),
+    }).questions;
+    expect(q.options.map((o) => o.value)).toEqual([
+      'N-FOD',
+      'N-MON',
+      'N-HLT',
+      'N-HOU',
+    ]);
   });
   it('keeps the decide-time uncertainty when an option has 0 results', () => {
     const d = dec([mk('start', 2, ['N-HOU', 'N-FOD', 'N-MON'], 'needs', 0.8)], {

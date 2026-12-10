@@ -40,7 +40,11 @@ import { toV2Region } from './typed-town/to-v2-region';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
-import { contentWords } from 'src/search/internal/text-matching/word-rarity';
+import { fixTypos } from 'src/search/internal/text-matching/word-match';
+import {
+  contentWords,
+  queryWords,
+} from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
 import { CRISIS_POOL } from './crisis-pool';
@@ -262,6 +266,17 @@ export function topTexts(response: {
   return (response.search?.hits?.hits ?? [])
     .slice(0, MATCH.topN)
     .map((h) => hitText((h as { _source?: unknown })._source));
+}
+
+/** The text with each content word one edit from a word of the top hits put right; null when no word changes. */
+export function typoFixed(
+  text: string,
+  lang: string,
+  texts: string[],
+): string | null {
+  const words = queryWords(text);
+  const fixed = fixTypos(words, contentWords(text, lang), texts);
+  return fixed.some((w, i) => w !== words[i]) ? fixed.join(' ') : null;
 }
 
 /** A weak match shows no results, no facets and no relevance cut (Lucas 2026-11-18). */
@@ -731,6 +746,7 @@ export class V2SearchService {
     },
     span: Span,
     cutoffWindow: boolean,
+    typoRetried = false,
   ): Promise<V2SearchResponseDto> {
     // V2SearchQueryDto guarantees a string: an array or AND/OR object is a 400.
     const text = dto.query;
@@ -961,6 +977,19 @@ export class V2SearchService {
     // judges trust. Not weak when the search returned no judges.
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
     const weak = isWeak(judges, (crisisPinned ?? []).length > 0);
+    const fixedText =
+      weak && callerNeeds.length === 0 && !typoRetried
+        ? typoFixed(text, lang, topTexts(firstResponse))
+        : null;
+    span.setAttribute('v2.typo_retry', fixedText !== null);
+    if (fixedText !== null) {
+      return this.run(
+        { headers, query: { ...dto, query: fixedText }, body },
+        span,
+        cutoffWindow,
+        true,
+      );
+    }
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
