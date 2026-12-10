@@ -891,7 +891,21 @@ export class HybridSearchService {
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
     const crisisPinIds = new Set(crisisPinned ?? []);
+    const areaOutlines = options.area?.outlines?.filter(
+      (outline): outline is ReachGeometry => outline !== null,
+    );
+    const milesOf = (source: SearchSource): number | undefined => {
+      if (!areaOutlines?.length) return undefined;
+      const lonLat = lonLatOf(
+        (source as { location?: { point?: unknown } } | undefined)?.location
+          ?.point,
+      );
+      return lonLat
+        ? Math.round(milesToOutlines(lonLat, areaOutlines) * 10) / 10
+        : undefined;
+    };
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
+      const miles = milesOf(hit._source);
       const normalizedFacets = SearchUtilsService.normalizeDocFacets(
         hit._source,
         lang,
@@ -912,6 +926,7 @@ export class HybridSearchService {
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
+        ...(miles !== undefined ? { distance_miles: miles } : {}),
         ...(crisisPinIds.has(hit._id) ? { crisis_pin: true as const } : {}),
       };
     };

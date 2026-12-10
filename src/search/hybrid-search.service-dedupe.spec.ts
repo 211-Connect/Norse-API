@@ -82,6 +82,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       : withKey && DOCS[id]?.service
         ? { service_id: DOCS[id].service }
         : {};
+  const pointOf = (id: string) =>
+    DOCS[id]?.point ? { location: { point: DOCS[id].point } } : {};
   const isCopies = (r: any) => r.size === 1000;
   const isProximity = (r: any) =>
     r._source === false &&
@@ -189,7 +191,12 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
               _index: 'hybrid_search_resources_en',
               _id: id,
               _score: 1,
-              _source: { name: id, ...sourceOf(id, true), facets: {} },
+              _source: {
+                name: id,
+                ...sourceOf(id, true),
+                ...pointOf(id),
+                facets: {},
+              },
             })),
           },
         });
@@ -258,7 +265,12 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
               _id: id,
               _score: 1,
               sort: [1.7e38],
-              _source: { name: id, ...sourceOf(id, true), facets: {} },
+              _source: {
+                name: id,
+                ...sourceOf(id, true),
+                ...pointOf(id),
+                facets: {},
+              },
             })),
           },
           aggregations: {},
@@ -477,6 +489,32 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       await run({}, { area: area() });
       expect(requests.length).toBe(before);
       expect(requests.filter(isCopies)[0]._source).toContain('location.point');
+    });
+
+    it('gives each hit its miles from the outline: 0 inside, miles outside', async () => {
+      setup();
+      const response = await run({}, { area: area() });
+      const miles = Object.fromEntries(
+        leaders(response).map((h: any) => [h._id, h.distance_miles]),
+      );
+      expect(miles.in).toBe(0);
+      expect(miles.far).toBeGreaterThan(20);
+      expect(miles.far).toBeLessThan(24);
+    });
+
+    it('sends no miles field without an area outline or without a map point', async () => {
+      setup();
+      DOCS.in = { service: 'I' };
+      const plain = await run({}, {});
+      expect(leaders(plain).some((h: any) => 'distance_miles' in h)).toBe(
+        false,
+      );
+      const withOutline = await run({}, { area: area() });
+      const byId = Object.fromEntries(
+        leaders(withOutline).map((h: any) => [h._id, h]),
+      );
+      expect('distance_miles' in byId.in).toBe(false);
+      expect(typeof byId.far.distance_miles).toBe('number');
     });
 
     it('keeps relevance order when the copies read fails', async () => {
