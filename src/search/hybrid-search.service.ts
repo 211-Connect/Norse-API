@@ -1577,13 +1577,15 @@ export class HybridSearchService {
         ? this.fetchCrisisPool({
             index,
             preference,
-            filters: preCutFilters,
+            ...this.crisisScope(options, coords),
             queryStr,
             queryVector,
             predicted: predictedTaxonomies,
             wordRarity,
             keyword,
             needs: boostActive ? boostTerms : [],
+            eligibility: options.eligibility,
+            gate: gateActive,
             coords,
             pool: crisisPins.pool,
             dedupe,
@@ -1652,7 +1654,7 @@ export class HybridSearchService {
           wantsMeters,
           strictDistance: nearestStrict,
           fusionPlanFor: options.fusionPlanFor,
-          crisisPins: crisisPromise,
+          crisisRequested: crisisPins !== undefined && crisisPins.count > 0,
           ...(!queryStr.trim() && {
             browse: {
               query: this.buildHybridScoredQuery({
@@ -2101,16 +2103,72 @@ export class HybridSearchService {
     });
   }
 
+  private crisisScope(
+    options: HybridSearchOptions,
+    coords: number[] | undefined,
+  ): { filters: QueryDslQueryContainer[]; served?: QueryDslQueryContainer } {
+    const { headers, query: q } = options;
+    const filters = SearchUtilsService.buildFilters(
+      q.filters,
+      undefined,
+      q.distance,
+      q.age,
+      q.geo_type,
+      options.body?.geometry,
+      q.organization_id,
+      options.area,
+      'or-within-facet',
+    );
+    filters.unshift({ term: { tenant_id: headers['x-tenant-id'] } });
+    const hardScopeCodes = q.taxonomy ?? [];
+    if (hardScopeCodes.length > 0) {
+      filters.push(
+        this.buildHardTaxonomyScopeFilter(hardScopeCodes, {
+          includeChildren: true,
+          anyCase: true,
+        }),
+      );
+    }
+    const pointSearch =
+      coords?.length === 2 &&
+      q.geo_type !== 'proximity' &&
+      !options.area?.regionIds.length;
+    if (!pointSearch) return { filters };
+    const [lon, lat] = coords.map(Number);
+    return {
+      filters,
+      served: {
+        bool: {
+          minimum_should_match: 1,
+          should: [
+            {
+              geo_shape: {
+                service_area: {
+                  shape: { type: 'point', coordinates: [lon, lat] },
+                  relation: 'contains',
+                },
+              },
+            },
+            { bool: { must_not: { exists: { field: 'service_area' } } } },
+          ],
+        },
+      },
+    };
+  }
+
   private async fetchCrisisPool(args: {
     index: string;
     preference: string;
     filters: QueryDslQueryContainer[];
+    served?: QueryDslQueryContainer;
     queryStr: string;
     queryVector: number[] | undefined;
     predicted: PredictedTaxonomy[];
     wordRarity: WordRarity;
     keyword: boolean;
     needs: NeedScore[];
+    eligibility?: { values: string[]; unavailable?: boolean };
+    gate?: boolean;
     coords: number[] | undefined;
     pool: CrisisPoolSettings;
     dedupe?: boolean;
@@ -2120,20 +2178,13 @@ export class HybridSearchService {
     let graded: string[] = [];
     let poolFailed = false;
     try {
-      const fused = await this.fetchFusedOrder({
-        ...args,
-        filters: [
-          ...args.filters,
-          { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
-        ],
-        nearYou: false,
-        wantsMeters: false,
-        strictDistance: false,
-        crisisPins: Promise.resolve(null),
-      });
-      const pool = await this.gradedPoolPins(args, fused);
-      graded = pool.pins;
-      poolFailed = pool.allInvalid;
+      const scopes = args.served ? [args.served, undefined] : [undefined];
+      for (const served of scopes) {
+        const pool = await this.crisisPoolFor(args, served);
+        graded = pool.pins;
+        poolFailed = pool.allInvalid;
+        if (graded.length > 0 || poolFailed) break;
+      }
     } catch (error) {
       poolFailed = true;
       noteDegraded();
@@ -2145,6 +2196,48 @@ export class HybridSearchService {
     }
     this.metrics.recordCrisisPool(poolFailed ? 'error' : 'empty_pool');
     return this.fetchCrisisPins(args);
+  }
+
+  private async crisisPoolFor(
+    args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
+    served: QueryDslQueryContainer | undefined,
+  ): Promise<{ pins: string[]; allInvalid: boolean }> {
+    const filters = [
+      ...args.filters,
+      ...(served ? [served] : []),
+      { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
+    ];
+    const gated = args.gate
+      ? this.fetchPinnedGate({
+          index: args.index,
+          preference: args.preference,
+          queryStr: args.queryStr,
+          queryVector: args.queryVector,
+          predicted: args.predicted,
+          filters,
+          wordRarity: args.wordRarity,
+          keyword: args.keyword,
+        })
+      : Promise.resolve([] as string[]);
+    const fused = await this.fetchFusedOrder({
+      ...args,
+      filters,
+      nearYou: false,
+      wantsMeters: false,
+      strictDistance: false,
+      crisisRequested: false,
+    });
+    const pool = await this.gradedPoolPins(args, fused);
+    const lifted = await gated;
+    if (lifted.length === 0) return pool;
+    const lead = new Set(lifted);
+    return {
+      pins: [...lifted, ...pool.pins.filter((id) => !lead.has(id))].slice(
+        0,
+        args.count,
+      ),
+      allInvalid: false,
+    };
   }
 
   private async dropRepeatedCrisisLines(
@@ -2463,7 +2556,7 @@ export class HybridSearchService {
     wantsMeters: boolean;
     strictDistance: boolean;
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
-    crisisPins: Promise<string[] | null>;
+    crisisRequested: boolean;
     browse?: { query: QueryDslQueryContainer; sort: Sort };
   }): Promise<{
     plan?: FusionPlan;
@@ -2582,7 +2675,7 @@ export class HybridSearchService {
 
       const plan = args.fusionPlanFor?.(
         args.keyword ? judges : undefined,
-        ((await args.crisisPins) ?? []).length > 0,
+        args.crisisRequested,
       );
       const textWeight = plan?.textWeight ?? 1;
 
