@@ -253,12 +253,19 @@ type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
 const WEAK_TEXT_WEIGHT = 0.25;
 
-const PICKED_TEXT_WEIGHT = 0.5;
+const PICKED_NEED_WEIGHT = 2;
+const PICKED_NAME_LIFT_WEIGHT = 1;
 
 function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
   if (weakWithPicks) return { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
   if (picked) {
-    return { textWeight: PICKED_TEXT_WEIGHT, vectorWeight: 1, cut: 'always' };
+    return {
+      textWeight: 1,
+      needWeight: PICKED_NEED_WEIGHT,
+      nameLiftWeight: PICKED_NAME_LIFT_WEIGHT,
+      tieAwareNeeds: true,
+      cut: 'always',
+    };
   }
   return { textWeight: 1, cut: 'always' };
 }

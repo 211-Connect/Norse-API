@@ -65,6 +65,7 @@ import {
   searchOutcomeFromHits,
   searchTypeFor,
 } from '../metrics/usage-metrics.service';
+import { SearchEventService } from '../analytics/v2/events/search-event.service';
 import { Request } from 'express';
 import { V1_AND_LEGACY } from '../common/versioning/api-version';
 import { setSearchIdHeader } from '../common/request-id/request-id';
@@ -229,6 +230,7 @@ export class SearchController {
     private readonly searchService: SearchService,
     private readonly aiSearchService: AiSearchService,
     private readonly usageMetrics: UsageMetricsService,
+    private readonly searchEvents: SearchEventService,
   ) {}
 
   @Get()
@@ -260,11 +262,27 @@ export class SearchController {
   @ApiQuery({ name: 'page', required: false, schema: { default: 1 } })
   @ApiSearchParams()
   @ApiSearchNavigationHeaders()
-  getResources(
+  async getResources(
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
     @Query(new ValidationPipe({ transform: true, whitelist: true }))
     query: SearchResourcesQueryDto,
     @Req() req: Request,
+  ): Promise<SearchResponse> {
+    const startedAt = Date.now();
+    const response = await this.searchResources(headers, query, req);
+    this.searchEvents.recordV1(req, {
+      acceptLanguage: headers['accept-language'],
+      query,
+      response,
+      startedAt,
+    });
+    return response;
+  }
+
+  private searchResources(
+    headers: HeadersDto,
+    query: SearchResourcesQueryDto,
+    req: Request,
   ): Promise<SearchResponse> {
     try {
       setSearchIdHeader(req);

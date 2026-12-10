@@ -8,6 +8,7 @@ import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { V2SearchService } from './v2-search.service';
 import { UsageMetricsService } from 'src/metrics/usage-metrics.service';
 import { CDN_CACHE_TTL_KEY } from 'src/common/interceptors/cdn-cache-control.interceptor';
+import { SearchEventService } from 'src/analytics/v2/events/search-event.service';
 
 const headers = { 'x-tenant-id': 't', 'accept-language': 'en' } as HeadersDto;
 const req = {
@@ -26,11 +27,13 @@ describe('V2SearchController', () => {
 
   const build = (search: jest.Mock) => {
     const recordSearchRequest = jest.fn();
+    const recordV2 = jest.fn();
     const controller = new V2SearchController(
       { search } as unknown as V2SearchService,
       { recordSearchRequest } as unknown as UsageMetricsService,
+      { recordV2 } as unknown as SearchEventService,
     );
-    return { controller, recordSearchRequest };
+    return { controller, recordSearchRequest, recordV2 };
   };
 
   it('delegates to the service and records one v2 usage metric', async () => {
@@ -52,6 +55,35 @@ describe('V2SearchController', () => {
       'v2',
       'results',
     );
+  });
+
+  it('writes one search event with the query and the response', async () => {
+    const response = { search: { hits: { total: 1, hits: [] } } };
+    const { controller, recordV2 } = build(
+      jest.fn().mockResolvedValue(response),
+    );
+    const query = new V2SearchQueryDto();
+
+    await controller.getResources(headers, query, req);
+
+    expect(recordV2).toHaveBeenCalledTimes(1);
+    expect(recordV2).toHaveBeenCalledWith(req, {
+      acceptLanguage: 'en',
+      query,
+      response,
+      startedAt: expect.any(Number),
+    });
+  });
+
+  it('writes no search event when the search fails', async () => {
+    const { controller, recordV2 } = build(
+      jest.fn().mockRejectedValue(new Error('boom')),
+    );
+
+    await expect(
+      controller.getResources(headers, new V2SearchQueryDto(), req),
+    ).rejects.toThrow('boom');
+    expect(recordV2).not.toHaveBeenCalled();
   });
 
   it('records zero_results for an empty hit list', async () => {
@@ -131,6 +163,7 @@ describe('V2SearchController', () => {
       const controller = new V2SearchController(
         { search, pins: pinsFn } as unknown as V2SearchService,
         {} as unknown as UsageMetricsService,
+        {} as unknown as SearchEventService,
       );
       const query = new V2SearchQueryDto();
 

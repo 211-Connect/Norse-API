@@ -172,6 +172,12 @@ export class Resource {
 
   @Prop()
   last_assured_date: string;
+
+  // Written by the loader (ISS-2679): a hash of the record's content and when
+  // that hash last changed. Read by the sitemap id listing as `lastmod`. Its
+  // index is the loader's, not declared here.
+  @Prop({ type: Object })
+  _sync?: { contentHash?: string; contentChangedAt?: Date };
 }
 
 export const ResourceSchema = SchemaFactory.createForClass(Resource);

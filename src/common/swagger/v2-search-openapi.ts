@@ -11,6 +11,7 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { UsageMetricsService } from 'src/metrics/usage-metrics.service';
 import { V2SearchController } from 'src/v2/search/v2-search.controller';
 import { V2SearchService } from 'src/v2/search/v2-search.service';
+import { SearchEventService } from 'src/analytics/v2/events/search-event.service';
 
 // The runtime controller carries @ApiExcludeController() so the main Swagger
 // document (and the frontend SDK built from it) stays free of the draft v2
@@ -42,6 +43,7 @@ const stub = (provide: Type<unknown>): Provider => ({
     stub(V2SearchService),
     stub(UsageMetricsService),
     stub(TenantConfigService),
+    stub(SearchEventService),
   ],
 })
 class V2SearchDocumentationModule {}
