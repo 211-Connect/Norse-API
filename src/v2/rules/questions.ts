@@ -551,7 +551,19 @@ function broadenQuestions(
   }
 
   const tier1Seen = confirmed.some((c) => isTier1(c) && c !== NX);
-  if (!tier1Seen && areas.every((a) => hasCallerKind(a.code))) {
+  const modelGuessed = (t: string) =>
+    scoreOf(scores, t) >= CUTOFFS.area.tier1Min ||
+    Math.max(0, ...childrenOf(t).map((c) => scoreOf(scores, c))) >=
+      CUTOFFS.area.tier2Max;
+  const guessedAreas = TIER1_CODES.filter(modelGuessed);
+  const alreadyBroadened =
+    guessedAreas.length > 0 &&
+    confirmed.some((c) => c !== NX && !modelGuessed(tier1Of(c)));
+  if (
+    !tier1Seen &&
+    !alreadyBroadened &&
+    areas.every((a) => hasCallerKind(a.code))
+  ) {
     const inUse = new Set(areas.map((a) => a.code));
     const options = TIER1_CODES.filter((c) => !passed.has(c)).map((c) =>
       option(c, inUse.has(c)),
