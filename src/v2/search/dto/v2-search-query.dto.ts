@@ -38,6 +38,7 @@ export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
+export const V2_INCLUDE_PINS_VALUES = ['true', 'false'] as const;
 export const V2_GROUP_BY_VALUES = ['location', 'service'] as const;
 
 /** Codes that are neither SUNE Tier 1, Tier 2 nor N-X, in request order. */
@@ -264,4 +265,14 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @Min(0)
   @Max(10)
   followers_per_service?: number;
+
+  @ApiPropertyOptional({
+    enum: V2_INCLUDE_PINS_VALUES,
+    default: 'false',
+    description:
+      'With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400.',
+  })
+  @IsOptional()
+  @IsIn(V2_INCLUDE_PINS_VALUES)
+  include_pins?: (typeof V2_INCLUDE_PINS_VALUES)[number];
 }

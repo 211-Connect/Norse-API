@@ -1,4 +1,10 @@
 import type { Span } from '@opentelemetry/api';
+import {
+  SEARCH_PINS_LIMIT,
+  ResponsePin,
+  toPinsRequest,
+  toResponsePins,
+} from './internal/search-pins';
 import { withSpan } from 'src/common/tracing/with-span';
 import { EmbeddingSide, raceEmbeddings } from './internal/embedding-race';
 import {
@@ -319,6 +325,10 @@ export type HybridSearchResult = SearchResponse & {
   nameClaim?: NameClaim;
   crisisPinned?: string[];
   crisisPinsFailed?: true;
+  /** v2 only. Present only when asked with `withPins`. */
+  pins?: ResponsePin[];
+  /** v2 only, internal. The pins were asked for and the read failed. */
+  pinsFailed?: true;
   /** v2 only, internal. Present when the hits are one per service. */
   groupedBy?: 'service';
 };
@@ -389,6 +399,8 @@ type HybridSearchOptions = {
    */
   groupBy?: 'service' | 'location';
   followersPerService?: number;
+  /** v2 only. Also read a pin for every located location of the kept set, in the same call. */
+  withPins?: boolean;
   needScores?: NeedScore[];
   crisisPins?: CrisisPins;
   /**
@@ -838,6 +850,8 @@ export class HybridSearchService {
       crisisPinned,
       crisisPinsFailed,
       dedupeInfo,
+      pinsRequest,
+      pinsGroupKeyOfDoc,
     } = await withSpan('hybrid.prepare', async (span) => {
       const prepared = await this.prepareHybridSearch(options, {
         rank: true,
@@ -867,6 +881,9 @@ export class HybridSearchService {
         >
       >
     >;
+    const pinsPromise = pinsRequest
+      ? this.readResponsePins(pinsRequest, pinsGroupKeyOfDoc)
+      : Promise.resolve(undefined);
     const data: Resp = await this.metrics.observeDownstream(
       'elasticsearch',
       'hybrid_search',
@@ -940,6 +957,7 @@ export class HybridSearchService {
 
     const { counts: needCounts, failed: needCountsFailed } =
       await needCountsPromise;
+    const pins = await pinsPromise;
 
     return {
       search: {
@@ -975,7 +993,30 @@ export class HybridSearchService {
       ...(crisisPinned ? { crisisPinned } : {}),
       ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
       ...(dedupeInfo ? { groupedBy: 'service' as const } : {}),
+      ...(pins ? { pins } : {}),
+      ...(pinsRequest && !pins ? { pinsFailed: true as const } : {}),
     };
+  }
+
+  /** Never rejects: a failed read gives no pins, and the page still answers. */
+  private async readResponsePins(
+    request: SearchRequest,
+    groupKeyOfDoc?: ReadonlyMap<string, string>,
+  ): Promise<ResponsePin[] | undefined> {
+    try {
+      const data = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_response_pins',
+        () =>
+          this.elasticsearchService.search<
+            SearchSource & { sune_needs?: string[] }
+          >(request),
+      );
+      return toResponsePins(data, groupKeyOfDoc);
+    } catch (error) {
+      this.logger.warn(`Response pins skipped: ${(error as Error).message}`);
+      return undefined;
+    }
   }
 
   private readMatchedNeeds(fields: unknown): string[] {
@@ -1786,29 +1827,28 @@ export class HybridSearchService {
     }
     let pinsAtDocumentGrain = false;
     let groupKeyOfDoc: Map<string, string> | undefined;
-    if (allCopies && dedupeInfo && fusedIds !== undefined) {
-      const info = dedupeInfo;
-      const publicKeys = new Map<string, string>();
-      fusedIds = [
-        ...new Set(
-          fusedIds.flatMap((id) => {
-            const key = info.keyOfDoc.get(id);
-            if (key === undefined) return [id];
-            const expanded = (info.copiesByKey.get(key) ?? [id]).slice(
-              0,
-              PINS_PER_GROUP,
-            );
-            const publicKey = publicGroupKey(
-              options.headers['x-tenant-id'],
-              key,
-            );
-            for (const doc of expanded) publicKeys.set(doc, publicKey);
-            return expanded;
-          }),
-        ),
-      ];
-      groupKeyOfDoc = publicKeys;
-      pinsAtDocumentGrain = true;
+    const wantsResponsePins = options.withPins === true && !allCopies;
+    let responsePins:
+      { ids: string[]; groupKeyOfDoc?: Map<string, string> } | undefined;
+    if (
+      dedupeInfo &&
+      fusedIds !== undefined &&
+      (allCopies || wantsResponsePins)
+    ) {
+      const expanded = this.expandToCopies(
+        fusedIds,
+        dedupeInfo,
+        options.headers['x-tenant-id'],
+      );
+      if (allCopies) {
+        fusedIds = expanded.ids;
+        groupKeyOfDoc = expanded.groupKeyOfDoc;
+        pinsAtDocumentGrain = true;
+      } else {
+        responsePins = expanded;
+      }
+    } else if (wantsResponsePins && fusedIds !== undefined) {
+      responsePins = { ids: fusedIds };
     }
 
     let window: { from: number; size: number } | undefined;
@@ -1872,6 +1912,40 @@ export class HybridSearchService {
       selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
       v2,
     });
+
+    const pinsRequest = wantsResponsePins
+      ? toPinsRequest(
+          this.buildHybridQuery({
+            index,
+            preference,
+            queryStr,
+            queryVector,
+            predicted: predictedTaxonomies,
+            filters: baseFilters,
+            coords,
+            distance: distance ?? 0,
+            page: 1,
+            limit: SEARCH_PINS_LIMIT,
+            aggs: {},
+            pinnedMode:
+              !queryStr.trim() && responsePins !== undefined
+                ? 'ignore'
+                : rankingPinnedMode,
+            sort,
+            extraShould: needShould,
+            wordRarity,
+            keyword,
+            fusedIds: responsePins?.ids ?? fusedIds,
+            orderedByFusion: false,
+            fusionOnlyOrders: !queryStr.trim(),
+            gatedPinnedIds: fusedIds === undefined ? gatedPinnedIds : [],
+            selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
+            v2,
+          }),
+          v2,
+          true,
+        )
+      : undefined;
 
     const countCodes = options.countCodes ?? [];
     const countRequest: SearchRequest | undefined =
@@ -1953,7 +2027,45 @@ export class HybridSearchService {
       ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
       ...(dedupeInfo ? { dedupeInfo } : {}),
       ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}),
+      ...(pinsRequest
+        ? {
+            pinsRequest,
+            ...(responsePins?.groupKeyOfDoc
+              ? { pinsGroupKeyOfDoc: responsePins.groupKeyOfDoc }
+              : {}),
+          }
+        : {}),
     };
+  }
+
+  /**
+   * The pin grain of a folded search: each kept service becomes up to
+   * `PINS_PER_GROUP` of its locations, all under the group key of the service.
+   */
+  private expandToCopies(
+    keptIds: string[],
+    info: NonNullable<
+      Awaited<ReturnType<typeof this.prepareHybridSearch>>['dedupeInfo']
+    >,
+    tenantId: string,
+  ): { ids: string[]; groupKeyOfDoc: Map<string, string> } {
+    const publicKeys = new Map<string, string>();
+    const ids = [
+      ...new Set(
+        keptIds.flatMap((id) => {
+          const key = info.keyOfDoc.get(id);
+          if (key === undefined) return [id];
+          const expanded = (info.copiesByKey.get(key) ?? [id]).slice(
+            0,
+            PINS_PER_GROUP,
+          );
+          const publicKey = publicGroupKey(tenantId, key);
+          for (const doc of expanded) publicKeys.set(doc, publicKey);
+          return expanded;
+        }),
+      ),
+    ];
+    return { ids, groupKeyOfDoc: publicKeys };
   }
 
   private hybridSourceExcludes() {
