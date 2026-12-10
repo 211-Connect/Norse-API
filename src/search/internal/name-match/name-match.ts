@@ -415,6 +415,19 @@ export function serviceLift(words: string[], list: NameHits): string[] {
   return fits.slice(0, LIFT.max).map((h) => h.id);
 }
 
+/**
+ * A search with a clear need lifts only the named services that also match
+ * that need. `needKeys` is undefined when the search has no clear need (an
+ * organization-name search): then the whole lift stays.
+ */
+export function liftMatchingNeed(
+  lift: string[],
+  needKeys: ReadonlySet<string> | undefined,
+  keyOf: (id: string) => string,
+): string[] {
+  return needKeys ? lift.filter((id) => needKeys.has(keyOf(id))) : lift;
+}
+
 /** The query words a name match reads; empty: there is no name to look for. */
 export const nameWords = (words: string[]): string[] =>
   queryTokens(words).length > 0 ? words : [];
