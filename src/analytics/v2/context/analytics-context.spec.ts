@@ -18,6 +18,7 @@ const NORSE_HEADERS: Record<string, string> = {
   'x-utm-source': 'caf%C3%A9',
   'x-referrer-host': 'www.google.com',
   'x-bot-verdict': 'allow',
+  'x-user-coords': '-120.5059,46.6021',
   'x-search-id': SEARCH_ID,
   'x-rank': '3',
   'x-parent-request-id': PARENT_ID,
@@ -53,6 +54,7 @@ describe('readAnalyticsContext', () => {
       utmSource: 'café',
       referrerHost: 'www.google.com',
       botVerdict: 'allow',
+      userCoords: [-120.51, 46.6],
       searchId: SEARCH_ID,
       rank: 3,
       parentRequestId: PARENT_ID,
@@ -74,6 +76,7 @@ describe('readAnalyticsContext', () => {
       utmSource: null,
       referrerHost: null,
       botVerdict: null,
+      userCoords: null,
     });
   });
 
@@ -132,6 +135,7 @@ describe('readAnalyticsContext', () => {
       utmSource: null,
       referrerHost: null,
       botVerdict: null,
+      userCoords: null,
       searchId: null,
       rank: null,
       parentRequestId: null,
@@ -156,6 +160,10 @@ describe('readAnalyticsContext', () => {
       ['x-referrer-host', '10.0.0.5'],
       ['x-referrer-host', 'x'.repeat(254)],
       ['x-bot-verdict', 'maybe'],
+      ['x-user-coords', '46.6,-200'],
+      ['x-user-coords', '-120.5'],
+      ['x-user-coords', '-120.5, 46.6'],
+      ['x-user-coords', '1e2,3'],
       ['x-search-id', V4_UUID],
       ['x-search-id', 'abc'],
       ['x-parent-request-id', V4_UUID],

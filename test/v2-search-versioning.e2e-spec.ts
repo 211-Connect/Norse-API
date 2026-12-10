@@ -28,6 +28,7 @@ import {
   markNotStorable,
 } from 'src/common/interceptors/cdn-cache-control.interceptor';
 import { SetCdnCacheTTL } from 'src/common/decorators/cdn-cache-ttl.decorator';
+import { SearchEventService } from 'src/analytics/v2/events/search-event.service';
 import { ONE_HOUR } from 'src/common/const/one-hour';
 import { UsageMetricsService } from 'src/metrics/usage-metrics.service';
 import { V2SearchController } from 'src/v2/search/v2-search.controller';
@@ -99,6 +100,10 @@ describe('v2 search versioning (e2e)', () => {
         {
           provide: UsageMetricsService,
           useValue: { recordSearchRequest: jest.fn() },
+        },
+        {
+          provide: SearchEventService,
+          useValue: { recordV2: jest.fn() },
         },
         {
           provide: ConfigService,
