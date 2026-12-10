@@ -53,14 +53,15 @@ describe('selectGatedPinnedIds', () => {
           { id: 'a', score: 9 },
         ],
         10,
+        0.85,
       ),
     ).toEqual(['c', 'a', 'b']);
   });
 
   it('uses the default fraction', () => {
-    expect(PINNED_GATE_FRACTION).toBe(0.85);
-    expect(selectGatedPinnedIds([{ id: 'a', score: 8.5 }], 10)).toEqual(['a']);
-    expect(selectGatedPinnedIds([{ id: 'a', score: 8.4 }], 10)).toEqual([]);
+    expect(PINNED_GATE_FRACTION).toBe(0.955);
+    expect(selectGatedPinnedIds([{ id: 'a', score: 9.6 }], 10)).toEqual(['a']);
+    expect(selectGatedPinnedIds([{ id: 'a', score: 9.5 }], 10)).toEqual([]);
   });
 
   it('honours a custom fraction', () => {
