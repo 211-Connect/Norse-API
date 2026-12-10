@@ -73,6 +73,7 @@ export type QuestionImportance = 'critical' | 'high' | 'medium' | 'low';
 export type QuestionReason =
   | 'emergency_band'
   | 'urgency_unsure'
+  | 'urgency_inferred'
   | 'no_need'
   | 'area_only'
   | 'area_confirmed'
@@ -180,6 +181,12 @@ export interface SearchCounts {
    *   the count failed). Every option is kept, without a count.
    */
   by_code: Record<string, number> | null;
+  /**
+   * Services of the cut population tagged U-1 or U-2 (`sune_urgency_weights`).
+   * Absent or `null`: not counted (no urgency question was asked for, or the
+   * count failed). The urgency question needs `0 < urgent < total`.
+   */
+  urgent?: number | null;
 }
 export interface FinalizeInput {
   counts: SearchCounts;
