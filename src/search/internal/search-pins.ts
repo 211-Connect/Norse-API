@@ -18,6 +18,7 @@ export const SEARCH_PINS_LIMIT = 10_000;
 export const toPinsRequest = (
   request: SearchRequest,
   withServiceId = false,
+  withNeeds = false,
 ): SearchRequest => {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { aggs, _source_excludes, ...rest } = request;
@@ -32,6 +33,7 @@ export const toPinsRequest = (
     },
     _source: [
       ...(withServiceId ? ['service_id'] : []),
+      ...(withNeeds ? ['sune_needs'] : []),
       'service_at_location_id',
       'name',
       'location.point',
@@ -84,3 +86,40 @@ export const toPinsResponse = (
 
   return { total, truncated: total > SEARCH_PINS_LIMIT || isCountCut, pins };
 };
+
+export type ResponsePin = {
+  id: string;
+  lat: number;
+  lng: number;
+  name: string | null;
+  group_key?: string;
+  needs: string[];
+};
+
+/**
+ * The pins of a search response: one compact entry for every located location
+ * of the kept set. `needs` are the need codes the location is tagged with, so a
+ * caller can show one need tab without a request.
+ */
+export const toResponsePins = (
+  data: EsSearchResponse<SearchSource & { sune_needs?: string[] }>,
+  groupKeyOfDoc?: ReadonlyMap<string, string>,
+): ResponsePin[] =>
+  data.hits.hits.flatMap((hit): ResponsePin[] => {
+    const point = SearchUtilsService.parseLocationPoint(
+      hit._source?.location?.point,
+    );
+    if (!point) return [];
+    const groupKey = groupKeyOfDoc?.get(hit._id as string);
+    const needs = hit._source?.sune_needs;
+    return [
+      {
+        id: hit._id as string,
+        lat: point.lat,
+        lng: point.lon,
+        name: hit._source?.name ?? null,
+        ...(groupKey === undefined ? {} : { group_key: groupKey }),
+        needs: Array.isArray(needs) ? needs : [],
+      },
+    ];
+  });

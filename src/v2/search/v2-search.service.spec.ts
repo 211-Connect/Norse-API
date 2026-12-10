@@ -4553,6 +4553,47 @@ describe('V2SearchService group_by', () => {
     expect(arg.query).not.toHaveProperty('followers_per_service');
   });
 
+  it('asks searchHybrid for pins with include_pins=true and returns them, not marking the answer', async () => {
+    const pins = [{ id: 'a', lat: 1, lng: 2, needs: ['N-FOD'] }];
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue({ ...grouped(), pins }),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', include_pins: 'true' } as never),
+    });
+    const arg = searchHybrid.mock.calls[0][0];
+    expect(arg.withPins).toBe(true);
+    expect(arg.query).not.toHaveProperty('include_pins');
+    expect(response.pins).toEqual(pins);
+  });
+
+  it('sends no pins and does not ask for them by default', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('withPins');
+    expect(response).not.toHaveProperty('pins');
+  });
+
+  it('does not store the answer when the pin read failed', async () => {
+    const { service } = build({
+      search: jest
+        .fn()
+        .mockResolvedValue({ ...grouped(), pinsFailed: true as const }),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', include_pins: 'true' } as never),
+    });
+    expect(response).not.toHaveProperty('pinsFailed');
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+
   it('leaves followersPerService out of searchHybrid when the caller sends none', async () => {
     const { service, searchHybrid } = build({
       search: jest.fn().mockResolvedValue(grouped()),

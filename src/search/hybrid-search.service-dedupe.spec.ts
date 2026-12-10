@@ -40,7 +40,8 @@ type Doc = {
   meters?: number;
   content?: string;
   lang?: string;
-  point?: { lat: number; lon: number };
+  point?: [number, number] | null;
+  needs?: string[];
 };
 
 const BASE_DOCS: Record<string, Doc> = {
@@ -102,6 +103,10 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     r._source === false &&
     !('sort' in r) &&
     JSON.stringify(r.query).includes('facets.languages.keyword');
+  const isPinsRequest = (r: any) =>
+    r.size === 10000 &&
+    Array.isArray(r._source) &&
+    r._source.includes('location.point');
   const isCount = (r: any) => r.size === 0 && r.aggs?.need_counts;
   const isCrisis = (r: any) =>
     r.size === 100 && JSON.stringify(r.query).includes('"RP-1500"');
@@ -189,6 +194,27 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
             hits: wanted
               .filter((id) => DOCS[id]?.lang === picked)
               .map((id) => ({ _id: id })),
+          },
+        });
+      }
+      if (isPinsRequest(req)) {
+        const all: string[] = req.query.bool.must[0].bool.filter.find(
+          (f: any) => f.ids,
+        ).ids.values;
+        return Promise.resolve({
+          hits: {
+            total: { value: all.length, relation: 'eq' },
+            hits: all
+              .filter((id) => DOCS[id]?.point !== null)
+              .map((id) => ({
+                _id: id,
+                _source: {
+                  ...sourceOf(id, true),
+                  name: `Name of ${id}`,
+                  sune_needs: DOCS[id]?.needs ?? [],
+                  location: { point: DOCS[id]?.point ?? [-87.6, 41.9] },
+                },
+              })),
           },
         });
       }
@@ -1155,6 +1181,80 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       await run({ relevance_cutoff: 'on' });
 
       expect(requests.filter(isNarrow)).toHaveLength(0);
+    });
+  });
+
+  describe('pins in the response', () => {
+    const keyOf = (key: string) => publicGroupKey('tenant-a', key);
+    const pinIds = (response: any): string[] =>
+      response.pins.map((p: any) => p.id);
+
+    it('sends no pins and no extra read unless asked', async () => {
+      const response = await run({ coords: COORDS });
+      expect(response.pins).toBeUndefined();
+      expect(requests.some(isPinsRequest)).toBe(false);
+    });
+
+    it('holds the same ids as the pins request of the same search', async () => {
+      universe = [];
+      const g = addGroup('G', 4, 100);
+      const [solo] = addGroup('H', 1, 100);
+      keyword = [...g, solo];
+      vector = [];
+      const { request } = await service.buildPinsRequest(
+        options({ coords: COORDS }),
+      );
+      const expected = (request.query as any).bool.filter.find(
+        (f: any) => f.ids,
+      ).ids.values as string[];
+
+      const response = await run({ coords: COORDS }, { withPins: true });
+
+      expect(pinIds(response).sort()).toEqual([...expected].sort());
+      expect(pinIds(response).length).toBeGreaterThan(
+        response.search.hits.hits.filter((h: any) => !h.folded).length - 1,
+      );
+    });
+
+    it('gives each pin a point and the group key of its hit', async () => {
+      universe = [];
+      const g = addGroup('G', 3, 100);
+      keyword = g;
+      vector = [];
+      DOCS.G0.point = [-122.3, 47.6];
+      DOCS.G0.needs = ['N-FOD', 'N-FOD-01'];
+
+      const response = await run({ coords: COORDS }, { withPins: true });
+
+      const pin = response.pins.find((p: any) => p.id === 'G0');
+      expect(pin).toEqual({
+        id: 'G0',
+        lat: 47.6,
+        lng: -122.3,
+        name: 'Name of G0',
+        group_key: keyOf('G'),
+        needs: ['N-FOD', 'N-FOD-01'],
+      });
+    });
+
+    it('leaves out a location with no point', async () => {
+      universe = [];
+      const g = addGroup('G', 3, 100);
+      keyword = g;
+      vector = [];
+      DOCS.G1.point = null;
+
+      const response = await run({ coords: COORDS }, { withPins: true });
+
+      expect(pinIds(response)).not.toContain('G1');
+      expect(pinIds(response)).toContain('G0');
+    });
+
+    it('reads the page from the same kept set as before', async () => {
+      const plain = await run({ coords: COORDS });
+      const withPins = await run({ coords: COORDS }, { withPins: true });
+      expect(ids(withPins)).toEqual(ids(plain));
+      expect(withPins.search.hits.total).toEqual(plain.search.hits.total);
     });
   });
 

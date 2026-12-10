@@ -576,6 +576,7 @@ export class V2SearchService {
       town,
       group_by,
       followers_per_service,
+      include_pins,
       ...v1Fields
     } = withTown(this.withCutoffDefault(dto, searchConfig), resolution);
     /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -798,6 +799,7 @@ export class V2SearchService {
         town,
         group_by,
         followers_per_service,
+        include_pins,
         ...v1Fields
       } = query;
       /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -819,6 +821,7 @@ export class V2SearchService {
         ...(followers_per_service !== undefined && {
           followersPerService: followers_per_service,
         }),
+        ...(include_pins === 'true' && { withPins: true }),
         ...(selectedNeeds.length > 0 && { selectedNeeds }),
         body,
         ...(orgWords.length > 0 && { nameWords: orgWords }),
@@ -1020,6 +1023,8 @@ export class V2SearchService {
       crisisPinned,
       crisisPinsFailed,
       groupedBy: firstGroupedBy,
+      pins,
+      pinsFailed,
       ...firstResponse
     } = first;
 
@@ -1070,6 +1075,7 @@ export class V2SearchService {
               } as SearchResourcesQueryDto,
               needScores: [],
               selectedNeeds: undefined,
+              withPins: false,
               countCodes: clarifyDecision.count_codes,
             },
             headers,
@@ -1155,6 +1161,7 @@ export class V2SearchService {
     const result: V2SearchResponseDto = {
       ...response,
       grouped_by: groupedBy ?? 'location',
+      ...(pins && { pins: weak && callerNeeds.length === 0 ? [] : pins }),
       weak_match: weak,
       ...(resolved && { resolved_location: resolved }),
       ...locationFields(dto, resolution),
@@ -1194,6 +1201,7 @@ export class V2SearchService {
       nameFailed ||
       partial ||
       crisisPinsFailed === true ||
+      pinsFailed === true ||
       resolution?.failed === true;
     return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
