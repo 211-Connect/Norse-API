@@ -1782,23 +1782,35 @@ export class HybridSearchService {
       if (
         this.pinLocalityEnabled &&
         (sort ?? 'relevance') === 'relevance' &&
-        coords !== undefined &&
-        coords.length === 2 &&
         farCandidates.length > 0
       ) {
-        const meters = await this.fetchPinMeters(
-          { index, preference },
-          baseFilters,
-          farCandidates,
-          coords,
-        );
-        fusedIds = demoteFarPins({
-          ordered: fusedIds,
-          crisisIds,
-          pinIds: farCandidates,
-          meters,
-          radiusMiles: distance ?? 0,
-        });
+        let meters: Map<string, number> | undefined;
+        let radiusMiles = distance ?? 0;
+        if (coords !== undefined && coords.length === 2) {
+          meters = await this.fetchPinMeters(
+            { index, preference },
+            baseFilters,
+            farCandidates,
+            coords,
+          );
+        } else if (outlines) {
+          radiusMiles = options.area?.distance ?? 0;
+          meters = await this.fetchPinOutlineMeters(
+            { index, preference },
+            baseFilters,
+            farCandidates,
+            outlines,
+          );
+        }
+        if (meters) {
+          fusedIds = demoteFarPins({
+            ordered: fusedIds,
+            crisisIds,
+            pinIds: farCandidates,
+            meters,
+            radiusMiles,
+          });
+        }
       }
     }
     let pinsAtDocumentGrain = false;
@@ -3252,6 +3264,46 @@ export class HybridSearchService {
       return meters;
     } catch (error) {
       this.logger.warn(`pin distance failed: ${(error as Error).message}`);
+      return new Map();
+    }
+  }
+
+  private async fetchPinOutlineMeters(
+    args: { index: string; preference: string },
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    outlines: ReachGeometry[],
+  ): Promise<Map<string, number>> {
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_pin_outline_point',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            _source: ['location.point'],
+            track_total_hits: false,
+            query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
+          }),
+      );
+      const meters = new Map<string, number>();
+      for (const hit of response.hits.hits) {
+        const point = lonLatOf(
+          (hit._source as { location?: { point?: unknown } } | undefined)
+            ?.location?.point,
+        );
+        if (hit._id !== undefined && point) {
+          meters.set(
+            hit._id,
+            milesToOutlines(point, outlines) * METERS_PER_MILE,
+          );
+        }
+      }
+      return meters;
+    } catch (error) {
+      this.logger.warn(`pin outline read failed: ${(error as Error).message}`);
       return new Map();
     }
   }

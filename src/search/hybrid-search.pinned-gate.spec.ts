@@ -78,6 +78,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   let keywordMode: 'ok' | 'reject' | 'timed-out' | 'shard-failed';
   let pinMeters: number | 'reject' | undefined;
   let pinLocality: string | undefined;
+  let pinPoint: { lat: number; lon: number } | 'reject' | undefined;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -117,6 +118,19 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
           return Promise.reject(new Error('geo down'));
         return Promise.resolve({
           hits: { hits: [{ _id: 'p1', sort: [pinMeters] }] },
+        });
+      }
+      if (
+        pinPoint !== undefined &&
+        pinDistanceIds?.length === 1 &&
+        pinDistanceIds[0] === 'p1' &&
+        !req.sort
+      ) {
+        if (pinPoint === 'reject') return Promise.reject(new Error('es down'));
+        return Promise.resolve({
+          hits: {
+            hits: [{ _id: 'p1', _source: { location: { point: pinPoint } } }],
+          },
         });
       }
       if (isGate(req)) {
@@ -337,6 +351,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     taxonomyGate = undefined;
     keywordMode = 'ok';
     pinMeters = undefined;
+    pinPoint = undefined;
     pinLocality = 'true';
     searchConfig = { pinned_resources_mode: 'boost' };
     await build();
@@ -440,6 +455,56 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     pinMeters = 'reject';
     await run({ coords: SEA });
     expect(mainRequest().query.pinned.ids[0]).toBe('p1');
+  });
+
+  describe('area search pin locality', () => {
+    const outline = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122.5, 47.2],
+          [-122.4, 47.2],
+          [-122.4, 47.3],
+          [-122.5, 47.3],
+          [-122.5, 47.2],
+        ],
+      ],
+    };
+    const area = {
+      regionIds: ['city:tacoma'],
+      distance: 0,
+      radiusMatch: 'located',
+      unlocated: 'virtual',
+      outlines: [outline],
+    };
+
+    it('A1. a pin far from the outline ranks 3rd behind two near results', async () => {
+      pinPoint = { lat: 49, lon: -122.45 };
+      await run({}, { area });
+      expect((mainRequest().query.pinned.ids as string[]).indexOf('p1')).toBe(
+        2,
+      );
+    });
+
+    it('A2. a pin inside the outline keeps rank 1', async () => {
+      pinPoint = { lat: 47.25, lon: -122.45 };
+      await run({}, { area });
+      expect(mainRequest().query.pinned.ids[0]).toBe('p1');
+    });
+
+    it('A3. the point read fails: the pin keeps rank 1', async () => {
+      pinPoint = 'reject';
+      await run({}, { area });
+      expect(mainRequest().query.pinned.ids[0]).toBe('p1');
+    });
+
+    it('A4. flag off: no point read and the pin keeps rank 1', async () => {
+      pinLocality = 'false';
+      await build();
+      pinPoint = { lat: 49, lon: -122.45 };
+      await run({}, { area });
+      expect(mainRequest().query.pinned.ids[0]).toBe('p1');
+    });
   });
 
   it('5b. v2 fused, mode top: no pinned sort tier; the gated id leads the fused order', async () => {
