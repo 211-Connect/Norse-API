@@ -53,6 +53,7 @@ import {
   nameHit,
   nameTypoClauses,
   serviceLift,
+  liftMatchingNeed,
 } from './internal/name-match/name-match';
 import { EmbeddingResponse, Aggregations } from './types';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -3002,12 +3003,27 @@ export class HybridSearchService {
               vector: vectorList,
             }
           : undefined;
+      const rawLift = args.nameWords?.length
+        ? serviceLift(args.nameWords, names)
+        : [];
+      const keyById = new Map<string, string>();
+      for (const list of rankedLists) {
+        for (const [id, key] of list.keys ?? []) keyById.set(id, key);
+      }
+      const hasClearNeed =
+        !needs.some((n) => n.picked) &&
+        needs.some((n) => n.tier === 'tier1' || n.tier === 'tier2');
+      const nameLift = liftMatchingNeed(
+        rawLift,
+        hasClearNeed
+          ? new Set((needList?.ids ?? []).map((id) => keyById.get(id) ?? id))
+          : undefined,
+        (id) => keyById.get(id) ?? id,
+      );
       if (args.dedupe) {
         const fused = await this.fuseByService({
           args,
-          nameLift: args.nameWords?.length
-            ? serviceLift(args.nameWords, names)
-            : [],
+          nameLift,
           filters,
           lists,
           weights,
@@ -3022,9 +3038,7 @@ export class HybridSearchService {
         });
         return { ...fused, judges, names, plan };
       }
-      const lift = args.nameWords?.length
-        ? serviceLift(args.nameWords, names)
-        : [];
+      const lift = nameLift;
       const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
       const liftedWeights =
         lift.length > 0 ? [...weights, nameLiftWeight] : weights;
