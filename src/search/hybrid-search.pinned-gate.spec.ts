@@ -162,7 +162,17 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
               top: {
                 hits: {
                   hits: [
-                    { _id: 'p1', _score: 9 },
+                    {
+                      _id: 'p1',
+                      _score: 9,
+                      ...(Array.isArray(
+                        req.aggs.pinned.aggs.top.top_hits._source,
+                      ) &&
+                        pinPoint !== undefined &&
+                        pinPoint !== 'reject' && {
+                          _source: { location: { point: pinPoint } },
+                        }),
+                    },
                     { _id: 'p2', _score: 3 },
                   ],
                 },
@@ -548,6 +558,38 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         await sorted({ area: { ...area, outlines: undefined } });
         expect(mainRequest().query.pinned.ids).toEqual(['b', 'a', 'c', 'd']);
       });
+    });
+
+    const pointReads = () =>
+      requests.filter(
+        (r: any) =>
+          r.size !== 0 &&
+          Array.isArray(r._source) &&
+          r._source.includes('location.point'),
+      );
+    const gatePinnedSource = () =>
+      gates()[0].aggs.pinned.aggs.top.top_hits._source;
+
+    it('A5. the gate reads the point: no second read, far pin 3rd', async () => {
+      pinPoint = { lat: 49, lon: -122.45 };
+      await run({}, { area });
+      expect(gatePinnedSource()).toEqual(['location.point']);
+      expect(pointReads()).toHaveLength(0);
+      expect((mainRequest().query.pinned.ids as string[]).indexOf('p1')).toBe(
+        2,
+      );
+    });
+
+    it('A6. without outlines the gate source is false', async () => {
+      await run({}, { area: { ...area, outlines: undefined } });
+      expect(gatePinnedSource()).toBe(false);
+    });
+
+    it('A7. a gated pin with no point is not read again and keeps rank 1', async () => {
+      pinPoint = 'reject';
+      await run({}, { area });
+      expect(pointReads()).toHaveLength(0);
+      expect(mainRequest().query.pinned.ids[0]).toBe('p1');
     });
 
     it('A4. flag off: no point read and the pin keeps rank 1', async () => {

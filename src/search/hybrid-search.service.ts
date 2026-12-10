@@ -370,6 +370,8 @@ type RankedList = {
   keys?: Map<string, string>;
 };
 
+type PinnedGate = { ids: string[]; outlineMeters?: Map<string, number> };
+
 type ServiceCopies = {
   docs: string[];
   meters: Map<string, number>;
@@ -1569,7 +1571,7 @@ export class HybridSearchService {
 
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
     // parallel with the need-boost top score and the fused order.
-    const gatePromise: Promise<string[]> = gateActive
+    const gatePromise: Promise<PinnedGate> = gateActive
       ? this.fetchPinnedGate({
           index,
           preference,
@@ -1579,8 +1581,9 @@ export class HybridSearchService {
           filters: [...baseFilters],
           wordRarity,
           keyword,
+          outlines,
         })
-      : Promise.resolve([]);
+      : Promise.resolve({ ids: [] });
 
     const crisisPins = options.crisisPins;
     const crisisKeys = new Map<string, string>();
@@ -1738,7 +1741,7 @@ export class HybridSearchService {
       }
     }
 
-    const gatedOnlyIds = await gatePromise;
+    const { ids: gatedOnlyIds, outlineMeters } = await gatePromise;
     const nameClaim =
       nameHits && (options.nameWords ?? []).length > 0
         ? claimName({
@@ -1799,12 +1802,18 @@ export class HybridSearchService {
           );
         } else if (outlines) {
           radiusMiles = options.area?.distance ?? 0;
-          meters = await this.fetchPinOutlineMeters(
-            { index, preference },
-            baseFilters,
-            farCandidates,
-            outlines,
-          );
+          const fromGate = new Set(gatedOnlyIds);
+          const missing = farCandidates.filter((id) => !fromGate.has(id));
+          meters = new Map(outlineMeters);
+          if (missing.length > 0) {
+            const read = await this.fetchPinOutlineMeters(
+              { index, preference },
+              baseFilters,
+              missing,
+              outlines,
+            );
+            for (const [id, value] of read) meters.set(id, value);
+          }
         }
         if (meters) {
           fusedIds = demoteFarPins({
@@ -4690,7 +4699,8 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     wordRarity: WordRarity;
     keyword: boolean;
-  }): Promise<string[]> {
+    outlines?: ReachGeometry[];
+  }): Promise<PinnedGate> {
     const {
       index,
       preference,
@@ -4700,6 +4710,7 @@ export class HybridSearchService {
       filters,
       wordRarity,
       keyword,
+      outlines,
     } = args;
     try {
       const innerBool: QueryDslQueryContainer = {
@@ -4746,7 +4757,10 @@ export class HybridSearchService {
                 filter: { term: { pinned: true } },
                 aggs: {
                   top: {
-                    top_hits: { size: PINNED_GATE_MAX_HITS, _source: false },
+                    top_hits: {
+                      size: PINNED_GATE_MAX_HITS,
+                      _source: outlines ? ['location.point'] : false,
+                    },
                   },
                 },
               },
@@ -4759,7 +4773,15 @@ export class HybridSearchService {
       );
 
       type GateAgg = {
-        top?: { hits?: { hits?: { _id?: string; _score?: number | null }[] } };
+        top?: {
+          hits?: {
+            hits?: {
+              _id?: string;
+              _score?: number | null;
+              _source?: { location?: { point?: unknown } };
+            }[];
+          };
+        };
       };
       const aggregations = response.aggregations as
         { pinned?: GateAgg; other?: GateAgg } | undefined;
@@ -4771,10 +4793,22 @@ export class HybridSearchService {
       this.logger.debug(
         `Pinned gate: pinned hits=${pinnedHits.length}, top other=${topOther}, gated=${gated.length}`,
       );
-      return gated;
+      if (!outlines) return { ids: gated };
+      const wanted = new Set(gated);
+      const outlineMeters = new Map<string, number>();
+      for (const hit of aggregations?.pinned?.top?.hits?.hits ?? []) {
+        const point = lonLatOf(hit._source?.location?.point);
+        if (hit._id !== undefined && wanted.has(hit._id) && point) {
+          outlineMeters.set(
+            hit._id,
+            milesToOutlines(point, outlines) * METERS_PER_MILE,
+          );
+        }
+      }
+      return { ids: gated, outlineMeters };
     } catch (error) {
       this.logger.warn(`Pinned gate skipped: ${(error as Error).message}`);
-      return [];
+      return { ids: [] };
     }
   }
 
