@@ -1990,6 +1990,10 @@
             "type": "number",
             "nullable": true,
             "description": "Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included."
+          },
+          "preselected": {
+            "type": "boolean",
+            "description": "Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs."
           }
         },
         "required": [

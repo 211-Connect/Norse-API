@@ -66,6 +66,8 @@ const toContractOption = (o: QuestionOption): ContractOption => ({
   parameter: o.parameter,
   value: o.value,
   results_count: o.results_count ?? null,
+  ...(o.preselected && { preselected: true }),
+  ...(o.urgency && { urgency: o.urgency }),
 });
 
 const toContractQuestion = (q: Question): ContractQuestion => ({

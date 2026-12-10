@@ -2,6 +2,7 @@ import { placementOf } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import {
+  isBroadenId,
   mentalHealthPlacement,
   noMatchQuestion,
   withMentalHealthOption,
@@ -9,7 +10,8 @@ import {
 import { TIER1_CODES } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 
-const ids = (d: ReturnType<typeof decide>) => d.candidates.map((q) => q.id);
+const ids = (d: ReturnType<typeof decide>) =>
+  d.candidates.map((q) => q.id).filter((id) => !isBroadenId(id));
 const opts = (d: ReturnType<typeof decide>, id: string) =>
   d.candidates.find((q) => q.id === id).options.map((o) => o.value);
 
@@ -364,7 +366,7 @@ describe('option shape (Decision 55)', () => {
     const q = d.candidates.find((c) => c.type === 'find_need');
     expect(q).toBeDefined();
     for (const o of q.options) {
-      expect(Object.keys(o)).toEqual([
+      expect(Object.keys(o).filter((k) => k !== 'urgency')).toEqual([
         'label',
         'description',
         'parameter',
@@ -607,7 +609,9 @@ describe('area questions', () => {
       req({ needs: ['N-HOU-02'] }),
       sig({ 'N-HOU-01': 0.5, 'N-HOU-03': 0.5, 'N-FOD-01': 0.4 }),
     );
-    const all = d.candidates.flatMap((q) => q.options.map((o) => o.value));
+    const all = d.candidates
+      .filter((q) => !isBroadenId(q.id))
+      .flatMap((q) => q.options.map((o) => o.value));
     expect(all.filter((c) => c.startsWith('N-HOU'))).toEqual([]);
   });
   it('confirmed Tier 1 plus confirmed child -> no area question', () => {
@@ -942,7 +946,8 @@ describe('need name: option label and area stem read needText', () => {
         sig({ [`${t1}-01`]: 0.3, [`${t1}-02`]: 0.2 }),
       );
       const q = d.candidates.find((c) => c.id === `area:${t1}`);
-      if (q) expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
+      if (q)
+        expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
     }
   });
   it('an unknown code falls back to the code', () => {
@@ -958,7 +963,7 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
   const rival = { 'N-FOD': 1000, 'N-HOU': 900, 'N-HEA': 800, [MHS]: 1 };
   const counts = { total: 5000, by_code: rival };
   const needQuestions = (d: ReturnType<typeof decide>) =>
-    d.candidates.filter((q) => q.type === 'find_need');
+    d.candidates.filter((q) => q.type === 'find_need' && !isBroadenId(q.id));
   const finalOptions = (
     d: ReturnType<typeof decide>,
     id: string,

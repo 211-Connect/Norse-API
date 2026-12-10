@@ -1,7 +1,7 @@
 import { ELIGIBILITY_CUTOFFS } from './eligibility-settings';
 import { Hotline } from './types';
 
-export const RULES_VERSION = 'rules-2026-12-01.1';
+export const RULES_VERSION = 'rules-2026-12-09.1';
 
 const TIER1_USE = 0.8;
 
@@ -48,6 +48,8 @@ export const STEMS = {
   notice:
     'These results may not match what you typed. Pick what you need below, or try different words.',
   spread: "Which kind of '{word}' do you mean?",
+  broaden: 'Looking for {area}? Add anything that fits:',
+  related: 'Do you also need help with any of these?',
   // The label of PHONE_LINE; localizeClarification translates it by this text.
   phoneLine: 'Call 211',
 };

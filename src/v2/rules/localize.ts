@@ -2,6 +2,7 @@ import { matchLocale } from '../../common/locales';
 import { LOCALE_TABLES } from './locales';
 import { STEMS } from './config';
 import { needText } from './need-text';
+import { tier1Of } from './sune';
 import { Clarification, Question, QuestionOption, RulesSignals } from './types';
 
 /** Languages with the full v2 features (Lucas 2026-11-20). Every other locale gets the danger question only. */
@@ -51,6 +52,7 @@ export function localizeClarification(
 
   const stemKeyOf = (q: Question): string | null => {
     if (q.id.startsWith('area:')) return 'area';
+    if (q.id.startsWith('broaden:')) return 'broaden';
     if (q.id === 'spread') return 'spread';
     for (const [k, en] of Object.entries(STEMS)) {
       if (en === q.stem) return k;
@@ -75,8 +77,11 @@ export function localizeClarification(
   const question = (q: Question): Question => {
     const key = stemKeyOf(q);
     let stem = text(table.stems, key);
-    if (stem && key === 'area') {
-      const t1 = q.id.slice('area:'.length);
+    if (stem && (key === 'area' || key === 'broaden')) {
+      const t1 =
+        key === 'area'
+          ? q.id.slice('area:'.length)
+          : tier1Of(q.id.slice('broaden:'.length));
       const area = text(table.needs, t1) ?? needText(t1).display;
       stem = stem.replace('{area}', () => area);
     }
