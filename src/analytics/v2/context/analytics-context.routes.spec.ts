@@ -29,6 +29,7 @@ import { AnalyticsRequestContext } from './analytics-context';
 import { AnalyticsContextMiddleware } from './analytics-context.middleware';
 import { ANALYTICS_CONTEXT_CONTROLLERS } from './analytics-context.routes';
 import { SearchEventService } from '../events/search-event.service';
+import { ResourceFetchEventService } from '../events/resource-fetch-event.service';
 
 // ESM-only, which ts-jest cannot load; ArcjetGuard is overridden below anyway.
 jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
@@ -71,6 +72,7 @@ describe('AnalyticsContextMiddleware routes (ISS-2921)', () => {
         { provide: ResourceService, useValue: {} },
         { provide: UsageMetricsService, useValue: {} },
         { provide: SearchEventService, useValue: {} },
+        { provide: ResourceFetchEventService, useValue: {} },
         { provide: ConfigService, useValue: { get: jest.fn() } },
         { provide: APP_INTERCEPTOR, useClass: ProbeInterceptor },
       ],

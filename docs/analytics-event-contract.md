@@ -61,6 +61,13 @@ The `search` event (`SearchFromApiEventDto`) is written by `GET /search` (v1) an
 - `userPlace`: where the visitor is, from `x-user-coords` (the browser location the visitor shared, sent by Norse, rounded to about 1 km): reverse-geocoded like `place`, giving only `zip`, `city`, `county` and `state`, never the point; `null` without the header or when nothing is found.
 - `null` for now: `widgetId`, `filters`, `cacheHits` (the cache flags live only on trace spans).
 
+The `resource_fetch` event (`ResourceFetchEventDto`) is written by `GET /resource/:id` through `ResourceFetchEventService` (same folder), from the controller once the lookup has settled. `GET /resource/original/:id` and the batch and titles routes give none.
+
+- `outcome`: `found` for a 200, `not_found` for a 404 (including a moved listing that answers with a redirect). Any other failure (a 400, e.g. no translation for the locale, or a 5xx) gives no event, like a failed search, so `error` is not produced for now. The outcome is the lookup's, not the final HTTP status: a later failure (e.g. in an interceptor) does not change it.
+- `serviceAtLocationId` is the id from the path, as asked for. An id longer than `ID_MAX_LENGTH` (anything typed into the path) gives no event; a legacy Mongo `_id` link still gives one.
+- `searchId` and `rank` come from `x-search-id` and `x-rank` (`req.analyticsContext`, read from any caller). A deep link has neither: both `null`. A `rank` without a valid `searchId` is dropped (`null`): a position means nothing without its search.
+- `eventId` and `requestId` are `req.id`. Norse's own jobs give no event, and the event is logged after the response, as for `search`.
+
 ## Events from Norse: `POST /analytics/v2/events`
 
 Norse posts the events Norse-API cannot see itself (ISS-2926): in M1 the cache-hit `search` (`SearchFromCacheEventDto`, built in Norse by ISS-2927); in M2 browser events. Code: `src/analytics/v2/ingest/`. Not in the OpenAPI document (`@ApiExcludeController`): Norse keeps its own types.

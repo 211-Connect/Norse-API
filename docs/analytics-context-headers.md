@@ -19,7 +19,7 @@ The Envoy gateway removes any `x-connect211-*` header the caller sent, then sets
 | `x-bot-verdict`         | `norse-web` only | `botVerdict`                   |
 | `x-user-coords`         | `norse-web` only | `userPlace` on `search`        |
 | `x-search-id`           | any caller       | `searchId` on `resource_fetch` |
-| `x-rank`                | any caller       | `rank`                         |
+| `x-rank`                | any caller       | `rank` (null without a search) |
 | `x-parent-request-id`   | any caller       | `parentRequestId` on `search`  |
 | `x-refinement-type`     | any caller       | `refinementType`               |
 
@@ -32,24 +32,24 @@ The Envoy gateway removes any `x-connect211-*` header the caller sent, then sets
 
 A header that fails its check is stored as `null` and logged at debug level. The request is never rejected. Missing or blank means missing, not invalid.
 
-| Header                                  | Check                                                                                                                                                |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `x-connect211-consumer`, `x-session-id` | 1-128 characters                                                                                                                                     |
-| `x-surface`                             | `website` or `widget`                                                                                                                                |
-| `x-website-id`                          | a UUID (the tenant's Umami website), lower-cased                                                                                                     |
+| Header                                  | Check                                                                                                                                                                                                      |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x-connect211-consumer`, `x-session-id` | 1-128 characters                                                                                                                                                                                           |
+| `x-surface`                             | `website` or `widget`                                                                                                                                                                                      |
+| `x-website-id`                          | a UUID (the tenant's Umami website), lower-cased                                                                                                                                                           |
 | `x-utm-source`                          | always percent-encoded by Norse: `decodeURIComponent`, then trimmed, 1-100 characters; a value that fails to decode or holds NUL (`%00`, refused by Postgres) is `null`; other control characters are kept |
-| `x-referrer-host`                       | a lower-cased hostname (letters, digits, `-`, `_`), no scheme, path or port, no IPv4 or IPv6 address, at most 253 characters                                      |
-| `x-bot-verdict`                         | `BOT_VERDICTS`: `allow`, `bot`, `challenge`, `error`                                                                                                 |
-| `x-user-coords`                         | `longitude,latitude` as plain decimals in range, rounded to 2 decimals (about 1 km); only reverse-geocoded to zip, city, county and state, never stored |
-| `x-search-id`, `x-parent-request-id`    | a UUIDv7, lower-cased (the event contract requires v7; Norse-API issues only v7)                                                                     |
-| `x-rank`                                | an integer from 1 to 2147483647 (Postgres `int4`)                                                                                                    |
-| `x-refinement-type`                     | `REFINEMENT_TYPES`: `next_page`, `refine`, `widened_distance`, `answered_questions`                                                                  |
+| `x-referrer-host`                       | a lower-cased hostname (letters, digits, `-`, `_`), no scheme, path or port, no IPv4 or IPv6 address, at most 253 characters                                                                               |
+| `x-bot-verdict`                         | `BOT_VERDICTS`: `allow`, `bot`, `challenge`, `error`                                                                                                                                                       |
+| `x-user-coords`                         | `longitude,latitude` as plain decimals in range, rounded to 2 decimals (about 1 km); only reverse-geocoded to zip, city, county and state, never stored                                                    |
+| `x-search-id`, `x-parent-request-id`    | a UUIDv7, lower-cased (the event contract requires v7; Norse-API issues only v7)                                                                                                                           |
+| `x-rank`                                | an integer from 1 to 2147483647 (Postgres `int4`)                                                                                                                                                          |
+| `x-refinement-type`                     | `REFINEMENT_TYPES`: `next_page`, `refine`, `widened_distance`, `answered_questions`                                                                                                                        |
 
 The two lists live in the event contract (`src/analytics/contract/analytics-event.constants.ts`), which checks the same values (`@IsIn`). A new verdict or refinement type starts in Norse; add it there in the same change, or Norse-API stores `null`.
 
 ## Routes
 
-Every route of the controllers in `ANALYTICS_CONTEXT_CONTROLLERS` (`analytics-context.routes.ts`: `SearchController`, `V2SearchController`, `ResourceController`), applied in `AppModule.configure`; the events use it on `GET /search` (v1, v2) and `GET /resource/:id` (and `original/:id`). Other controllers have no `req.analyticsContext`, except `POST /analytics/v2/events` (ISS-2926): its `NorseWebGuard` reads the same context, refuses (`403`) any caller that is not trusted, and sets `req.analyticsContext`. See docs/analytics-event-contract.md.
+Every route of the controllers in `ANALYTICS_CONTEXT_CONTROLLERS` (`analytics-context.routes.ts`: `SearchController`, `V2SearchController`, `ResourceController`), applied in `AppModule.configure`; the events use it on `GET /search` (v1, v2) and `GET /resource/:id` (ISS-2925; `original/:id` gets the context but gives no event). Other controllers have no `req.analyticsContext`, except `POST /analytics/v2/events` (ISS-2926): its `NorseWebGuard` reads the same context, refuses (`403`) any caller that is not trusted, and sets `req.analyticsContext`. See docs/analytics-event-contract.md.
 
 ## Without the gateway (development)
 
