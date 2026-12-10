@@ -555,9 +555,9 @@ describe('two Tier 1 needs in the text: one which-kind question each, the most u
     });
     expect(fin(req(), s)).toEqual(['area:N-HOU', 'area:N-FOD']);
   });
-  it('live "baby formula and somewhere to live": housing has a kind in use, so food is asked', () => {
+  it('live "baby formula and somewhere to live": housing has a kind in use, so food is asked, then the housing guess is shown', () => {
     const s = sig({ 'N-HOU': 0.98, 'N-HOU-04': 0.97, 'N-FOD': 0.9 });
-    expect(fin(req(), s)).toEqual(['area:N-FOD']);
+    expect(fin(req(), s)).toEqual(['area:N-FOD', 'broaden:N-HOU-04']);
   });
   it('after the caller answers (needs set), the next need is asked', () => {
     expect(ids(decide(req({ needs: ['N-FOD-01'] }), sig(both)))).toEqual([

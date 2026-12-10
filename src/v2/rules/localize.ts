@@ -52,7 +52,8 @@ export function localizeClarification(
 
   const stemKeyOf = (q: Question): string | null => {
     if (q.id.startsWith('area:')) return 'area';
-    if (q.id.startsWith('broaden:')) return 'broaden';
+    if (q.id.startsWith('broaden:'))
+      return q.reason === 'broaden_areas' ? 'broadenAreas' : 'broaden';
     if (q.id === 'spread') return 'spread';
     for (const [k, en] of Object.entries(STEMS)) {
       if (en === q.stem) return k;
