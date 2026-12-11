@@ -430,6 +430,9 @@ function withStrippedNeeds(
   full: ClassifyResult,
   stripped: ClassifyResult,
 ): ClassifyResult {
+  if (full.signals.emergency?.status !== 'ok') {
+    return stripped.signals.emergency?.status === 'ok' ? stripped : full;
+  }
   if (stripped.signals.needs.status !== 'ok') return full;
   return {
     ...full,
