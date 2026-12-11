@@ -893,6 +893,46 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         );
         expect(fusedIds().indexOf('e')).toBeLessThan(3);
       });
+
+      describe('the name lift filter with a clear need', () => {
+        const nameOnly = (needWeights: Record<string, number>) => {
+          eligibilityDocs = {};
+          overrides = {
+            keyword: ['x1', 'x2', 'e'],
+            vector: ['x1', 'x2'],
+            taxonomy: [],
+            need: [],
+            keywordSource: { e: { ...bailey, sune_need_weights: needWeights } },
+          };
+        };
+        const searchWith = (needScores: unknown[]) =>
+          run(
+            { query: 'boushay house' },
+            {
+              needScores,
+              eligibility: { values: [] },
+              nameWords: ['boushay', 'house'],
+            },
+          );
+
+        it('a service tagged with another need loses the lift', async () => {
+          nameOnly({ 'N-HOU-01': 0.95 });
+          await searchWith(FOD_NEED);
+          expect(fusedIds().indexOf('e')).toBe(2);
+        });
+
+        it('a service tagged with the clear need keeps the lift', async () => {
+          nameOnly({ 'N-FOD-01': 0.95 });
+          await searchWith(FOD_NEED);
+          expect(fusedIds()[0]).toBe('e');
+        });
+
+        it('after a pick the filter is off: the service tagged with another need keeps the lift', async () => {
+          nameOnly({ 'N-HOU-01': 0.95 });
+          await searchWith([{ ...FOD_NEED[0], picked: true }]);
+          expect(fusedIds()[0]).toBe('e');
+        });
+      });
     });
 
     it("a failed field read keeps today's order, warns and marks degraded", async () => {
