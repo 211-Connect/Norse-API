@@ -39,7 +39,10 @@ import { V2SearchResponseDto } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
-import { SearchClassificationClient } from './search-classification.client';
+import {
+  ClassifyResult,
+  SearchClassificationClient,
+} from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
@@ -405,6 +408,36 @@ function modelInputText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
+const QUICK_TOWN_WAIT_MS = 300;
+
+async function quickTownWithin(
+  quick: Promise<QuickTown | undefined>,
+  ms: number,
+): Promise<QuickTown | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([quick, slow]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The full-text read keeps the emergency and urgency; the stripped read gives the needs. A failed stripped read leaves the full-text result whole. */
+function withStrippedNeeds(
+  full: ClassifyResult,
+  stripped: ClassifyResult,
+): ClassifyResult {
+  if (stripped.signals.needs.status !== 'ok') return full;
+  return {
+    ...full,
+    scores: stripped.scores,
+    signals: { ...full.signals, needs: stripped.signals.needs },
+  };
+}
+
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
@@ -533,7 +566,7 @@ export class V2SearchService {
         text,
         modelInput: modelInputText(
           text,
-          await townRun.quick,
+          await quickTownWithin(townRun.quick, QUICK_TOWN_WAIT_MS),
           headers['accept-language'] || 'en',
         ),
         searchConfig,
@@ -622,11 +655,17 @@ export class V2SearchService {
       : tenantAiClassification(searchConfig);
     const classified = hasText
       ? await withSpan('v2.classify', async (classifySpan) => {
-          const result = await this.classifier.classify(
-            cutWholeCharacters(modelText(modelInput), CLASSIFY_MAX_TEXT_LENGTH),
-            headers['x-tenant-id'],
-            aiClassification,
-          );
+          const read = (input: string) =>
+            this.classifier.classify(
+              cutWholeCharacters(modelText(input), CLASSIFY_MAX_TEXT_LENGTH),
+              headers['x-tenant-id'],
+              aiClassification,
+            );
+          const [full, stripped] = await Promise.all([
+            read(text),
+            modelInput === text ? undefined : read(modelInput),
+          ]);
+          const result = stripped ? withStrippedNeeds(full, stripped) : full;
           // Classify never throws; error signals mark a failed call.
           classifySpan.setAttribute(
             'v2.classify.failed',
@@ -854,7 +893,7 @@ export class V2SearchService {
       text,
       modelInput: modelInputText(
         text,
-        await townRun.quick,
+        await quickTownWithin(townRun.quick, QUICK_TOWN_WAIT_MS),
         headers['accept-language'] || 'en',
       ),
       searchConfig,
