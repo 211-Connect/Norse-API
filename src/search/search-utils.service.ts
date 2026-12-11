@@ -319,6 +319,9 @@ export class SearchUtilsService {
     const should: QueryDslQueryContainer[] = [
       ...inRegions('location.point'),
       ...inRegions(SERVICE_AREA_CORE),
+      // TODO(ISS-2954): remove this fallback and the `ignore_unmapped` above once
+      // no index has a document with `service_area` but no `service_area_core`.
+      // Until then every Region costs a third outline read on each area search.
       {
         bool: {
           must_not: [{ exists: { field: SERVICE_AREA_CORE } }],
