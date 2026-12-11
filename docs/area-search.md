@@ -222,8 +222,8 @@ behavior — when:
 
 A hit never widens to a larger Region: a city without a place Region does not
 become its county. The lookup runs once per geocoder cache miss and is cached
-with the hit (`geocode:forward:v2:…`, 7 days). A failed lookup leaves the
-hit a point rather than failing the geocode. OpenCage hits get no
+with the hit (`geocode:forward:v3:…`, 7 days). A failed lookup leaves the
+hit a point rather than failing the geocode, and that reply is not cached. OpenCage hits get no
 `region_id`.
 
 ## Printable directories
