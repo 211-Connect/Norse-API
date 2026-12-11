@@ -35,3 +35,36 @@ describe('HybridSearchService.earlyTownSignals', () => {
     });
   });
 });
+
+describe('HybridSearchService.townWordSignals', () => {
+  const run = (self: object, text = 'food in Tacoma') =>
+    HybridSearchService.prototype.townWordSignals.call(self, {
+      headers: { 'x-tenant-id': 't1', 'accept-language': 'en' },
+      query: { query: text },
+      rankingVersion: 'v2',
+    } as never);
+
+  it('returns the cached word counts without starting the early stage', async () => {
+    const getWordRarity = jest.fn().mockResolvedValue(rarity);
+    const self = {
+      resolveHybridIndex: jest.fn().mockResolvedValue('idx'),
+      getWordRarity,
+    };
+    expect(await run(self)).toEqual({ wordDocs: { transit: 40 } });
+    expect(getWordRarity).toHaveBeenCalledWith(
+      'idx',
+      't1',
+      'en',
+      'food in Tacoma',
+      expect.any(String),
+    );
+  });
+
+  it('has no word counts when the read fails', async () => {
+    const self = {
+      resolveHybridIndex: jest.fn().mockRejectedValue(new Error('down')),
+      getWordRarity: jest.fn(),
+    };
+    expect(await run(self)).toEqual({ wordDocs: null });
+  });
+});

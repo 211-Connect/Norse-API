@@ -1093,6 +1093,36 @@ export class HybridSearchService {
   }
 
   /**
+   * Counts only, for a request that cannot start the early stage (an area
+   * search): the cached tenant document count per content word. Never rejects.
+   */
+  async townWordSignals(
+    options: HybridSearchOptions,
+  ): Promise<EarlyTownSignals> {
+    try {
+      const { headers, query: q } = options;
+      const tenantId = headers['x-tenant-id'];
+      const lang = headers['accept-language'] || 'en';
+      const queryStr = typeof q.query === 'string' ? q.query : String(q.query);
+      const index = await this.resolveHybridIndex(tenantId, lang);
+      const preference = shardPreference(
+        'hybrid',
+        `${tenantId}|${lang}|${queryStr}`,
+      );
+      const rarity = await this.getWordRarity(
+        index,
+        tenantId,
+        lang,
+        queryStr,
+        preference,
+      );
+      return { wordDocs: rarity?.docs ?? null };
+    } catch {
+      return { wordDocs: null };
+    }
+  }
+
+  /**
    * Stage 1 of prepareHybridSearch: everything that depends only on the
    * request and the query vector, never on classify or the rules. The keyword
    * list starts when word rarity resolves, the vector list and the taxonomy
