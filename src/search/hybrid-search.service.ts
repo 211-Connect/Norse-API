@@ -1692,7 +1692,12 @@ export class HybridSearchService {
           }
         }
       }
-      if (nearestStrict && queryStr.trim() && fusedOrder.scores) {
+      if (
+        nearestStrict &&
+        cutMode !== 'never' &&
+        queryStr.trim() &&
+        fusedOrder.scores
+      ) {
         const keep = new Set(
           floorByTopScore({
             ids: fusedIds ?? [],

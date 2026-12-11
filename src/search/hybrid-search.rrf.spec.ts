@@ -1077,6 +1077,17 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(fusedIds()[0]).toBe('b');
     });
 
+    it('cut never with sort=distance and a point: the strong-match floor does not apply', async () => {
+      overrides = {};
+      await run(
+        { coords: [-93.1, 44.9], distance: 25, sort: 'distance' },
+        { fusionPlanFor: planOf(0.25, 'never') },
+      );
+      const ids = mainRequest().query.bool.filter.find((f: any) => f.ids).ids
+        .values;
+      expect([...ids].sort()).toEqual([...FUSED].sort());
+    });
+
     it('cut never: no cut is applied or reported', async () => {
       (service as any).runClassifyIndependentStage.mockRestore();
       const response = await run(
