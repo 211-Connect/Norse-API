@@ -318,6 +318,23 @@ describe('SearchEventService', () => {
       });
     });
 
+    it.each([
+      [{ crisis: 'yes', urgency: 'U-2' }, 'U-0'],
+      [{ crisis: 'no', urgency: 'U-2' }, 'U-2'],
+      [{ crisis: 'declined', urgency: 'U-2' }, 'U-2'],
+      [{ crisis: 'unanswered' }, null],
+    ] as const)('crisis %j records urgency %s', async (answer, urgency) => {
+      const event = await logged((req) =>
+        service.recordV2(req, {
+          acceptLanguage: 'en',
+          query: { ...V2_QUERY, ...answer },
+          response,
+          startedAt: Date.now(),
+        }),
+      );
+      expect(event.request.urgency).toBe(urgency);
+    });
+
     it('stores what v2 returned unchanged, and passes the contract', async () => {
       const event = await logged((req) =>
         service.recordV2(req, {

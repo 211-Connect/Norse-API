@@ -224,7 +224,7 @@ export class SearchFromApiEventDto extends SearchEventDto {
     type: SearchRequestDto,
     nullable: true,
     description:
-      'v2 needs, passed_needs and urgency parameters as sent; null on v1.',
+      'v2 needs, passed_needs and urgency as the engine read them (passed_needs = not_needed and passed_needs; crisis=yes is urgency U-0); null on v1.',
   })
   @IsOptional()
   @ValidateNested()
