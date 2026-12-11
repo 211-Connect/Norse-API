@@ -2612,7 +2612,6 @@ export class HybridSearchService {
           nameLiftWeight: RRF_SERVICE_NAME_LIST_WEIGHT * textWeight,
           itemWeights,
           rankedLists,
-          needIds: needList?.ids,
           distance: args.distance,
           outlines: args.outlines,
           outlineBandMiles: args.outlineBandMiles ?? 0,
@@ -2688,7 +2687,6 @@ export class HybridSearchService {
             const milesById = new Map<string, number>(
               proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
             );
-            const needKeys = new Set(needList?.ids ?? []);
             const nearer = (scored: { id: string; score: number }[]) =>
               orderByDistanceScore({
                 order: scored.map((e) => e.id),
@@ -2697,7 +2695,6 @@ export class HybridSearchService {
                 ),
                 miles: milesById,
                 weight: FUSION_DISTANCE_WEIGHT_EXACT,
-                needKeys,
               });
             ordered = nearer(keptScored);
             claimOrder =
@@ -2765,7 +2762,6 @@ export class HybridSearchService {
     weights: number[];
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
-    needIds?: string[];
     distance: number | undefined;
     outlines?: ReachGeometry[];
     outlineBandMiles?: number;
@@ -2785,7 +2781,6 @@ export class HybridSearchService {
       weights,
       itemWeights,
       rankedLists,
-      needIds,
       distance,
       nameLift,
       nameLiftWeight,
@@ -2871,7 +2866,6 @@ export class HybridSearchService {
             relevance: scoreOfKey,
             miles: milesByKey,
             weight: FUSION_DISTANCE_WEIGHT_EXACT,
-            needKeys: new Set((needIds ?? []).map(keyOf)),
           });
         } catch (error) {
           this.logger.warn(
@@ -2936,7 +2930,6 @@ export class HybridSearchService {
             miles: regionMiles,
             bandMiles: outlineBandMiles ?? 0,
             weight: FUSION_DISTANCE_WEIGHT_REGION,
-            needKeys: new Set((needIds ?? []).map(keyOf)),
           })
         : orderByRegion({
             order: orderedKeys,

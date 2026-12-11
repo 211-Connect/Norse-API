@@ -1,4 +1,4 @@
-export const FUSION_DISTANCE_WEIGHT_EXACT = 0.5;
+export const FUSION_DISTANCE_WEIGHT_EXACT = 1;
 export const FUSION_DISTANCE_WEIGHT_REGION = 0.25;
 const NEAR_COUNT = 5;
 const MIN_NEAR_MILES = 0.5;
@@ -6,7 +6,6 @@ const MAX_NEAR_MILES = 50;
 const SCALE_FACTOR = 4;
 const MIN_SCALE_MILES = 1;
 const NO_POINT_SCORE = 0.5;
-const RELEVANT_SHARE = 0.3;
 
 export function densityScaleMiles(miles: readonly number[]): number {
   const sorted = miles.filter(Number.isFinite).sort((a, b) => a - b);
@@ -24,10 +23,8 @@ export function orderByDistanceScore(input: {
   relevance: ReadonlyMap<string, number>;
   miles: ReadonlyMap<string, number | undefined>;
   weight: number;
-  needKeys?: ReadonlySet<string>;
-  guard?: boolean;
 }): string[] {
-  const { order, relevance, miles, weight, needKeys, guard = true } = input;
+  const { order, relevance, miles, weight } = input;
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
   const scale = densityScaleMiles(
     order.flatMap((key) => {
@@ -41,8 +38,7 @@ export function orderByDistanceScore(input: {
     const share = (relevance.get(key) ?? 0) / top;
     const d = miles.get(key);
     const near = d === undefined ? NO_POINT_SCORE : distanceScore(d, scale);
-    const relevant = share >= RELEVANT_SHARE || needKeys?.has(key) === true;
-    score.set(key, share + weight * near * (!guard || relevant ? 1 : share));
+    score.set(key, share * (1 + weight * near));
   }
   return [...order].sort(
     (a, b) =>

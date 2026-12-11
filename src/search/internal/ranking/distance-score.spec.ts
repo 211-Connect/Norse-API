@@ -1,6 +1,7 @@
 import {
   densityScaleMiles,
   distanceScore,
+  FUSION_DISTANCE_WEIGHT_EXACT,
   orderByDistanceScore,
 } from './distance-score';
 
@@ -70,40 +71,40 @@ describe('orderByDistanceScore', () => {
     });
     expect(order.indexOf('strong')).toBeLessThan(order.indexOf('weak'));
   });
-  it('scales the distance term of an unrelated row by its relevance share', () => {
-    const args = {
+  const topFar = (nearShare: number) =>
+    orderByDistanceScore({
+      ...withFillers({ topFar: 1, near: nearShare }, [
+        ['topFar', 40],
+        ['near', 0.5],
+      ]),
+      weight: FUSION_DISTANCE_WEIGHT_EXACT,
+    });
+  it('lets a near row pass a far top row only above half its relevance (weight 1)', () => {
+    expect(topFar(0.6).indexOf('near')).toBeLessThan(
+      topFar(0.6).indexOf('topFar'),
+    );
+    expect(topFar(0.4).indexOf('topFar')).toBeLessThan(
+      topFar(0.4).indexOf('near'),
+    );
+  });
+  it('keeps an unrelated near row below a relevant far row at any weight', () => {
+    const order = orderByDistanceScore({
       ...withFillers({ relevantFar: 1, unrelatedNear: 0.2 }, [
         ['relevantFar', 40],
         ['unrelatedNear', 0.5],
       ]),
-      weight: 2,
-    };
-    const guarded = orderByDistanceScore({ ...args, guard: true });
-    const plain = orderByDistanceScore({ ...args, guard: false });
-    expect(guarded.indexOf('relevantFar')).toBeLessThan(
-      guarded.indexOf('unrelatedNear'),
-    );
-    expect(plain.indexOf('unrelatedNear')).toBeLessThan(
-      plain.indexOf('relevantFar'),
+      weight: 3,
+    });
+    expect(order.indexOf('relevantFar')).toBeLessThan(
+      order.indexOf('unrelatedNear'),
     );
   });
-  it('gives a need-list row the full distance term even with low relevance', () => {
-    const args = {
-      ...withFillers({ top: 1, needNear: 0.2 }, [
-        ['top', 40],
-        ['needNear', 0.5],
-      ]),
-      weight: 2,
-    };
-    const without = orderByDistanceScore(args);
-    const withNeed = orderByDistanceScore({
-      ...args,
-      needKeys: new Set(['needNear']),
+  it('keeps a row with no relevance last however near it is', () => {
+    const order = orderByDistanceScore({
+      ...withFillers({ zero: 0 }, [['zero', 0]]),
+      weight: FUSION_DISTANCE_WEIGHT_EXACT,
     });
-    expect(withNeed.indexOf('needNear')).toBeLessThan(
-      without.indexOf('needNear'),
-    );
-    expect(withNeed.indexOf('needNear')).toBeLessThan(withNeed.indexOf('top'));
+    expect(order[order.length - 1]).toBe('zero');
   });
   it('gives a row with no point half the distance term and keeps relevance order for ties', () => {
     const order = orderByDistanceScore({

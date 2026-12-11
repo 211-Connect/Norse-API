@@ -187,15 +187,14 @@ export function orderByRegionHybrid(input: {
   miles: ReadonlyMap<string, number | undefined>;
   bandMiles: number;
   weight: number;
-  needKeys?: ReadonlySet<string>;
 }): string[] {
-  const { order, relevance, miles, bandMiles, weight, needKeys } = input;
+  const { order, relevance, miles, bandMiles, weight } = input;
   const inBand = (key: string) => {
     const d = miles.get(key);
     return bandMiles <= 0 || d === undefined || d <= bandMiles;
   };
   const rank = (keys: string[]) =>
-    orderByDistanceScore({ order: keys, relevance, miles, weight, needKeys });
+    orderByDistanceScore({ order: keys, relevance, miles, weight });
   return [
     ...rank(order.filter(inBand)),
     ...rank(order.filter((k) => !inBand(k))),
