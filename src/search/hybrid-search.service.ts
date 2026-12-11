@@ -1401,6 +1401,7 @@ export class HybridSearchService {
       gateActive,
       wordRarity,
       keyword,
+      cutoffRequested,
       probeCut,
       fusedCut,
       fuseEligible,
@@ -1694,6 +1695,7 @@ export class HybridSearchService {
       }
       if (
         nearestStrict &&
+        cutoffRequested &&
         cutMode !== 'never' &&
         queryStr.trim() &&
         fusedOrder.scores

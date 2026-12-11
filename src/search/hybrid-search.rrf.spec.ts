@@ -1088,6 +1088,30 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect([...ids].sort()).toEqual([...FUSED].sort());
     });
 
+    describe('sort=distance with a point: the strong-match floor follows the relevance cut', () => {
+      const NEAREST = { coords: [-93.1, 44.9], distance: 25, sort: 'distance' };
+      const keptIds = () =>
+        mainRequest().query.bool.filter.find((f: any) => f.ids).ids.values;
+
+      beforeEach(() => {
+        overrides = {
+          keyword: ['b', 'a', 'c', 'd'],
+          vector: ['b', 'a'],
+          taxonomy: ['b'],
+        };
+      });
+
+      it('cut on: a service far below the top fused score drops out', async () => {
+        await run({ ...NEAREST, relevance_cutoff: 'on' });
+        expect(keptIds()).not.toContain('d');
+      });
+
+      it('cut off: the floor does not apply and the weak service stays', async () => {
+        await run(NEAREST);
+        expect([...keptIds()].sort()).toEqual([...FUSED].sort());
+      });
+    });
+
     it('cut never: no cut is applied or reported', async () => {
       (service as any).runClassifyIndependentStage.mockRestore();
       const response = await run(
