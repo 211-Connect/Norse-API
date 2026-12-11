@@ -418,10 +418,10 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     it('D1. three gated copies of one service take one slot; the next service follows', async () => {
       const same = rent('Rent Assistance', 'St Vincent de Paul District');
       gatePinned = [
-        { _id: 'p1', _score: 9, _source: same },
-        { _id: 'p1b', _score: 8.9, _source: same },
-        { _id: 'p1c', _score: 8.8, _source: same },
-        { _id: 'p2', _score: 8.7, _source: rent('Eviction Help', 'Legal Aid') },
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'p1b', _score: 9.8, _source: same },
+        { _id: 'p1c', _score: 9.7, _source: same },
+        { _id: 'p2', _score: 9.6, _source: rent('Eviction Help', 'Legal Aid') },
       ];
       await run({}, { groupBy: 'service' });
       const ids = mainRequest().query.pinned.ids as string[];
@@ -432,8 +432,8 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
 
     it('D2. two services with different service ids keep their own slots', async () => {
       gatePinned = [
-        { _id: 'p1', _score: 9, _source: rent('A', 'Org', 's1') },
-        { _id: 'p2', _score: 8.9, _source: rent('B', 'Org', 's2') },
+        { _id: 'p1', _score: 9.9, _source: rent('A', 'Org', 's1') },
+        { _id: 'p2', _score: 9.8, _source: rent('B', 'Org', 's2') },
       ];
       await run({}, { groupBy: 'service' });
       expect((mainRequest().query.pinned.ids as string[]).slice(0, 2)).toEqual([
@@ -445,9 +445,9 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     it('D3. without service grouping, two copies of one service still take one pin slot', async () => {
       const same = rent('Rent Assistance', 'St Vincent de Paul District');
       gatePinned = [
-        { _id: 'p1', _score: 9, _source: same },
-        { _id: 'p1b', _score: 8.9, _source: same },
-        { _id: 'p2', _score: 8.7, _source: rent('Eviction Help', 'Legal Aid') },
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'p1b', _score: 9.8, _source: same },
+        { _id: 'p2', _score: 9.6, _source: rent('Eviction Help', 'Legal Aid') },
       ];
       await run();
       const ids = mainRequest().query.pinned.ids as string[];
