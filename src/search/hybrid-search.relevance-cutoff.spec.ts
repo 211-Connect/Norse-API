@@ -830,37 +830,63 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
     });
   });
 
-  describe('a facet filter narrows the kept set after the cut', () => {
+  describe('a facet filter and the cut', () => {
     const facets = { focus_population: 'Single Women' };
     const facetClause = (r: any) =>
       JSON.stringify(r.query ?? r).includes('Single Women');
+    const cacheKeys = () =>
+      (
+        (service as any).requestCacheService.getOrSet as jest.Mock
+      ).mock.calls.map((c) => c[0] as string);
+    const runV2 = async (filters: Record<string, string>) => {
+      await build();
+      return service.searchHybrid({
+        headers,
+        query: { ...baseQuery, relevance_cutoff: 'on', filters },
+        rankingVersion: 'v2',
+        fusedCutoff: false,
+      } as any);
+    };
 
-    it('runs the probe without the facet filter', async () => {
+    it('v1: the probe keeps the facet filter, as before', async () => {
       await run({ filters: facets });
 
       const probes = requests.filter(isProbe);
       expect(probes.length).toBeGreaterThan(0);
+      expect(probes.every(facetClause)).toBe(true);
+    });
+
+    it('v1: the probe cache key keeps the facet filter, as before', async () => {
+      await run({ filters: facets });
+      const withFacet = cacheKeys();
+      await run({ filters: {} });
+      const withoutFacet = cacheKeys();
+
+      expect(withFacet.length).toBeGreaterThan(0);
+      expect(withFacet).not.toEqual(withoutFacet);
+    });
+
+    it('v2: runs the probe without the facet filter', async () => {
+      await runV2(facets);
+
+      const probes = requests.filter((r) => isProbe(r) && r.size !== 100);
+      expect(probes.length).toBeGreaterThan(0);
       expect(probes.some(facetClause)).toBe(false);
     });
 
-    it('applies the facet filter and the kept ids on the main request', async () => {
-      await run({ filters: facets });
+    it('v2: applies the facet filter and the kept ids on the main request', async () => {
+      await runV2(facets);
 
       const main = JSON.stringify(mainRequest());
       expect(main).toContain('Single Women');
       expect(main).toContain('"ids"');
     });
 
-    it('keys the probe cache without the facet filter', async () => {
-      const keysOf = async (filters: Record<string, string>) => {
-        await run({ filters });
-        const getOrSet = (service as any).requestCacheService
-          .getOrSet as jest.Mock;
-        return getOrSet.mock.calls.map((c) => c[0]);
-      };
-
-      const withFacet = await keysOf(facets);
-      const withoutFacet = await keysOf({});
+    it('v2: keys the probe cache without the facet filter', async () => {
+      await runV2(facets);
+      const withFacet = cacheKeys();
+      await runV2({});
+      const withoutFacet = cacheKeys();
 
       expect(withFacet.length).toBeGreaterThan(0);
       expect(withFacet).toEqual(withoutFacet);

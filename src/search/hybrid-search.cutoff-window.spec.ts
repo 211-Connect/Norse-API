@@ -53,11 +53,17 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   let requests: any[];
   let mode: Mode;
   let flag: boolean | undefined;
+  let narrowKeeps: string[] = [];
 
   const isList = (r: any) =>
     (r._source === false || Array.isArray(r._source?.includes)) &&
     r.size === 100 &&
     !Array.isArray(r.sort);
+  const isNarrow = (r: any) =>
+    r._source === false &&
+    r.track_total_hits === false &&
+    r.size !== 100 &&
+    r.query?.bool?.filter?.some?.((f: any) => f.ids);
   const isCrisis = (r: any) =>
     isList(r) && JSON.stringify(r.query).includes('"RP-1500"');
   const kindOf = (r: any) =>
@@ -85,6 +91,11 @@ describe('HybridSearchService, fused-window relevance cut', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (isNarrow(req)) {
+        return Promise.resolve({
+          hits: { hits: narrowKeeps.map((id) => ({ _id: id })) },
+        });
+      }
       if (isCrisis(req)) {
         return Promise.resolve({
           hits: { hits: [{ _id: 'x1', _score: 0.5 }, { _id: 'x2' }] },
@@ -210,6 +221,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   beforeEach(async () => {
     mode = 'ok';
     flag = true;
+    narrowKeeps = [];
     await build();
   });
 
@@ -253,6 +265,27 @@ describe('HybridSearchService, fused-window relevance cut', () => {
 
     expect(probeRequests()).toHaveLength(0);
     expect(mainRequest().query.pinned.ids).toEqual(['x1', 'x2', ...STRONG_IDS]);
+  });
+
+  it('b2) a facet filter that empties the kept set keeps the crisis pins', async () => {
+    narrowKeeps = [];
+    await run(
+      { relevance_cutoff: 'on', filters: { languages: 'Spanish' } },
+      { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
+    );
+
+    const main = mainRequest();
+    expect(main.query.pinned.ids).toEqual(['x1', 'x2']);
+    expect(JSON.stringify(main.query)).not.toContain('"ids":{"values":[]}');
+  });
+
+  it('b3) a facet filter that empties the kept set with no pins leaves an empty page', async () => {
+    narrowKeeps = [];
+    await run({ relevance_cutoff: 'on', filters: { languages: 'Spanish' } });
+
+    expect(JSON.stringify(mainRequest().query)).toContain(
+      '"ids":{"values":[]}',
+    );
   });
 
   it('c) fusedCutoff false: the probe runs and nothing is cut by list scores', async () => {

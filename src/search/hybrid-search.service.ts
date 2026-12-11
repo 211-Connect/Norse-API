@@ -1274,7 +1274,7 @@ export class HybridSearchService {
     // The relevance cut runs on the search without its facet filters, then the
     // facet filters narrow the kept set, so a facet count equals the results
     // after a click.
-    const cutFilters = buildScopeFilters({});
+    const cutFilters = buildScopeFilters(v2 ? {} : filters);
     const baseFilters = buildScopeFilters(filters);
     const facetGroups = SearchUtilsService.buildFacetFilterGroups(
       filters,
@@ -1599,7 +1599,7 @@ export class HybridSearchService {
     const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
-        filters: {},
+        ...(v2 && { filters: {} }),
         pinnedMode,
         rankingVersion: v2 ? 'v2' : 'v1',
         needs,
@@ -1747,6 +1747,7 @@ export class HybridSearchService {
         ? FOLLOWERS_PER_GROUP_REGION
         : FOLLOWERS_PER_GROUP_ADDRESS,
     );
+    let keptSetEmpty = false;
     let judges: Judges | undefined;
     let nearby: 'some' | 'none' | undefined;
     let probeFallback = false;
@@ -1858,7 +1859,7 @@ export class HybridSearchService {
             matching.has(id) || promotedIds.has(id);
           fusedIds = fusedIds.map(promote).filter(survives);
           claimOrder = claimOrder?.map(promote).filter(survives);
-          if (fusedIds.length === 0) baseFilters.push({ ids: { values: [] } });
+          keptSetEmpty = fusedIds.length === 0;
         }
       }
       // The weak-match test needs the keyword judge; without it no weak match.
@@ -1954,6 +1955,9 @@ export class HybridSearchService {
           radiusMiles: distance ?? 0,
         });
       }
+    }
+    if (keptSetEmpty && fusedIds?.length === 0) {
+      baseFilters.push({ ids: { values: [] } });
     }
     let pinsAtDocumentGrain = false;
     let groupKeyOfDoc: Map<string, string> | undefined;
