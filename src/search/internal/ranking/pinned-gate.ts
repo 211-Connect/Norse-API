@@ -6,8 +6,8 @@
 
 import type { PinnedResourcesMode } from '../../../cms-config/types';
 
-/** Fraction of the best non-pinned relevance score a pinned service must reach to lead (v2). Lucas 2026-11-18: 0.85 (wa211, 38 queries: 6 queries lift, 7 services). */
-export const PINNED_GATE_FRACTION = 0.85;
+/** Fraction of the best non-pinned score (distance included) a pinned service must reach to lead (v2). Lucas 2026-12-09 option B: 0.955 (was 0.85); wa211, 38 queries x 3 towns: 10 searches lift, none far. Margins are thin: Bellingham Pasco 0.954, SVdP Seattle 0.967. */
+export const PINNED_GATE_FRACTION = 0.955;
 /** Max pinned hits the gate request reads (top_hits size limit is 100). */
 export const PINNED_GATE_MAX_HITS = 100;
 /** Constant added to gated pinned services on the summed path so they lead; real hybrid scores stay far below it. */
@@ -123,4 +123,24 @@ export function demoteFarPins(args: {
     ...farInOrder,
     ...rest.slice(FAR_PIN_AFTER_NEAR),
   ];
+}
+
+/**
+ * One pin slot per service: keeps the first id of each service key, in order.
+ * An id with no known key keeps its own slot. An id in `keep` is never dropped
+ * (crisis pins have their own selection) but still claims its service key.
+ */
+export function foldPinsByService(
+  ids: string[],
+  keyOf: (id: string) => string | undefined,
+  keep: ReadonlySet<string> = new Set(),
+): string[] {
+  const seen = new Set<string>();
+  return ids.filter((id) => {
+    const key = keyOf(id);
+    if (key === undefined) return true;
+    const first = !seen.has(key);
+    seen.add(key);
+    return first || keep.has(id);
+  });
 }

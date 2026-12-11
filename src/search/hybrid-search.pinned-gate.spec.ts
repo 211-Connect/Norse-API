@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
 import * as nameMatch from './internal/name-match/name-match';
+import { SERVICE_KEY_SOURCE } from './internal/ranking/service-dedupe';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -78,6 +79,8 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   let keywordMode: 'ok' | 'reject' | 'timed-out' | 'shard-failed';
   let pinMeters: number | 'reject' | undefined;
   let pinLocality: string | undefined;
+  let keywordSources: Record<string, any>;
+  let gatePinned: { _id: string; _score: number; _source?: unknown }[];
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -128,10 +131,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
             pinned: {
               top: {
                 hits: {
-                  hits: [
-                    { _id: 'p1', _score: 9 },
-                    { _id: 'p2', _score: 3 },
-                  ],
+                  hits: gatePinned,
                 },
               },
             },
@@ -152,7 +152,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
             hits: {
               hits: KEYWORD.map((id) => ({
                 _id: id,
-                _source: KEYWORD_SOURCES[id],
+                _source: keywordSources[id],
               })),
             },
           });
@@ -332,12 +332,17 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
 
   beforeEach(async () => {
     mode = 'ok';
+    keywordSources = KEYWORD_SOURCES;
     gateMode = 'ok';
     enabled = undefined;
     taxonomyGate = undefined;
     keywordMode = 'ok';
     pinMeters = undefined;
     pinLocality = 'true';
+    gatePinned = [
+      { _id: 'p1', _score: 9.7 },
+      { _id: 'p2', _score: 3 },
+    ];
     searchConfig = { pinned_resources_mode: 'boost' };
     await build();
   });
@@ -365,11 +370,14 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     expect(JSON.stringify(main)).not.toContain('"boost":10000');
   });
 
-  it('3. v2 boost with coords: one geo-free gate request; only the gated pinned service leads', async () => {
+  it('3. v2 boost with coords: one gate request with the main query distance functions; only the gated pinned service leads', async () => {
     await run({ coords: SEA });
     expect(gates()).toHaveLength(1);
     const gate = gates()[0];
-    expect(JSON.stringify(gate.query)).not.toContain('gauss');
+    const fns = gate.query.function_score.functions;
+    const gauss = fns.find((f: any) => f.gauss)?.gauss['location.point'];
+    expect(gauss.origin).toEqual({ lat: SEA[1], lon: SEA[0] });
+    expect(fns.some((f: any) => f.filter?.bool?.must_not)).toBe(true);
     expect(JSON.stringify(gate.query)).not.toContain('"pinned":true');
     // Fusion runs with coords too: the gated id leads the kept set, and the
     // organic query has no scoring clause (every kept doc is pinned).
@@ -379,6 +387,11 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     expect(priorityFn(main)).toBe(false);
     expect(JSON.stringify(main.query)).not.toContain('10000');
     expect(pinnedSortTier(main)).toBe(false);
+  });
+
+  it('3b. v2 without coords: the gate request has no distance function', async () => {
+    await run();
+    expect(JSON.stringify(gates()[0].query)).not.toContain('gauss');
   });
 
   it('4. v2 top with coords: the gate replaces the pinned sort tiers', async () => {
@@ -396,6 +409,94 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     await run();
     expect(gates()).toHaveLength(1);
     expect(mainRequest().query.pinned.ids).toEqual(['p1', 'b', 'a', 'c', 'd']);
+  });
+
+  describe('one pin slot per service (K-DUPPIN)', () => {
+    const rent = (name: string, org: string, id?: string) => ({
+      service_id: id,
+      service: { name, summary: 'Help with rent' },
+      organization: { name: org },
+    });
+
+    it('D1. three gated copies of one service take one slot; the next service follows', async () => {
+      const same = rent('Rent Assistance', 'St Vincent de Paul District');
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'p1b', _score: 9.8, _source: same },
+        { _id: 'p1c', _score: 9.7, _source: same },
+        { _id: 'p2', _score: 9.6, _source: rent('Eviction Help', 'Legal Aid') },
+      ];
+      await run({}, { groupBy: 'service' });
+      const ids = mainRequest().query.pinned.ids as string[];
+      expect(ids.slice(0, 2)).toEqual(['p1', 'p2']);
+      expect(ids).not.toContain('p1b');
+      expect(ids).not.toContain('p1c');
+    });
+
+    it('D2. two services with different service ids keep their own slots', async () => {
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: rent('A', 'Org', 's1') },
+        { _id: 'p2', _score: 9.8, _source: rent('B', 'Org', 's2') },
+      ];
+      await run({}, { groupBy: 'service' });
+      expect((mainRequest().query.pinned.ids as string[]).slice(0, 2)).toEqual([
+        'p1',
+        'p2',
+      ]);
+    });
+
+    it('D3. without service grouping, two copies of one service still take one pin slot', async () => {
+      const same = rent('Rent Assistance', 'St Vincent de Paul District');
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'p1b', _score: 9.8, _source: same },
+        { _id: 'p2', _score: 9.6, _source: rent('Eviction Help', 'Legal Aid') },
+      ];
+      await run();
+      const ids = mainRequest().query.pinned.ids as string[];
+      expect(ids.slice(0, 2)).toEqual(['p1', 'p2']);
+      expect(ids).not.toContain('p1b');
+    });
+
+    it('D3b. without service grouping, a folded pinned copy that is also a list hit ranks by its own fused score', async () => {
+      const same = rent('Rent Assistance', 'St Vincent de Paul District');
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'b', _score: 9.8, _source: same },
+        { _id: 'p2', _score: 9.6, _source: rent('Eviction Help', 'Legal Aid') },
+      ];
+      await run();
+      expect(mainRequest().query.pinned.ids).toEqual([
+        'p1',
+        'p2',
+        'b',
+        'a',
+        'c',
+        'd',
+      ]);
+    });
+  });
+
+  describe('named pin and gate pin of one service, no service grouping (K-DUPPIN gap)', () => {
+    it('D4. a named service and a gated copy of it take one pin slot', async () => {
+      searchConfig = {};
+      await build();
+      const same = {
+        service: { name: 'Shelter beds', summary: 'Beds' },
+        organization: { name: 'Compass Housing Alliance' },
+      };
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'p2', _score: 9.6, _source: { service: { name: 'Other' } } },
+      ];
+      keywordSources = {
+        ...KEYWORD_SOURCES,
+        a: { ...KEYWORD_SOURCES.a, service: same.service },
+      };
+      await run({}, { nameWords: ['compass', 'housing'] });
+      const ids = mainRequest().query.pinned.ids as string[];
+      expect(ids.filter((id) => id === 'a' || id === 'p1')).toHaveLength(1);
+    });
   });
 
   it('5c0. flag false, pin 120 mi away: the pin keeps rank 1 and no distance request is sent', async () => {
@@ -561,7 +662,11 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       const res = await run({}, named);
       expect(requests).toHaveLength(before);
       expect(keywordRequest()._source).toEqual(
-        expect.arrayContaining(['organization.id', 'taxonomies.name']),
+        expect.arrayContaining([
+          'organization.id',
+          'taxonomies.name',
+          ...SERVICE_KEY_SOURCE,
+        ]),
       );
       expect(order().slice(0, 4)).toEqual(['a', 'c', 'b', 'd']);
       expect(res.nameClaim).toEqual({
