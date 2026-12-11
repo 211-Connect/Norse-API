@@ -197,4 +197,42 @@ describe('reciprocalRankFusionScored', () => {
     expect(byId.get('b')).toBeCloseTo(1 / 62 + 2 / 61);
     expect(byId.get('c')).toBeCloseTo(1 / 63 + 1 / 61);
   });
+
+  it('tie scores: equal adjacent scores share the first rank of their run', () => {
+    const tie = new Map([
+      ['a', 5],
+      ['b', 5],
+      ['c', 5],
+      ['d', 3],
+    ]);
+    const byId = new Map(
+      reciprocalRankFusionScored(
+        [['a', 'b', 'c', 'd']],
+        60,
+        undefined,
+        undefined,
+        [tie],
+      ).map((e) => [e.id, e.score]),
+    );
+    expect(byId.get('a')).toBeCloseTo(1 / 61);
+    expect(byId.get('b')).toBeCloseTo(1 / 61);
+    expect(byId.get('c')).toBeCloseTo(1 / 61);
+    expect(byId.get('d')).toBeCloseTo(1 / 64);
+  });
+
+  it('tie scores: a list without them, and an id without a score, keep plain ranks', () => {
+    const byId = new Map(
+      reciprocalRankFusionScored(
+        [
+          ['a', 'b'],
+          ['a', 'b'],
+        ],
+        60,
+        undefined,
+        undefined,
+        [undefined, new Map([['a', 1]])],
+      ).map((e) => [e.id, e.score]),
+    );
+    expect(byId.get('b')).toBeCloseTo(1 / 62 + 1 / 62);
+  });
 });

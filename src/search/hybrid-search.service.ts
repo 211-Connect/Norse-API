@@ -28,6 +28,7 @@ import {
 } from './dto/search-response.dto';
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
+import { tier1Of } from 'src/v2/rules/sune';
 import {
   ELIGIBILITY_SOURCE_FIELDS,
   EligibilityFields,
@@ -47,6 +48,7 @@ import {
   nameHit,
   nameTypoClauses,
   serviceLift,
+  liftMatchingNeed,
 } from './internal/name-match/name-match';
 import { EmbeddingResponse, Aggregations } from './types';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -245,6 +247,24 @@ export function needTagMultiplier(
   return best;
 }
 
+export function nameLiftNeedsOf(clear: NeedScore[]): NeedScore[] {
+  const parents = clear.flatMap((n) => {
+    const parent = n.tier === 'tier2' ? tier1Of(n.code) : null;
+    return parent && !clear.some((c) => c.code === parent)
+      ? [{ code: parent, tier: 'tier1' as const, score: n.score }]
+      : [];
+  });
+  return [...clear, ...parents];
+}
+
+export function serviceKeepsNameLift(
+  needWeights: Record<string, unknown> | undefined,
+  liftNeeds: NeedScore[],
+): boolean {
+  if (!needWeights || Object.keys(needWeights).length === 0) return true;
+  return needTagMultiplier({ sune_need_weights: needWeights }, liftNeeds) > 0;
+}
+
 export const needBoostGateOf = (tier: NeedScore['tier']): number =>
   tier === 'tier1' ? CUTOFFS.needs.tier1Use : CUTOFFS.needs.use;
 const boostFactor = (n: NeedScore): number =>
@@ -346,6 +366,12 @@ export type Judges = { keyword_top: number; vector_top: number };
 
 export type FusionPlan = {
   textWeight: number;
+  /** The need list's fusion weight; default: the pick-aware weight of the need scores. */
+  needWeight?: number;
+  /** The name-lift list's fusion weight; default: RRF_SERVICE_NAME_LIST_WEIGHT x textWeight. */
+  nameLiftWeight?: number;
+  /** Equal need scores take equal ranks in the need list. */
+  tieAwareNeeds?: boolean;
   cut: 'always' | 'never';
 };
 
@@ -2499,23 +2525,29 @@ export class HybridSearchService {
         ((await args.crisisPins) ?? []).length > 0,
       );
       const textWeight = plan?.textWeight ?? 1;
+      const nameLiftWeight =
+        plan?.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
 
       // Order: browse, keyword, vector, taxonomy, need. The weights follow the lists.
       const lists: string[][] = [];
       const weights: number[] = [];
       const itemWeights: (ReadonlyMap<string, number> | undefined)[] = [];
+      const tieScores: (ReadonlyMap<string, number> | undefined)[] = [];
       const rankedLists: RankedList[] = [];
       for (const [list, weight] of [
         [valueOf(baseRes), 1],
         [keywordList, textWeight],
         [vectorList, textWeight],
         [taxonomyList, textWeight],
-        [needList, needListWeightOf(needs)],
+        [needList, plan?.needWeight ?? needListWeightOf(needs)],
       ] as const) {
         if (list === undefined) continue;
         lists.push(list.ids);
         weights.push(weight);
         itemWeights.push(list.itemWeights);
+        tieScores.push(
+          plan?.tieAwareNeeds && list === needList ? list.scores : undefined,
+        );
         rankedLists.push(list);
       }
       if (lists.length === 0) {
@@ -2529,45 +2561,68 @@ export class HybridSearchService {
               vector: vectorList,
             }
           : undefined;
+      const rawLift = args.nameWords?.length
+        ? serviceLift(args.nameWords, names)
+        : [];
+      const clearNeeds = nameLiftNeedsOf(
+        needs.some((n) => n.picked)
+          ? []
+          : needs.filter((n) => n.tier === 'tier1' || n.tier === 'tier2'),
+      );
+      const needWeightsById = new Map(
+        names.hits.map((h) => [h.id, h.need_weights]),
+      );
+      const nameLift = liftMatchingNeed(
+        rawLift,
+        clearNeeds.length > 0
+          ? (id) => serviceKeepsNameLift(needWeightsById.get(id), clearNeeds)
+          : undefined,
+      );
       if (args.dedupe) {
         const fused = await this.fuseByService({
           args,
-          nameLift: args.nameWords?.length
-            ? serviceLift(args.nameWords, names)
-            : [],
+          nameLift,
           filters,
           lists,
           weights,
-          nameLiftWeight: RRF_SERVICE_NAME_LIST_WEIGHT * textWeight,
+          nameLiftWeight,
           itemWeights,
+          tieScores,
           rankedLists,
           distance: args.distance,
           cutScores,
         });
         return { ...fused, judges, names, plan };
       }
-      const lift = args.nameWords?.length
-        ? serviceLift(args.nameWords, names)
-        : [];
+      const lift = nameLift;
       const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
       const liftedWeights =
-        lift.length > 0
-          ? [...weights, RRF_SERVICE_NAME_LIST_WEIGHT * textWeight]
-          : weights;
+        lift.length > 0 ? [...weights, nameLiftWeight] : weights;
       const liftedItemWeights =
         lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
+      const liftedTieScores =
+        lift.length > 0 ? [...tieScores, undefined] : tieScores;
       const fuseKeptScored = (
         ls: string[][],
         ws: number[],
         iw: typeof itemWeights,
+        ts: typeof tieScores,
       ) =>
-        reciprocalRankFusionScored(ls, RRF_K, ws, iw).slice(0, RRF_LIST_SIZE);
-      const fuseKept = (ls: string[][], ws: number[], iw: typeof itemWeights) =>
-        fuseKeptScored(ls, ws, iw).map((e) => e.id);
+        reciprocalRankFusionScored(ls, RRF_K, ws, iw, ts).slice(
+          0,
+          RRF_LIST_SIZE,
+        );
+      const fuseKept = (
+        ls: string[][],
+        ws: number[],
+        iw: typeof itemWeights,
+        ts: typeof tieScores,
+      ) => fuseKeptScored(ls, ws, iw, ts).map((e) => e.id);
       const keptScored = fuseKeptScored(
         liftedLists,
         liftedWeights,
         liftedItemWeights,
+        liftedTieScores,
       );
       const kept = keptScored.map((e) => e.id);
       if (kept.length === 0) return { judges, names, cutScores, plan };
@@ -2575,7 +2630,9 @@ export class HybridSearchService {
       let ordered = kept;
       let meters: ReadonlyMap<string, number> | undefined;
       let claimOrder =
-        lift.length > 0 ? fuseKept(lists, weights, itemWeights) : undefined;
+        lift.length > 0
+          ? fuseKept(lists, weights, itemWeights, tieScores)
+          : undefined;
       if ((args.nearYou || args.wantsMeters) && args.coords?.length === 2) {
         const proximity = await this.runProximityList(
           args,
@@ -2599,19 +2656,30 @@ export class HybridSearchService {
             ls: string[][],
             ws: number[],
             iw: typeof itemWeights,
+            ts: typeof tieScores,
             pool: string[],
           ) => {
             const inPool = new Set(pool);
-            return reciprocalRankFusion(
+            return reciprocalRankFusionScored(
               [...ls, proximityIds],
               RRF_K,
               [...ws, RRF_PROXIMITY_RELEVANCE_WEIGHT],
               [...iw, undefined],
-            ).filter((id) => inPool.has(id));
+              [...ts, undefined],
+            )
+              .map((e) => e.id)
+              .filter((id) => inPool.has(id));
           };
-          ordered = nearer(liftedLists, liftedWeights, liftedItemWeights, kept);
+          ordered = nearer(
+            liftedLists,
+            liftedWeights,
+            liftedItemWeights,
+            liftedTieScores,
+            kept,
+          );
           claimOrder =
-            claimOrder && nearer(lists, weights, itemWeights, claimOrder);
+            claimOrder &&
+            nearer(lists, weights, itemWeights, tieScores, claimOrder);
         }
       }
       return {
@@ -2649,6 +2717,7 @@ export class HybridSearchService {
     lists: string[][];
     weights: number[];
     itemWeights: (ReadonlyMap<string, number> | undefined)[];
+    tieScores: (ReadonlyMap<string, number> | undefined)[];
     rankedLists: RankedList[];
     distance: number | undefined;
     cutScores: FusedCutScores | undefined;
@@ -2666,6 +2735,7 @@ export class HybridSearchService {
       lists,
       weights,
       itemWeights,
+      tieScores,
       rankedLists,
       distance,
       nameLift,
@@ -2691,11 +2761,16 @@ export class HybridSearchService {
       ...lists.map((ids, i) => toServiceItemWeights(ids, keys, itemWeights[i])),
       ...(liftActive ? [undefined] : []),
     ];
+    const serviceTieScores = [
+      ...lists.map((ids, i) => toServiceItemWeights(ids, keys, tieScores[i])),
+      ...(liftActive ? [undefined] : []),
+    ];
     const keptScored = reciprocalRankFusionScored(
       serviceLists,
       RRF_K,
       fuseWeights,
       serviceItemWeights,
+      serviceTieScores,
     ).slice(0, RRF_LIST_SIZE);
     const keptKeys = keptScored.map((e) => e.id);
     if (keptKeys.length === 0) return {};
@@ -2762,12 +2837,15 @@ export class HybridSearchService {
         noteDegraded();
       }
       if (proximity.length > 0) {
-        orderedKeys = reciprocalRankFusion(
+        orderedKeys = reciprocalRankFusionScored(
           [...serviceLists, proximity],
           RRF_K,
           [...fuseWeights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
           [...serviceItemWeights, undefined],
-        ).filter((key) => inKept.has(key));
+          [...serviceTieScores, undefined],
+        )
+          .map((e) => e.id)
+          .filter((key) => inKept.has(key));
       }
     }
 

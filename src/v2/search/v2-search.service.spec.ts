@@ -1731,16 +1731,17 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(call.urgencyBoost).toEqual({ code: 'U-1', score: 1 });
     });
 
-    it('trusted judges: text keeps full weight and the cut', async () => {
+    it('a pick with trusted judges: need list 2, text 1, name lift 1, tie-aware needs, the cut stays', async () => {
       const { call } = await run({ needs: ['N-FOD'] });
-      expect(call.fusionPlanFor(loudJudges, false)).toEqual({
+      const pickedPlan = {
         textWeight: 1,
+        needWeight: 2,
+        nameLiftWeight: 1,
+        tieAwareNeeds: true,
         cut: 'always',
-      });
-      expect(call.fusionPlanFor(undefined, false)).toEqual({
-        textWeight: 1,
-        cut: 'always',
-      });
+      };
+      expect(call.fusionPlanFor(loudJudges, false)).toEqual(pickedPlan);
+      expect(call.fusionPlanFor(undefined, false)).toEqual(pickedPlan);
     });
 
     it('no pick: weak text keeps the default plan', async () => {
