@@ -70,7 +70,7 @@ describe('finalize', () => {
     total,
     by_code,
   });
-  it('match concentrated keeps emergency + time, drops needs', () => {
+  it('match concentrated keeps emergency + time, and need questions quiet', () => {
     const d = dec([
       mk('emergency', 0, ['U-3'], 'urgency'),
       mk('urgency_today', 1, ['U-1'], 'urgency'),
@@ -83,7 +83,9 @@ describe('finalize', () => {
     expect(r.questions.map((q) => q.id)).toEqual([
       'emergency',
       'urgency_today',
+      'start',
     ]);
+    expect(r.questions.find((q) => q.id === 'start')?.importance).toBe('low');
   });
   it('sets counts and keeps 0-count options; a code missing from counted by_code is 0', () => {
     // An Elasticsearch aggregation can leave out a code with no matches, so a
