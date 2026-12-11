@@ -73,6 +73,8 @@ export type NameHit = {
 export type NameHits = {
   state: 'ok' | 'failed' | 'skipped';
   hits: NameHit[];
+  /** The service key of each hit, so a named pin folds with a copy of its service. */
+  keys?: ReadonlyMap<string, string>;
 };
 
 export type NameClaim = {

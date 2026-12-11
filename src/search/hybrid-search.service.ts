@@ -1752,7 +1752,10 @@ export class HybridSearchService {
         ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
       ],
       (id) =>
-        dedupeInfo?.keyOfDoc.get(id) ?? crisisKeys.get(id) ?? gateKeys.get(id),
+        dedupeInfo?.keyOfDoc.get(id) ??
+        crisisKeys.get(id) ??
+        gateKeys.get(id) ??
+        nameHits?.keys?.get(id),
       crisisSet,
     ).slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
@@ -2271,7 +2274,8 @@ export class HybridSearchService {
     sort?: Sort,
   ): Promise<RankedList> {
     const dedupe = args.dedupe === true;
-    const source = dedupe
+    const keyed = dedupe || names;
+    const source = keyed
       ? needTerms
         ? { includes: [...NEED_LIST_SOURCE.includes, ...SERVICE_KEY_SOURCE] }
         : names
@@ -2318,7 +2322,7 @@ export class HybridSearchService {
         const partial = isPartialElasticsearchResult(response);
         if (partial) noteDegraded();
         const keys = new Map<string, string>();
-        if (dedupe) {
+        if (keyed) {
           for (const h of hits) {
             if (h._id !== undefined)
               keys.set(h._id, serviceKeyOf(h._id, h._source));
@@ -2326,7 +2330,7 @@ export class HybridSearchService {
         }
         return {
           ...(needTerms && { itemWeights }),
-          ...(dedupe && { keys }),
+          ...(keyed && { keys }),
           ids: hits
             .map((h) => h._id)
             .filter((id): id is string => id !== undefined),
@@ -2344,6 +2348,7 @@ export class HybridSearchService {
               hits: response.hits.hits.flatMap((h) =>
                 h._id === undefined ? [] : [nameHit(h._id, h._source)],
               ),
+              keys,
             },
           }),
         };

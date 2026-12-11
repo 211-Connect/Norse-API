@@ -459,28 +459,25 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   });
 
   describe('named pin and gate pin of one service, no service grouping (K-DUPPIN gap)', () => {
-    it.failing(
-      'D4. a named service and a gated copy of it take one pin slot',
-      async () => {
-        searchConfig = {};
-        await build();
-        const same = {
-          service: { name: 'Shelter beds', summary: 'Beds' },
-          organization: { name: 'Compass Housing Alliance' },
-        };
-        gatePinned = [
-          { _id: 'p1', _score: 9.9, _source: same },
-          { _id: 'p2', _score: 9.6, _source: { service: { name: 'Other' } } },
-        ];
-        keywordSources = {
-          ...KEYWORD_SOURCES,
-          a: { ...KEYWORD_SOURCES.a, ...same },
-        };
-        await run({}, { nameWords: ['compass', 'housing'] });
-        const ids = mainRequest().query.pinned.ids as string[];
-        expect(ids.filter((id) => id === 'a' || id === 'p1')).toHaveLength(1);
-      },
-    );
+    it('D4. a named service and a gated copy of it take one pin slot', async () => {
+      searchConfig = {};
+      await build();
+      const same = {
+        service: { name: 'Shelter beds', summary: 'Beds' },
+        organization: { name: 'Compass Housing Alliance' },
+      };
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'p2', _score: 9.6, _source: { service: { name: 'Other' } } },
+      ];
+      keywordSources = {
+        ...KEYWORD_SOURCES,
+        a: { ...KEYWORD_SOURCES.a, service: same.service },
+      };
+      await run({}, { nameWords: ['compass', 'housing'] });
+      const ids = mainRequest().query.pinned.ids as string[];
+      expect(ids.filter((id) => id === 'a' || id === 'p1')).toHaveLength(1);
+    });
   });
 
   it('5c0. flag false, pin 120 mi away: the pin keeps rank 1 and no distance request is sent', async () => {
@@ -646,7 +643,11 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       const res = await run({}, named);
       expect(requests).toHaveLength(before);
       expect(keywordRequest()._source).toEqual(
-        expect.arrayContaining(['organization.id', 'taxonomies.name']),
+        expect.arrayContaining([
+          'organization.id',
+          'taxonomies.name',
+          ...SERVICE_KEY_SOURCE,
+        ]),
       );
       expect(order().slice(0, 4)).toEqual(['a', 'c', 'b', 'd']);
       expect(res.nameClaim).toEqual({
