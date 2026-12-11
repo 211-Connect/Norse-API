@@ -16,6 +16,7 @@ import type {
   V2SearchEventResponse,
 } from './search-event.types';
 import { SearchPlaceService } from './search-place.service';
+import { marksOf } from '../../../v2/search/needs-marks';
 
 export interface RecordSearchArgs<Q, R> {
   acceptLanguage: string | undefined;
@@ -155,7 +156,7 @@ export class SearchEventService {
       limitedLocale,
       request: {
         needs: query.needs ?? [],
-        passedNeeds: query.passed_needs ?? [],
+        passedNeeds: marksOf(query).notNeeded,
         urgency: query.urgency ?? null,
       },
       needs: intent.needs.map((need) => ({

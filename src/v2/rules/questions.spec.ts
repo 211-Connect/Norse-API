@@ -412,14 +412,9 @@ describe('time questions', () => {
       'U-2',
     ]);
   });
-  it('caller urgency=U-X means time not known: the time question still shows (ISS-2499)', () => {
+  it('caller urgency=U-X means the person skipped the time question: it is not sent again', () => {
     const d = decide(req({ urgency: 'U-X' }), askU('U-1'));
-    expect(d.urgency).toEqual({
-      value: 'U-X',
-      source: 'default',
-      state: 'ask',
-    });
-    expect(d.candidates.map((q) => q.id)).toContain('urgency_ask');
+    expect(d.candidates.map((q) => q.id)).not.toContain('urgency_ask');
   });
   it('caller urgency=U-X: the model urgency guess is still used (ISS-2499)', () => {
     const s = askU('U-2');

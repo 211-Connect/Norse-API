@@ -258,7 +258,7 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
-      'Miles from the hit\'s map point to the searched area\'s outline (0 inside it), one decimal. Present only on an area search (`region`) and only when the hit has a map point.',
+      "Miles from the hit's map point to the searched area's outline (0 inside it), one decimal. Present only on an area search (`region`) and only when the hit has a map point.",
   })
   distance_miles?: number;
 
@@ -450,12 +450,12 @@ export class V2QuestionOptionDto {
   description?: string;
 
   @ApiProperty({
-    enum: ['needs', 'passed_needs', 'urgency'],
+    enum: ['needs', 'not_needed', 'urgency'],
     nullable: true,
     description:
       'The URL parameter that a pick of this option adds. One question can mix kinds. null (with value null): the pick writes nothing to the URL (no option uses it today).',
   })
-  parameter: 'needs' | 'passed_needs' | 'urgency' | null;
+  parameter: 'needs' | 'not_needed' | 'urgency' | null;
 
   @ApiProperty({
     nullable: true,
@@ -476,7 +476,7 @@ export class V2QuestionOptionDto {
 
   @ApiPropertyOptional({
     description:
-      'Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs.',
+      'Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed.',
   })
   preselected?: boolean;
 

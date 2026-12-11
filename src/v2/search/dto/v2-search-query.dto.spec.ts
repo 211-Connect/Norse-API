@@ -108,12 +108,78 @@ describe('V2SearchQueryDto', () => {
     expect(JSON.stringify(r.errors[0].constraints)).toContain('N-X');
   });
 
-  it('accepts crisis=declined and rejects other crisis values', () => {
-    const ok = parse({ crisis: 'declined' });
-    expect(ok.errors).toEqual([]);
-    expect(ok.dto.crisis).toBe('declined');
-    expect(parse({ crisis: 'yes' }).props).toContain('crisis');
+  it('accepts crisis yes, no, unanswered and the old declined; rejects other values', () => {
+    for (const crisis of ['yes', 'no', 'unanswered', 'declined']) {
+      const ok = parse({ crisis });
+      expect(ok.errors).toEqual([]);
+      expect(ok.dto.crisis).toBe(crisis);
+    }
+    expect(parse({ crisis: 'maybe' }).props).toContain('crisis');
     expect(parse({}).dto.crisis).toBeUndefined();
+  });
+
+  it('accepts not_needed and unanswered need code lists with the needs formats', () => {
+    const r = parse({ not_needed: 'N-HOU,N-FOD-01', unanswered: ['N-MON'] });
+    expect(r.errors).toEqual([]);
+    expect(r.dto.not_needed).toEqual(['N-HOU', 'N-FOD-01']);
+    expect(r.dto.unanswered).toEqual(['N-MON']);
+    expect(parse({ not_needed: 'N-NOPE' }).props).toContain('not_needed');
+    expect(parse({ unanswered: 'N-X' }).props).toContain('unanswered');
+  });
+
+  it('a code in two mark lists is a 400 that names the code and both lists', () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [
+        { needs: 'N-FOD-01', not_needed: 'N-FOD-01' },
+        'N-FOD-01 is in needs and not_needed',
+      ],
+      [
+        { needs: 'N-FOD', unanswered: 'N-FOD,N-HOU' },
+        'N-FOD is in needs and unanswered',
+      ],
+      [
+        { not_needed: 'N-HOU', unanswered: 'N-HOU' },
+        'N-HOU is in not_needed and unanswered',
+      ],
+      [
+        { needs: 'N-FOD-01', passed_needs: 'N-FOD-01' },
+        'N-FOD-01 is in needs and not_needed',
+      ],
+      [
+        { passed_needs: 'N-HOU', unanswered: 'N-HOU' },
+        'N-HOU is in not_needed and unanswered',
+      ],
+    ];
+    for (const [raw, message] of cases) {
+      const r = parse({ query: 'x', ...raw });
+      expect(JSON.stringify(r.errors.map((e) => e.constraints))).toContain(
+        message,
+      );
+    }
+  });
+
+  it('the old passed_needs and the new not_needed together merge without a 400', () => {
+    const r = parse({ passed_needs: 'N-HOU', not_needed: 'N-FOD-01,N-HOU' });
+    expect(r.errors).toEqual([]);
+  });
+
+  it('different codes in different mark lists are fine', () => {
+    expect(
+      parse({ needs: 'N-FOD', not_needed: 'N-FOD-01', unanswered: 'N-HOU' })
+        .errors,
+    ).toEqual([]);
+  });
+
+  it('a bad sort or geo_type value names the allowed values', () => {
+    for (const [key, value, listed] of [
+      ['sort', 'nearest', 'relevance, distance, name, organization'],
+      ['geo_type', 'circle', 'boundary, proximity'],
+    ]) {
+      const r = parse({ query: 'x', [key]: value });
+      expect(JSON.stringify(r.errors.map((e) => e.constraints))).toContain(
+        listed,
+      );
+    }
   });
 
   it('still accepts urgency=U-X (counts as absent in the engine)', () => {

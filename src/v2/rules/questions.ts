@@ -428,14 +428,11 @@ export function buildCandidates(
     out.push(...broadenQuestions(req, signals, tenant, matchNone));
   }
 
-  const marked = new Set([
-    ...confirmed,
-    ...passed,
-    ...skippedCodes(req),
-  ]);
+  const marked = new Set([...confirmed, ...passed, ...skippedCodes(req)]);
   const open = out.filter(
     (q) =>
-      !asksNeeds(q) || !needOptions(q.options).every((o) => marked.has(o.value)),
+      !asksNeeds(q) ||
+      !needOptions(q.options).every((o) => marked.has(o.value)),
   );
   out.length = 0;
   out.push(...open);

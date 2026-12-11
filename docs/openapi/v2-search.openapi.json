@@ -218,10 +218,35 @@
             }
           },
           {
+            "name": "not_needed",
+            "required": false,
+            "in": "query",
+            "description": "Need codes the person said they do not need. They get no boost and are never offered in a question. Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it. A code sent in two of `needs`, `not_needed` and `unanswered` is a 400 that names it.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "unanswered",
+            "required": false,
+            "in": "query",
+            "description": "Need codes the person passed over (skipped). A model guess for one of them keeps its boost. A question whose options all carry a mark (`needs`, `not_needed` or `unanswered`) is not sent.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
             "name": "passed_needs",
             "required": false,
             "in": "query",
-            "description": "Need codes the caller already declined. They are never offered again. Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it.",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
             "schema": {
               "type": "array",
               "items": {
@@ -233,7 +258,7 @@
             "name": "urgency",
             "required": false,
             "in": "query",
-            "description": "Urgency the caller confirmed. `U-X` means the time is not yet known and counts as absent. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit.",
+            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
             "schema": {
               "enum": [
                 "U-0",
@@ -242,6 +267,21 @@
                 "U-3",
                 "U-4",
                 "U-X"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "yes",
+                "no",
+                "unanswered",
+                "declined"
               ],
               "type": "string"
             }
@@ -616,10 +656,35 @@
             }
           },
           {
+            "name": "not_needed",
+            "required": false,
+            "in": "query",
+            "description": "Need codes the person said they do not need. They get no boost and are never offered in a question. Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it. A code sent in two of `needs`, `not_needed` and `unanswered` is a 400 that names it.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "unanswered",
+            "required": false,
+            "in": "query",
+            "description": "Need codes the person passed over (skipped). A model guess for one of them keeps its boost. A question whose options all carry a mark (`needs`, `not_needed` or `unanswered`) is not sent.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
             "name": "passed_needs",
             "required": false,
             "in": "query",
-            "description": "Need codes the caller already declined. They are never offered again. Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it.",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
             "schema": {
               "type": "array",
               "items": {
@@ -631,7 +696,7 @@
             "name": "urgency",
             "required": false,
             "in": "query",
-            "description": "Urgency the caller confirmed. `U-X` means the time is not yet known and counts as absent. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit.",
+            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
             "schema": {
               "enum": [
                 "U-0",
@@ -640,6 +705,21 @@
                 "U-3",
                 "U-4",
                 "U-X"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "yes",
+                "no",
+                "unanswered",
+                "declined"
               ],
               "type": "string"
             }
@@ -1007,10 +1087,35 @@
             }
           },
           {
+            "name": "not_needed",
+            "required": false,
+            "in": "query",
+            "description": "Need codes the person said they do not need. They get no boost and are never offered in a question. Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it. A code sent in two of `needs`, `not_needed` and `unanswered` is a 400 that names it.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "unanswered",
+            "required": false,
+            "in": "query",
+            "description": "Need codes the person passed over (skipped). A model guess for one of them keeps its boost. A question whose options all carry a mark (`needs`, `not_needed` or `unanswered`) is not sent.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
             "name": "passed_needs",
             "required": false,
             "in": "query",
-            "description": "Need codes the caller already declined. They are never offered again. Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it.",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
             "schema": {
               "type": "array",
               "items": {
@@ -1022,7 +1127,7 @@
             "name": "urgency",
             "required": false,
             "in": "query",
-            "description": "Urgency the caller confirmed. `U-X` means the time is not yet known and counts as absent. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit.",
+            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
             "schema": {
               "enum": [
                 "U-0",
@@ -1031,6 +1136,21 @@
                 "U-3",
                 "U-4",
                 "U-X"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "yes",
+                "no",
+                "unanswered",
+                "declined"
               ],
               "type": "string"
             }
@@ -2060,7 +2180,7 @@
             "type": "string",
             "enum": [
               "needs",
-              "passed_needs",
+              "not_needed",
               "urgency"
             ],
             "nullable": true,
@@ -2079,7 +2199,14 @@
           },
           "preselected": {
             "type": "boolean",
-            "description": "Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs."
+            "description": "Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed."
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "U-1"
+            ],
+            "description": "Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it."
           }
         },
         "required": [

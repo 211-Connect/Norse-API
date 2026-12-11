@@ -85,7 +85,7 @@ export type QuestionReason =
   | 'broaden_same'
   | 'broaden_areas';
 /** The URL parameter that a pick of an option adds (ADR 0039 Decision 55). */
-export type OptionParameter = 'needs' | 'passed_needs' | 'urgency';
+export type OptionParameter = 'needs' | 'not_needed' | 'urgency';
 export interface QuestionOption {
   label: string;
   /** Spoken description of the need (ADR 0039 Decision 31); need options only. */
