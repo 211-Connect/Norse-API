@@ -133,12 +133,17 @@ describe('RegionReachService', () => {
     },
   );
 
-  it('a shape in Redis with no points is not read', async () => {
-    const { service, get } = build({
-      stored: { type: 'Polygon', coordinates: [] },
-    });
-    expect(await service.outline('zip:00010')).toBe(outline);
-    expect(get).toHaveBeenCalledTimes(1);
+  it.each([
+    ['no points', { type: 'Polygon', coordinates: [] }],
+    ['no coordinates', { type: 'MultiPolygon' }],
+    ['a null polygon', { type: 'MultiPolygon', coordinates: [null] }],
+    ['null coordinates', { type: 'Polygon', coordinates: null }],
+  ])('a shape in Redis with %s is not read', async (_, stored) => {
+    const id = `zip:bad-${JSON.stringify(stored).length}`;
+    const { service, get } = build({ stored });
+    expect(await service.outline(id)).toBe(outline);
+    expect(await service.reach(id, 10)).toMatchObject({ type: 'Polygon' });
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it('a failed outline read marks the search degraded; a missing outline does not', async () => {
