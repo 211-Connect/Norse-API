@@ -249,6 +249,57 @@ describe('V2SearchService', () => {
       expect(arg).not.toHaveProperty('countCodes');
       expect(arg.query.filters).toEqual({ languages: 'Spanish' });
     });
+
+    describe('urgent count wiring', () => {
+      const urgentFood = okResult(
+        { 'N-FOD': 0.99, 'N-FOD-02': 1 },
+        {
+          signals: {
+            needs: { status: 'ok', scores: { 'N-FOD': 0.99, 'N-FOD-02': 1 } },
+            emergency: { status: 'ok', score: 0.001, floor_hit: false },
+            urgency: { level: 'U-1', score: 0.97 },
+          },
+        },
+      );
+      const run = async (
+        urgentCount: number | undefined,
+        over: Partial<V2SearchQueryDto> = {},
+      ) => {
+        const { service, searchHybrid } = build({
+          classify: jest.fn().mockResolvedValue(urgentFood),
+          search: jest.fn().mockResolvedValue({
+            ...hybridResponse(100),
+            needCounts: { 'N-FOD-02': 5 },
+            ...(urgentCount !== undefined && { urgentCount }),
+          }),
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'food bank today', ...over }),
+        });
+        const urgencyIds = res.clarification.questions
+          .map((q) => q.id)
+          .filter((id) => id.startsWith('urgency_'));
+        return { res, arg: searchHybrid.mock.calls[0][0], urgencyIds };
+      };
+
+      it('asks for the urgent count and shows the question when the spread splits', async () => {
+        const { res, arg, urgencyIds } = await run(20);
+        expect(arg.countUrgent).toBe(true);
+        expect(urgencyIds).toEqual(['urgency_confirm']);
+        expect(res).not.toHaveProperty('urgentCount');
+      });
+
+      it('a missing urgent count (failed read) shows no urgency question', async () => {
+        const { urgencyIds } = await run(undefined);
+        expect(urgencyIds).toEqual([]);
+      });
+
+      it('clarify=never asks for no urgent count', async () => {
+        const { arg } = await run(20, { clarify: 'never' });
+        expect(arg).not.toHaveProperty('countUrgent');
+      });
+    });
   });
 
   it('starts the classify-independent retrieval before classify resolves', async () => {

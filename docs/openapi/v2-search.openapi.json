@@ -1993,7 +1993,7 @@
           },
           "preselected": {
             "type": "boolean",
-            "description": "Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs."
+            "description": "Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option."
           },
           "urgency": {
             "type": "string",
@@ -2114,7 +2114,7 @@
             "type": "string"
           },
           "questions": {
-            "description": "At most 3 per answer, ranked. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
+            "description": "Ranked. At most 3 with placement `before_results` per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2QuestionDto"
