@@ -2656,19 +2656,30 @@ export class HybridSearchService {
             ls: string[][],
             ws: number[],
             iw: typeof itemWeights,
+            ts: typeof tieScores,
             pool: string[],
           ) => {
             const inPool = new Set(pool);
-            return reciprocalRankFusion(
+            return reciprocalRankFusionScored(
               [...ls, proximityIds],
               RRF_K,
               [...ws, RRF_PROXIMITY_RELEVANCE_WEIGHT],
               [...iw, undefined],
-            ).filter((id) => inPool.has(id));
+              [...ts, undefined],
+            )
+              .map((e) => e.id)
+              .filter((id) => inPool.has(id));
           };
-          ordered = nearer(liftedLists, liftedWeights, liftedItemWeights, kept);
+          ordered = nearer(
+            liftedLists,
+            liftedWeights,
+            liftedItemWeights,
+            liftedTieScores,
+            kept,
+          );
           claimOrder =
-            claimOrder && nearer(lists, weights, itemWeights, claimOrder);
+            claimOrder &&
+            nearer(lists, weights, itemWeights, tieScores, claimOrder);
         }
       }
       return {
@@ -2826,12 +2837,15 @@ export class HybridSearchService {
         noteDegraded();
       }
       if (proximity.length > 0) {
-        orderedKeys = reciprocalRankFusion(
+        orderedKeys = reciprocalRankFusionScored(
           [...serviceLists, proximity],
           RRF_K,
           [...fuseWeights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
           [...serviceItemWeights, undefined],
-        ).filter((key) => inKept.has(key));
+          [...serviceTieScores, undefined],
+        )
+          .map((e) => e.id)
+          .filter((key) => inKept.has(key));
       }
     }
 

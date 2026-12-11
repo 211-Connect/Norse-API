@@ -46,7 +46,11 @@ const mainResponse = {
   aggregations: {},
 };
 
-type NeedHit = { id: string; source?: Record<string, unknown> };
+type NeedHit = {
+  id: string;
+  score?: number;
+  source?: Record<string, unknown>;
+};
 
 type Mode =
   | 'ok'
@@ -195,6 +199,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
             hits: {
               hits: (overrides.need ?? NEED_HITS).map((h) => ({
                 _id: h.id,
+                ...(h.score !== undefined && { _score: h.score }),
                 ...(h.source && { _source: h.source }),
               })),
             },
@@ -1070,6 +1075,33 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     it('a plan needWeight of 0.5 lets text agreement lead', async () => {
       await run({}, { needScores: PICK, fusionPlanFor: planWith(0.5) });
       expect(fusedIds()[0]).toBe('b');
+    });
+
+    it('equal need scores take equal ranks in the near-you order: the nearer service leads', async () => {
+      overrides = {
+        need: [
+          { ...taggedHit, score: 3 },
+          { ...taggedHit, id: 'n2', score: 3 },
+        ],
+        keyword: [],
+        vector: [],
+        taxonomy: [],
+      };
+      proximityMeters = { n1: 5000, n2: 1000 };
+      await run(
+        { coords: [-93.1, 44.9], distance: 25, sort: 'relevance' },
+        {
+          needScores: PICK,
+          fusionPlanFor: jest.fn().mockReturnValue({
+            textWeight: 1,
+            needWeight: 1,
+            tieAwareNeeds: true,
+            cut: 'always',
+          }),
+        },
+      );
+      const ids = mainRequest().query.pinned.ids;
+      expect(ids.slice(0, 2)).toEqual(['n2', 'n1']);
     });
 
     it('the plan reads the judges and whether crisis pins lead', async () => {

@@ -65,6 +65,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   let universe: string[];
   let copiesMode: 'ok' | 'reject' | 'miss-key' | 'truncated';
   let warn: jest.SpyInstance;
+  let needBoost = 'false';
+  let needHits: { id: string; score: number }[] = [];
 
   const sourceOf = (id: string, withKey: boolean) =>
     withKey && DOCS[id]?.content
@@ -104,7 +106,9 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       ? r.query.script_score.query.bool.should
         ? 'taxonomy'
         : 'vector'
-      : 'keyword';
+      : r.query.bool?.should?.[0]?.rank_feature
+        ? 'need'
+        : 'keyword';
   const mainRequest = () =>
     requests.find(
       (r) => r.size === 25 || (r.query?.pinned && r.track_total_hits === true),
@@ -206,6 +210,20 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       }
       if (isList(req)) {
         const kind = kindOf(req);
+        if (kind === 'need') {
+          return Promise.resolve({
+            hits: {
+              hits: needHits.map((h) => ({
+                _id: h.id,
+                _score: h.score,
+                _source: {
+                  ...sourceOf(h.id, true),
+                  sune_need_weights: { 'N-FOD-01': 0.95 },
+                },
+              })),
+            },
+          });
+        }
         const ids =
           kind === 'keyword' ? keyword : kind === 'vector' ? vector : [];
         return Promise.resolve({
@@ -280,7 +298,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
               if (key === 'EMBEDDING_BASE_URL') return 'https://embed.example';
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
-              if (key === 'NEED_BOOST_ENABLED') return 'false';
+              if (key === 'NEED_BOOST_ENABLED') return needBoost;
               return undefined;
             }),
           },
@@ -366,6 +384,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     mockServiceLift.mockReset();
     mockServiceLift.mockReturnValue([]);
     followersMode = 'ok';
+    needBoost = 'false';
+    needHits = [];
     keyword = ['a', 'b', 'c'];
     vector = ['a', 'b'];
     crisis = [];
@@ -527,6 +547,33 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect(mainIds()).toEqual(['b', 'c']);
       expect(pinnedIds()).toEqual(['b', 'c']);
       expect(requests.some(isProximity)).toBe(false);
+    });
+
+    it('equal need scores take equal ranks: the nearer service leads the near-you order', async () => {
+      needBoost = 'true';
+      await build();
+      needHits = [
+        { id: 'x', score: 3 },
+        { id: 'c', score: 3 },
+      ];
+      keyword = ['a'];
+      vector = ['a'];
+      await run(
+        { coords: COORDS },
+        {
+          needScores: [
+            { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
+          ],
+          fusionPlanFor: () => ({
+            textWeight: 1,
+            needWeight: 1,
+            tieAwareNeeds: true,
+            cut: 'always',
+          }),
+        },
+      );
+      const order = mainIds();
+      expect(order.indexOf('c')).toBeLessThan(order.indexOf('x'));
     });
 
     it('keeps relevance order without coords for the same lists', async () => {
