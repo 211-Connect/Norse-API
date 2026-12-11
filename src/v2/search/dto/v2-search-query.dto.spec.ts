@@ -158,6 +158,13 @@ describe('V2SearchQueryDto', () => {
     }
   });
 
+  it('the two-list 400 holds on a browse request with no query', () => {
+    const r = parse({ needs: 'N-FOD', not_needed: 'N-FOD' });
+    expect(JSON.stringify(r.errors.map((e) => e.constraints))).toContain(
+      'N-FOD is in needs and not_needed',
+    );
+  });
+
   it('the old passed_needs and the new not_needed together merge without a 400', () => {
     const r = parse({ passed_needs: 'N-HOU', not_needed: 'N-FOD-01,N-HOU' });
     expect(r.errors).toEqual([]);

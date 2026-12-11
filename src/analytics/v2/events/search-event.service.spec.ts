@@ -297,6 +297,27 @@ describe('SearchEventService', () => {
       clarification: { questions: [{ type: 'urgency' }, { type: 'need' }] },
     };
 
+    it('records the urgency the engine used: crisis=yes is U-0, not_needed joins passedNeeds', async () => {
+      const event = await logged((req) =>
+        service.recordV2(req, {
+          acceptLanguage: 'en',
+          query: {
+            ...V2_QUERY,
+            not_needed: ['N-FOD'],
+            passed_needs: ['N-MON-01'],
+            crisis: 'yes',
+          },
+          response,
+          startedAt: Date.now(),
+        }),
+      );
+      expect(event.request).toEqual({
+        needs: [],
+        passedNeeds: ['N-FOD', 'N-MON-01'],
+        urgency: 'U-0',
+      });
+    });
+
     it('stores what v2 returned unchanged, and passes the contract', async () => {
       const event = await logged((req) =>
         service.recordV2(req, {

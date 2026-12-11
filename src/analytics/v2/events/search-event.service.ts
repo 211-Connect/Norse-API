@@ -145,6 +145,7 @@ export class SearchEventService {
     const hits = response.search.hits.hits;
     const { intent } = response;
     const urgency = intent.urgency;
+    const marks = marksOf(query);
     return {
       ...commonSearchFields(request),
       apiVersion: 'v2',
@@ -156,8 +157,8 @@ export class SearchEventService {
       limitedLocale,
       request: {
         needs: query.needs ?? [],
-        passedNeeds: marksOf(query).notNeeded,
-        urgency: query.urgency ?? null,
+        passedNeeds: marks.notNeeded,
+        urgency: marks.urgency ?? null,
       },
       needs: intent.needs.map((need) => ({
         code: need.value,

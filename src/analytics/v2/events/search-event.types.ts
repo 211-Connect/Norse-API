@@ -26,6 +26,7 @@ export type V2SearchEventQuery = Pick<
   | 'passed_needs'
   | 'not_needed'
   | 'urgency'
+  | 'crisis'
   | 'page'
   | 'limit'
   | 'coords'
