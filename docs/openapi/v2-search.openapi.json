@@ -247,6 +247,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -631,6 +643,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -1003,6 +1027,18 @@
                 "U-3",
                 "U-4",
                 "U-X"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
               ],
               "type": "string"
             }
@@ -2310,6 +2346,13 @@
           },
           "rules_version": {
             "type": "string"
+          },
+          "crisis_more": {
+            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2SearchHitDto"
+            }
           },
           "location_used": {
             "description": "Where the search was placed.",
