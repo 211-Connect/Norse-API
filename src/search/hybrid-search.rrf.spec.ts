@@ -77,6 +77,8 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let mode: Mode;
   let fusedCutoffFlag = false;
   let narrowKeeps: string[] = [];
+  let narrowFails = false;
+  let facetFails = false;
   let enabled: string | undefined;
   let proximityMeters: Record<string, number> | undefined;
   let taxonomyGate: Promise<void> | undefined;
@@ -172,9 +174,13 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         });
       }
       if (isNarrow(req)) {
+        if (narrowFails) return Promise.reject(new Error('es down'));
         return Promise.resolve({
           hits: { hits: narrowKeeps.map((id) => ({ _id: id })) },
         });
+      }
+      if (facetFails && req.size === 0 && req.aggs?.scope_focus_population) {
+        return Promise.reject(new Error('es down'));
       }
       if (isList(req)) {
         const kind = kindOf(req);
@@ -374,6 +380,8 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     mode = 'ok';
     fusedCutoffFlag = false;
     narrowKeeps = [];
+    narrowFails = false;
+    facetFails = false;
     overrides = {};
     eligibilityDocs = {};
     eligibilityFails = false;
@@ -1265,6 +1273,88 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
     expect(mainIds.ids.values).toEqual(['a']);
     expect(res.facets).toEqual([]);
+  });
+
+  it('9d. v2 fused search with no cut and a facet filter: the facet counts run over the page ids', async () => {
+    fusedCutoffFlag = false;
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    await run({
+      relevance_cutoff: 'off',
+      filters: { focus_population: 'Single Women' },
+    });
+
+    const facetRequest = requests.find(
+      (r) => r.size === 0 && r.aggs?.scope_focus_population,
+    );
+    const ids = facetRequest.query.bool.filter.find((f: any) => f.ids);
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(ids.ids.values).toEqual(mainIds.ids.values);
+    expect(requests.filter(isNarrow)).toHaveLength(0);
+  });
+
+  it('9e. v2 fused cut: a failed narrowing call marks the response degraded and keeps the facet filter', async () => {
+    fusedCutoffFlag = true;
+    narrowFails = true;
+
+    const { result, degraded } = await degradedScope.runTrackingDegraded(() =>
+      run({
+        relevance_cutoff: 'on',
+        filters: { focus_population: 'Single Women' },
+      }),
+    );
+
+    expect(degraded).toBe(true);
+    expect(result.search.hits).toBeDefined();
+    expect(JSON.stringify(mainRequest().query)).toContain('Single Women');
+    expect(mainRequest().query.pinned).toBeUndefined();
+  });
+
+  it('9f. v2 fused search: a failed facet call marks the response degraded, the page still returns', async () => {
+    facetFails = true;
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    const { result, degraded } = await degradedScope.runTrackingDegraded(() =>
+      run({
+        relevance_cutoff: 'off',
+        filters: { focus_population: 'Single Women' },
+      }),
+    );
+
+    expect(degraded).toBe(true);
+    expect(result.search.hits.hits.length).toBeGreaterThan(0);
+  });
+
+  it('9g. the narrowing call never asks for 10000 hits or more', async () => {
+    const ids = Array.from({ length: 12000 }, (_, i) => `id-${i}`);
+    const esSearch = (service as any).elasticsearchService.search as jest.Mock;
+    esSearch.mockClear();
+    esSearch.mockImplementation((req: any) =>
+      Promise.resolve({
+        hits: {
+          hits: req.query.bool.filter
+            .find((f: any) => f.ids)
+            .ids.values.slice(0, 2)
+            .map((id: string) => ({ _id: id })),
+        },
+      }),
+    );
+
+    const kept: Set<string> = await (service as any).matchingIds({
+      index: 'i',
+      preference: 'p',
+      ids,
+      filters: [],
+    });
+
+    const sizes = esSearch.mock.calls.map(([r]: any[]) => r.size);
+    expect(Math.max(...sizes)).toBeLessThan(10000);
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(kept.size).toBe(sizes.length * 2);
   });
 
   it('9b. v2 fused cut without a facet filter: no narrowing call', async () => {
