@@ -319,7 +319,7 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     const tagged = requests.find(isTaggedHead);
     expect(tagged._source).toEqual(['sune_urgency_weights.U-1']);
     expect(JSON.stringify(tagged.query)).toContain(
-      '{"exists":{"field":"sune_urgency_weights.U-1"}}',
+      '{"rank_feature":{"field":"sune_urgency_weights.U-1","linear":{}}}',
     );
     const headCall = requests.find((r) => r._source === false && r.size === 21);
     expect(JSON.stringify(headCall)).not.toContain('rank_feature');
