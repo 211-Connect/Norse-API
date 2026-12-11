@@ -1698,17 +1698,18 @@ export class HybridSearchService {
         cutoffRequested &&
         cutMode !== 'never' &&
         queryStr.trim() &&
-        fusedOrder.scores
+        fusedOrder.relevanceScores
       ) {
         const keep = new Set(
           floorByTopScore({
             ids: fusedIds ?? [],
-            scores: fusedOrder.scores,
+            scores: fusedOrder.relevanceScores,
             fraction: NEAREST_SCORE_FLOOR_FRACTION,
           }),
         );
         fusedIds = fusedIds?.filter((id) => keep.has(id));
         claimOrder = claimOrder?.filter((id) => keep.has(id));
+        if (cutoff && fusedIds) cutoff = { ...cutoff, kept: fusedIds.length };
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
@@ -2409,6 +2410,7 @@ export class HybridSearchService {
     meters?: ReadonlyMap<string, number>;
     relevanceIds?: string[];
     scores?: ReadonlyMap<string, number>;
+    relevanceScores?: ReadonlyMap<string, number>;
     failed?: true;
     cutScores?: FusedCutScores;
   }> {
@@ -2643,6 +2645,12 @@ export class HybridSearchService {
         relevanceIds: kept,
         cutScores,
         scores: new Map(keptScored.map((e) => [e.id, e.score])),
+        relevanceScores: new Map(
+          (lift.length > 0
+            ? reciprocalRankFusionScored(lists, RRF_K, weights, itemWeights)
+            : keptScored
+          ).map((e) => [e.id, e.score]),
+        ),
         plan,
       };
     } catch (error) {
@@ -2678,6 +2686,7 @@ export class HybridSearchService {
     cutScores?: FusedCutScores;
     dedupe?: DedupeInfo;
     scores?: ReadonlyMap<string, number>;
+    relevanceScores?: ReadonlyMap<string, number>;
     meters?: ReadonlyMap<string, number>;
   }> {
     const {
@@ -2720,6 +2729,16 @@ export class HybridSearchService {
     const keptKeys = keptScored.map((e) => e.id);
     if (keptKeys.length === 0) return {};
     const scoreOfKey = new Map(keptScored.map((e) => [e.id, e.score]));
+    const relevanceOfKey = liftActive
+      ? new Map(
+          reciprocalRankFusionScored(
+            serviceLists.slice(0, lists.length),
+            RRF_K,
+            weights,
+            serviceItemWeights.slice(0, lists.length),
+          ).map((e) => [e.id, e.score]),
+        )
+      : scoreOfKey;
     const inKept = new Set(keptKeys);
 
     const seenByKey = new Map<string, string[]>();
@@ -2862,6 +2881,9 @@ export class HybridSearchService {
         vector: bestPerGroup(cutScores.vector, scoredDocs),
       },
       scores,
+      relevanceScores: new Map(
+        ids.map((id, i) => [id, relevanceOfKey.get(orderedKeys[i]) ?? 0]),
+      ),
       ...(meters && { meters }),
       dedupe: {
         alsoAtByKey,

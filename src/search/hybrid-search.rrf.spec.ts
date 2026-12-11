@@ -472,7 +472,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
     it('NF6. distance sort with a point: pure ES distance sort over the fused ids, nearby is some', async () => {
       proximityMeters = FAR_TOP;
-      overrides = { taxonomy: ['c', 'd'] };
       const result = await nearest();
       const main = mainRequest();
       expect(main.sort[0]).toHaveProperty('_geo_distance');
@@ -522,7 +521,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
     it('NF9. distance sort, the proximity request fails: same order, no nearby', async () => {
       mode = 'reject-proximity';
-      overrides = { taxonomy: ['c', 'd'] };
       const result = await nearest();
       expect(
         mainFilterOf(mainRequest())
@@ -575,7 +573,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
 
   it('T3. v2 text + sort distance + coords: fusion runs, one distance read for nearby; ids filter only (no map-point filter, nothing hidden), count has ids only', async () => {
-    overrides = { taxonomy: ['c', 'd'] };
     const response = await run(
       { ...COORDS_Q, sort: 'distance' },
       { countCodes: ['N-HOU'] },
@@ -1094,6 +1091,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         mainRequest().query.bool.filter.find((f: any) => f.ids).ids.values;
 
       beforeEach(() => {
+        (service as any).runClassifyIndependentStage.mockRestore();
         overrides = {
           keyword: ['b', 'a', 'c', 'd'],
           vector: ['b', 'a'],
@@ -1109,6 +1107,28 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       it('cut off: the floor does not apply and the weak service stays', async () => {
         await run(NEAREST);
         expect([...keptIds()].sort()).toEqual([...FUSED].sort());
+      });
+
+      it('one strong name match does not lift the floor over the other results', async () => {
+        overrides = {
+          keyword: ['x1', 'e', 'x2'],
+          vector: ['x1', 'e', 'x2'],
+          taxonomy: ['e'],
+          keywordSource: {
+            e: {
+              name: 'HIV Housing',
+              organization: { id: 'o1', name: 'Bailey Boushay House' },
+            },
+          },
+        };
+        const response = await run(
+          { ...NEAREST, relevance_cutoff: 'on' },
+          { nameWords: ['bailey', 'boushay', 'house'] },
+        );
+        expect([...keptIds()].sort()).toEqual(
+          expect.arrayContaining(['e', 'x1', 'x2']),
+        );
+        expect(response.relevance_cutoff.kept).toBe(keptIds().length);
       });
     });
 
