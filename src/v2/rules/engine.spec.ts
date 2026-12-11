@@ -134,6 +134,14 @@ describe('finalize', () => {
       'N-HOU',
     ]);
   });
+  it('start question the model cannot rank (small real scores) keeps the default area order whatever the counts', () => {
+    const d = decide(req(), sig({ 'N-FOD': 0.01, 'N-LEG': 0.29 }));
+    const [q] = finalize(d, {
+      counts: counts(100, { 'N-LEG': 90, 'N-HOU': 1, 'N-FOD': 1, 'N-MON': 1 }),
+    }).questions.filter((x) => x.id === 'start');
+    const values = q.options.map((o) => o.value);
+    expect(values.slice(0, 3)).toEqual(['N-HOU', 'N-FOD', 'N-MON']);
+  });
   it('keeps the decide-time uncertainty when an option has 0 results', () => {
     const d = dec([mk('start', 2, ['N-HOU', 'N-FOD', 'N-MON'], 'needs', 0.8)], {
       'N-HOU': 0.4,

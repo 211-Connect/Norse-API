@@ -437,12 +437,13 @@ export function buildCandidates(
       // Every eligible Tier 1 need (Lucas 2026-11-19), best score first.
       // When the model cannot rank, the global default areas come first,
       // then the rest in vocabulary order.
-      const picks =
+      const modelRanked =
         eligibleT1.length > 0 &&
-        sc(eligibleT1[0]) >= CUTOFFS.start.modelAreasMin
-          ? eligibleT1
-          : fallbackAreas(eligible);
-      const options = picks.map((c) => needOption(c, sc(c), tenant));
+        sc(eligibleT1[0]) >= CUTOFFS.start.modelAreasMin;
+      const picks = modelRanked ? eligibleT1 : fallbackAreas(eligible);
+      const options = picks.map((c) =>
+        needOption(c, modelRanked ? sc(c) : 0, tenant),
+      );
       if (options.length >= MIN_OPTIONS)
         out.push(
           question({
