@@ -105,7 +105,7 @@ function build(opts: {
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
   metrics?: { recordEligibilitySignal: jest.Mock };
-  typedTown?: { resolve: jest.Mock };
+  typedTown?: { resolve: jest.Mock; tenantPlaces?: jest.Mock };
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -122,8 +122,13 @@ function build(opts: {
   const searchPins =
     opts.searchPins ??
     jest.fn().mockResolvedValue({ total: 0, truncated: false, pins: [] });
-  const typedTown = opts.typedTown ?? {
-    resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+  const typedTown = {
+    tenantPlaces: jest
+      .fn()
+      .mockResolvedValue({ states: [], cityDocs: new Map() }),
+    ...(opts.typedTown ?? {
+      resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+    }),
   };
   const service = new V2SearchService(
     { classify } as unknown as SearchClassificationClient,
@@ -3192,6 +3197,114 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
       count: 3,
       more: 7,
       pool: CRISIS_POOL,
+    });
+  });
+
+  describe('no place: crisis pins serve the tenant state (Lucas 12-11)', () => {
+    const places = (states: string[]) =>
+      jest.fn().mockResolvedValue({ states, cityDocs: new Map() });
+    const stateCall = (
+      over: Record<string, unknown>,
+      tenantPlaces: jest.Mock,
+    ) => {
+      const built = build({
+        classify: jest.fn().mockResolvedValue(withEmergency(0.9)),
+        typedTown: {
+          resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+          tenantPlaces,
+        },
+      });
+      return {
+        ...built,
+        result: built.service.search({
+          headers,
+          query: dto({ query: 'suicide hotline New York', ...over }),
+        }),
+      };
+    };
+
+    it('hands the tenant state outline to the crisis pins when no coords, region or town', async () => {
+      const { searchHybrid, result } = stateCall({}, places(['NY']));
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins.stateArea).toEqual({
+        regionIds: ['state:NY'],
+        distance: 0,
+        radiusMatch: 'located',
+        unlocated: 'virtual',
+      });
+    });
+
+    it('lists every tenant state', async () => {
+      const { searchHybrid, result } = stateCall({}, places(['NY', 'NJ']));
+      await result;
+      expect(
+        searchHybrid.mock.calls[0][0].crisisPins.stateArea.regionIds,
+      ).toEqual(['state:NY', 'state:NJ']);
+    });
+
+    it('adds no state area when the search has coords', async () => {
+      const tenantPlaces = places(['NY']);
+      const { searchHybrid, result } = stateCall(
+        { coords: [-73.99, 40.73] },
+        tenantPlaces,
+      );
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins).not.toHaveProperty(
+        'stateArea',
+      );
+      expect(tenantPlaces).not.toHaveBeenCalled();
+    });
+
+    it('adds no state area when the search has a region', async () => {
+      const { searchHybrid, result } = stateCall(
+        { region: ['county:36061'] },
+        places(['NY']),
+      );
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins).not.toHaveProperty(
+        'stateArea',
+      );
+    });
+
+    it('adds no state area to a search without crisis pins', async () => {
+      const tenantPlaces = places(['NY']);
+      const built = build({
+        typedTown: {
+          resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+          tenantPlaces,
+        },
+      });
+      await built.service.search({
+        headers,
+        query: dto({ query: 'food' }),
+      });
+      expect(tenantPlaces).not.toHaveBeenCalled();
+    });
+
+    it('no states: no state area and no degraded mark', async () => {
+      const { searchHybrid, result } = stateCall({}, places([]));
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins).not.toHaveProperty(
+        'stateArea',
+      );
+    });
+
+    it('a failing state read runs the crisis search without the state area and marks it degraded', async () => {
+      const built = build({
+        classify: jest.fn().mockResolvedValue(withEmergency(0.9)),
+        typedTown: {
+          resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+          tenantPlaces: jest.fn().mockRejectedValue(new Error('es down')),
+        },
+      });
+      const res = await built.service.search({
+        headers,
+        query: dto({ query: 'suicide hotline New York' }),
+      });
+      const options = built.searchHybrid.mock.calls[0][0];
+      expect(options.crisisPins).not.toHaveProperty('stateArea');
+      expect(options.crisisPins.count).toBe(3);
+      expect(isMarkedNotStorable(res)).toBe(true);
     });
   });
 

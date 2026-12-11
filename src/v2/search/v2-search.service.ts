@@ -42,13 +42,16 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
-import { crisisPinsFor } from './crisis-pins';
+import { crisisPinsFor, type CrisisPins } from './crisis-pins';
 import { CRISIS_POOL } from './crisis-pool';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
-import { MAX_AREA_DISTANCE_MI } from 'src/search/internal/area/area-match';
+import {
+  DEFAULT_RADIUS_MATCH,
+  MAX_AREA_DISTANCE_MI,
+} from 'src/search/internal/area/area-match';
 import {
   noteDegraded,
   runTrackingDegraded,
@@ -442,6 +445,33 @@ export class V2SearchService {
       headers['accept-language'] || 'en',
       signals,
     );
+  }
+
+  /** A search with no place: a crisis pin must serve the tenant's state (Lucas 12-11). A failed or empty state read keeps today's pins and marks the response degraded. */
+  private async withTenantState(
+    crisisPins: CrisisPins,
+    headers: HeadersDto,
+  ): Promise<CrisisPins> {
+    try {
+      const { states } = await this.typedTown.tenantPlaces(
+        headers['x-tenant-id'],
+        headers['accept-language'] || 'en',
+      );
+      if (states.length === 0) return crisisPins;
+      return {
+        ...crisisPins,
+        stateArea: {
+          regionIds: states.map((state) => `state:${state}`),
+          distance: 0,
+          radiusMatch: DEFAULT_RADIUS_MATCH,
+          unlocated: 'virtual',
+        },
+      };
+    } catch (error) {
+      noteDegraded();
+      totalLogger.warn(`crisis state read failed: ${(error as Error).message}`);
+      return crisisPins;
+    }
   }
 
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
@@ -852,6 +882,11 @@ export class V2SearchService {
       { rankingVersion: 'v2' },
     );
 
+    const crisisPinsInState =
+      crisisPins && !area && !searchQuery.coords
+        ? await this.withTenantState(crisisPins, headers)
+        : crisisPins;
+
     // The language picks the index. An unknown language has no index; that
     // was a 500 (break run 2026-11-14) and is a caller error.
     span.setAttributes({
@@ -901,7 +936,7 @@ export class V2SearchService {
         query: { ...retrievalOptions.query, distance: 0 },
       }),
       needScores,
-      ...(crisisPins && { crisisPins }),
+      ...(crisisPinsInState && { crisisPins: crisisPinsInState }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
       ...(eligibility.status === 'ok' && {

@@ -408,6 +408,59 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
   });
 
+  describe('state area (no place on the search)', () => {
+    const stateArea = {
+      regionIds: ['state:NY'],
+      distance: 0,
+      radiusMatch: 'located',
+      unlocated: 'virtual',
+    };
+    const regionIdsIn = (req: any) =>
+      [...JSON.stringify(req.query).matchAll(/"id":"(state:[A-Z]{2})"/g)].map(
+        (m) => m[1],
+      );
+    const crisisReads = () =>
+      requests.filter((r) => isPoolList(r) || isCrisis(r));
+
+    it('limits the pool list to the tenant state outline, by point and by service area', async () => {
+      poolList = ['x1', 'x2', 'x3'];
+      poolCrisisP = { x1: 0.9, x2: 0.9, x3: 0.9 };
+      await run({ crisisPins: pins({ stateArea }) });
+      const list = requests.find(isPoolList);
+      const query = JSON.stringify(list.query);
+      expect(new Set(regionIdsIn(list))).toEqual(new Set(['state:NY']));
+      expect(query).toContain('"location.point":{"indexed_shape"');
+      expect(query).toContain('"service_area":{"indexed_shape"');
+      expect(query).toContain('"location.physical_address.type":"virtual"');
+    });
+
+    it('limits the fallback list (empty pool) to the same state outline', async () => {
+      await run({ crisisPins: pins({ stateArea }) });
+      const list = requests.find(isCrisis);
+      expect(new Set(regionIdsIn(list))).toEqual(new Set(['state:NY']));
+    });
+
+    it('adds no state outline when the search has a place (no stateArea)', async () => {
+      await run({ crisisPins: pins() });
+      expect(crisisReads().some((r) => regionIdsIn(r).length > 0)).toBe(false);
+    });
+
+    it('a failing state read retries without the state outline and marks the response degraded', async () => {
+      const original = (service as any).fetchCrisisPins.bind(service);
+      jest
+        .spyOn(service as any, 'fetchCrisisPins')
+        .mockImplementation(async (args: any) => {
+          if (JSON.stringify(args.filters).includes('state:NY')) return null;
+          return original(args);
+        });
+      const tracked = await runTrackingDegraded(() =>
+        run({ crisisPins: pins({ stateArea }) }),
+      );
+      expect(tracked.degraded).toBe(true);
+      expect(tracked.result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+    });
+  });
+
   describe('show more crisis lines', () => {
     beforeEach(() => {
       plainCrisisIds = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'];

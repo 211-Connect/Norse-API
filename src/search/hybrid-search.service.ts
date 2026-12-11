@@ -1571,34 +1571,50 @@ export class HybridSearchService {
     const crisisPins = options.crisisPins;
     const crisisLineCount = (crisisPins?.count ?? 0) + (crisisPins?.more ?? 0);
     const crisisKeys = new Map<string, string>();
+    const crisisPoolWith = (stateArea: AreaFilter | undefined) => {
+      const scope = this.crisisScope(options, coords);
+      return this.fetchCrisisPool({
+        index,
+        preference,
+        ...scope,
+        filters: [
+          ...scope.filters,
+          ...(stateArea
+            ? [SearchUtilsService.buildRegionFilter(stateArea)]
+            : []),
+        ],
+        queryStr,
+        queryVector,
+        predicted: predictedTaxonomies,
+        wordRarity,
+        keyword,
+        needs: boostActive ? boostTerms : [],
+        eligibility: options.eligibility,
+        gate: gateActive,
+        coords,
+        pool: crisisPins!.pool,
+        dedupe,
+        keysOut: crisisKeys,
+        count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
+      });
+    };
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
-        ? this.fetchCrisisPool({
-            index,
-            preference,
-            ...this.crisisScope(options, coords),
-            queryStr,
-            queryVector,
-            predicted: predictedTaxonomies,
-            wordRarity,
-            keyword,
-            needs: boostActive ? boostTerms : [],
-            eligibility: options.eligibility,
-            gate: gateActive,
-            coords,
-            pool: crisisPins.pool,
-            dedupe,
-            keysOut: crisisKeys,
-            count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
-          }).then((ids) =>
-            ids === null
-              ? null
-              : this.dropRepeatedCrisisLines(
-                  { index, preference },
-                  ids,
-                  crisisLineCount,
-                ),
-          )
+        ? crisisPoolWith(crisisPins.stateArea)
+            .then((ids) => {
+              if (ids !== null || !crisisPins.stateArea) return ids;
+              noteDegraded();
+              return crisisPoolWith(undefined);
+            })
+            .then((ids) =>
+              ids === null
+                ? null
+                : this.dropRepeatedCrisisLines(
+                    { index, preference },
+                    ids,
+                    crisisLineCount,
+                  ),
+            )
         : Promise.resolve([]);
 
     let needShould: QueryDslQueryContainer[] = [];
