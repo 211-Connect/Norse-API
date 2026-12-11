@@ -1121,6 +1121,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(tiered[0]).not.toBe(page());
     });
 
+    it('C1: a browse sends the need list only, no keyword, vector or taxonomy list', async () => {
+      await run(browse, extra);
+      expect(lists().map(kindOf).sort()).toEqual(['need']);
+    });
+
     it('a browse with no picks does not fuse', async () => {
       await run(browse);
       expect(page().query.pinned).toBeUndefined();

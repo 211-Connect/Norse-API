@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { MetricsService } from 'src/metrics/metrics.service';
-import { RegionService } from 'src/region/internal';
+import { RegionService, type NameSlices } from 'src/region/internal';
 import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
@@ -17,6 +18,7 @@ import {
 } from './detect';
 
 export const TENANT_STATES_TTL_MS = 60 * 60 * 1000;
+export const NAMED_IN_TTL_MS = 60 * 60 * 1000;
 export const TENANT_STATE_MIN_SHARE = 0.01;
 const STATE_FIELD = 'location.physical_address.state';
 const CITY_FIELD = 'location.physical_address.city';
@@ -112,6 +114,17 @@ export class TypedTownService {
     return places;
   }
 
+  private namedIn(slices: NameSlices, states: string[]) {
+    const digest = createHash('sha1')
+      .update(JSON.stringify([slices.names, slices.zips, [...states].sort()]))
+      .digest('hex');
+    return this.cache.getOrSet(
+      `typed-town:named-in:${digest}`,
+      () => this.regions.namedIn(slices, states),
+      NAMED_IN_TTL_MS,
+    );
+  }
+
   /** The town the text names. A failure answers `none` with `failed` and marks the request degraded. */
   async resolve(
     text: string,
@@ -123,7 +136,7 @@ export class TypedTownService {
     if (words.length === 0) return { kind: 'none' };
     try {
       const { states, cityDocs } = await this.tenantPlaces(tenantId, lang);
-      const found = await this.regions.namedIn(townSlices(words), states);
+      const found = await this.namedIn(townSlices(words), states);
       const { wordDocs } = await signals;
       return resolveTown(
         words,
