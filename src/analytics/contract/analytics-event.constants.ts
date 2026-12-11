@@ -17,6 +17,8 @@ export type AnalyticsEventVersion = (typeof ANALYTICS_EVENT_VERSIONS)[number];
  */
 export const ANALYTICS_SURFACES = ['website', 'widget', 'api'] as const;
 export type AnalyticsSurface = (typeof ANALYTICS_SURFACES)[number];
+/** Surfaces Norse may send; `api` is never sent, Norse-API sets it. */
+export const NORSE_SURFACES = ['website', 'widget'] as const;
 
 export const SEARCH_API_VERSIONS = ['v1', 'v2'] as const;
 export type SearchApiVersion = (typeof SEARCH_API_VERSIONS)[number];
@@ -55,5 +57,9 @@ export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];
 /** Ids that are not UUIDs: sessionId, consumerId, serviceAtLocationId, result ids. */
 export const ID_MAX_LENGTH = 128;
 export const NEED_CODE_MAX_LENGTH = 64;
+/** Norse cuts utm_source to 100 characters before encoding it. */
+export const UTM_SOURCE_MAX_LENGTH = 100;
+/** Longest DNS name. */
+export const HOST_MAX_LENGTH = 253;
 /** Results asked for: 25-300 on v1, 1-300 on v2. */
 export const SEARCH_LIMIT_MAX = 300;

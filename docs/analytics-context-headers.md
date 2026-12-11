@@ -49,11 +49,11 @@ The two lists live in the event contract (`src/analytics/contract/analytics-even
 
 ## Routes
 
-Every route of the controllers in `ANALYTICS_CONTEXT_CONTROLLERS` (`analytics-context.routes.ts`: `SearchController`, `V2SearchController`, `ResourceController`), applied in `AppModule.configure`; the events use it on `GET /search` (v1, v2) and `GET /resource/:id` (and `original/:id`). Other controllers have no `req.analyticsContext`.
+Every route of the controllers in `ANALYTICS_CONTEXT_CONTROLLERS` (`analytics-context.routes.ts`: `SearchController`, `V2SearchController`, `ResourceController`), applied in `AppModule.configure`; the events use it on `GET /search` (v1, v2) and `GET /resource/:id` (and `original/:id`). Other controllers have no `req.analyticsContext`, except `POST /analytics/v2/events` (ISS-2926): its `NorseWebGuard` reads the same context, refuses (`403`) any caller that is not trusted, and sets `req.analyticsContext`. See docs/analytics-event-contract.md.
 
 ## Without the gateway (development)
 
-Locally there is no Envoy, so no call is `norse-web`. `ANALYTICS_TRUST_CONTEXT_HEADERS=true` reads Norse's headers from any caller (the app logs a warning at start). It works only with `NODE_ENV=development`: deployed images run with `NODE_ENV=production`, where the switch is ignored with a warning, since it would let any caller set `sessionId` and `surface`.
+Locally there is no Envoy, so no call is `norse-web`. `ANALYTICS_TRUST_CONTEXT_HEADERS=true` reads Norse's headers from any caller and lets any caller post to `POST /analytics/v2/events`; the app logs a warning at start (`AnalyticsContextMiddleware`, and `NorseWebGuard` for the endpoint). It works only with `NODE_ENV=development`: deployed images run with `NODE_ENV=production`, where the switch is ignored with a warning, since it would let any caller set `sessionId` and `surface`.
 
 ## Tests
 

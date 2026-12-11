@@ -21,6 +21,7 @@ export function contractErrors(
     validateSync(plainToInstance(dto, event), {
       whitelist: true,
       forbidNonWhitelisted: true,
+      forbidUnknownValues: true,
     }),
   );
 }
