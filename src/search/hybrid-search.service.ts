@@ -1749,9 +1749,7 @@ export class HybridSearchService {
         ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
       ],
       (id) =>
-        dedupeInfo
-          ? (dedupeInfo.keyOfDoc.get(id) ?? gateKeys.get(id))
-          : undefined,
+        dedupeInfo?.keyOfDoc.get(id) ?? crisisKeys.get(id) ?? gateKeys.get(id),
       crisisSet,
     ).slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {

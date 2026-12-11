@@ -434,17 +434,17 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       ]);
     });
 
-    it('D3. without service grouping, the copies keep their own slots', async () => {
+    it('D3. without service grouping, two copies of one service still take one pin slot', async () => {
       const same = rent('Rent Assistance', 'St Vincent de Paul District');
       gatePinned = [
         { _id: 'p1', _score: 9, _source: same },
         { _id: 'p1b', _score: 8.9, _source: same },
+        { _id: 'p2', _score: 8.7, _source: rent('Eviction Help', 'Legal Aid') },
       ];
       await run();
-      expect((mainRequest().query.pinned.ids as string[]).slice(0, 2)).toEqual([
-        'p1',
-        'p1b',
-      ]);
+      const ids = mainRequest().query.pinned.ids as string[];
+      expect(ids.slice(0, 2)).toEqual(['p1', 'p2']);
+      expect(ids).not.toContain('p1b');
     });
   });
 
