@@ -1633,6 +1633,33 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(second).not.toHaveProperty('needFilter');
     });
 
+    it('the default top areas lead the no_match question; an area with no services goes last', async () => {
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(firstResponse())
+        .mockResolvedValueOnce(
+          secondResponse(40, {
+            'N-HLT': 5390,
+            'N-REL': 4022,
+            'N-HOU': 10,
+            'N-FOD': 5,
+            'N-MON': 3,
+          }),
+        );
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text }),
+      });
+      const options = res.clarification.questions[0].options;
+      expect(options.slice(0, 3).map((o) => o.value)).toEqual([
+        'N-HOU',
+        'N-FOD',
+        'N-MON',
+      ]);
+      expect(options[options.length - 1].results_count).toBe(0);
+    });
+
     it('a used urgency boosts the first call only, never the text-free second call (ISS-2867)', async () => {
       const search = jest
         .fn()
