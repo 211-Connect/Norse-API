@@ -583,21 +583,35 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       expect(page2.from).toBe(25);
     });
 
-    it.each(['distance', 'name'])(
-      'N5. sort=%s: the claim holds, the order is not changed',
-      async (sort) => {
-        const withSortedIds = () =>
-          JSON.stringify(mainRequest(), (key, value) =>
-            key === 'values' ? [...value].sort() : value,
-          );
-        await run({ coords: SEA, sort });
-        const plain = withSortedIds();
-        requests.length = 0;
-        const res = await run({ coords: SEA, sort }, named);
-        expect(withSortedIds()).toBe(plain);
-        expect(res.nameClaim.org_ids).toEqual(['org-1']);
-      },
-    );
+    it('N5. sort=name: the claim holds, the order is not changed', async () => {
+      const withSortedIds = () =>
+        JSON.stringify(mainRequest(), (key, value) =>
+          key === 'values' ? [...value].sort() : value,
+        );
+      await run({ coords: SEA, sort: 'name' });
+      const plain = withSortedIds();
+      requests.length = 0;
+      const res = await run({ coords: SEA, sort: 'name' }, named);
+      expect(withSortedIds()).toBe(plain);
+      expect(res.nameClaim.org_ids).toEqual(['org-1']);
+    });
+
+    it('N5b. sort=distance: the claim holds, the sort is not changed, the strong-match cut may drop weaker ids', async () => {
+      const idsAndSort = () => {
+        const main = mainRequest();
+        const ids = main.query.bool.filter.find((f: any) => f.ids).ids.values;
+        return { ids: [...ids].sort(), sort: main.sort };
+      };
+      await run({ coords: SEA, sort: 'distance' });
+      const plain = idsAndSort();
+      requests.length = 0;
+      const res = await run({ coords: SEA, sort: 'distance' }, named);
+      const named_ = idsAndSort();
+      expect(named_.sort).toEqual(plain.sort);
+      expect(plain.ids).toEqual(expect.arrayContaining(named_.ids));
+      expect(named_.ids).toEqual(expect.arrayContaining(['a', 'c']));
+      expect(res.nameClaim.org_ids).toEqual(['org-1']);
+    });
 
     it.each(['reject', 'timed-out', 'shard-failed'] as const)(
       'N6. keyword list %s: status failed, nothing pinned, the page is still there',
