@@ -11,7 +11,11 @@ import { TIER1_CODES } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 
 const ids = (d: ReturnType<typeof decide>) =>
-  d.candidates.map((q) => q.id).filter((id) => !isBroadenId(id));
+  d.candidates
+    .map((q) => q.id)
+    .filter((id) => !isBroadenId(id) && !id.startsWith('urgency_'));
+const needQs = (d: ReturnType<typeof decide>) =>
+  d.candidates.filter((q) => q.type !== 'confirm_urgency');
 const opts = (d: ReturnType<typeof decide>, id: string) =>
   d.candidates.find((q) => q.id === id).options.map((o) => o.value);
 
@@ -420,7 +424,7 @@ describe('time questions', () => {
       source: 'default',
       state: 'ask',
     });
-    expect(ids(d)).toContain('urgency_ask');
+    expect(d.candidates.map((q) => q.id)).toContain('urgency_ask');
   });
   it('caller urgency=U-X: the model urgency guess is still used (ISS-2499)', () => {
     const s = askU('U-2');
@@ -502,8 +506,8 @@ describe('one-word Tier 1 query: food (Lucas 2026-11-17)', () => {
     );
     expect(d.needs.map((n) => [n.code, n.state])).toEqual([['N-FOD', 'use']]);
     expect(ids(d)).toEqual(['area:N-FOD']);
-    expect(d.candidates[0].stem).toBe('What kind of help with Food & Water?');
-    expect(d.candidates[0].reason).toBe('area_only');
+    expect(needQs(d)[0].stem).toBe('What kind of help with Food & Water?');
+    expect(needQs(d)[0].reason).toBe('area_only');
   });
   it('a clear Tier 1 below the new gate (0.79) asks no area question', () => {
     const d = decide(req(), sig({ 'N-FOD': 0.79 }));
@@ -516,7 +520,9 @@ describe('two Tier 1 needs in the text: one which-kind question each, the most u
   const fin = (r: ReturnType<typeof req>, s: ReturnType<typeof sig>, by = {}) =>
     finalize(decide(r, s), {
       counts: { total: 10, by_code: by },
-    }).questions.map((q) => q.id);
+    })
+      .questions.map((q) => q.id)
+      .filter((id) => !id.startsWith('urgency_'));
   it('decide builds a question for each need, best score first', () => {
     expect(ids(decide(req(), sig(both)))).toEqual(['area:N-FOD', 'area:N-HOU']);
   });
@@ -592,9 +598,9 @@ describe('area questions', () => {
       'N-HOU-02',
       'N-HOU-03',
     ]);
-    expect(d.candidates[0].reason).toBe('area_confirmed');
-    expect(d.candidates[0].stem).toBe('What kind of help with Housing?');
-    expect(d.candidates[0].stem).toContain(needText('N-HOU').display);
+    expect(needQs(d)[0].reason).toBe('area_confirmed');
+    expect(needQs(d)[0].stem).toBe('What kind of help with Housing?');
+    expect(needQs(d)[0].stem).toContain(needText('N-HOU').display);
   });
   it('confirmed Tier 1 + unsure needs elsewhere: only the area question (no narrow)', () => {
     const d = decide(
@@ -638,7 +644,7 @@ describe('area questions', () => {
       sig({ 'N-MHS': 0.98, 'N-MHS-01': 0.38, 'N-FOD-01': 0.3 }),
     );
     expect(ids(d)).toEqual(['area:N-MHS']);
-    expect(d.candidates[0].reason).toBe('area_only');
+    expect(needQs(d)[0].reason).toBe('area_only');
   });
 });
 
@@ -1150,7 +1156,9 @@ describe('placement follows the need bands (D1 = C + D)', () => {
     );
     const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
     const c = finalize(d, { counts: { total: 100, by_code } });
-    return c.questions.map((q) => [q.id, placementOf(q)]);
+    return c.questions
+      .filter((q) => q.type !== 'confirm_urgency')
+      .map((q) => [q.id, placementOf(q)]);
   };
 
   it('a likely kind asks which kind beside the results', () => {

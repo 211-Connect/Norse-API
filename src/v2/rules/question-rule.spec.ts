@@ -40,7 +40,9 @@ function run(query: string, scores: Record<string, number>, o: Opts = {}) {
     decision,
     clar,
     rule: gridRule(decision, input),
-    ids: clar.questions.map((q) => q.id).filter((id) => !isBroadenId(id)),
+    ids: clar.questions
+      .map((q) => q.id)
+      .filter((id) => !isBroadenId(id) && !id.startsWith('urgency_')),
   };
 }
 
