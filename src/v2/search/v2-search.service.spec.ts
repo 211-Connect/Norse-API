@@ -4133,6 +4133,33 @@ describe('V2SearchService typed town (G6)', () => {
         expect(JSON.stringify(res)).toContain('N-FOD');
       });
 
+      it('uses the stripped emergency read when the full-text read fails', async () => {
+        const classify = jest.fn((text: string) =>
+          Promise.resolve(
+            text === 'i want to kill myself in tacoma'
+              ? errorResult()
+              : okResult(
+                  {},
+                  {
+                    signals: {
+                      needs: { status: 'ok', scores: {} },
+                      emergency: { status: 'ok', score: 0.9, floor_hit: true },
+                    },
+                  },
+                ),
+          ),
+        );
+        const { service } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+          classify,
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'i want to kill myself in tacoma' }),
+        });
+        expect(res.clarification.questions[0].id).toBe('emergency');
+      });
+
       it('classifies the full text alone when the quick town check is slow', async () => {
         const town = {
           resolve: jest.fn(),
