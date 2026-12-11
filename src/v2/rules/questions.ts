@@ -152,11 +152,12 @@ export function withMentalHealthOption(
 ): Question {
   if (!option) return q;
   const has = q.options.some((o) => o.value === MENTAL_HEALTH);
+  const modelRanked = q.options.some((o) => (o.score ?? 0) > 0);
   const options = has
     ? q.options
     : [
         ...q.options.slice(0, CUTOFFS.optionsPerQuestion - 1),
-        { ...option },
+        modelRanked ? { ...option } : { ...option, score: 0 },
         ...q.options.slice(CUTOFFS.optionsPerQuestion - 1),
       ];
   return { ...q, options: placeMentalHealth(options, placement) };
