@@ -54,7 +54,6 @@ export interface TenantContext {
 }
 
 export type EmergencyBand = 'popup' | 'soft' | 'none' | 'unknown';
-export type MentalHealthPlacement = 'first' | 'visible';
 export type NeedSource = 'caller' | 'inferred';
 export interface NeedState {
   code: string;
@@ -137,7 +136,7 @@ export interface Decision {
    * Decision 54).
    */
   emergency_band: EmergencyBand;
-  mental_health_placement?: MentalHealthPlacement;
+  danger_on?: true;
   /** A shared cache may store the response (ADR 0039 Decision 28). */
   cacheable: boolean;
   needs: NeedState[]; // use + ask only; drops omitted
