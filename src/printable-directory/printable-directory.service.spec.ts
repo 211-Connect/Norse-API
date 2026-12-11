@@ -11,6 +11,9 @@ import { PrintableDirectoryDelivery } from 'src/common/schemas/printable-directo
 import { SearchService } from 'src/search/search.service';
 import { ResourceService } from 'src/resource/resource.service';
 import { FavoriteListService } from 'src/favorite-list/favorite-list.service';
+import { ConfigService } from '@nestjs/config';
+import { TenantConfigService } from 'src/cms-config/tenant-config.service';
+import { V2SearchService } from 'src/v2/search/v2-search.service';
 import { PrintableDirectoryService } from './printable-directory.service';
 
 describe('PrintableDirectoryService', () => {
@@ -34,6 +37,18 @@ describe('PrintableDirectoryService', () => {
 
   const mockSearchService = {
     searchResources: jest.fn(),
+  };
+
+  const mockV2SearchService = {
+    search: jest.fn(),
+  };
+
+  const mockTenantConfigService = {
+    isV2Tenant: jest.fn(),
+  };
+
+  const mockConfigService = {
+    get: jest.fn(),
   };
 
   const mockResourceService = {
@@ -69,6 +84,18 @@ describe('PrintableDirectoryService', () => {
         {
           provide: SearchService,
           useValue: mockSearchService,
+        },
+        {
+          provide: V2SearchService,
+          useValue: mockV2SearchService,
+        },
+        {
+          provide: TenantConfigService,
+          useValue: mockTenantConfigService,
+        },
+        {
+          provide: ConfigService,
+          useValue: mockConfigService,
         },
         {
           provide: ResourceService,
@@ -1222,6 +1249,182 @@ describe('PrintableDirectoryService', () => {
         ownerId: 'owner-42',
         tenantId: scope.tenantId,
       });
+    });
+  });
+
+  describe('query sources on a v2 tenant', () => {
+    const headers = {
+      'x-tenant-id': scope.tenantId,
+      'accept-language': 'en',
+    };
+    const hitsFor = (...ids: string[]) => ({
+      search: {
+        hits: {
+          hits: ids.map((id) => ({ _source: { service_at_location_id: id } })),
+        },
+      },
+    });
+
+    const withSource = (params: Record<string, unknown>) => {
+      const directory = createDirectoryDoc({
+        sections: [
+          {
+            id: 'section-1',
+            order: 0,
+            headingLocalized: { values: { en: 'Heading' } },
+            descriptionLocalized: { values: {} },
+            maxResources: 10,
+            sources: [
+              {
+                id: 'src-1',
+                order: 0,
+                type: 'query',
+                query: { title: 'q', params },
+                favoritesListId: null,
+                resourceIds: [],
+              },
+            ],
+          },
+        ],
+      });
+      mockPrintableDirectoryModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(directory),
+      });
+    };
+
+    const preview = () =>
+      service.preview('6ad0dcb938dccb2e7af9f9c1', 'en', headers, scope);
+
+    beforeEach(() => {
+      mockTenantConfigService.isV2Tenant.mockResolvedValue(true);
+      mockConfigService.get.mockReturnValue('true');
+      mockV2SearchService.search.mockResolvedValue(hitsFor());
+      mockSearchService.searchResources.mockResolvedValue(hitsFor());
+      mockResourceService.findManyByIds.mockImplementation(
+        async (ids: string[]) => ({
+          data: Object.fromEntries(ids.map((id) => [id, { _id: id }])),
+          errors: [],
+        }),
+      );
+    });
+
+    it('searches v2 with no questions, one entry per site and the saved place', async () => {
+      withSource({
+        query: 'food bank',
+        query_type: 'text',
+        region: 'place:5351300',
+        distance: 15,
+        town: 'off',
+      });
+
+      await preview();
+
+      expect(mockSearchService.searchResources).not.toHaveBeenCalled();
+      const call = mockV2SearchService.search.mock.calls[0][0];
+      expect(Object.keys(call).sort()).toEqual(['body', 'headers', 'query']);
+      expect(call.query).toEqual(
+        expect.objectContaining({
+          query: 'food bank',
+          region: ['place:5351300'],
+          distance: 15,
+          town: 'off',
+          clarify: 'never',
+          group_by: 'location',
+        }),
+      );
+    });
+
+    it('prints every site of a 3-site service, in hit order', async () => {
+      withSource({ query: 'food bank' });
+      mockV2SearchService.search.mockResolvedValue(
+        hitsFor('site-c', 'site-a', 'site-b'),
+      );
+
+      const result = await preview();
+
+      expect(result.sections[0].resources.map((r) => r.id)).toEqual([
+        'site-c',
+        'site-a',
+        'site-b',
+      ]);
+    });
+
+    it('prints the crisis pins of a crisis-word source, as the page does', async () => {
+      withSource({ query: 'suicide' });
+      mockV2SearchService.search.mockResolvedValue({
+        search: {
+          hits: {
+            hits: [
+              { _source: { service_at_location_id: 'hotline', pinned: true } },
+              { _source: { service_at_location_id: 'site-a' } },
+            ],
+          },
+        },
+      });
+
+      const result = await preview();
+
+      expect(result.sections[0].resources.map((r) => r.id)).toEqual([
+        'hotline',
+        'site-a',
+      ]);
+    });
+
+    it('sends a saved taxonomy search as a taxonomy scope', async () => {
+      withSource({ query: 'BD-1800', query_type: 'taxonomy' });
+
+      await preview();
+
+      const { query } = mockV2SearchService.search.mock.calls[0][0];
+      expect(query.taxonomy).toEqual(['BD-1800']);
+      expect(query.query).toBe('');
+    });
+
+    it('splits a saved comma list into separate taxonomy codes', async () => {
+      withSource({ query: 'BD-1800.2000,BD-5000', query_type: 'taxonomy' });
+
+      await preview();
+
+      const { query } = mockV2SearchService.search.mock.calls[0][0];
+      expect(query.taxonomy).toEqual(['BD-1800.2000', 'BD-5000']);
+      expect(query.query).toBe('');
+    });
+
+    it.each([
+      ['V2_SEARCH_ENABLED is unset', true, undefined],
+      ['the tenant is not v2', false, 'true'],
+    ])('stays on v1 when %s', async (_name, isV2, flag) => {
+      mockTenantConfigService.isV2Tenant.mockResolvedValue(isV2);
+      mockConfigService.get.mockReturnValue(flag);
+      withSource({ query: 'food bank', town: 'off' });
+
+      await preview();
+
+      expect(mockV2SearchService.search).not.toHaveBeenCalled();
+      const { query } = mockSearchService.searchResources.mock.calls[0][0];
+      expect(query).not.toHaveProperty('town');
+      expect(query).not.toHaveProperty('group_by');
+    });
+
+    it('fails the preview when v2 fails, with no v1 fallback', async () => {
+      withSource({ query: 'food bank' });
+      mockV2SearchService.search.mockRejectedValue(new Error('v2 down'));
+
+      await expect(preview()).rejects.toThrow('v2 down');
+      expect(mockSearchService.searchResources).not.toHaveBeenCalled();
+    });
+
+    it('searches v2 for a scheduled send', async () => {
+      withSource({ query: 'food bank' });
+
+      await service.previewForDelivery(
+        '6ad0dcb938dccb2e7af9f9c1',
+        scope.tenantId,
+        'en',
+        headers,
+      );
+
+      expect(mockV2SearchService.search).toHaveBeenCalled();
     });
   });
 });

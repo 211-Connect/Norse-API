@@ -1,6 +1,9 @@
 import { CanActivate, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+export const isV2SearchEnabled = (config: ConfigService): boolean =>
+  config.get<string>('V2_SEARCH_ENABLED') === 'true';
+
 /**
  * The one switch for `/v2/search`, for the whole deployment: env
  * `V2_SEARCH_ENABLED`, on only for the exact string `true` (stricter than
@@ -17,7 +20,7 @@ export class V2SearchEnabledGuard implements CanActivate {
   constructor(private readonly configService: ConfigService) {}
 
   canActivate(): boolean {
-    if (this.configService.get<string>('V2_SEARCH_ENABLED') !== 'true') {
+    if (!isV2SearchEnabled(this.configService)) {
       throw new NotFoundException();
     }
     return true;

@@ -140,6 +140,7 @@ Each section source has `type` and one matching payload:
 
 - `query`
   - requires `query` object with serialized `/search` params (+ optional body)
+  - a v2 tenant (`enableV2Api` and `V2_SEARCH_ENABLED=true`) runs the same params through v2 search; other tenants use `/search`
   - preview fallback: if `params.coords` or `params.distance` is missing, service uses directory `defaultQueryConfig.coords` / `defaultQueryConfig.radius`; with a Region (`defaultQueryConfig.regionId` or `params.region`) the radius is miles past its outline, capped at 100 (see [area-search.md](area-search.md#printable-directories))
   - precedence: source `query.params` values always override directory defaults
   - `params.organization_id` scopes the source to one organization, as on `/search`
