@@ -108,6 +108,7 @@ import {
   WORD_RARITY_FIELDS,
 } from './internal/text-matching/word-rarity';
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
+import * as populationWeight from './internal/population-weight/population-weight';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
 import {
@@ -705,10 +706,27 @@ type WordRarityEntry = {
 
 const MAX_SPLIT_BUCKETS = 60;
 
+// The index may not carry use_references; accept strings or {name|value}
+// objects and anything else as [].
+function parseUseReferences(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') out.push(item);
+    else if (item && typeof item === 'object') {
+      const o = item as { name?: unknown; value?: unknown };
+      if (typeof o.name === 'string') out.push(o.name);
+      else if (typeof o.value === 'string') out.push(o.value);
+    }
+  }
+  return out;
+}
+
 interface PredictedTaxonomy {
   code: string;
   name: string;
   score: number;
+  useReferences?: string[];
 }
 
 const LABELLED_DOCS_TTL_MS = 60_000;
@@ -723,6 +741,7 @@ export class HybridSearchService {
   private readonly needBoostEnabled: boolean;
   private readonly pinLocalityEnabled: boolean;
   private readonly urgencyBoostEnabled: boolean;
+  private readonly populationWeightEnabled: boolean;
   private wordRarityKeys = new BoundedKeyRegistry(
     MAX_WORD_RARITY_CACHE_ENTRIES,
   );
@@ -757,6 +776,10 @@ export class HybridSearchService {
     );
     this.urgencyBoostEnabled = envFlag(
       this.configService.get<string>('URGENCY_BOOST_ENABLED'),
+      false,
+    );
+    this.populationWeightEnabled = envFlag(
+      this.configService.get<string>('V2_POPULATION_WEIGHT_ENABLED'),
       false,
     );
     this.embeddingCacheEnabled = envFlag(
@@ -1262,15 +1285,23 @@ export class HybridSearchService {
     // Taxonomy prediction requires a query vector; skip if embedding was
     // skipped (browse) or failed (lexical fallback). It needs the embedding
     // only, not facets, search config or word rarity.
-    const taxonomyStart = embedPromise.then(async (queryVector) => ({
-      queryVector,
-      predicted: queryVector
+    const taxonomyStart = embedPromise.then(async (queryVector) => {
+      const predicted = queryVector
         ? await this.getTaxonomyCodes(queryVector, tenantId, preference, v2)
-        : [],
-    }));
+        : [];
+      // v2 only (ISS-2693), off unless V2_POPULATION_WEIGHT_ENABLED is true:
+      // a "who it is for" code keeps its boost only when
+      // the query names the group. Only the boost builders and the taxonomy
+      // list read `boost`; the log reads `predicted`.
+      const boost =
+        v2 && this.populationWeightEnabled
+          ? this.weightPopulation(predicted, queryStr, lang)
+          : predicted;
+      return { queryVector, predicted, boost };
+    });
     const taxonomyPromise: Promise<RankedList | undefined> | undefined =
       startLists
-        ? taxonomyStart.then(({ queryVector, predicted }) =>
+        ? taxonomyStart.then(({ queryVector, boost }) =>
             queryVector
               ? this.fetchTaxonomyList({
                   index,
@@ -1278,7 +1309,7 @@ export class HybridSearchService {
                   filters: [...baseFilters],
                   queryStr,
                   queryVector,
-                  predicted,
+                  predicted: boost,
                   dedupe,
                 })
               : undefined,
@@ -1334,7 +1365,8 @@ export class HybridSearchService {
         : undefined;
 
     const aggs = SearchUtilsService.buildFacetAggregations(tenantFacets, lang);
-    const { predicted: predictedTaxonomies } = await taxonomyStart;
+    const { predicted: predictedTaxonomies, boost: boostTaxonomies } =
+      await taxonomyStart;
 
     this.logger.log(
       `[Hybrid search] - query: ${describeQueryForLog(queryStr)} | predicted codes: [${predictedTaxonomies
@@ -1343,6 +1375,15 @@ export class HybridSearchService {
         .map((t) => t.name)
         .join(', ')}]`,
     );
+
+    const unboosted = boostTaxonomies
+      .filter((t, i) => t.score === 0 && predictedTaxonomies[i].score !== 0)
+      .map((t) => t.code);
+    if (unboosted.length > 0) {
+      this.logger.log(
+        `[Hybrid search] - query: ${describeQueryForLog(queryStr)} | no group boost (query does not name the group): [${unboosted.join(', ')}]`,
+      );
+    }
 
     return {
       v2,
@@ -1367,7 +1408,7 @@ export class HybridSearchService {
       baseFilters,
       earlyLists,
       aggs,
-      predictedTaxonomies,
+      boostTaxonomies,
     };
   }
 
@@ -1405,7 +1446,7 @@ export class HybridSearchService {
       dedupe,
       earlyLists,
       aggs,
-      predictedTaxonomies,
+      boostTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
     const preCutFilters = [...baseFilters];
@@ -1455,7 +1496,7 @@ export class HybridSearchService {
         preference,
         queryStr,
         queryVector,
-        predicted: predictedTaxonomies,
+        predicted: boostTaxonomies,
         filters: [...baseFilters],
         coords,
         distance: distance ?? 0,
@@ -1486,7 +1527,7 @@ export class HybridSearchService {
             preference,
             queryStr,
             queryVector,
-            predicted: predictedTaxonomies,
+            predicted: boostTaxonomies,
             filters: baseFilters,
             pinnedMode,
             wordRarity,
@@ -1561,7 +1602,7 @@ export class HybridSearchService {
           preference,
           queryStr,
           queryVector,
-          predicted: predictedTaxonomies,
+          predicted: boostTaxonomies,
           filters: [...baseFilters],
           wordRarity,
           keyword,
@@ -1629,7 +1670,7 @@ export class HybridSearchService {
           filters: baseFilters,
           queryStr,
           queryVector,
-          predicted: predictedTaxonomies,
+          predicted: boostTaxonomies,
           wordRarity,
           keyword,
           needs: boostActive ? boostTerms : [],
@@ -1849,7 +1890,7 @@ export class HybridSearchService {
       preference,
       queryStr,
       queryVector,
-      predicted: predictedTaxonomies,
+      predicted: boostTaxonomies,
       filters: baseFilters,
       coords,
       distance: distance ?? 0,
@@ -3638,6 +3679,21 @@ export class HybridSearchService {
     }
   }
 
+  private weightPopulation(
+    predicted: PredictedTaxonomy[],
+    queryStr: string,
+    lang: string | undefined,
+  ): PredictedTaxonomy[] {
+    try {
+      return populationWeight.applyPopulationWeight(predicted, queryStr, lang);
+    } catch (error) {
+      this.logger.warn(
+        `Population weight failed, using the raw codes: ${error?.message}`,
+      );
+      return predicted;
+    }
+  }
+
   private async getTaxonomyCodes(
     queryVector: number[],
     tenantId: string,
@@ -3653,12 +3709,13 @@ export class HybridSearchService {
           this.elasticsearchService.search<{
             code: string;
             name: string;
+            use_references?: unknown;
           }>({
             index: 'hybrid_taxonomies',
             preference,
             size: TAXONOMY_K,
             track_total_hits: false,
-            _source: ['code', 'name'],
+            _source: ['code', 'name', 'use_references'],
             ...(exact
               ? {
                   // Exact cosine over the tenant's codes. (1 + cos) / 2 is the
@@ -3695,6 +3752,7 @@ export class HybridSearchService {
           code: h._source!.code,
           name: h._source!.name ?? '',
           score: h._score ?? 0,
+          useReferences: parseUseReferences(h._source!.use_references),
         }));
     } catch (error) {
       this.logger.warn(
@@ -3769,22 +3827,30 @@ export class HybridSearchService {
       TAXONOMY_BOOST_MAX_SCALE,
       Math.max(1, Math.floor(tokens / TAXONOMY_BOOST_TOKENS_PER_UNIT)),
     );
-    return predicted.map((sc, i) => ({
-      nested: {
-        path: 'taxonomies',
-        query: {
-          constant_score: {
-            filter: { term: { 'taxonomies.code': sc.code } },
-            boost:
-              BASE_TAXONOMY_BOOST *
-              lengthScale *
-              sc.score *
-              (1 + 0.5 / (1 + i)),
-          },
-        },
-        score_mode: 'max',
-      },
-    }));
+    // Keep the position index i (rank factor must not shift); a zero score
+    // (population weight) emits no clause.
+    return predicted.flatMap((sc, i) =>
+      sc.score === 0
+        ? []
+        : [
+            {
+              nested: {
+                path: 'taxonomies',
+                query: {
+                  constant_score: {
+                    filter: { term: { 'taxonomies.code': sc.code } },
+                    boost:
+                      BASE_TAXONOMY_BOOST *
+                      lengthScale *
+                      sc.score *
+                      (1 + 0.5 / (1 + i)),
+                  },
+                },
+                score_mode: 'max',
+              },
+            } as QueryDslQueryContainer,
+          ],
+    );
   }
 
   /**
