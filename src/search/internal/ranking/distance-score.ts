@@ -6,6 +6,7 @@ const MAX_NEAR_MILES = 50;
 const SCALE_FACTOR = 4;
 const MIN_SCALE_MILES = 1;
 const NO_POINT_SCORE = 0.5;
+const FULL_DISTANCE_SHARE = 0.3;
 
 export function densityScaleMiles(miles: readonly number[]): number {
   const sorted = miles.filter(Number.isFinite).sort((a, b) => a - b);
@@ -38,7 +39,8 @@ export function orderByDistanceScore(input: {
     const share = (relevance.get(key) ?? 0) / top;
     const d = miles.get(key);
     const near = d === undefined ? NO_POINT_SCORE : distanceScore(d, scale);
-    score.set(key, share * (1 + weight * near));
+    const distanceShare = Math.min(1, share / FULL_DISTANCE_SHARE);
+    score.set(key, share + weight * near * distanceShare);
   }
   return [...order].sort(
     (a, b) =>

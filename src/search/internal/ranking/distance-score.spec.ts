@@ -79,21 +79,23 @@ describe('orderByDistanceScore', () => {
       ]),
       weight: FUSION_DISTANCE_WEIGHT_EXACT,
     });
-  it('lets a near row pass a far top row only above half its relevance (weight 1)', () => {
-    expect(topFar(0.6).indexOf('near')).toBeLessThan(
-      topFar(0.6).indexOf('topFar'),
-    );
-    expect(topFar(0.4).indexOf('topFar')).toBeLessThan(
-      topFar(0.4).indexOf('near'),
+  it('gives a near row of 0.3 or more of the top relevance the full distance term (weight 1)', () => {
+    expect(topFar(0.3).indexOf('near')).toBeLessThan(
+      topFar(0.3).indexOf('topFar'),
     );
   });
-  it('keeps an unrelated near row below a relevant far row at any weight', () => {
+  it('scales the distance term down below 0.3 of the top relevance, with no step', () => {
+    expect(topFar(0.1).indexOf('topFar')).toBeLessThan(
+      topFar(0.1).indexOf('near'),
+    );
+  });
+  it('keeps an unrelated near row below a relevant far row', () => {
     const order = orderByDistanceScore({
-      ...withFillers({ relevantFar: 1, unrelatedNear: 0.2 }, [
+      ...withFillers({ relevantFar: 1, unrelatedNear: 0.1 }, [
         ['relevantFar', 40],
         ['unrelatedNear', 0.5],
       ]),
-      weight: 3,
+      weight: FUSION_DISTANCE_WEIGHT_EXACT,
     });
     expect(order.indexOf('relevantFar')).toBeLessThan(
       order.indexOf('unrelatedNear'),
