@@ -106,6 +106,7 @@ function build(opts: {
   answerCache?: V2AnswerCache;
   metrics?: { recordEligibilitySignal: jest.Mock };
   typedTown?: { resolve: jest.Mock };
+  config?: Record<string, string>;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -136,9 +137,12 @@ function build(opts: {
     { getSummaries } as unknown as RegionService,
     {
       reach: jest.fn(async () => ({ type: 'Polygon', coordinates: [] })),
+      outline: jest.fn(async () => null),
     } as unknown as RegionReachService,
     { searchPins } as unknown as SearchService,
-    { get: () => undefined } as unknown as ConfigService,
+    {
+      get: (key: string) => opts.config?.[key],
+    } as unknown as ConfigService,
     opts.answerCache ??
       ({
         read: jest.fn().mockResolvedValue(undefined),
@@ -1905,6 +1909,7 @@ describe('V2SearchService area search (region, PR #313)', () => {
       radiusMatch: 'serving',
       unlocated: 'virtual',
       reach: [{ type: 'Polygon', coordinates: [] }],
+      outlines: [null],
     });
     // Ranking is the same at every radius: the area carries the distance.
     expect(call.query.distance).toBe(0);
@@ -1914,6 +1919,18 @@ describe('V2SearchService area search (region, PR #313)', () => {
       radius_match: 'serving',
       unlocated: 'virtual',
     });
+  });
+
+  it('V2_REGION_DISTANCE=false sends no outlines to searchHybrid', async () => {
+    const { service, searchHybrid } = build({
+      getSummaries: jest.fn().mockResolvedValue([king]),
+      config: { V2_REGION_DISTANCE: 'false' },
+    });
+    await service.search({
+      headers,
+      query: dto({ query: 'food', region: ['county:53033'] }),
+    });
+    expect(searchHybrid.mock.calls[0][0].area.outlines).toBeUndefined();
   });
 
   // The early stage builds its filters before the Region is resolved, so an
@@ -1953,6 +1970,7 @@ describe('V2SearchService area search (region, PR #313)', () => {
       distance: 0,
       radiusMatch: 'serving',
       unlocated: 'none',
+      outlines: [null],
     });
     expect(result.resolved_location).toMatchObject({
       radius_match: 'serving',

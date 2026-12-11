@@ -1,4 +1,4 @@
-import { cutFused, ListScores, scoredHits } from './fused-cut';
+import { cutFused, keptCutShare, ListScores, scoredHits } from './fused-cut';
 
 const idsOf = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
 const list = (
@@ -238,5 +238,22 @@ describe('scoredHits', () => {
       _score: 3 - i,
     }));
     expect(scoredHits(hits, 3).complete).toBe(false);
+  });
+});
+
+describe('keptCutShare', () => {
+  const ids = idsOf(60);
+  const shares = new Map(ids.map((id, i) => [id, 1 - i / 100]));
+  it('is the lowest relevance share among the rows the cut keeps', () => {
+    const scores: Record<string, number> = {};
+    ids.forEach((id, i) => {
+      scores[id] = i < 30 ? 10 : 1;
+    });
+    expect(
+      keptCutShare({ ids, shares, keyword: list(scores), vectorWeight: 100 }),
+    ).toBeCloseTo(0.71);
+  });
+  it('is 0 when the cut removes nothing', () => {
+    expect(keptCutShare({ ids: idsOf(10), shares, vectorWeight: 100 })).toBe(0);
   });
 });

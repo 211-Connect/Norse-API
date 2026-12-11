@@ -111,3 +111,18 @@ export const cutFused = (args: {
     },
   };
 };
+
+export const keptCutShare = (args: {
+  ids: string[];
+  shares: ReadonlyMap<string, number>;
+  keyword?: ListScores;
+  vector?: ListScores;
+  vectorWeight: number;
+  fraction?: number;
+  floor?: number;
+}): number => {
+  const { shares, ...cut } = args;
+  const { kept, cutoff } = cutFused(cut);
+  if (!cutoff.applied) return 0;
+  return Math.min(...kept.map((id) => shares.get(id) ?? 0));
+};

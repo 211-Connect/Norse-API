@@ -76,6 +76,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let requests: any[];
   let mode: Mode;
   let enabled: string | undefined;
+  let fusionHybrid: string | undefined;
   let proximityMeters: Record<string, number> | undefined;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
@@ -299,6 +300,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
+              if (key === 'V2_FUSION_HYBRID') return fusionHybrid;
               return undefined;
             }),
           },
@@ -364,6 +366,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     eligibilityDocs = {};
     eligibilityFails = false;
     enabled = 'false';
+    fusionHybrid = 'false';
     proximityMeters = undefined;
     taxonomyGate = undefined;
     searchConfig = {};
@@ -431,6 +434,27 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
   const COORDS_Q = { coords: [-93.1, 44.9], distance: 25 };
   const proximityRequests = () => requests.filter(isProximity);
+
+  it('T1h. fusion hybrid: a far top result drops below a near one of close relevance', async () => {
+    fusionHybrid = 'true';
+    proximityMeters = { b: 80_000, a: 1_609, c: 3_218, d: 4_827 };
+    await build();
+    await run({ ...COORDS_Q, sort: 'relevance' });
+    expect(proximityRequests()).toHaveLength(1);
+    const hybrid = mainRequest().query.pinned.ids;
+    expect([...hybrid].sort()).toEqual([...FUSED].sort());
+    expect(hybrid.indexOf('b')).toBeGreaterThan(hybrid.indexOf('a'));
+  });
+
+  it('T1n. fusion hybrid: a search without coords orders the same with the flag on and off', async () => {
+    await run({ sort: 'relevance' });
+    const off = mainRequest().query.pinned.ids;
+    fusionHybrid = 'true';
+    await build();
+    await run({ sort: 'relevance' });
+    expect(proximityRequests()).toHaveLength(0);
+    expect(mainRequest().query.pinned.ids).toEqual(off);
+  });
 
   it('T1. v2 text + coords + sort relevance: fusion runs, a proximity list is sent, the main request has the ids filter', async () => {
     const response = await run({ ...COORDS_Q, sort: 'relevance' });
