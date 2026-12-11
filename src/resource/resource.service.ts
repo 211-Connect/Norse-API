@@ -9,6 +9,7 @@ import { HeadersDto } from 'src/common/dto/headers.dto';
 import { Resource } from 'src/common/schemas/resource.schema';
 import { Model, FilterQuery, Types } from 'mongoose';
 import { Redirect } from 'src/common/schemas/redirect.schema';
+import { EXCLUDE_WRITER_SYNC_STAGE } from 'src/common/schemas/writer-sync';
 import {
   TransformedResource,
   ResourceBatchResponse,
@@ -368,6 +369,7 @@ export class ResourceService {
       .aggregate([
         { $match: matchQuery },
         this.buildTranslationFilterStage(locale),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ])
       .exec();
   }

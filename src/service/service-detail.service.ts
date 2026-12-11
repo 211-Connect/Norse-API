@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, PipelineStage } from 'mongoose';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { Service } from 'src/common/schemas/service.schema';
+import { EXCLUDE_WRITER_SYNC_STAGE } from 'src/common/schemas/writer-sync';
 import { filterTranslationsByLocale } from 'src/organization/organization-detail.transform';
 import { ServiceDetail } from './types/service-response.types';
 import { narrowTranslationsStage } from './service-detail.transform';
@@ -30,6 +31,7 @@ export class ServiceDetailService {
       { $limit: 1 },
       narrowTranslationsStage(locale),
       { $project: { _id: 0 } },
+      EXCLUDE_WRITER_SYNC_STAGE,
     ];
 
     const [service] = await this.serviceModel
