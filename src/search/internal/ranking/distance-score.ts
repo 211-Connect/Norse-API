@@ -1,12 +1,11 @@
-export const FUSION_DISTANCE_WEIGHT_EXACT = 1;
-export const FUSION_DISTANCE_WEIGHT_REGION = 0.5;
+export const FUSION_DISTANCE_WEIGHT_EXACT = 0.5;
+export const FUSION_DISTANCE_WEIGHT_REGION = 0.25;
 const NEAR_COUNT = 5;
 const MIN_NEAR_MILES = 0.5;
 const MAX_NEAR_MILES = 50;
 const SCALE_FACTOR = 4;
 const MIN_SCALE_MILES = 1;
 const NO_POINT_SCORE = 0.5;
-const FULL_DISTANCE_SHARE = 0.3;
 
 export function densityScaleMiles(miles: readonly number[]): number {
   const sorted = miles.filter(Number.isFinite).sort((a, b) => a - b);
@@ -19,13 +18,20 @@ export function distanceScore(miles: number, scaleMiles: number): number {
   return Math.exp(-Math.max(0, miles) / scaleMiles);
 }
 
+export function stretchedRelevance(share: number, cutShare: number): number {
+  const cut = Math.min(0.99, Math.max(0, cutShare));
+  return Math.max(0, (share - cut) / (1 - cut));
+}
+
 export function orderByDistanceScore(input: {
   order: readonly string[];
   relevance: ReadonlyMap<string, number>;
   miles: ReadonlyMap<string, number | undefined>;
   weight: number;
+  cutShare?: number;
+  needKeys?: ReadonlySet<string>;
 }): string[] {
-  const { order, relevance, miles, weight } = input;
+  const { order, relevance, miles, weight, cutShare = 0, needKeys } = input;
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
   const scale = densityScaleMiles(
     order.flatMap((key) => {
@@ -36,11 +42,15 @@ export function orderByDistanceScore(input: {
   const position = new Map(order.map((key, i) => [key, i]));
   const score = new Map<string, number>();
   for (const key of order) {
-    const share = (relevance.get(key) ?? 0) / top;
+    const stretched = stretchedRelevance(
+      (relevance.get(key) ?? 0) / top,
+      cutShare,
+    );
     const d = miles.get(key);
     const near = d === undefined ? NO_POINT_SCORE : distanceScore(d, scale);
-    const distanceShare = Math.min(1, share / FULL_DISTANCE_SHARE);
-    score.set(key, share + weight * near * distanceShare);
+    const carriesNeed = needKeys !== undefined && needKeys.has(key);
+    const distanceShare = carriesNeed ? 1 : stretched;
+    score.set(key, stretched + weight * near * distanceShare);
   }
   return [...order].sort(
     (a, b) =>

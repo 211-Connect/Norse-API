@@ -97,6 +97,7 @@ import {
   bestPerGroup,
   cutFused,
   FusedCutScores,
+  keptCutShare,
   NEAREST_CUT_FLOOR,
   NEAREST_CUT_FRACTION,
   NO_LEXICAL_LIST_SCORES,
@@ -1682,6 +1683,7 @@ export class HybridSearchService {
           coords,
           nearYou,
           dedupe,
+          fusedCut,
           distance,
           ...(outlines && {
             outlines,
@@ -2179,6 +2181,7 @@ export class HybridSearchService {
           ...args.filters,
           { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
         ],
+        fusedCut: false,
         nearYou: false,
         wantsMeters: false,
         strictDistance: false,
@@ -2441,6 +2444,7 @@ export class HybridSearchService {
     coords: number[] | undefined;
     nearYou: boolean;
     dedupe?: boolean;
+    fusedCut: boolean;
     distance?: number;
     outlines?: ReachGeometry[];
     outlineBandMiles?: number;
@@ -2616,6 +2620,8 @@ export class HybridSearchService {
           outlines: args.outlines,
           outlineBandMiles: args.outlineBandMiles ?? 0,
           cutScores,
+          needIds: needList?.ids,
+          cutApplies: args.fusedCut && plan?.cut !== 'never',
         });
         return { ...fused, judges, names, plan };
       }
@@ -2687,6 +2693,14 @@ export class HybridSearchService {
             const milesById = new Map<string, number>(
               proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
             );
+            const needKeys = new Set(needList?.ids ?? []);
+            const cutShare = this.cutShareOf({
+              cutScores,
+              ids: kept,
+              scores: new Map(keptScored.map((e) => [e.id, e.score])),
+              strict: args.strictDistance,
+              applies: args.fusedCut && plan?.cut !== 'never',
+            });
             const nearer = (scored: { id: string; score: number }[]) =>
               orderByDistanceScore({
                 order: scored.map((e) => e.id),
@@ -2695,6 +2709,8 @@ export class HybridSearchService {
                 ),
                 miles: milesById,
                 weight: FUSION_DISTANCE_WEIGHT_EXACT,
+                cutShare,
+                needKeys,
               });
             ordered = nearer(keptScored);
             claimOrder =
@@ -2746,6 +2762,28 @@ export class HybridSearchService {
     }
   }
 
+  private cutShareOf(input: {
+    cutScores: FusedCutScores | undefined;
+    ids: string[];
+    scores: ReadonlyMap<string, number>;
+    strict: boolean;
+    applies: boolean;
+  }): number {
+    const { cutScores, ids, scores, strict, applies } = input;
+    if (!applies || cutScores === undefined) return 0;
+    const top = Math.max(0, ...ids.map((id) => scores.get(id) ?? 0)) || 1;
+    return keptCutShare({
+      ids,
+      shares: new Map(ids.map((id) => [id, (scores.get(id) ?? 0) / top])),
+      ...cutScores,
+      vectorWeight: VECTOR_SCORE_WEIGHT,
+      ...(strict && {
+        fraction: NEAREST_CUT_FRACTION,
+        floor: NEAREST_CUT_FLOOR,
+      }),
+    });
+  }
+
   private async fuseByService(input: {
     nameLift: string[];
     nameLiftWeight: number;
@@ -2766,6 +2804,8 @@ export class HybridSearchService {
     outlines?: ReachGeometry[];
     outlineBandMiles?: number;
     cutScores: FusedCutScores | undefined;
+    needIds?: string[];
+    cutApplies: boolean;
   }): Promise<{
     ids?: string[];
     relevanceIds?: string[];
@@ -2787,6 +2827,8 @@ export class HybridSearchService {
       cutScores,
       outlines,
       outlineBandMiles,
+      needIds,
+      cutApplies,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
@@ -2848,6 +2890,17 @@ export class HybridSearchService {
       copies = undefined;
     }
 
+    const needKeys = new Set(toServiceList(needIds ?? [], keys));
+    const cutShare = this.cutShareOf({
+      cutScores: cutScores && {
+        keyword: bestPerGroup(cutScores.keyword, seenByKey),
+        vector: bestPerGroup(cutScores.vector, seenByKey),
+      },
+      ids: keptKeys,
+      scores: scoreOfKey,
+      strict: args.strictDistance,
+      applies: cutApplies,
+    });
     let orderedKeys = keptKeys;
     if (args.nearYou && coords) {
       if (this.fusionHybridEnabled) {
@@ -2866,6 +2919,8 @@ export class HybridSearchService {
             relevance: scoreOfKey,
             miles: milesByKey,
             weight: FUSION_DISTANCE_WEIGHT_EXACT,
+            cutShare,
+            needKeys,
           });
         } catch (error) {
           this.logger.warn(
@@ -2930,6 +2985,8 @@ export class HybridSearchService {
             miles: regionMiles,
             bandMiles: outlineBandMiles ?? 0,
             weight: FUSION_DISTANCE_WEIGHT_REGION,
+            cutShare,
+            needKeys,
           })
         : orderByRegion({
             order: orderedKeys,

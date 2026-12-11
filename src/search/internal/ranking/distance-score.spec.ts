@@ -2,6 +2,7 @@ import {
   densityScaleMiles,
   distanceScore,
   FUSION_DISTANCE_WEIGHT_EXACT,
+  FUSION_DISTANCE_WEIGHT_REGION,
   orderByDistanceScore,
 } from './distance-score';
 
@@ -71,23 +72,86 @@ describe('orderByDistanceScore', () => {
     });
     expect(order.indexOf('strong')).toBeLessThan(order.indexOf('weak'));
   });
-  const topFar = (nearShare: number) =>
+  const fillerRows = fillers.map(([key, d]) => ({ key, share: 0.5, miles: d }));
+  const order = (
+    rows: { key: string; share: number; miles: number }[],
+    extra: { needKeys?: string[]; cutShare?: number } = {},
+  ) =>
     orderByDistanceScore({
-      ...withFillers({ topFar: 1, near: nearShare }, [
-        ['topFar', 40],
-        ['near', 0.5],
-      ]),
+      order: rows.map((r) => r.key),
+      relevance: rel(Object.fromEntries(rows.map((r) => [r.key, r.share]))),
+      miles: new Map<string, number | undefined>(
+        rows.map((r) => [r.key, r.miles]),
+      ),
       weight: FUSION_DISTANCE_WEIGHT_EXACT,
+      ...(extra.needKeys && { needKeys: new Set(extra.needKeys) }),
+      ...(extra.cutShare !== undefined && { cutShare: extra.cutShare }),
     });
-  it('gives a near row of 0.3 or more of the top relevance the full distance term (weight 1)', () => {
-    expect(topFar(0.3).indexOf('near')).toBeLessThan(
-      topFar(0.3).indexOf('topFar'),
+  const farTop = { key: 'farTop', share: 1, miles: 40 };
+  const nearMid = { key: 'nearMid', share: 0.6, miles: 0.5 };
+  it('uses weight 0.5 for an exact place and 0.25 for a typed region', () => {
+    expect(FUSION_DISTANCE_WEIGHT_EXACT).toBe(0.5);
+    expect(FUSION_DISTANCE_WEIGHT_REGION).toBe(0.25);
+  });
+  it('S2: stretches relevance from the cut share, so a row just above the cut gets none of it', () => {
+    const rows = [farTop, nearMid, ...fillerRows];
+    const needKeys = rows.map((r) => r.key);
+    const lowCut = order(rows, { needKeys, cutShare: 0 });
+    const highCut = order(rows, { needKeys, cutShare: 0.5 });
+    expect(lowCut.indexOf('nearMid')).toBeLessThan(lowCut.indexOf('farTop'));
+    expect(highCut.indexOf('farTop')).toBeLessThan(highCut.indexOf('nearMid'));
+  });
+  it('S2: a row below the cut share ranks under a row above it at equal distance', () => {
+    const rows = [
+      { key: 'top', share: 1, miles: 5 },
+      { key: 'belowCut', share: 0.1, miles: 0.5 },
+      { key: 'atCut', share: 0.7, miles: 0.5 },
+      ...fillerRows,
+    ];
+    const result = order(rows, {
+      needKeys: rows.map((r) => r.key),
+      cutShare: 0.4,
+    });
+    expect(result.indexOf('belowCut')).toBeGreaterThan(result.indexOf('atCut'));
+  });
+  const nearWeak = { key: 'nearWeak', share: 0.8, miles: 0.5 };
+  const farStrong = { key: 'farStrong', share: 0.95, miles: 10 };
+  it('guard A: with a clear need, a row outside the need list gets its distance term scaled by relevance', () => {
+    const rows = [nearWeak, farStrong, ...fillerRows];
+    const guarded = order(rows, {
+      needKeys: ['farStrong', ...fillers.map(([k]) => k)],
+    });
+    expect(guarded.indexOf('farStrong')).toBeLessThan(
+      guarded.indexOf('nearWeak'),
+    );
+    const listed = order(rows, {
+      needKeys: ['nearWeak', 'farStrong', ...fillers.map(([k]) => k)],
+    });
+    expect(listed.indexOf('nearWeak')).toBeLessThan(
+      listed.indexOf('farStrong'),
     );
   });
-  it('scales the distance term down below 0.3 of the top relevance, with no step', () => {
-    expect(topFar(0.1).indexOf('topFar')).toBeLessThan(
-      topFar(0.1).indexOf('near'),
+  it('guard A: with no clear need every row gets the distance term scaled by relevance', () => {
+    const result = order([nearWeak, farStrong, ...fillerRows]);
+    expect(result.indexOf('farStrong')).toBeLessThan(
+      result.indexOf('nearWeak'),
     );
+  });
+  it("Seattle 'food': a near Food Service Inspections row without the need tag stays out of the top 5", () => {
+    const pantries = [
+      { key: 'p1', share: 1, miles: 1.2 },
+      { key: 'p2', share: 0.975, miles: 1.7 },
+      { key: 'p5', share: 0.975, miles: 3 },
+      { key: 'p3', share: 0.95, miles: 5.9 },
+      { key: 'p4', share: 0.925, miles: 6 },
+      { key: 'p6', share: 0.95, miles: 8 },
+    ];
+    const inspections = { key: 'inspections', share: 0.875, miles: 0.2 };
+    const result = order([inspections, ...pantries], {
+      needKeys: pantries.map((r) => r.key),
+      cutShare: 0.17,
+    });
+    expect(result.indexOf('inspections')).toBeGreaterThan(4);
   });
   it('keeps an unrelated near row below a relevant far row', () => {
     const order = orderByDistanceScore({
