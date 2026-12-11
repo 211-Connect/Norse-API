@@ -34,6 +34,7 @@ import {
 } from './dto/search-response.dto';
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
+import { tier1Of } from 'src/v2/rules/sune';
 import {
   ELIGIBILITY_SOURCE_FIELDS,
   EligibilityFields,
@@ -258,6 +259,24 @@ export function needTagMultiplier(
     if (vote > best) best = vote;
   }
   return best;
+}
+
+export function nameLiftNeedsOf(clear: NeedScore[]): NeedScore[] {
+  const parents = clear.flatMap((n) => {
+    const parent = n.tier === 'tier2' ? tier1Of(n.code) : null;
+    return parent && !clear.some((c) => c.code === parent)
+      ? [{ code: parent, tier: 'tier1' as const, score: n.score }]
+      : [];
+  });
+  return [...clear, ...parents];
+}
+
+export function serviceKeepsNameLift(
+  needWeights: Record<string, unknown> | undefined,
+  liftNeeds: NeedScore[],
+): boolean {
+  if (!needWeights || Object.keys(needWeights).length === 0) return true;
+  return needTagMultiplier({ sune_need_weights: needWeights }, liftNeeds) > 0;
 }
 
 export const needBoostGateOf = (tier: NeedScore['tier']): number =>
@@ -3006,20 +3025,18 @@ export class HybridSearchService {
       const rawLift = args.nameWords?.length
         ? serviceLift(args.nameWords, names)
         : [];
-      const clearNeeds = needs.some((n) => n.picked)
-        ? []
-        : needs.filter((n) => n.tier === 'tier1' || n.tier === 'tier2');
+      const clearNeeds = nameLiftNeedsOf(
+        needs.some((n) => n.picked)
+          ? []
+          : needs.filter((n) => n.tier === 'tier1' || n.tier === 'tier2'),
+      );
       const needWeightsById = new Map(
         names.hits.map((h) => [h.id, h.need_weights]),
       );
       const nameLift = liftMatchingNeed(
         rawLift,
         clearNeeds.length > 0
-          ? (id) =>
-              needTagMultiplier(
-                { sune_need_weights: needWeightsById.get(id) },
-                clearNeeds,
-              ) > 0
+          ? (id) => serviceKeepsNameLift(needWeightsById.get(id), clearNeeds)
           : undefined,
       );
       if (args.dedupe) {
