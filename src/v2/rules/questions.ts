@@ -287,6 +287,32 @@ export function noMatchQuestion(
   return placed;
 }
 
+const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
+
+/**
+ * The urgency question. `ask`: the model is unsure (score from `drop` to
+ * `use`), so the question blocks and asks "How soon". `confirm`: the model is
+ * sure, the guess is already used, so the quiet question beside the results
+ * asks "Does this look right?". The guessed level is ticked in both. Each
+ * option sends its own code.
+ */
+function urgencyQuestion(level: string, mode: 'ask' | 'confirm'): Question {
+  const ask = mode === 'ask';
+  return question({
+    id: ask ? 'urgency_ask' : 'urgency_confirm',
+    type: 'confirm_urgency',
+    importance: ask ? 'high' : 'medium',
+    reason: ask ? 'urgency_unsure' : 'urgency_inferred',
+    step: ask ? 1 : 5,
+    stem: ask ? STEMS.urgencyAsk : STEMS.urgencyConfirm,
+    options: URGENCY_CHOICES.map((v) => ({
+      ...urgencyOption(v),
+      ...(v === level && { preselected: true }),
+    })),
+    ...urgencyFlags,
+  });
+}
+
 export function buildCandidates(
   req: RulesRequest,
   signals: RulesSignals,
@@ -319,36 +345,19 @@ export function buildCandidates(
     out.push(bandEmergencyQuestion(tenant, band));
   }
 
-  // 2. time questions
-  if (urgency.state === 'ask' && !hasEmergency) {
-    const level = signals.urgency?.level;
-    if (level === 'U-1') {
-      out.push(
-        question({
-          id: 'urgency_today',
-          type: 'confirm_urgency',
-          importance: 'high',
-          reason: 'urgency_unsure',
-          step: 1,
-          stem: STEMS.today,
-          options: ['U-1', 'U-2', 'U-3'].map(urgencyOption),
-          ...urgencyFlags,
-        }),
-      );
-    } else {
-      out.push(
-        question({
-          id: 'urgency_time',
-          type: 'confirm_urgency',
-          importance: 'low',
-          reason: 'urgency_unsure',
-          step: 5,
-          stem: STEMS.time,
-          options: ['U-1', 'U-2', 'U-4', 'U-3'].map(urgencyOption),
-          ...urgencyFlags,
-        }),
-      );
-    }
+  // 2. The urgency question (Lucas 2026-12-10). Never next to danger or a
+  // caller urgency. Finalize keeps it only when the answer can move the list.
+  const model = signals.urgency;
+  if (
+    band === 'none' &&
+    !hasEmergency &&
+    !req.urgency &&
+    model &&
+    urgency.state !== 'drop'
+  ) {
+    out.push(
+      urgencyQuestion(model.level, urgency.state === 'ask' ? 'ask' : 'confirm'),
+    );
   }
 
   // needs questions

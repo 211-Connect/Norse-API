@@ -4,8 +4,8 @@ import type { RawTable } from './index';
 export const es: RawTable = {
   stems: {
     emergency: '¿Está en peligro en este momento?',
-    today: '¿Necesita esto hoy?',
-    time: '¿Cuándo lo necesita?',
+    urgencyAsk: '¿Qué tan pronto necesita ayuda?',
+    urgencyConfirm: '¿Se ve bien así?',
     start: '¿Qué necesita más?',
     noMatch: '¿Con qué necesita ayuda?',
     area: '¿Qué tipo de ayuda con {area}?',
@@ -18,9 +18,9 @@ export const es: RawTable = {
   },
   urgency: {
     'U-1': 'Hoy',
-    'U-2': 'Se acerca una fecha límite',
-    'U-3': 'No es urgente',
-    'U-4': 'Estoy planificando con anticipación',
+    'U-2': 'Esta semana',
+    'U-3': 'Más adelante',
+    'U-4': 'Planificando con anticipación',
   },
   emergency: {
     yes: 'Sí, estoy en peligro en este momento',
