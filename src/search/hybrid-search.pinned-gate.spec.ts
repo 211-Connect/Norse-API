@@ -457,6 +457,24 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       expect(ids.slice(0, 2)).toEqual(['p1', 'p2']);
       expect(ids).not.toContain('p1b');
     });
+
+    it('D3b. without service grouping, a folded pinned copy that is also a list hit ranks by its own fused score', async () => {
+      const same = rent('Rent Assistance', 'St Vincent de Paul District');
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'b', _score: 9.8, _source: same },
+        { _id: 'p2', _score: 9.6, _source: rent('Eviction Help', 'Legal Aid') },
+      ];
+      await run();
+      expect(mainRequest().query.pinned.ids).toEqual([
+        'p1',
+        'p2',
+        'b',
+        'a',
+        'c',
+        'd',
+      ]);
+    });
   });
 
   describe('named pin and gate pin of one service, no service grouping (K-DUPPIN gap)', () => {
