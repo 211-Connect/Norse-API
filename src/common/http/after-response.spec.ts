@@ -6,7 +6,10 @@ import { afterResponse } from './after-response';
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function pendingRequest() {
-  const res = Object.assign(new EventEmitter(), { writableFinished: false });
+  const res = Object.assign(new EventEmitter(), {
+    writableFinished: false,
+    destroyed: false,
+  });
   return { req: { res } as unknown as Request, res };
 }
 
@@ -47,6 +50,32 @@ describe('afterResponse', () => {
 
     expect(withoutRes).toHaveBeenCalledTimes(1);
     expect(alreadySent).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs it on the next turn when the connection already dropped', async () => {
+    const { req, res } = pendingRequest();
+    res.destroyed = true;
+    const task = jest.fn();
+
+    afterResponse(req, task);
+    expect(res.listenerCount('close')).toBe(0);
+    expect(res.listenerCount('finish')).toBe(0);
+    expect(task).not.toHaveBeenCalled();
+    await flush();
+
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs it once when close fires before the next turn', async () => {
+    const { req, res } = pendingRequest();
+    const task = jest.fn();
+
+    afterResponse(req, task);
+    res.destroyed = true;
+    res.emit('close');
+    await flush();
+
+    expect(task).toHaveBeenCalledTimes(1);
   });
 
   it('drops a throw and a rejection of the task', async () => {

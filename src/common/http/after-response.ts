@@ -2,8 +2,9 @@ import type { Request } from 'express';
 
 /**
  * Runs `task` once the response is sent (`finish`) or the client went away
- * (`close`), whichever comes first. Without a response object: on the next
- * turn of the event loop.
+ * (`close`), whichever comes first. Without a response object, or when it
+ * was already sent or the connection already dropped (neither event will
+ * come): on the next turn of the event loop.
  */
 export function afterResponse(req: Request, task: () => unknown): void {
   let done = false;
@@ -14,7 +15,12 @@ export function afterResponse(req: Request, task: () => unknown): void {
     void (async () => task())().catch(() => undefined);
   };
   const res = req.res;
-  if (res && typeof res.once === 'function' && !res.writableFinished) {
+  if (
+    res &&
+    typeof res.once === 'function' &&
+    !res.writableFinished &&
+    !res.destroyed
+  ) {
     res.once('finish', run);
     res.once('close', run);
   } else {

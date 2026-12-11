@@ -1146,6 +1146,64 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(fusedIds()[0]).toBe('b');
     });
 
+    it('cut never with sort=distance and a point: the strong-match floor does not apply', async () => {
+      overrides = {};
+      await run(
+        { coords: [-93.1, 44.9], distance: 25, sort: 'distance' },
+        { fusionPlanFor: planOf(0.25, 'never') },
+      );
+      const ids = mainRequest().query.bool.filter.find((f: any) => f.ids).ids
+        .values;
+      expect([...ids].sort()).toEqual([...FUSED].sort());
+    });
+
+    describe('sort=distance with a point: the strong-match floor follows the relevance cut', () => {
+      const NEAREST = { coords: [-93.1, 44.9], distance: 25, sort: 'distance' };
+      const keptIds = () =>
+        mainRequest().query.bool.filter.find((f: any) => f.ids).ids.values;
+
+      beforeEach(() => {
+        (service as any).runClassifyIndependentStage.mockRestore();
+        overrides = {
+          keyword: ['b', 'a', 'c', 'd'],
+          vector: ['b', 'a'],
+          taxonomy: ['b'],
+        };
+      });
+
+      it('cut on: a service far below the top fused score drops out', async () => {
+        await run({ ...NEAREST, relevance_cutoff: 'on' });
+        expect(keptIds()).not.toContain('d');
+      });
+
+      it('cut off: the floor does not apply and the weak service stays', async () => {
+        await run(NEAREST);
+        expect([...keptIds()].sort()).toEqual([...FUSED].sort());
+      });
+
+      it('one strong name match does not lift the floor over the other results', async () => {
+        overrides = {
+          keyword: ['x1', 'e', 'x2'],
+          vector: ['x1', 'e', 'x2'],
+          taxonomy: ['e'],
+          keywordSource: {
+            e: {
+              name: 'HIV Housing',
+              organization: { id: 'o1', name: 'Bailey Boushay House' },
+            },
+          },
+        };
+        const response = await run(
+          { ...NEAREST, relevance_cutoff: 'on' },
+          { nameWords: ['bailey', 'boushay', 'house'] },
+        );
+        expect([...keptIds()].sort()).toEqual(
+          expect.arrayContaining(['e', 'x1', 'x2']),
+        );
+        expect(response.relevance_cutoff.kept).toBe(keptIds().length);
+      });
+    });
+
     it('cut never: no cut is applied or reported', async () => {
       (service as any).runClassifyIndependentStage.mockRestore();
       const response = await run(
