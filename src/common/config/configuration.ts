@@ -48,6 +48,8 @@ export default () => ({
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
   // Far pinned service ranks behind two near results in v2; on only for `true` (envFlag).
   V2_PIN_LOCALITY: process.env.V2_PIN_LOCALITY,
+  // Distance as a 0-1 score added to the fused score when a place is given (fusion hybrid); on unless `false` (envFlag).
+  V2_FUSION_HYBRID: process.env.V2_FUSION_HYBRID,
   // Timeout of the /v2/search classify call, in ms (integer; default 1000).
   V2_CLASSIFY_TIMEOUT_MS: process.env.V2_CLASSIFY_TIMEOUT_MS,
   // Own sockets and a limit for the Elasticsearch calls of /v2; default in

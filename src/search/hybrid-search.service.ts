@@ -65,12 +65,18 @@ import {
   requestCacheLimitEnabled,
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
+import {
+  FUSION_DISTANCE_WEIGHT_EXACT,
+  FUSION_DISTANCE_WEIGHT_REGION,
+  orderByDistanceScore,
+} from './internal/ranking/distance-score';
 import { envFlag } from 'src/common/config/configuration';
 import type { ReachGeometry } from './internal/area/area-match';
 import {
   lonLatOf,
   milesToOutlines,
   orderByRegion,
+  orderByRegionHybrid,
   orderByRegionDistance,
   REGION_PROXIMITY_WEIGHT,
 } from './internal/area/region-distance';
@@ -782,6 +788,7 @@ export class HybridSearchService {
   private readonly embeddingLocalBaseUrl: string | undefined;
   private readonly needBoostEnabled: boolean;
   private readonly pinLocalityEnabled: boolean;
+  private readonly fusionHybridEnabled: boolean;
   private readonly urgencyBoostEnabled: boolean;
   private wordRarityKeys = new BoundedKeyRegistry(
     MAX_WORD_RARITY_CACHE_ENTRIES,
@@ -813,6 +820,10 @@ export class HybridSearchService {
     );
     this.pinLocalityEnabled = envFlag(
       this.configService.get<string>('V2_PIN_LOCALITY'),
+      true,
+    );
+    this.fusionHybridEnabled = envFlag(
+      this.configService.get<string>('V2_FUSION_HYBRID'),
       true,
     );
     this.urgencyBoostEnabled = envFlag(
@@ -3130,24 +3141,47 @@ export class HybridSearchService {
           meters = new Map(proximity.map((p) => [p.id, p.meters]));
         }
         if (args.nearYou && proximity !== undefined && proximity.length > 0) {
-          const proximityIds = proximity.map((p) => p.id);
-          const nearer = (
-            ls: string[][],
-            ws: number[],
-            iw: typeof itemWeights,
-            pool: string[],
-          ) => {
-            const inPool = new Set(pool);
-            return reciprocalRankFusion(
-              [...ls, proximityIds],
-              RRF_K,
-              [...ws, RRF_PROXIMITY_RELEVANCE_WEIGHT],
-              [...iw, undefined],
-            ).filter((id) => inPool.has(id));
-          };
-          ordered = nearer(liftedLists, liftedWeights, liftedItemWeights, kept);
-          claimOrder =
-            claimOrder && nearer(lists, weights, itemWeights, claimOrder);
+          if (this.fusionHybridEnabled) {
+            const milesById = new Map<string, number>(
+              proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
+            );
+            const nearer = (scored: { id: string; score: number }[]) =>
+              orderByDistanceScore({
+                order: scored.map((e) => e.id),
+                relevance: new Map<string, number>(
+                  scored.map((e) => [e.id, e.score]),
+                ),
+                miles: milesById,
+                weight: FUSION_DISTANCE_WEIGHT_EXACT,
+              });
+            ordered = nearer(keptScored);
+            claimOrder =
+              claimOrder && nearer(fuseKeptScored(lists, weights, itemWeights));
+          } else {
+            const proximityIds = proximity.map((p) => p.id);
+            const nearer = (
+              ls: string[][],
+              ws: number[],
+              iw: typeof itemWeights,
+              pool: string[],
+            ) => {
+              const inPool = new Set(pool);
+              return reciprocalRankFusion(
+                [...ls, proximityIds],
+                RRF_K,
+                [...ws, RRF_PROXIMITY_RELEVANCE_WEIGHT],
+                [...iw, undefined],
+              ).filter((id) => inPool.has(id));
+            };
+            ordered = nearer(
+              liftedLists,
+              liftedWeights,
+              liftedItemWeights,
+              kept,
+            );
+            claimOrder =
+              claimOrder && nearer(lists, weights, itemWeights, claimOrder);
+          }
         }
       }
       return {
@@ -3281,61 +3315,95 @@ export class HybridSearchService {
 
     let orderedKeys = keptKeys;
     if (args.nearYou && coords) {
-      let proximity: string[] = [];
-      try {
-        if (copies) {
-          const position = new Map(keptKeys.map((key, i) => [key, i]));
-          proximity = keptKeys
-            .filter((key) => copies!.get(key)?.nearestWithPoint !== undefined)
-            .sort(
-              (x, y) =>
-                copies!.get(x)!.nearestMeters! -
-                  copies!.get(y)!.nearestMeters! ||
-                position.get(x)! - position.get(y)!,
-            );
-        } else {
-          const pool = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
-          proximity = toServiceList(
-            (
-              await this.runProximityList(
-                args,
-                filters,
-                pool,
-                coords,
-                args.strictDistance,
-              )
-            ).map((p) => p.id),
+      if (this.fusionHybridEnabled) {
+        try {
+          const milesByKey = await this.milesByKey({
+            args,
+            filters,
+            coords,
+            keptKeys,
+            seenByKey,
             keys,
+            copies,
+          });
+          orderedKeys = orderByDistanceScore({
+            order: keptKeys,
+            relevance: scoreOfKey,
+            miles: milesByKey,
+            weight: FUSION_DISTANCE_WEIGHT_EXACT,
+          });
+        } catch (error) {
+          this.logger.warn(
+            `Distance score failed, using relevance fusion: ${(error as Error).message}`,
           );
+          noteDegraded();
         }
-      } catch (error) {
-        this.logger.warn(
-          `RRF proximity list failed, using relevance fusion: ${(error as Error).message}`,
-        );
-        noteDegraded();
-      }
-      if (proximity.length > 0) {
-        orderedKeys = reciprocalRankFusion(
-          [...serviceLists, proximity],
-          RRF_K,
-          [...fuseWeights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
-          [...serviceItemWeights, undefined],
-        ).filter((key) => inKept.has(key));
+      } else {
+        let proximity: string[] = [];
+        try {
+          if (copies) {
+            const position = new Map(keptKeys.map((key, i) => [key, i]));
+            proximity = keptKeys
+              .filter((key) => copies!.get(key)?.nearestWithPoint !== undefined)
+              .sort(
+                (x, y) =>
+                  copies!.get(x)!.nearestMeters! -
+                    copies!.get(y)!.nearestMeters! ||
+                  position.get(x)! - position.get(y)!,
+              );
+          } else {
+            const pool = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
+            proximity = toServiceList(
+              (
+                await this.runProximityList(
+                  args,
+                  filters,
+                  pool,
+                  coords,
+                  args.strictDistance,
+                )
+              ).map((p) => p.id),
+              keys,
+            );
+          }
+        } catch (error) {
+          this.logger.warn(
+            `RRF proximity list failed, using relevance fusion: ${(error as Error).message}`,
+          );
+          noteDegraded();
+        }
+        if (proximity.length > 0) {
+          orderedKeys = reciprocalRankFusion(
+            [...serviceLists, proximity],
+            RRF_K,
+            [...fuseWeights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
+            [...serviceItemWeights, undefined],
+          ).filter((key) => inKept.has(key));
+        }
       }
     }
 
     if (outlines && copies) {
       const found = copies;
-      orderedKeys = orderByRegion({
-        order: orderedKeys,
-        relevance: scoreOfKey,
-        miles: new Map(
-          orderedKeys.map((key) => [key, found.get(key)?.nearestOutlineMiles]),
-        ),
-        bandMiles: outlineBandMiles ?? 0,
-        weight: REGION_PROXIMITY_WEIGHT,
-        k: RRF_K,
-      });
+      const regionMiles = new Map(
+        orderedKeys.map((key) => [key, found.get(key)?.nearestOutlineMiles]),
+      );
+      orderedKeys = this.fusionHybridEnabled
+        ? orderByRegionHybrid({
+            order: orderedKeys,
+            relevance: scoreOfKey,
+            miles: regionMiles,
+            bandMiles: outlineBandMiles ?? 0,
+            weight: FUSION_DISTANCE_WEIGHT_REGION,
+          })
+        : orderByRegion({
+            order: orderedKeys,
+            relevance: scoreOfKey,
+            miles: regionMiles,
+            bandMiles: outlineBandMiles ?? 0,
+            weight: REGION_PROXIMITY_WEIGHT,
+            k: RRF_K,
+          });
     }
 
     const alsoAtByKey = new Map<string, number>();
@@ -3835,6 +3903,41 @@ export class HybridSearchService {
    * (relevance order), sorted here because Elasticsearch tie order is not
    * stable. Rejects when the request fails; `fetchFusedOrder` handles that.
    */
+  private async milesByKey(input: {
+    args: { index: string; preference: string; strictDistance: boolean };
+    filters: QueryDslQueryContainer[];
+    coords: number[];
+    keptKeys: string[];
+    seenByKey: ReadonlyMap<string, string[]>;
+    keys: ReadonlyMap<string, string>;
+    copies: ReadonlyMap<string, ServiceCopies> | undefined;
+  }): Promise<Map<string, number>> {
+    const { args, filters, coords, keptKeys, seenByKey, keys, copies } = input;
+    const miles = new Map<string, number>();
+    if (copies) {
+      for (const key of keptKeys) {
+        const meters = copies.get(key)?.nearestMeters;
+        if (meters !== undefined) miles.set(key, meters / METERS_PER_MILE);
+      }
+      return miles;
+    }
+    const pool = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
+    for (const p of await this.runProximityList(
+      args,
+      filters,
+      pool,
+      coords,
+      args.strictDistance,
+    )) {
+      const key = keys.get(p.id) ?? p.id;
+      const value = p.meters / METERS_PER_MILE;
+      if (value < (miles.get(key) ?? Number.POSITIVE_INFINITY)) {
+        miles.set(key, value);
+      }
+    }
+    return miles;
+  }
+
   private async runProximityList(
     args: { index: string; preference: string },
     filters: QueryDslQueryContainer[],
