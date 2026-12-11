@@ -1,6 +1,7 @@
 import { CUTOFFS } from './config';
 import { finiteScore, scoreOf } from './scores';
 import {
+  childrenOf,
   isKnownCode,
   isTier1,
   isTier2,
@@ -85,13 +86,30 @@ export function passedCodes(req: RulesRequest): Set<string> {
   return new Set((req.passed_needs ?? []).filter(isKnownCode));
 }
 
+export function skippedCodes(req: RulesRequest): Set<string> {
+  return new Set((req.skipped_needs ?? []).filter(isKnownCode));
+}
+
+export function areaDeclined(req: RulesRequest, t: string): boolean {
+  const passed = passedCodes(req);
+  const confirmed = confirmedCodes(req);
+  if (confirmed.includes(t)) return false;
+  if (confirmed.some((c) => isTier2(c) && tier1Of(c) === t)) return false;
+  const kids = childrenOf(t);
+  return passed.has(t) || (kids.length > 0 && kids.every((c) => passed.has(c)));
+}
+
 export function needStates(
   req: RulesRequest,
   signals: RulesSignals,
 ): NeedStatesResult {
   const confirmed = confirmedCodes(req);
   const passed = passedCodes(req);
-  const skip = new Set([...confirmed, ...passed]);
+  const skip = new Set([
+    ...confirmed,
+    ...passed,
+    ...TIER1_CODES.filter((t) => areaDeclined(req, t)),
+  ]);
 
   const states: NeedState[] = [];
   for (const code of confirmed) {

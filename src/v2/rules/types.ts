@@ -8,6 +8,9 @@ export interface RulesRequest {
   needs: string[]; // confirmed, URL order
   passed_needs: string[];
   urgency?: UrgencyCode; // from the URL; U-X means "time not known" (same as none)
+  skipped_needs?: string[];
+  urgency_skipped?: boolean;
+  crisis_skipped?: boolean;
   crisis_declined?: boolean; // the person answered "not in a crisis"; drops the crisis pins, no other effect
   /**
    * The query text has a content word: 2+ letters, not a function word. The
