@@ -912,9 +912,8 @@ export class HybridSearchService {
         (source as { location?: { point?: unknown } } | undefined)?.location
           ?.point,
       );
-      return lonLat
-        ? Math.round(milesToOutlines(lonLat, areaOutlines) * 10) / 10
-        : undefined;
+      const miles = lonLat ? milesToOutlines(lonLat, areaOutlines) : NaN;
+      return Number.isFinite(miles) ? Math.round(miles * 10) / 10 : undefined;
     };
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
       const miles = milesOf(hit._source);
