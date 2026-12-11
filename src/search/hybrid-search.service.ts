@@ -104,9 +104,11 @@ import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-c
 import {
   bestPerGroup,
   cutFused,
+  floorByTopScore,
   FusedCutScores,
   NEAREST_CUT_FLOOR,
   NEAREST_CUT_FRACTION,
+  NEAREST_SCORE_FLOOR_FRACTION,
   NO_LEXICAL_LIST_SCORES,
   scoredHits,
 } from './internal/relevance-cutoff/fused-cut';
@@ -2014,6 +2016,17 @@ export class HybridSearchService {
             claimOrder = claimOrder?.filter((id) => keep.has(id));
           }
         }
+      }
+      if (nearestStrict && queryStr.trim() && fusedOrder.scores) {
+        const keep = new Set(
+          floorByTopScore({
+            ids: fusedIds ?? [],
+            scores: fusedOrder.scores,
+            fraction: NEAREST_SCORE_FLOOR_FRACTION,
+          }),
+        );
+        fusedIds = fusedIds?.filter((id) => keep.has(id));
+        claimOrder = claimOrder?.filter((id) => keep.has(id));
       }
       const narrowsByFacet = facetFilters.length > 0;
       if (
