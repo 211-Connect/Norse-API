@@ -4,6 +4,7 @@ import { likelyAreas, needLevel, openAreas } from './need-level';
 import {
   asksNeeds,
   hasEnoughOptions,
+  isBroadenId,
   COUNT_BONUS_WEIGHT,
   buildCandidates,
   countCodesOf,
@@ -12,6 +13,7 @@ import {
   placeMentalHealth,
 } from './questions';
 import { Match } from './match';
+import { crisisRank } from './related-needs';
 import { scoreOf } from './scores';
 import {
   effort,
@@ -201,6 +203,9 @@ function filterByRule(
   likely: string[],
 ): Question[] {
   const keepNeed = (q: Question): boolean => {
+    // Broaden questions are built only for areas the search is sure of.
+    if (isBroadenId(q.id))
+      return rule === 'R1' || rule === 'R2' || rule === 'R3';
     switch (rule) {
       case 'no_results':
         return q.id === 'no_match';
@@ -285,6 +290,8 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       continue;
     }
     if (total !== null && total === 0) continue;
+    const broaden = isBroadenId(q.id);
+    if (broaden && counts.by_code === null) continue;
     const options = [];
     for (const o of q.options) {
       if (counts.by_code !== null) {
@@ -306,9 +313,12 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       o.score = round3((o.score ?? 0) + bonus);
     }
     options.sort((a, b) => b.score - a.score); // stable: ties keep build order
-    q.options = decision.mental_health_placement
-      ? placeMentalHealth(options, decision.mental_health_placement)
-      : options;
+    if (broaden && decision.mental_health_placement)
+      options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
+    q.options =
+      decision.mental_health_placement && !broaden
+        ? placeMentalHealth(options, decision.mental_health_placement)
+        : options;
     const needOpts = needOptions(options);
     if (!hasEnoughOptions(needOpts)) continue;
     const counted = needOpts.filter((o) => typeof o.results_count === 'number');
@@ -348,9 +358,12 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   // The emergency question is always first, in both bands (a soft-band one is
   // only `high`, so priority alone could rank another question above it).
   const emergencyFirst = (q: Question) => (q.type === 'emergency' ? 0 : 1);
+  const broadenLast = (q: Question) =>
+    q.reason === 'broaden_same' ? 1 : q.reason === 'broaden_areas' ? 2 : 0;
   kept.sort(
     (a, b) =>
       emergencyFirst(a) - emergencyFirst(b) ||
+      broadenLast(a) - broadenLast(b) ||
       b.priority - a.priority ||
       cmp(a.id, b.id),
   );
