@@ -1,4 +1,4 @@
-import { cutFused, ListScores, scoredHits } from './fused-cut';
+import { cutFused, floorByTopScore, ListScores, scoredHits } from './fused-cut';
 
 const idsOf = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
 const list = (
@@ -238,5 +238,49 @@ describe('scoredHits', () => {
       _score: 3 - i,
     }));
     expect(scoredHits(hits, 3).complete).toBe(false);
+  });
+});
+
+describe('floorByTopScore', () => {
+  const ids = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+
+  it('keeps the 3 strong hits and drops 97 weak ones', () => {
+    const strong = ids(3, 's');
+    const weak = ids(97, 'w');
+    const scores = new Map<string, number>([
+      ...strong.map((id) => [id, 0.04] as const),
+      ...weak.map((id) => [id, 0.01] as const),
+    ]);
+    const kept = floorByTopScore({
+      ids: [...weak, ...strong],
+      scores,
+      fraction: 0.4,
+    });
+    expect(kept).toEqual(strong);
+  });
+
+  it('keeps the input order of the kept ids', () => {
+    const scores = new Map([
+      ['a', 0.01],
+      ['b', 0.05],
+      ['c', 0.03],
+    ]);
+    expect(
+      floorByTopScore({ ids: ['a', 'b', 'c'], scores, fraction: 0.4 }),
+    ).toEqual(['b', 'c']);
+  });
+
+  it('keeps everything when no score is known', () => {
+    expect(
+      floorByTopScore({ ids: ['a', 'b'], scores: new Map(), fraction: 0.4 }),
+    ).toEqual(['a', 'b']);
+  });
+
+  it('drops an id with no score once a top score exists', () => {
+    const scores = new Map([['a', 0.05]]);
+    expect(floorByTopScore({ ids: ['a', 'b'], scores, fraction: 0.4 })).toEqual(
+      ['a'],
+    );
   });
 });
