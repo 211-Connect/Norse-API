@@ -1208,12 +1208,11 @@ export class HybridSearchService {
     // The relevance cut runs on the search without its facet filters, then the
     // facet filters narrow the kept set, so a facet count equals the results
     // after a click.
-    const cutFilters = buildScopeFilters({});
+    const cutFilters = buildScopeFilters(v2 ? {} : filters);
     const baseFilters = buildScopeFilters(filters);
-    const facetFilters = SearchUtilsService.buildFacetFilters(
-      filters,
-      v2 ? 'or-within-facet' : 'and',
-    );
+    const facetFilters = v2
+      ? SearchUtilsService.buildFacetFilters(filters, 'or-within-facet')
+      : [];
 
     // Known before any await. With the probe cut (cut on, no fusion) the lists
     // wait for the cut's `ids` filter, so nothing starts early.
@@ -1519,7 +1518,7 @@ export class HybridSearchService {
     const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
-        filters: {},
+        ...(v2 && { filters: {} }),
         pinnedMode,
         rankingVersion: v2 ? 'v2' : 'v1',
         needs,
@@ -1658,6 +1657,7 @@ export class HybridSearchService {
     }
 
     let fusedIds: string[] | undefined;
+    let keptSetEmpty = false;
     let judges: Judges | undefined;
     let nearby: 'some' | 'none' | undefined;
     let probeFallback = false;
@@ -1745,7 +1745,7 @@ export class HybridSearchService {
         });
         fusedIds = fusedIds.filter((id) => matching.has(id));
         claimOrder = claimOrder?.filter((id) => matching.has(id));
-        if (fusedIds.length === 0) baseFilters.push({ ids: { values: [] } });
+        keptSetEmpty = fusedIds.length === 0;
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
@@ -1840,6 +1840,9 @@ export class HybridSearchService {
           radiusMiles: distance ?? 0,
         });
       }
+    }
+    if (keptSetEmpty && fusedIds?.length === 0) {
+      baseFilters.push({ ids: { values: [] } });
     }
     let pinsAtDocumentGrain = false;
     let groupKeyOfDoc: Map<string, string> | undefined;
