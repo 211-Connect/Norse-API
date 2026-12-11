@@ -472,6 +472,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
     it('NF6. distance sort with a point: pure ES distance sort over the fused ids, nearby is some', async () => {
       proximityMeters = FAR_TOP;
+      overrides = { taxonomy: ['c', 'd'] };
       const result = await nearest();
       const main = mainRequest();
       expect(main.sort[0]).toHaveProperty('_geo_distance');
@@ -521,6 +522,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
     it('NF9. distance sort, the proximity request fails: same order, no nearby', async () => {
       mode = 'reject-proximity';
+      overrides = { taxonomy: ['c', 'd'] };
       const result = await nearest();
       expect(
         mainFilterOf(mainRequest())
@@ -573,6 +575,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
 
   it('T3. v2 text + sort distance + coords: fusion runs, one distance read for nearby; ids filter only (no map-point filter, nothing hidden), count has ids only', async () => {
+    overrides = { taxonomy: ['c', 'd'] };
     const response = await run(
       { ...COORDS_Q, sort: 'distance' },
       { countCodes: ['N-HOU'] },
