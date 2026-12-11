@@ -506,6 +506,7 @@ const PRIORITY_SCORE_WEIGHT = 1;
  * 100 is also the Elasticsearch `pinned` query limit on ids.
  */
 const RRF_K = 60;
+const MATCHING_IDS_CHUNK = 5000;
 const RRF_LIST_SIZE = 100;
 
 const CRISIS_SCOPE = ['RP-1500'];
@@ -827,6 +828,7 @@ export class HybridSearchService {
     const {
       request,
       countRequest,
+      facetRequest,
       tenantFacets,
       cutoff,
       lang,
@@ -859,23 +861,28 @@ export class HybridSearchService {
         )
       : Promise.resolve({ counts: undefined, failed: false });
 
-    type Resp = Awaited<
-      ReturnType<
-        typeof this.elasticsearchService.search<
-          SearchSource,
-          Record<string, AggregationsStringTermsAggregate>
-        >
-      >
-    >;
-    const data: Resp = await this.metrics.observeDownstream(
-      'elasticsearch',
-      'hybrid_search',
-      () =>
+    const [data, facetData] = await Promise.all([
+      this.metrics.observeDownstream('elasticsearch', 'hybrid_search', () =>
         this.elasticsearchService.search<
           SearchSource,
           Record<string, AggregationsStringTermsAggregate>
         >(request),
-    );
+      ),
+      facetRequest
+        ? this.metrics
+            .observeDownstream('elasticsearch', 'hybrid_facets', () =>
+              this.elasticsearchService.search<
+                unknown,
+                Record<string, AggregationsStringTermsAggregate>
+              >(facetRequest),
+            )
+            .catch((error: Error) => {
+              noteDegraded();
+              this.logger.warn(`facet counts failed: ${error.message}`);
+              return undefined;
+            })
+        : undefined,
+    ]);
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
     const crisisPinIds = new Set(crisisPinned ?? []);
@@ -914,7 +921,7 @@ export class HybridSearchService {
 
     const facets = SearchUtilsService.transformAggregations(
       tenantFacets,
-      data.aggregations,
+      facetData ? facetData.aggregations : data.aggregations,
       lang,
     );
 
@@ -1103,21 +1110,95 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
   }): Promise<Set<string>> {
     const { index, preference, ids, filters } = args;
-    if (ids.length === 0) return new Set();
-    const res = await this.metrics.observeDownstream(
-      'elasticsearch',
-      'hybrid_facet_narrow',
-      () =>
-        this.elasticsearchService.search({
-          index,
-          preference,
-          size: ids.length,
-          _source: false,
-          track_total_hits: false,
-          query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
-        }),
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += MATCHING_IDS_CHUNK) {
+      chunks.push(ids.slice(i, i + MATCHING_IDS_CHUNK));
+    }
+    const responses = await Promise.all(
+      chunks.map((chunk) =>
+        this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_facet_narrow',
+          () =>
+            this.elasticsearchService.search({
+              index,
+              preference,
+              size: chunk.length,
+              _source: false,
+              track_total_hits: false,
+              query: {
+                bool: { filter: [...filters, { ids: { values: chunk } }] },
+              },
+            }),
+        ),
+      ),
     );
-    return new Set(res.hits.hits.map((hit) => hit._id as string));
+    return new Set(
+      responses.flatMap((res) => res.hits.hits.map((hit) => hit._id as string)),
+    );
+  }
+
+  /**
+   * Followers obey the facet filters like leaders: a follower that fails them
+   * leaves its service's fold, so the page and the total count only matching
+   * copies. A leader that fails them while a follower matches hands the group
+   * to the best-ranked matching follower, who becomes the leader. Returns the
+   * followers of the cut services before narrowing, at most the per-service
+   * cap as the total counts them (the population a facet count reads, so a
+   * chip equals the total after a click), and the promoted leaders.
+   */
+  private async narrowFollowers(args: {
+    index: string;
+    preference: string;
+    dedupeInfo: DedupeInfo | undefined;
+    leaderIds: string[];
+    cap: number;
+    filters: QueryDslQueryContainer[] | undefined;
+    matchingLeaders: Set<string> | undefined;
+  }): Promise<{ shown: string[]; promoted: Map<string, string> }> {
+    const { dedupeInfo, leaderIds, cap, filters, index, preference } = args;
+    const promoted = new Map<string, string>();
+    if (!dedupeInfo || dedupeInfo.degraded) return { shown: [], promoted };
+    const keyOf = (id: string) => dedupeInfo.keyOfDoc.get(id);
+    const keys = new Set(
+      leaderIds.flatMap((id) => {
+        const key = keyOf(id);
+        return key === undefined ? [] : [key];
+      }),
+    );
+    const followersOf = (key: string) =>
+      dedupeInfo.followersByKey.get(key) ?? [];
+    const shown = [
+      ...new Set([...keys].flatMap((key) => followersOf(key).slice(0, cap))),
+    ];
+    if (!filters) return { shown, promoted };
+    const matching = await this.matchingIds({
+      index,
+      preference,
+      ids: [...new Set([...keys].flatMap(followersOf))],
+      filters,
+    });
+    for (const leader of leaderIds) {
+      const key = keyOf(leader);
+      if (key === undefined) continue;
+      const all = followersOf(key);
+      const kept = all.slice(0, cap).filter((id) => matching.has(id));
+      const leaderFails = args.matchingLeaders?.has(leader) === false;
+      const [best, ...rest] =
+        leaderFails && kept.length === 0
+          ? all.filter((id) => matching.has(id)).slice(0, 1)
+          : kept;
+      if (!leaderFails || best === undefined) {
+        dedupeInfo.followersByKey.set(key, kept);
+        continue;
+      }
+      promoted.set(leader, best);
+      dedupeInfo.followersByKey.set(key, rest);
+      dedupeInfo.copiesByKey.set(key, [best, ...rest]);
+      dedupeInfo.alsoAtByKey.set(key, rest.length);
+      if (!shown.includes(best)) shown.push(best);
+    }
+    return { shown, promoted };
   }
 
   /**
@@ -1165,7 +1246,10 @@ export class HybridSearchService {
       geometry,
       area: options.area,
     };
-    const preference = shardPreference('hybrid', searchFingerprint(identity));
+    const preference = shardPreference(
+      'hybrid',
+      searchFingerprint(v2 ? { ...identity, filters: {} } : identity),
+    );
 
     this.logger.debug(
       `Hybrid search — tenant=${tenantId}, index=${index}, query: ${describeQueryForLog(queryStr)}`,
@@ -1210,9 +1294,11 @@ export class HybridSearchService {
     // after a click.
     const cutFilters = buildScopeFilters(v2 ? {} : filters);
     const baseFilters = buildScopeFilters(filters);
-    const facetFilters = v2
-      ? SearchUtilsService.buildFacetFilters(filters, 'or-within-facet')
-      : [];
+    const facetGroups = SearchUtilsService.buildFacetFilterGroups(
+      filters,
+      v2 ? 'or-within-facet' : 'and',
+    );
+    const facetFilters = Object.values(facetGroups).flat();
 
     // Known before any await. With the probe cut (cut on, no fusion) the lists
     // wait for the cut's `ids` filter, so nothing starts early.
@@ -1373,7 +1459,17 @@ export class HybridSearchService {
           }
         : undefined;
 
-    const aggs = SearchUtilsService.buildFacetAggregations(tenantFacets, lang);
+    const scopedFacets = v2 && (facetFilters.length > 0 || dedupe);
+    const aggs = scopedFacets
+      ? undefined
+      : SearchUtilsService.buildFacetAggregations(tenantFacets, lang);
+    const facetAggs = scopedFacets
+      ? SearchUtilsService.buildScopedFacetAggregations(
+          tenantFacets,
+          lang,
+          facetGroups,
+        )
+      : undefined;
     const { predicted: predictedTaxonomies } = await taxonomyStart;
 
     this.logger.log(
@@ -1409,6 +1505,7 @@ export class HybridSearchService {
       facetFilters,
       earlyLists,
       aggs,
+      facetAggs,
       predictedTaxonomies,
     };
   }
@@ -1447,10 +1544,12 @@ export class HybridSearchService {
       dedupe,
       earlyLists,
       aggs,
+      facetAggs,
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
     const { cutFilters, facetFilters } = stage1;
+    const scopeFilters = [...cutFilters];
     const listFilters = fusedCut ? cutFilters : baseFilters;
     const preCutFilters = [...baseFilters];
     const { query: q } = options;
@@ -1566,6 +1665,7 @@ export class HybridSearchService {
         // what keeps this coherent under sort=distance|name|organization,
         // where the returned hits are not in score order at all.
         baseFilters.push({ ids: { values: probed.keptIds } });
+        scopeFilters.push({ ids: { values: probed.keptIds } });
       }
     };
 
@@ -1657,6 +1757,14 @@ export class HybridSearchService {
     }
 
     let fusedIds: string[] | undefined;
+    let pageIds: string[] | undefined;
+    let pageFollowerIds: string[] = [];
+    const followerCap = Math.min(
+      options.followersPerService ?? Number.POSITIVE_INFINITY,
+      options.area?.regionIds.length
+        ? FOLLOWERS_PER_GROUP_REGION
+        : FOLLOWERS_PER_GROUP_ADDRESS,
+    );
     let keptSetEmpty = false;
     let judges: Judges | undefined;
     let nearby: 'some' | 'none' | undefined;
@@ -1736,16 +1844,57 @@ export class HybridSearchService {
           }
         }
       }
-      if (fusedCut && facetFilters.length > 0 && fusedIds !== undefined) {
-        const matching = await this.matchingIds({
-          index,
-          preference,
-          ids: fusedIds,
-          filters: baseFilters,
-        });
-        fusedIds = fusedIds.filter((id) => matching.has(id));
-        claimOrder = claimOrder?.filter((id) => matching.has(id));
-        keptSetEmpty = fusedIds.length === 0;
+      const narrowsByFacet = fusedCut && facetFilters.length > 0;
+      if (
+        fusedIds !== undefined &&
+        (facetFilters.length > 0 || dedupeInfo !== undefined)
+      ) {
+        try {
+          pageIds = fusedIds;
+          const matching = narrowsByFacet
+            ? await this.matchingIds({
+                index,
+                preference,
+                ids: fusedIds,
+                filters: baseFilters,
+              })
+            : undefined;
+          const narrowed = await this.narrowFollowers({
+            index,
+            preference,
+            dedupeInfo,
+            leaderIds: pageIds,
+            cap: followerCap,
+            filters: narrowsByFacet ? baseFilters : undefined,
+            matchingLeaders: matching,
+          });
+          pageFollowerIds = narrowed.shown;
+          if (matching) {
+            const promotedIds = new Set(narrowed.promoted.values());
+            const promote = (id: string) =>
+              matching.has(id) ? id : (narrowed.promoted.get(id) ?? id);
+            const survives = (id: string) =>
+              matching.has(id) || promotedIds.has(id);
+            fusedIds = fusedIds.map(promote).filter(survives);
+            claimOrder = claimOrder?.map(promote).filter(survives);
+            keptSetEmpty = fusedIds.length === 0;
+          }
+        } catch (error) {
+          noteDegraded();
+          this.logger.warn(
+            `facet narrowing failed: ${(error as Error).message}`,
+          );
+          fusedIds = undefined;
+          claimOrder = undefined;
+          dedupeInfo = undefined;
+          pageIds = undefined;
+          pageFollowerIds = [];
+          keptSetEmpty = false;
+          if (fusedCut && cutMode !== 'never') {
+            probeFallback = true;
+            await runCutoffProbe(boostActive ? boostTerms : undefined);
+          }
+        }
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
@@ -1886,12 +2035,7 @@ export class HybridSearchService {
           key === undefined ? 0 : (info.followersByKey.get(key)?.length ?? 0),
         ),
         limit: limit || 25,
-        cap: Math.min(
-          options.followersPerService ?? Number.POSITIVE_INFINITY,
-          options.area?.regionIds.length
-            ? FOLLOWERS_PER_GROUP_REGION
-            : FOLLOWERS_PER_GROUP_ADDRESS,
-        ),
+        cap: followerCap,
         pinnedLeaders: gatedPinnedIds.length,
       };
       const plan = planFoldPage({ ...foldArgs, page });
@@ -1932,6 +2076,39 @@ export class HybridSearchService {
       selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
       v2,
     });
+
+    const facetRequest: SearchRequest | undefined =
+      facetAggs && Object.keys(facetAggs).length > 0
+        ? {
+            index,
+            preference,
+            size: 0,
+            track_total_hits: false,
+            query: {
+              bool: {
+                filter: [
+                  ...scopeFilters,
+                  ...(pageIds && queryStr.trim()
+                    ? [
+                        {
+                          ids: {
+                            values: [
+                              ...new Set([
+                                ...pageIds,
+                                ...pageFollowerIds,
+                                ...gatedPinnedIds,
+                              ]),
+                            ],
+                          },
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            },
+            aggs: facetAggs,
+          }
+        : undefined;
 
     const countCodes = options.countCodes ?? [];
     const countRequest: SearchRequest | undefined =
@@ -1999,6 +2176,7 @@ export class HybridSearchService {
     return {
       request,
       countRequest,
+      facetRequest,
       tenantFacets,
       cutoff,
       lang,
@@ -4779,7 +4957,7 @@ export class HybridSearchService {
     page: number;
     limit: number;
     window?: { from: number; size: number };
-    aggs: Aggregations;
+    aggs?: Aggregations;
     pinnedMode: PinnedResourcesMode;
     sort: SearchResourcesQueryDto['sort'];
     extraShould?: QueryDslQueryContainer[];
