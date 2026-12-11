@@ -2,6 +2,7 @@ import {
   milesToOutline,
   orderByRegion,
   orderByRegionDistance,
+  orderByRegionHybrid,
   REGION_PROXIMITY_WEIGHT,
 } from './region-distance';
 
@@ -150,5 +151,29 @@ describe('orderByRegionDistance', () => {
     expect(
       orderByRegionDistance({ order: ['a', 'b', 'c', 'd'], miles }),
     ).toEqual(['c', 'a', 'd', 'b']);
+  });
+});
+
+describe('orderByRegionHybrid', () => {
+  const relevance = new Map([
+    ['inNear', 1],
+    ['inFar', 1],
+    ['outside', 1],
+  ]);
+  it('puts 0 miles (inside the outline) first at equal relevance and keeps the band', () => {
+    const miles = new Map<string, number | undefined>([
+      ['inNear', 0],
+      ['inFar', 8],
+      ['outside', 40],
+    ]);
+    expect(
+      orderByRegionHybrid({
+        order: ['outside', 'inFar', 'inNear'],
+        relevance,
+        miles,
+        bandMiles: 25,
+        weight: 0.25,
+      }),
+    ).toEqual(['inNear', 'inFar', 'outside']);
   });
 });

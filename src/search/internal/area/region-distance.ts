@@ -1,4 +1,5 @@
 import type { ReachGeometry } from './area-match';
+import { orderByDistanceScore } from '../ranking/distance-score';
 
 export const REGION_PROXIMITY_WEIGHT = 4;
 
@@ -178,4 +179,25 @@ export function orderByRegionDistance(input: {
     if (da === db) return position.get(a)! - position.get(b)!;
     return da - db;
   });
+}
+
+export function orderByRegionHybrid(input: {
+  order: readonly string[];
+  relevance: ReadonlyMap<string, number>;
+  miles: ReadonlyMap<string, number | undefined>;
+  bandMiles: number;
+  weight: number;
+  needKeys?: ReadonlySet<string>;
+}): string[] {
+  const { order, relevance, miles, bandMiles, weight, needKeys } = input;
+  const inBand = (key: string) => {
+    const d = miles.get(key);
+    return bandMiles <= 0 || d === undefined || d <= bandMiles;
+  };
+  const rank = (keys: string[]) =>
+    orderByDistanceScore({ order: keys, relevance, miles, weight, needKeys });
+  return [
+    ...rank(order.filter(inBand)),
+    ...rank(order.filter((k) => !inBand(k))),
+  ];
 }
