@@ -78,6 +78,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   let keywordMode: 'ok' | 'reject' | 'timed-out' | 'shard-failed';
   let pinMeters: number | 'reject' | undefined;
   let pinLocality: string | undefined;
+  let keywordSources: Record<string, any>;
   let gatePinned: { _id: string; _score: number; _source?: unknown }[];
 
   const hitsOf = (ids: string[]) => ({
@@ -150,7 +151,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
             hits: {
               hits: KEYWORD.map((id) => ({
                 _id: id,
-                _source: KEYWORD_SOURCES[id],
+                _source: keywordSources[id],
               })),
             },
           });
@@ -330,6 +331,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
 
   beforeEach(async () => {
     mode = 'ok';
+    keywordSources = KEYWORD_SOURCES;
     gateMode = 'ok';
     enabled = undefined;
     taxonomyGate = undefined;
@@ -454,6 +456,31 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       expect(ids.slice(0, 2)).toEqual(['p1', 'p2']);
       expect(ids).not.toContain('p1b');
     });
+  });
+
+  describe('named pin and gate pin of one service, no service grouping (K-DUPPIN gap)', () => {
+    it.failing(
+      'D4. a named service and a gated copy of it take one pin slot',
+      async () => {
+        searchConfig = {};
+        await build();
+        const same = {
+          service: { name: 'Shelter beds', summary: 'Beds' },
+          organization: { name: 'Compass Housing Alliance' },
+        };
+        gatePinned = [
+          { _id: 'p1', _score: 9.9, _source: same },
+          { _id: 'p2', _score: 9.6, _source: { service: { name: 'Other' } } },
+        ];
+        keywordSources = {
+          ...KEYWORD_SOURCES,
+          a: { ...KEYWORD_SOURCES.a, ...same },
+        };
+        await run({}, { nameWords: ['compass', 'housing'] });
+        const ids = mainRequest().query.pinned.ids as string[];
+        expect(ids.filter((id) => id === 'a' || id === 'p1')).toHaveLength(1);
+      },
+    );
   });
 
   it('5c0. flag false, pin 120 mi away: the pin keeps rank 1 and no distance request is sent', async () => {
