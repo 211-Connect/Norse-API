@@ -962,9 +962,16 @@ describe('danger signal orders crisis areas first, injects nothing (Lucas 2026-1
   const popup = { status: 'ok' as const, score: 0.9, floor_hit: false };
   const soft = { status: 'ok' as const, score: 0.3, floor_hit: false };
   const none = { status: 'ok' as const, score: 0.001, floor_hit: false };
-  const counts = { total: 5000, by_code: null as Record<string, number> | null };
-  const finalOptions = (d: ReturnType<typeof decide>, id: string) =>
-    finalize(d, { counts })
+  const counts = {
+    total: 5000,
+    by_code: null as Record<string, number> | null,
+  };
+  const finalOptions = (
+    d: ReturnType<typeof decide>,
+    id: string,
+    weak = false,
+  ) =>
+    finalize(d, { counts, weak })
       .questions.find((q) => q.id === id)
       ?.options.map((o) => o.value);
   const needQuestions = (d: ReturnType<typeof decide>) =>
@@ -1058,11 +1065,11 @@ describe('danger signal orders crisis areas first, injects nothing (Lucas 2026-1
           {},
         ),
         'no_match',
+        true,
       );
-      if (values) {
-        expect(values).not.toContain(MHS);
-        expect(values.slice(0, 2)).toEqual(['N-MHS', 'N-SAF']);
-      }
+      expect(values).toBeDefined();
+      expect(values).not.toContain(MHS);
+      expect(values.slice(0, 2)).toEqual(['N-MHS', 'N-SAF']);
     }
     expect(
       noMatchQuestion(req(), {}, 'popup')?.options.map((o) => o.value),
