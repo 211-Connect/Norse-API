@@ -103,6 +103,7 @@ export interface Question {
   id: string;
   type: QuestionType;
   importance: QuestionImportance;
+  changes_results?: boolean; // internal: false = the answer moves no result, so the question sorts last beside the results
   value: number; // within-band importance in [0, 0.999]: model uncertainty x answer effort x result split (rules engine)
   priority: number; // BAND_BASE[importance] + value; questions are ranked by this, high first
   uncertainty: number; // raw model uncertainty in [0, 1] before effort and split

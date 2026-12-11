@@ -408,7 +408,7 @@ describe('golden fixture', () => {
   it('mental health counseling -> area:N-MHS', () => {
     expect(
       run(row('mental health counseling')).candidates.map((c) => c.id),
-    ).toEqual(['area:N-MHS']);
+    ).toEqual(['urgency_ask', 'area:N-MHS']);
   });
   it('knife -> emergency popup', () => {
     const d = run(row("he has a knife and he's outside"));
