@@ -156,7 +156,14 @@ describe('SearchUtilsService.buildFilters, address search (ISS-2954)', () => {
       undefined,
       undefined,
     );
-    expect(JSON.stringify(filters)).toContain('"service_area"');
+    expect(filters).toContainEqual({
+      geo_shape: {
+        service_area: {
+          shape: { type: 'point', coordinates: [-120.5, 46.6] },
+          relation: 'contains',
+        },
+      },
+    });
     expect(JSON.stringify(filters)).not.toContain('service_area_core');
   });
 });
