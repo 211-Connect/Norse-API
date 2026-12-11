@@ -214,6 +214,27 @@ describe('crisis-first order only on crisis searches', () => {
   });
 });
 
+describe('broaden questions stay out of R4, R5 and no_results', () => {
+  const d = decide(req(), foodBank);
+  const unclear: Decision = { ...d, need_level: 'unclear' };
+  const broadenIds = (c: { questions: { id: string }[] }) =>
+    c.questions.map((q) => q.id).filter((i) => i.startsWith('broaden:'));
+  it('R4 (spread, no clear need) drops them', () => {
+    expect(broadenIds(shown(unclear, { match: 'spread' }))).toEqual([]);
+  });
+  it('R5 (no match, no clear need) drops them', () => {
+    expect(broadenIds(shown(unclear, { match: 'none' }))).toEqual([]);
+  });
+  it('no_results drops them', () => {
+    expect(broadenIds(shown(d, { counts: counts(allCounted(d), 0) }))).toEqual(
+      [],
+    );
+  });
+  it('R2 keeps them (control)', () => {
+    expect(broadenIds(shown(d))).toEqual(['broaden:N-FOD-02']);
+  });
+});
+
 describe('sleep-tonight urgency and the contract', () => {
   const e = decide(req(), sig({ 'N-HOU': 0.99, 'N-HOU-02': 1 }));
   it('the sleep-tonight option carries urgency U-1; others carry none', () => {
@@ -223,6 +244,12 @@ describe('sleep-tonight urgency and the contract', () => {
     expect(JSON.stringify(toContractClarification(shown(e)))).toContain(
       '"urgency":"U-1"',
     );
+  });
+  it('the narrow housing question carries urgency U-1 on sleep-tonight too', () => {
+    const a = decide(req(), sig({ 'N-HOU': 0.99 }));
+    const q = byId(a, 'area:N-HOU');
+    expect(q.options.find((o) => o.value === 'N-HOU-01').urgency).toBe('U-1');
+    expect(q.options.filter((o) => o.urgency).length).toBe(1);
   });
   it('the contract carries preselected on ticked options only', () => {
     const c = toContractClarification(shown(e));
