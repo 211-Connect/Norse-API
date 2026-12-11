@@ -18,7 +18,7 @@ import { FacetConfig, PinnedResourcesMode } from '../cms-config/types';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { QueryType } from './search.service';
 import { REGION_GEOMETRY_PATH, REGIONS_INDEX } from 'src/region/internal';
-import { AreaFilter } from './internal/area/area-match';
+import { AreaFilter, SERVICE_AREA_CORE } from './internal/area/area-match';
 
 /**
  * Sortable field names per index. The two indices are built by separate
@@ -283,13 +283,21 @@ export class SearchUtilsService {
    * - resources with neither a location nor a service_area, as
    *   `area.unlocated` says.
    *
+   * The outline test reads `service_area_core`, the service area Dagster pulled
+   * in from its edges (1 km, 250 m under 200 km²), so a border sliver no longer
+   * counts as serving the Region (ISS-2954). A document indexed before Dagster
+   * wrote that field falls back to `service_area`. Address searches and the
+   * radius keep `service_area`.
+   *
    * ES reads each outline from the `regions` index by id (`indexed_shape`).
    * The grown outlines are sent inline: `SearchService` loaded them, cached by
    * Region and miles. A Region whose grown outline could not be built is
    * searched as its outline only.
    */
   static buildRegionFilter(area: AreaFilter): QueryDslQueryContainer {
-    const inRegions = (field: 'location.point' | 'service_area') =>
+    const inRegions = (
+      field: 'location.point' | 'service_area' | typeof SERVICE_AREA_CORE,
+    ) =>
       area.regionIds.map((id): QueryDslQueryContainer => ({
         geo_shape: {
           [field]: {
@@ -300,6 +308,9 @@ export class SearchUtilsService {
             },
             relation: 'intersects',
           },
+          // An index created before the field was mapped matches nothing
+          // here instead of failing; the fallback below covers its documents.
+          ...(field === SERVICE_AREA_CORE && { ignore_unmapped: true }),
         },
       }));
     const hasLocation = { exists: { field: 'location.point' } };
@@ -307,7 +318,17 @@ export class SearchUtilsService {
 
     const should: QueryDslQueryContainer[] = [
       ...inRegions('location.point'),
-      ...inRegions('service_area'),
+      ...inRegions(SERVICE_AREA_CORE),
+      // TODO(ISS-2954): remove this fallback and the `ignore_unmapped` above once
+      // no index has a document with `service_area` but no `service_area_core`.
+      // Until then every Region costs a third outline read on each area search.
+      {
+        bool: {
+          must_not: [{ exists: { field: SERVICE_AREA_CORE } }],
+          should: inRegions('service_area'),
+          minimum_should_match: 1,
+        },
+      },
     ];
 
     if (area.distance > 0) {

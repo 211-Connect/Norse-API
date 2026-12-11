@@ -76,6 +76,14 @@ export function tenantUnlocated(config: {
   return DEFAULT_UNLOCATED;
 }
 
+/**
+ * The service area Dagster pulled in from its edges (1 km, 250 m under
+ * 200 km²): the field an area search's outline test matches, so a border
+ * sliver no longer counts as serving a Region (ISS-2954). Search-only: never
+ * returned, and address searches and the radius keep `service_area`.
+ */
+export const SERVICE_AREA_CORE = 'service_area_core';
+
 /** At most this many Region ids in one `region` param. */
 export const MAX_REGION_IDS = 20;
 

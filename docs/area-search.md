@@ -93,6 +93,35 @@ It has no location, so the radius never reaches it, and it sorts last under
 covering all of it. "Inside" is the same relation on a point, so a location
 on the Region's border counts as inside.
 
+### Border slivers: the outline test uses `service_area_core`
+
+A service area and a Region outline usually come from different sources, so
+along a shared border they cross back and forth and overlap by strips typically
+100–500 m wide. `intersects` counts such a strip the same as real coverage, so
+a county search used to list services that only grazed its border (ISS-2954:
+13 of 15 domestic-violence shelters in a Yakima County search; 12–56% of the
+service-area matches in county searches across six tenants).
+
+Dagster therefore indexes `service_area_core`, the service area pulled in from
+every edge by **1 km, or 250 m when the service area is under 200 km²**, and
+the outline test matches that instead of `service_area`. A sliver no longer
+reaches the Region; real coverage still overlaps it by kilometres. A shape too
+small to survive the shrink keeps its original shape. Measured on 105,068
+production matches (six tenants' counties, ten Washington cities and ten ZIPs),
+it agrees with a 0.5%-of-the-service-area / 1%-of-the-Region overlap rule 99.7%
+of the time.
+
+| Test                                    | Field               |
+| --------------------------------------- | ------------------- |
+| Area search outline ("Area only")       | `service_area_core` |
+| Address search (`coords`, `contains`)   | `service_area`      |
+| Radius with `radius_match=serving`      | `service_area`      |
+
+A document indexed before Dagster wrote the field falls back to
+`service_area` (`must_not exists service_area_core`), and the core clause sets
+`ignore_unmapped`, so an index that has never seen the field still answers.
+`service_area_core` is excluded from search responses like `service_area`.
+
 ## The radius
 
 The Region's outline grown by `distance` miles on every side (a buffer with
