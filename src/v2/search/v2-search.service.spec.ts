@@ -4038,7 +4038,7 @@ describe('V2SearchService typed town (G6)', () => {
           headers,
           query: dto({ query: 'food in tacoma' }),
         });
-        expect(classify.mock.calls[0][0]).toBe('food');
+        expect(classify.mock.calls[1][0]).toBe('food');
       });
 
       it('strips in, near, for or at before the town and keeps other words', async () => {
@@ -4061,10 +4061,94 @@ describe('V2SearchService typed town (G6)', () => {
           headers,
           query: dto({ query: 'food with tacoma' }),
         });
-        expect(classify.mock.calls[0][0]).toBe('food');
         expect(classify.mock.calls[1][0]).toBe('food');
-        expect(classify.mock.calls[2][0]).toBe('shelter');
-        expect(classify.mock.calls[3][0]).toBe('food with');
+        expect(classify.mock.calls[3][0]).toBe('food');
+        expect(classify.mock.calls[5][0]).toBe('shelter');
+        expect(classify.mock.calls[7][0]).toBe('food with');
+      });
+
+      it('classifies the full text too, for the emergency and urgency read', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        const inputs = classify.mock.calls.map((c) => c[0]);
+        expect(inputs).toEqual(['food in tacoma', 'food']);
+      });
+
+      it.each([
+        ['i want to hurt myself', 'hurt'],
+        ['i have no hope', 'hope'],
+      ])(
+        'a town that is also a crisis word does not hide the emergency: %s',
+        async (query, townWord) => {
+          const byText = jest.fn((text: string) =>
+            Promise.resolve(
+              /hurt myself|no hope/.test(text)
+                ? okResult(
+                    {},
+                    {
+                      signals: {
+                        needs: { status: 'ok', scores: {} },
+                        emergency: {
+                          status: 'ok',
+                          score: 0.9,
+                          floor_hit: true,
+                        },
+                      },
+                    },
+                  )
+                : okResult({}),
+            ),
+          );
+          const { service } = build({
+            typedTown: quickTown(
+              { matched_text: townWord, state: 'WA' },
+              { ...tacoma, matched_text: townWord },
+            ),
+            classify: byText,
+          });
+          const res = await service.search({ headers, query: dto({ query }) });
+          expect(res.clarification.questions[0].id).toBe('emergency');
+        },
+      );
+
+      it('uses the needs of the full text when the stripped text fails', async () => {
+        const classify = jest.fn((text: string) =>
+          Promise.resolve(
+            text === 'food' ? errorResult() : okResult({ 'N-FOD': 0.95 }),
+          ),
+        );
+        const { service } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+          classify,
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        expect(JSON.stringify(res)).toContain('N-FOD');
+      });
+
+      it('classifies the full text alone when the quick town check is slow', async () => {
+        const town = {
+          resolve: jest.fn(),
+          begin: jest.fn(() => ({
+            quick: new Promise(() => undefined),
+            outcome: Promise.resolve({ kind: 'none' }),
+          })),
+        };
+        const { service, classify } = build({ typedTown: town });
+        await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        expect(classify.mock.calls.map((c) => c[0])).toEqual([
+          'food in tacoma',
+        ]);
       });
 
       it('classifies the full text when the town is all the text', async () => {
@@ -4101,7 +4185,7 @@ describe('V2SearchService typed town (G6)', () => {
           query: dto({ query: 'food in tacoma' }),
         });
         await new Promise((resolve) => setImmediate(resolve));
-        expect(classify).toHaveBeenCalledTimes(1);
+        expect(classify).toHaveBeenCalledTimes(2);
         endOutcome({ kind: 'none' });
         await pending;
       });
@@ -4114,7 +4198,7 @@ describe('V2SearchService typed town (G6)', () => {
           headers,
           query: dto({ query: 'food in tacoma' }),
         });
-        expect(classify.mock.calls[0][0]).toBe('food');
+        expect(classify.mock.calls[1][0]).toBe('food');
       });
 
       it('a crisis text keeps its stop words before the town', async () => {
@@ -4125,7 +4209,10 @@ describe('V2SearchService typed town (G6)', () => {
           headers,
           query: dto({ query: 'i want to kill myself in tacoma' }),
         });
-        expect(classify.mock.calls[0][0]).toBe('i want to kill myself');
+        expect(classify.mock.calls[0][0]).toBe(
+          'i want to kill myself in tacoma',
+        );
+        expect(classify.mock.calls[1][0]).toBe('i want to kill myself');
       });
 
       it('a crisis text with a town still reaches the emergency band', async () => {
