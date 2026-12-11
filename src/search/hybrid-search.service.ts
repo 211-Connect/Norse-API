@@ -3169,7 +3169,7 @@ export class HybridSearchService {
               });
             ordered = nearer(keptScored);
             claimOrder =
-              claimOrder && nearer(fuseKeptScored(lists, weights, itemWeights));
+              claimOrder && nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
           } else {
             const proximityIds = proximity.map((p) => p.id);
             const nearer = (
