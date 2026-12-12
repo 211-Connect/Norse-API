@@ -34,6 +34,7 @@ import {
   SearchSource,
 } from './dto/search-response.dto';
 import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
+import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from 'src/v2/search/v2-answer-cache';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import { tier1Of } from 'src/v2/rules/sune';
 import {
@@ -771,7 +772,7 @@ const CUTOFF_PROBE_TTL_MS = 5 * 60 * 1000;
 
 // Word rarity moves slowly (corpus-wide document counts), so a day is fresh enough.
 const WORD_RARITY_TTL_MS = 24 * 60 * 60 * 1000;
-const NEED_LIST_TTL_MS = 60 * 60 * 1000;
+export const NEED_LIST_TTL_MS = DEFAULT_V2_ANSWER_CACHE_TTL_MS;
 
 type StoredNeedList = {
   ids: string[];

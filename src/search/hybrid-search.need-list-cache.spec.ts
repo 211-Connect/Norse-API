@@ -1,4 +1,6 @@
+import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from '../v2/search/v2-answer-cache';
 import {
+  NEED_LIST_TTL_MS,
   hasLabelWeight,
   needListCacheKey,
   packNeedList,
@@ -27,6 +29,10 @@ const list = () => ({
 });
 
 describe('need list cache', () => {
+  it('a stored list lives as long as a cached answer', () => {
+    expect(NEED_LIST_TTL_MS).toBe(DEFAULT_V2_ANSWER_CACHE_TTL_MS);
+  });
+
   it('a stored list reads back equal after a JSON round trip', () => {
     const stored = JSON.parse(JSON.stringify(packNeedList(list())));
     expect(unpackNeedList(stored)).toEqual(list());
