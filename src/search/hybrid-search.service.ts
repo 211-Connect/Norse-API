@@ -1602,7 +1602,9 @@ export class HybridSearchService {
       v2 && crisisPins && crisisPins.count > 0
         ? crisisPoolWith(crisisPins.stateArea)
             .then((ids) => {
-              if (ids !== null || !crisisPins.stateArea) return ids;
+              if (!crisisPins.stateArea || (ids !== null && ids.length > 0)) {
+                return ids;
+              }
               noteDegraded();
               return crisisPoolWith(undefined);
             })

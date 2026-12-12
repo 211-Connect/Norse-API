@@ -461,6 +461,29 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
   });
 
+  describe('empty state result', () => {
+    it('an empty in-state crisis pool fills from the unscoped pass and marks the response degraded', async () => {
+      const stateArea = {
+        regionIds: ['state:NY'],
+        distance: 0,
+        radiusMatch: 'located',
+        unlocated: 'virtual',
+      };
+      const original = (service as any).fetchCrisisPins.bind(service);
+      jest
+        .spyOn(service as any, 'fetchCrisisPins')
+        .mockImplementation(async (args: any) => {
+          if (JSON.stringify(args.filters).includes('state:NY')) return [];
+          return original(args);
+        });
+      const tracked = await runTrackingDegraded(() =>
+        run({ crisisPins: pins({ stateArea }) }),
+      );
+      expect(tracked.degraded).toBe(true);
+      expect(tracked.result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+    });
+  });
+
   describe('show more crisis lines', () => {
     beforeEach(() => {
       plainCrisisIds = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'];
