@@ -5017,6 +5017,26 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(response.need_tabs_failed).toBeUndefined();
   });
 
+  it('a tab whose total cannot be read is a failed tab, never a tab with no count', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockResolvedValueOnce({ ...page('x'), totalCounted: false })
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.every((t) => t.total !== null)).toBe(true);
+    expect(response.need_tabs_failed).toBe(true);
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+
   it('drops a failed tab and does not store the answer', async () => {
     const search = jest
       .fn()
