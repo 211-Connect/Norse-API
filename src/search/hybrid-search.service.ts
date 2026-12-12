@@ -4009,9 +4009,9 @@ export class HybridSearchService {
     );
   }
 
-  private async runCopiesBatch(
+  private runCopiesBatch(
     requests: ReadonlyMap<number, CopiesRequest>,
-  ): Promise<Map<number, CopiesReply>> {
+  ): Promise<Map<number, Promise<CopiesReply>>> {
     const { base, folded, alone } = foldable(
       requests,
       (r) => r.filters,
@@ -4024,7 +4024,7 @@ export class HybridSearchService {
       alone.push(...folded.keys());
       folded.clear();
     }
-    const out = new Map<number, CopiesReply>();
+    const out = new Map<number, Promise<CopiesReply>>();
     if (folded.size > 0) {
       const narrowExtra = new Map<number, QueryDslQueryContainer[]>();
       const should: QueryDslQueryContainer[] = [];
@@ -4040,7 +4040,7 @@ export class HybridSearchService {
           name(`narrow${party}`, more);
         }
       }
-      const response = await this.searchCopies(
+      const shared = this.searchCopies(
         base,
         {
           bool: {
@@ -4051,8 +4051,12 @@ export class HybridSearchService {
         base.coords,
         base.outlines,
       );
-      const hits = this.checkCopies(response);
-      for (const [party, extra] of folded) {
+      const checked = shared.then((response) => this.checkCopies(response));
+      const replyTo = (
+        hits: EsCopies['hits']['hits'],
+        party: number,
+        extra: QueryDslQueryContainer[],
+      ): CopiesReply => {
         const request = requests.get(party)!;
         const wanted = new Set(request.ids);
         const matches = (hit: (typeof hits)[number], query: string) =>
@@ -4064,7 +4068,7 @@ export class HybridSearchService {
             (extra.length === 0 || matches(hit, `copies${party}`)),
         );
         const more = narrowExtra.get(party);
-        out.set(party, {
+        return {
           hits: own,
           ...(more && {
             narrowed: new Set(
@@ -4077,15 +4081,22 @@ export class HybridSearchService {
                 .map((hit) => hit._id as string),
             ),
           }),
-        });
+        };
+      };
+      for (const [party, extra] of folded) {
+        out.set(
+          party,
+          checked.then((hits) => replyTo(hits, party, extra)),
+        );
       }
     }
-    await Promise.all(
-      alone.map(async (party) => {
-        out.set(party, { hits: await this.readCopies(requests.get(party)!) });
-      }),
-    );
-    return out;
+    for (const party of alone) {
+      out.set(
+        party,
+        this.readCopies(requests.get(party)!).then((hits) => ({ hits })),
+      );
+    }
+    return Promise.resolve(out);
   }
 
   private async fetchServiceCopies(

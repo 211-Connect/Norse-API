@@ -218,6 +218,29 @@ describe('HybridSearchService', () => {
 
   // ISS-2755 on every hybrid path: query text (semantic function present),
   // browse and lexical fallback (distance is the only function), and pins.
+  it('a tab whose own copies read fails leaves the other searches their copies', async () => {
+    esSearch.mockImplementation((req: any) =>
+      req.index === 'broken'
+        ? Promise.reject(new Error('shard down'))
+        : Promise.resolve({
+            timed_out: false,
+            _shards: { failed: 0 },
+            hits: { total: { value: 1 }, hits: [{ _id: 'a' }] },
+          }),
+    );
+    const batch = service.createTabBatch(2);
+    const request = {
+      preference: 'p',
+      filters: [],
+      ids: ['a'],
+      coords: undefined,
+    };
+    const main = batch.copies.join(0, { ...request, index: 'docs' })!;
+    const tab = batch.copies.join(1, { ...request, index: 'broken' })!;
+    await expect(tab).rejects.toThrow('shard down');
+    await expect(main).resolves.toMatchObject({ hits: [{ _id: 'a' }] });
+  });
+
   describe('results with no map point, every hybrid path (ISS-2755)', () => {
     const COORDS = [-74.89, 44.93];
     const proximity = {

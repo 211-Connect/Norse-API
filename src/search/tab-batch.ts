@@ -11,7 +11,10 @@ export class Rendezvous<Request, Result> {
   private readonly requests = new Map<number, Request>();
   private readonly waiters = new Map<
     number,
-    { resolve: (r: Result) => void; reject: (e: unknown) => void }
+    {
+      resolve: (r: Result | PromiseLike<Result>) => void;
+      reject: (e: unknown) => void;
+    }
   >();
   private readonly settled = new Set<number>();
 
@@ -19,7 +22,7 @@ export class Rendezvous<Request, Result> {
     private readonly parties: number,
     private readonly run: (
       requests: ReadonlyMap<number, Request>,
-    ) => Promise<ReadonlyMap<number, Result>>,
+    ) => Promise<ReadonlyMap<number, Result | Promise<Result>>>,
   ) {}
 
   join(party: number, request: Request): Promise<Result> | undefined {
@@ -129,7 +132,7 @@ export class TabBatch {
     ) => Promise<Map<number, PinnedGate>>,
     copies: (
       requests: ReadonlyMap<number, CopiesRequest>,
-    ) => Promise<Map<number, CopiesReply>>,
+    ) => Promise<Map<number, Promise<CopiesReply>>>,
   ) {
     this.gate = new Rendezvous(parties, gate);
     this.copies = new Rendezvous(parties, copies);
