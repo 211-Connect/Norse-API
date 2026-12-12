@@ -33,7 +33,7 @@ import {
   EligibilityFields,
   eligibilityWeights,
 } from './internal/eligibility-demote';
-import { CRISIS_PIN_COUNT, type CrisisPins } from 'src/v2/search/crisis-pins';
+import { type CrisisPins } from 'src/v2/search/crisis-pins';
 import {
   CRISIS_P_FIELD,
   CrisisPoolSettings,
@@ -72,6 +72,7 @@ import {
   toServiceItemWeights,
   toServiceList,
 } from './internal/ranking/service-dedupe';
+import { dropRepeatedLines } from './internal/ranking/line-dedupe';
 import { shardPreference } from 'src/common/elasticsearch/shard-preference';
 import {
   SearchIdentity,
@@ -318,6 +319,8 @@ export type HybridSearchResult = SearchResponse & {
    */
   nameClaim?: NameClaim;
   crisisPinned?: string[];
+  /** v2 only: the crisis lines after the pins, for "Show more crisis lines". Never pinned. */
+  crisisMore?: SearchHit[];
   crisisPinsFailed?: true;
   /** v2 only, internal. Present when the hits are one per service. */
   groupedBy?: 'service';
@@ -507,17 +510,9 @@ const PRIORITY_SCORE_WEIGHT = 1;
  */
 const RRF_K = 60;
 const RRF_LIST_SIZE = 100;
+const CRISIS_CANDIDATE_FACTOR = 3;
 
 const CRISIS_SCOPE = ['RP-1500'];
-const ABUSE_HOTLINE_CODES = [
-  'RP-1500.1400-150',
-  'RP-1500.1400-190',
-  'RP-1500.1400-200',
-  'RP-1500.1400-210',
-  'RP-1500.1400-300',
-  'RP-1500.1400-740',
-  'RP-1500.1400-750',
-];
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
@@ -836,6 +831,7 @@ export class HybridSearchService {
       fusedOrder,
       nameClaim,
       crisisPinned,
+      crisisMoreIds,
       crisisPinsFailed,
       dedupeInfo,
     } = await withSpan('hybrid.prepare', async (span) => {
@@ -911,6 +907,10 @@ export class HybridSearchService {
       leaderHits,
       toHit,
     });
+    const crisisMore =
+      crisisMoreIds && crisisMoreIds.length > 0
+        ? await this.fetchCrisisMore(request, crisisMoreIds, toHit)
+        : [];
 
     const facets = SearchUtilsService.transformAggregations(
       tenantFacets,
@@ -973,6 +973,7 @@ export class HybridSearchService {
       ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisPinned ? { crisisPinned } : {}),
+      ...(crisisMore.length > 0 ? { crisisMore } : {}),
       ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
       ...(dedupeInfo ? { groupedBy: 'service' as const } : {}),
     };
@@ -1408,7 +1409,6 @@ export class HybridSearchService {
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
-    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1569,26 +1569,36 @@ export class HybridSearchService {
       : Promise.resolve([]);
 
     const crisisPins = options.crisisPins;
+    const crisisLineCount = (crisisPins?.count ?? 0) + (crisisPins?.more ?? 0);
     const crisisKeys = new Map<string, string>();
     const crisisPromise: Promise<string[] | null> =
       v2 && crisisPins && crisisPins.count > 0
         ? this.fetchCrisisPool({
             index,
             preference,
-            filters: preCutFilters,
+            ...this.crisisScope(options, coords),
             queryStr,
             queryVector,
             predicted: predictedTaxonomies,
             wordRarity,
             keyword,
             needs: boostActive ? boostTerms : [],
+            eligibility: options.eligibility,
+            gate: gateActive,
             coords,
             pool: crisisPins.pool,
             dedupe,
             keysOut: crisisKeys,
-            count: crisisPins.count,
-            preferSelfHarm: crisisPins.preferSelfHarm,
-          })
+            count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
+          }).then((ids) =>
+            ids === null
+              ? null
+              : this.dropRepeatedCrisisLines(
+                  { index, preference },
+                  ids,
+                  crisisLineCount,
+                ),
+          )
         : Promise.resolve([]);
 
     let needShould: QueryDslQueryContainer[] = [];
@@ -1643,7 +1653,7 @@ export class HybridSearchService {
           wantsMeters,
           strictDistance: nearestStrict,
           fusionPlanFor: options.fusionPlanFor,
-          crisisPins: crisisPromise,
+          crisisRequested: crisisPins !== undefined && crisisPins.count > 0,
           ...(!queryStr.trim() && {
             browse: {
               query: this.buildHybridScoredQuery({
@@ -1736,7 +1746,13 @@ export class HybridSearchService {
         if (!dedupeInfo.keyOfDoc.has(id)) dedupeInfo.keyOfDoc.set(id, key);
       }
     }
-    const crisisIds = crisisRead ?? [];
+    const pinCount = crisisPins?.count ?? 0;
+    const crisisIds = (crisisRead ?? []).slice(0, pinCount);
+    const crisisMoreIds = this.crisisMoreIds(
+      (crisisRead ?? []).slice(pinCount),
+      crisisIds,
+      crisisKeys,
+    );
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
     const gatedPinnedIds = [
@@ -1950,6 +1966,7 @@ export class HybridSearchService {
       ...(nearby ? { nearby } : {}),
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
+      ...(crisisMoreIds.length > 0 ? { crisisMoreIds } : {}),
       ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
       ...(dedupeInfo ? { dedupeInfo } : {}),
       ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}),
@@ -2085,40 +2102,88 @@ export class HybridSearchService {
     });
   }
 
+  private crisisScope(
+    options: HybridSearchOptions,
+    coords: number[] | undefined,
+  ): { filters: QueryDslQueryContainer[]; served?: QueryDslQueryContainer } {
+    const { headers, query: q } = options;
+    const filters = SearchUtilsService.buildFilters(
+      q.filters,
+      undefined,
+      q.distance,
+      q.age,
+      q.geo_type,
+      options.body?.geometry,
+      q.organization_id,
+      options.area,
+      'or-within-facet',
+    );
+    filters.unshift({ term: { tenant_id: headers['x-tenant-id'] } });
+    const hardScopeCodes = q.taxonomy ?? [];
+    if (hardScopeCodes.length > 0) {
+      filters.push(
+        this.buildHardTaxonomyScopeFilter(hardScopeCodes, {
+          includeChildren: true,
+          anyCase: true,
+        }),
+      );
+    }
+    const pointSearch =
+      coords?.length === 2 &&
+      q.geo_type !== 'proximity' &&
+      !options.area?.regionIds.length;
+    if (!pointSearch) return { filters };
+    const [lon, lat] = coords.map(Number);
+    return {
+      filters,
+      served: {
+        bool: {
+          minimum_should_match: 1,
+          should: [
+            {
+              geo_shape: {
+                service_area: {
+                  shape: { type: 'point', coordinates: [lon, lat] },
+                  relation: 'contains',
+                },
+              },
+            },
+            { bool: { must_not: { exists: { field: 'service_area' } } } },
+          ],
+        },
+      },
+    };
+  }
+
   private async fetchCrisisPool(args: {
     index: string;
     preference: string;
     filters: QueryDslQueryContainer[];
+    served?: QueryDslQueryContainer;
     queryStr: string;
     queryVector: number[] | undefined;
     predicted: PredictedTaxonomy[];
     wordRarity: WordRarity;
     keyword: boolean;
     needs: NeedScore[];
+    eligibility?: { values: string[]; unavailable?: boolean };
+    gate?: boolean;
     coords: number[] | undefined;
     pool: CrisisPoolSettings;
     dedupe?: boolean;
     keysOut?: Map<string, string>;
     count: number;
-    preferSelfHarm: boolean;
   }): Promise<string[] | null> {
     let graded: string[] = [];
     let poolFailed = false;
     try {
-      const fused = await this.fetchFusedOrder({
-        ...args,
-        filters: [
-          ...args.filters,
-          { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
-        ],
-        nearYou: false,
-        wantsMeters: false,
-        strictDistance: false,
-        crisisPins: Promise.resolve(null),
-      });
-      const pool = await this.gradedPoolPins(args, fused);
-      graded = pool.pins;
-      poolFailed = pool.allInvalid;
+      const scopes = args.served ? [args.served, undefined] : [undefined];
+      for (const served of scopes) {
+        const pool = await this.crisisPoolFor(args, served);
+        graded = pool.pins;
+        poolFailed = pool.allInvalid;
+        if (graded.length > 0 || poolFailed) break;
+      }
     } catch (error) {
       poolFailed = true;
       noteDegraded();
@@ -2132,6 +2197,131 @@ export class HybridSearchService {
     return this.fetchCrisisPins(args);
   }
 
+  private async crisisPoolFor(
+    args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
+    served: QueryDslQueryContainer | undefined,
+  ): Promise<{ pins: string[]; allInvalid: boolean }> {
+    const filters = [
+      ...args.filters,
+      ...(served ? [served] : []),
+      { range: { [CRISIS_P_FIELD]: { gte: args.pool.cutoff } } },
+    ];
+    const gated = args.gate
+      ? this.fetchPinnedGate({
+          index: args.index,
+          preference: args.preference,
+          queryStr: args.queryStr,
+          queryVector: args.queryVector,
+          predicted: args.predicted,
+          filters,
+          wordRarity: args.wordRarity,
+          keyword: args.keyword,
+        })
+      : Promise.resolve([] as string[]);
+    const fused = await this.fetchFusedOrder({
+      ...args,
+      filters,
+      nearYou: false,
+      wantsMeters: false,
+      strictDistance: false,
+      crisisRequested: false,
+    });
+    const pool = await this.gradedPoolPins(args, fused);
+    const lifted = await gated;
+    if (lifted.length === 0) return pool;
+    const lead = new Set(lifted);
+    return {
+      pins: [...lifted, ...pool.pins.filter((id) => !lead.has(id))].slice(
+        0,
+        args.count,
+      ),
+      allInvalid: false,
+    };
+  }
+
+  private async dropRepeatedCrisisLines(
+    args: { index: string; preference: string },
+    ids: string[],
+    limit: number,
+  ): Promise<string[]> {
+    if (ids.length === 0) return ids;
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_crisis_lines',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: ids.length,
+            _source: ['phone', 'url'],
+            track_total_hits: false,
+            query: { bool: { filter: [{ ids: { values: ids } }] } },
+          }),
+      );
+      const sources = new Map(
+        response.hits.hits.map((h) => [h._id as string, h._source]),
+      );
+      return dropRepeatedLines(ids, sources).slice(0, limit);
+    } catch (error) {
+      this.logger.warn(`crisis line check failed: ${(error as Error).message}`);
+      return ids.slice(0, limit);
+    }
+  }
+
+  private crisisMoreIds(
+    ids: string[],
+    pinIds: string[],
+    keys: ReadonlyMap<string, string>,
+  ): string[] {
+    const seen = new Set(
+      pinIds.flatMap((id) => {
+        const key = keys.get(id);
+        return key === undefined ? [] : [key];
+      }),
+    );
+    return ids.filter((id) => {
+      const key = keys.get(id);
+      if (key === undefined) return true;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  private async fetchCrisisMore(
+    request: SearchRequest,
+    ids: string[],
+    toHit: (hit: EsHit<SearchSource>) => SearchHit,
+  ): Promise<SearchHit[]> {
+    try {
+      const data = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_crisis_more',
+        () =>
+          this.elasticsearchService.search<SearchSource>({
+            index: request.index,
+            preference: request.preference,
+            size: ids.length,
+            _source: request._source,
+            track_total_hits: false,
+            query: { bool: { filter: [{ ids: { values: ids } }] } },
+          }),
+      );
+      const byId = new Map(
+        (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
+      );
+      return ids.flatMap((id) => {
+        const hit = byId.get(id);
+        return hit ? [hit] : [];
+      });
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(`crisis more failed: ${(error as Error).message}`);
+      return [];
+    }
+  }
+
   private async gradedPoolPins(
     args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
     fused: Awaited<ReturnType<HybridSearchService['fetchFusedOrder']>>,
@@ -2142,7 +2332,7 @@ export class HybridSearchService {
       poolIds.length === 0
         ? []
         : await this.gradeCrisisPool(args, poolIds, fused.scores)
-    ).slice(0, CRISIS_PIN_COUNT);
+    ).slice(0, args.count);
     for (const id of graded) {
       const key = fused.dedupe?.keyOfDoc.get(id);
       if (key !== undefined) args.keysOut?.set(id, key);
@@ -2183,11 +2373,13 @@ export class HybridSearchService {
     );
     if (crisisPOf.size < ids.length) noteDegraded();
     return gradePool(
-      ids.map((id) => ({
-        id,
-        fused: scores?.get(id) ?? 0,
-        crisisP: crisisPOf.get(id),
-      })),
+      ids
+        .filter((id) => crisisPOf.has(id))
+        .map((id) => ({
+          id,
+          fused: scores?.get(id) ?? 0,
+          crisisP: crisisPOf.get(id),
+        })),
       args.pool.grade,
     );
   }
@@ -2198,23 +2390,19 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     queryVector: number[] | undefined;
     count: number;
-    preferSelfHarm: boolean;
     dedupe?: boolean;
     keysOut?: Map<string, string>;
   }): Promise<string[] | null> {
-    const { count, preferSelfHarm } = args;
+    const { count } = args;
     const crisisFilters = [
       ...args.filters,
       this.buildHardTaxonomyScopeFilter(CRISIS_SCOPE, {
         includeChildren: true,
       }),
     ];
-    const idsFor = async (mustNot: QueryDslQueryContainer[]) => {
+    const idsFor = async () => {
       const bool: QueryDslQueryContainer = {
-        bool: {
-          filter: crisisFilters,
-          ...(mustNot.length > 0 && { must_not: mustNot }),
-        },
+        bool: { filter: crisisFilters },
       };
       const list = await this.runRankedList(
         args,
@@ -2236,15 +2424,7 @@ export class HybridSearchService {
       return list.ids.slice(0, count);
     };
     try {
-      const first = await idsFor(
-        preferSelfHarm
-          ? [this.buildHardTaxonomyScopeFilter(ABUSE_HOTLINE_CODES)]
-          : [],
-      );
-      if (!preferSelfHarm || first.length >= count) return first;
-      const taken = new Set(first);
-      const rest = (await idsFor([])).filter((id) => !taken.has(id));
-      return [...first, ...rest].slice(0, count);
+      return await idsFor();
     } catch (error) {
       this.logger.warn(`crisis pins failed: ${(error as Error).message}`);
       return null;
@@ -2377,7 +2557,7 @@ export class HybridSearchService {
     wantsMeters: boolean;
     strictDistance: boolean;
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
-    crisisPins: Promise<string[] | null>;
+    crisisRequested: boolean;
     browse?: { query: QueryDslQueryContainer; sort: Sort };
   }): Promise<{
     plan?: FusionPlan;
@@ -2496,7 +2676,7 @@ export class HybridSearchService {
 
       const plan = args.fusionPlanFor?.(
         args.keyword ? judges : undefined,
-        ((await args.crisisPins) ?? []).length > 0,
+        args.crisisRequested,
       );
       const textWeight = plan?.textWeight ?? 1;
 

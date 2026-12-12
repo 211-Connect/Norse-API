@@ -647,6 +647,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiProperty() rules_version: string;
 
   @ApiPropertyOptional({
+    type: [V2SearchHitDto],
+    description:
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+  })
+  crisis_more?: V2SearchHitDto[];
+
+  @ApiPropertyOptional({
     type: V2LocationUsedDto,
     description: 'Where the search was placed.',
   })

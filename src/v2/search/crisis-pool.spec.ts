@@ -18,7 +18,6 @@ describe('gradePool', () => {
   });
 
   it.each([
-    ['missing', undefined],
     ['a string', '0.5'],
     ['NaN', Number.NaN],
     ['above 1', 1.5],
@@ -28,6 +27,14 @@ describe('gradePool', () => {
       { id: 'ok', fused: 0.1, crisisP: 0.5 },
     ];
     expect(gradePool(hits, 0)).toEqual(['ok']);
+  });
+
+  it('counts a missing crisisP as 1 (no grade)', () => {
+    const hits = [
+      { id: 'a', fused: 0.5, crisisP: undefined },
+      { id: 'b', fused: 0.5, crisisP: 0.5 },
+    ];
+    expect(gradePool(hits, 1)).toEqual(['a', 'b']);
   });
 
   it('keeps input order on a tie', () => {

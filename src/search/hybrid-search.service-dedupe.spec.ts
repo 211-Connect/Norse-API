@@ -204,6 +204,9 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
           },
         });
       }
+      if (isList(req) && JSON.stringify(req.query).includes('crisis_p')) {
+        return Promise.resolve({ hits: { hits: [] } });
+      }
       if (isList(req)) {
         const kind = kindOf(req);
         const ids =
@@ -564,7 +567,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
+        { crisisPins: { count: 1, pool: CRISIS_POOL } },
       );
 
       expect(pinnedIds()).toEqual(['c1', 'x']);
@@ -881,7 +884,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
+        { crisisPins: { count: 2, pool: CRISIS_POOL } },
       );
 
       const all = ids(response);
@@ -896,7 +899,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
+        { crisisPins: { count: 1, pool: CRISIS_POOL } },
       );
 
       expect(ids(response)[0]).toBe('c1');

@@ -90,6 +90,9 @@ describe('HybridSearchService, fused-window relevance cut', () => {
           hits: { hits: [{ _id: 'x1', _score: 0.5 }, { _id: 'x2' }] },
         });
       }
+      if (isList(req) && JSON.stringify(req.query).includes('crisis_p')) {
+        return Promise.resolve({ hits: { hits: [] } });
+      }
       if (isList(req)) {
         if (mode === 'reject-all') {
           return Promise.reject(new Error('es down'));
@@ -248,7 +251,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   it('b) crisis pins outside the kept set stay in the page ids', async () => {
     await run(
       { relevance_cutoff: 'on' },
-      { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
+      { crisisPins: { count: 2, pool: CRISIS_POOL } },
     );
 
     expect(probeRequests()).toHaveLength(0);

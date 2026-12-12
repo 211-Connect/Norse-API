@@ -3190,7 +3190,7 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     await result;
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
-      preferSelfHarm: true,
+      more: 7,
       pool: CRISIS_POOL,
     });
   });
@@ -3206,9 +3206,28 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     await result;
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
-      preferSelfHarm: true,
+      more: 7,
       pool: CRISIS_POOL,
     });
+  });
+
+  it('crisis_more reaches the caller as crisis_more, never as crisisMore', async () => {
+    const more = [{ _id: 'm1', _source: {} }];
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1'], crisisMore: more }));
+    const { result } = run(withEmergency(0.9), {}, search);
+    const res = (await result) as any;
+    expect(res.crisis_more).toEqual(more);
+    expect(JSON.stringify(res)).not.toContain('crisisMore');
+  });
+
+  it('a search with no extra crisis lines has no crisis_more key', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1'] }));
+    const { result } = run(withEmergency(0.9), {}, search);
+    expect(Object.keys(await result)).not.toContain('crisis_more');
   });
 
   it('the response body never holds crisisPinned', async () => {
