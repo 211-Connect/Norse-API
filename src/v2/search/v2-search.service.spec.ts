@@ -4811,6 +4811,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     const food = calls[1];
     expect(food.memberNeeds).toEqual([['N-FOD']]);
     expect(food.memberStrong).toBe(true);
+    expect(food.memberStrong).toBe(true);
     expect(food.selectedNeeds).toEqual(['N-FOD']);
     expect(food.needScores.map((n: { code: string }) => n.code)).toEqual([
       'N-FOD',
@@ -4824,6 +4825,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     }
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberNeeds');
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberStrong');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberStrong');
     expect(response.need_tabs?.map((t) => [t.key, t.covers_all])).toEqual([
       ['all', false],
       ['every', true],
@@ -4832,6 +4834,62 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     ]);
     expect(response.need_tabs?.[2].total).toBe(4);
     expect(response.need_tabs?.[2].hits).toHaveLength(1);
+  });
+
+  it('need_tab reads one tab only and pages inside it', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 40)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        need_tab: 'N-HOU',
+        page: 2,
+      } as never),
+    });
+    const calls = tabCalls(searchHybrid);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].memberNeeds).toEqual([['N-HOU-02']]);
+    expect(calls[0].memberStrong).toBe(true);
+    expect(calls[0].query.page).toBe(2);
+    expect(response.need_tabs?.map((t) => t.key)).toEqual(['N-HOU']);
+    expect(response.need_tabs?.[0].total).toBe(40);
+  });
+
+  it('need_tab=all makes no tab call and returns the all total', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        need_tab: 'all',
+      } as never),
+    });
+    expect(tabCalls(searchHybrid)).toHaveLength(0);
+    expect(response.need_tabs?.map((t) => t.key)).toEqual(['all']);
+  });
+
+  it('need_tab with a key that names no tab returns no need_tabs', async () => {
+    const { service } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        need_tab: 'N-WRK',
+      } as never),
+    });
+    expect(response).not.toHaveProperty('need_tabs');
   });
 
   it('one picked area: one area tab that covers all picks', async () => {

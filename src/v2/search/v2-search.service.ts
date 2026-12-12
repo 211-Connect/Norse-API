@@ -522,6 +522,7 @@ export class V2SearchService {
     selectedNeeds: string[];
     needScores: NeedScore[];
     allTotal: number | null;
+    onlyTab?: string;
   }): Promise<{ tabs: V2NeedTabDto[]; failed: boolean; partial: boolean }> {
     const { hybridCall, headers, selectedNeeds, needScores } = args;
     const areas = [...new Set(selectedNeeds.map(topNeedOf))];
@@ -555,8 +556,11 @@ export class V2SearchService {
     ];
     const { crisisPins: _crisisPins, ...shared } = hybridCall;
     void _crisisPins;
+    const wanted = defs.filter(
+      (def) => args.onlyTab === undefined || def.key === args.onlyTab,
+    );
     const runs = await Promise.allSettled(
-      defs.map((def) =>
+      wanted.map((def) =>
         this.runSearch(
           {
             ...shared,
@@ -572,9 +576,10 @@ export class V2SearchService {
         ),
       ),
     );
-    const tabs: V2NeedTabDto[] = [
-      { key: 'all', covers_all: false, total: args.allTotal },
-    ];
+    const tabs: V2NeedTabDto[] =
+      args.onlyTab === undefined || args.onlyTab === 'all'
+        ? [{ key: 'all', covers_all: false, total: args.allTotal }]
+        : [];
     let failed = false;
     let partial = false;
     runs.forEach((run, i) => {
@@ -586,8 +591,8 @@ export class V2SearchService {
       const { hits } = run.value.search;
       if (hits.hits.length === 0) return;
       tabs.push({
-        key: defs[i].key,
-        covers_all: defs[i].coversAll,
+        key: wanted[i].key,
+        covers_all: wanted[i].coversAll,
         total: countedTotal(run.value),
         hits: hits.hits as V2NeedTabDto['hits'],
       });
@@ -673,6 +678,7 @@ export class V2SearchService {
       followers_per_service,
       include_pins,
       tabs,
+      need_tab,
       ...v1Fields
     } = withTown(this.withCutoffDefault(dto, searchConfig), resolution);
     /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -904,6 +910,7 @@ export class V2SearchService {
         followers_per_service,
         include_pins,
         tabs,
+        need_tab,
         ...v1Fields
       } = query;
       /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -1194,7 +1201,8 @@ export class V2SearchService {
     }
 
     const tabRun =
-      dto.tabs === 'need' && selectedNeeds.length > 0
+      (dto.tabs === 'need' || dto.need_tab !== undefined) &&
+      selectedNeeds.length > 0
         ? await withSpan('v2.retrieval.need_tabs', () =>
             this.runNeedTabs({
               hybridCall,
@@ -1202,6 +1210,7 @@ export class V2SearchService {
               selectedNeeds,
               needScores,
               allTotal: counts.total,
+              onlyTab: dto.need_tab,
             }),
           )
         : undefined;
