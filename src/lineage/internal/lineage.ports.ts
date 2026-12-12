@@ -18,6 +18,11 @@ export interface LineageEventsCollection {
     filter: Record<string, unknown>,
     sort: Record<string, 1 | -1>,
   ): Promise<Record<string, unknown> | null>;
+  /** Every match, sorted; for Field Lineage, which reads all of a writer's ELT models. */
+  find(
+    filter: Record<string, unknown>,
+    sort: Record<string, 1 | -1>,
+  ): Promise<Record<string, unknown>[]>;
 }
 
 /** search_engine id translation: a search-space id to its staging id. */
@@ -55,6 +60,8 @@ export interface LineageWarehouse {
     schema: string,
     hsdsRecordId: string,
   ): Promise<RowLineage | null | 'absent'>;
+  /** The newest PROV_RECORD_LINEAGE run id of a writer schema (the lineage epoch), or null. */
+  latestRun(schema: string): Promise<string | null>;
   /** The columns of a raw source table (DESCRIBE TABLE). */
   sourceColumns(sourceFqn: string): Promise<string[]>;
   /** Candidate columns of one raw source row, by its key. */

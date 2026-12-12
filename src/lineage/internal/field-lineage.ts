@@ -1,0 +1,180 @@
+import type { LineageEventsCollection } from './lineage.ports';
+import { BINDINGS_MODEL, outputScope, SemanticBinding } from './lineage-events';
+
+/**
+ * Field Lineage (ADR 0039, ISS-2998): for one Writer ELT project, how each HSDS column relates
+ * to its source columns. Read from the c211FieldTrace facet the producer stores (dagster #891),
+ * with column_verdict's rule from dagster lib/provenance/column_trace.py, so the verdict is
+ * exactly Record Push's. Never parses SQL.
+ */
+
+export type StepKind = 'copy' | 'id' | 'other';
+export type Verdict =
+  'copy' | 'id' | 'transformed' | 'constant' | 'untraceable';
+
+export interface LeafEntry {
+  table: string | null;
+  field: string;
+  steps: StepKind[];
+}
+
+/**
+ * dagster column_verdict: only leaves in the writer's source tables count. None is a constant;
+ * a key built from record ids is an id; one source column reached only through value-keeping
+ * steps is a copy; anything else is transformed.
+ */
+export function columnVerdict(
+  leaves: readonly LeafEntry[],
+  isSourceTable: (table: string) => boolean,
+): { verdict: Exclude<Verdict, 'untraceable'>; sources: string[] } {
+  const rooted = leaves.filter(
+    (l) => l.table !== null && isSourceTable(l.table),
+  );
+  const sources = [
+    ...new Set(rooted.map((l) => `${l.table}.${l.field}`)),
+  ].sort();
+  const steps = rooted.flatMap((l) => l.steps);
+  if (rooted.length === 0) return { verdict: 'constant', sources };
+  if (steps.includes('id')) return { verdict: 'id', sources };
+  if (steps.every((k) => k === 'copy') && sources.length === 1)
+    return { verdict: 'copy', sources };
+  return { verdict: 'transformed', sources };
+}
+
+export interface FieldLineageColumn {
+  table: string;
+  column: string;
+  verdict: Verdict;
+  sources: string[];
+  transformation: string | null;
+}
+
+export interface FieldLineageBinding {
+  entityType: string;
+  appField: string;
+  table: string;
+  column: string;
+  strategy: string;
+}
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown): Json =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {};
+const facetsOf = (event: Json): Json =>
+  obj(obj((event.outputs as unknown[] | undefined)?.[0]).facets);
+
+/**
+ * Source tables, when the caller gives no prefix: the bare names of the tables a column's
+ * columnLineage inputs name in a *_SOURCE database (where the writers land raw data).
+ */
+function sourceTablesOf(columnLineage: Json): Set<string> {
+  const tables = new Set<string>();
+  for (const entry of Object.values(columnLineage)) {
+    for (const input of (obj(entry).inputFields ?? []) as Json[]) {
+      const parts = String(input.name ?? '').split('.');
+      if (parts.length === 3 && /_SOURCE$/i.test(parts[0]))
+        tables.add(parts[2].toUpperCase());
+    }
+  }
+  return tables;
+}
+
+/** The Field Lineage of one ELT model's newest event. */
+export function columnsOfEvent(
+  event: Json,
+  sourcePrefix: string | null,
+): FieldLineageColumn[] {
+  const facets = facetsOf(event);
+  const table = String(obj(event.job).name ?? '');
+  const columnLineage = obj(obj(facets.columnLineage).fields);
+  const trace = facets.c211FieldTrace
+    ? obj(obj(facets.c211FieldTrace).fields)
+    : null;
+  const sourceTables =
+    sourcePrefix === null ? sourceTablesOf(columnLineage) : null;
+  const isSourceTable = (t: string) =>
+    sourcePrefix !== null
+      ? t.toUpperCase().startsWith(sourcePrefix)
+      : sourceTables!.has(t.toUpperCase());
+  const columns = new Set([
+    ...Object.keys(columnLineage),
+    ...Object.keys(trace ?? {}),
+  ]);
+  return [...columns].sort().map((column) => {
+    const description = obj(columnLineage[column]).transformationDescription;
+    const entry = trace ? obj(trace[column]) : null;
+    if (!entry || !Array.isArray(entry.leaves)) {
+      // Lineage written before the producer stored traces (dagster #891): no verdict.
+      return {
+        table,
+        column,
+        verdict: 'untraceable',
+        sources: [],
+        transformation: (description as string) ?? null,
+      };
+    }
+    const { verdict, sources } = columnVerdict(
+      entry.leaves as LeafEntry[],
+      isSourceTable,
+    );
+    return {
+      table,
+      column,
+      verdict,
+      sources,
+      transformation:
+        verdict === 'copy'
+          ? null
+          : String(entry.transformationDescription ?? description ?? '') ||
+            null,
+    };
+  });
+}
+
+/** Every ELT model event of a writer schema, newest per model. */
+export async function eltEvents(
+  events: LineageEventsCollection,
+  schema: string,
+): Promise<Json[]> {
+  const docs = await events.find(
+    {
+      'job.namespace': { $regex: '^dbt_elt\\.' },
+      'outputs.facets.columnLineage': { $exists: true },
+      'outputs.name': {
+        $regex: `(^|\\.)${schema.replace(/[^A-Za-z0-9_]/g, '')}\\.[^.]+$`,
+        $options: 'i',
+      },
+    },
+    { eventTime: -1 },
+  );
+  const newest = new Map<string, Json>();
+  for (const doc of docs) {
+    const model = String(obj(doc.job).name ?? '');
+    if (!newest.has(model)) newest.set(model, doc);
+  }
+  return [...newest.values()];
+}
+
+export async function bindingsOf(
+  events: LineageEventsCollection,
+  schema: string,
+): Promise<FieldLineageBinding[]> {
+  const event = await events.findOne(
+    {
+      'job.name': BINDINGS_MODEL,
+      'outputs.facets.c211SemanticBindings': { $exists: true },
+      ...outputScope(schema, BINDINGS_MODEL),
+    },
+    { eventTime: -1 },
+  );
+  if (!event) return [];
+  const bindings = (obj(facetsOf(event).c211SemanticBindings).bindings ??
+    []) as SemanticBinding[];
+  return bindings.map((b) => ({
+    entityType: String(b.app_entity_type),
+    appField: String(b.app_field).toUpperCase(),
+    table: String(b.hsds_model),
+    column: String(b.hsds_field),
+    strategy: String(b.resolution_strategy ?? 'direct_match'),
+  }));
+}

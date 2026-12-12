@@ -25,7 +25,14 @@ async function appWith(
   principal?: { externalId: string; keyId: string },
   unavailable = false,
 ) {
-  const sources = fixtureSources(loadFixture());
+  return appWithSources(fixtureSources(loadFixture()), principal, unavailable);
+}
+
+async function appWithSources(
+  sources: ReturnType<typeof fixtureSources>,
+  principal?: { externalId: string; keyId: string },
+  unavailable = false,
+) {
   if (unavailable) {
     sources.warehouse.stagingRow = async () => {
       throw new LineageUnavailableError(
@@ -74,6 +81,73 @@ const cell = (overrides: Record<string, unknown> = {}) => ({
   key: 'k1',
   ...eligibleCase().request,
   ...overrides,
+});
+
+describe('GET /internal/lineage/writers/:id/fields', () => {
+  let app: INestApplication;
+  afterEach(async () => app?.close());
+  const WHATCOM = 'b49bfa54-feb4-461d-8db5-de5740fc1c71';
+
+  async function appWithParityEvent() {
+    const { readFileSync } = await import('fs');
+    const { join } = await import('path');
+    const parity = JSON.parse(
+      readFileSync(
+        join(__dirname, 'testing', 'field-lineage-parity.json'),
+        'utf8',
+      ),
+    );
+    const fixture = loadFixture();
+    fixture.events.push(parity.event);
+    return appWithSources(fixtureSources(fixture));
+  }
+
+  it('answers each column with its verdict, the bindings and the epoch as ETag', async () => {
+    app = await appWithParityEvent();
+    const res = await request(app.getHttpServer())
+      .get(`/internal/lineage/writers/${WHATCOM}/fields?sourcePrefix=AIRTABLE_`)
+      .set('x-internal-api-key', KEY)
+      .expect(200);
+    expect(res.body.schema).toBe('WHATCOMCOU_V2');
+    expect(res.headers.etag).toBe(`"${res.body.epoch}"`);
+    const appProcess = res.body.columns.find(
+      (c: any) =>
+        c.table === 'service_translations' &&
+        c.column === 'application_process',
+    );
+    expect(appProcess).toMatchObject({ verdict: 'copy' });
+    expect(res.body.bindings.length).toBeGreaterThan(0);
+  });
+
+  it('is 304 when the epoch has not moved', async () => {
+    app = await appWithParityEvent();
+    const first = await request(app.getHttpServer())
+      .get(`/internal/lineage/writers/${WHATCOM}/fields`)
+      .set('x-internal-api-key', KEY)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get(`/internal/lineage/writers/${WHATCOM}/fields`)
+      .set('x-internal-api-key', KEY)
+      .set('if-none-match', first.headers.etag)
+      .expect(304);
+  });
+
+  it('is a 400 for an unknown writer or a malformed prefix, and a 401 without the key', async () => {
+    app = await appWithParityEvent();
+    await request(app.getHttpServer())
+      .get(
+        '/internal/lineage/writers/00000000-0000-0000-0000-000000000000/fields',
+      )
+      .set('x-internal-api-key', KEY)
+      .expect(400);
+    await request(app.getHttpServer())
+      .get(`/internal/lineage/writers/${WHATCOM}/fields?sourcePrefix=x;drop`)
+      .set('x-internal-api-key', KEY)
+      .expect(400);
+    await request(app.getHttpServer())
+      .get(`/internal/lineage/writers/${WHATCOM}/fields`)
+      .expect(401);
+  });
 });
 
 describe('POST /internal/lineage/provenance', () => {

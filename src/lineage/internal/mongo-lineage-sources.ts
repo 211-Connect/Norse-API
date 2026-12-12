@@ -22,12 +22,24 @@ export class MongoLineageEvents implements LineageEventsCollection {
     private readonly config: ConfigService,
   ) {}
 
-  async findOne(filter: Record<string, unknown>, sort: Record<string, 1 | -1>) {
+  private events() {
     const db =
       this.config.get<string>('lineage.eventsDatabase') || 'openlineage';
-    return this.connection
-      .useDb(db, { useCache: true })
-      .collection('events')
+    return this.connection.useDb(db, { useCache: true }).collection('events');
+  }
+
+  /** At most 500: a writer has a few dozen ELT models, one event each. */
+  async find(filter: Record<string, unknown>, sort: Record<string, 1 | -1>) {
+    return this.events()
+      .find(filter, { sort })
+      .limit(500)
+      .toArray()
+      .then((docs) => docs as Record<string, unknown>[])
+      .catch(unavailable('openlineage.events'));
+  }
+
+  async findOne(filter: Record<string, unknown>, sort: Record<string, 1 | -1>) {
+    return this.events()
       .findOne(filter, { sort })
       .then((doc) => (doc as Record<string, unknown> | null) ?? null)
       .catch(unavailable('openlineage.events'));

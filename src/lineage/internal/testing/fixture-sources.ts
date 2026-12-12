@@ -135,6 +135,19 @@ export function matchesFilter(doc: Json, filter: Json): boolean {
 export class FixtureEvents implements LineageEventsCollection {
   readonly filters: Json[] = [];
   constructor(private readonly events: Json[]) {}
+  async find(filter: Json, sort: Record<string, 1 | -1>) {
+    this.filters.push(filter);
+    const hits = this.events.filter((e) => matchesFilter(e, filter));
+    for (const [key, dir] of Object.entries(sort).reverse()) {
+      hits.sort(
+        (a, b) =>
+          String(a[key] ?? '').localeCompare(String(b[key] ?? '')) *
+          (dir < 0 ? -1 : 1),
+      );
+    }
+    return hits.map((h) => structuredClone(h));
+  }
+
   async findOne(filter: Json, sort: Record<string, 1 | -1>) {
     this.filters.push(filter);
     const hits = this.events.filter((e) => matchesFilter(e, filter));
@@ -239,6 +252,14 @@ export class FixtureWarehouse implements LineageWarehouse {
           runId: r.DAGSTER_RUN_ID ?? null,
         }
       : null;
+  }
+
+  async latestRun(schema: string) {
+    const fqn = `NORSE_ELT.${schema}.PROV_RECORD_LINEAGE`.toUpperCase();
+    const rows = ((this.f.tables[fqn]?.rows ?? []) as Json[])
+      .slice()
+      .sort((a, b) => String(b.CREATED_AT).localeCompare(String(a.CREATED_AT)));
+    return rows[0]?.DAGSTER_RUN_ID ?? null;
   }
 
   async sourceColumns(fqn: string) {

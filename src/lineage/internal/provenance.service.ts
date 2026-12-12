@@ -17,6 +17,20 @@ import {
 } from './lineage.ports';
 import type { CellResult, ProvenanceCell } from './lineage.types';
 import { evaluateCell } from './provenance-evaluator';
+import {
+  bindingsOf,
+  columnsOfEvent,
+  eltEvents,
+  FieldLineageBinding,
+  FieldLineageColumn,
+} from './field-lineage';
+
+export interface FieldLineage {
+  schema: string;
+  epoch: string | null;
+  columns: FieldLineageColumn[];
+  bindings: FieldLineageBinding[];
+}
 
 /** Cells evaluated at once; the pool holds four Snowflake connections. */
 const CONCURRENCY = 4;
@@ -74,6 +88,41 @@ export class ProvenanceService {
         );
         throw new ServiceUnavailableException(
           'Lineage unavailable: stored lineage is unreadable',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Field Lineage for one Resource Writer's Writer ELT project (ISS-2998). `sourcePrefix` is
+   * the writer's source-table prefix as Record Push's lineage spec names it (AIRTABLE_); without
+   * it, source tables are those the lineage reads from a *_SOURCE database.
+   */
+  async fieldLineage(
+    resourceWriterId: string,
+    sourcePrefix: string | null,
+  ): Promise<FieldLineage> {
+    try {
+      const schema = (
+        await this.writerSchemas([{ resourceWriterId } as ProvenanceCell])
+      ).get(resourceWriterId)!;
+      const [epoch, events, bindings] = await Promise.all([
+        this.warehouse.latestRun(schema),
+        eltEvents(this.events, schema),
+        bindingsOf(this.events, schema),
+      ]);
+      const columns = events
+        .flatMap((e) => columnsOfEvent(e, sourcePrefix))
+        .sort(
+          (a, b) =>
+            a.table.localeCompare(b.table) || a.column.localeCompare(b.column),
+        );
+      return { schema, epoch, columns, bindings };
+    } catch (error) {
+      if (error instanceof LineageUnavailableError) {
+        throw new ServiceUnavailableException(
+          `Lineage unavailable: ${error.message}`,
         );
       }
       throw error;

@@ -1,11 +1,17 @@
 import {
   Body,
   Controller,
+  Get,
+  Headers,
   HttpCode,
+  Param,
   Post,
+  Query,
+  Res,
   UseGuards,
   Version,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBody,
   ApiExcludeController,
@@ -17,7 +23,13 @@ import {
 import { NotTenantScoped } from 'src/auth/gateway/gateway-principal';
 import { InternalApiGuard } from 'src/common/guards/internal-api.guard';
 import { V1_AND_LEGACY } from '../../common/versioning/api-version';
-import { ProvenanceRequestDto, ProvenanceResponseDto } from './dto';
+import {
+  FieldLineageParamsDto,
+  FieldLineageQueryDto,
+  FieldLineageResponseDto,
+  ProvenanceRequestDto,
+  ProvenanceResponseDto,
+} from './dto';
 import { LineageCallerGuard } from './lineage-caller.guard';
 import { ProvenanceService } from './provenance.service';
 
@@ -76,5 +88,50 @@ export class ProvenanceController {
     @Body() body: ProvenanceRequestDto,
   ): Promise<ProvenanceResponseDto> {
     return { results: await this.provenanceService.provenance(body.cells) };
+  }
+
+  @Get('writers/:resourceWriterId/fields')
+  @Version(V1_AND_LEGACY)
+  @ApiOperation({
+    summary:
+      "Field Lineage: how each HSDS column of the writer's ELT project relates to its source columns (copy, id, transformed, constant), and the app-field bindings.",
+  })
+  @ApiResponse({ status: 200, type: FieldLineageResponseDto })
+  @ApiResponse({
+    status: 304,
+    description: 'Not modified: the epoch (ETag) has not moved',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Unknown Resource Writer, or a malformed prefix',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid internal API key',
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'This gateway caller may not read lineage',
+  })
+  @ApiResponse({ status: 503, description: 'Lineage unavailable. Retry.' })
+  async fields(
+    @Param() params: FieldLineageParamsDto,
+    @Query() query: FieldLineageQueryDto,
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<FieldLineageResponseDto | undefined> {
+    const lineage = await this.provenanceService.fieldLineage(
+      params.resourceWriterId,
+      query.sourcePrefix ?? null,
+    );
+    if (lineage.epoch) {
+      const etag = `"${lineage.epoch}"`;
+      res.setHeader('ETag', etag);
+      if (ifNoneMatch === etag) {
+        res.status(304);
+        return undefined;
+      }
+    }
+    return lineage;
   }
 }

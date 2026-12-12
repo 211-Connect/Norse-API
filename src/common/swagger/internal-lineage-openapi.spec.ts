@@ -11,7 +11,16 @@ describe('internal lineage OpenAPI', () => {
     expect(Object.keys(op.responses)).toEqual(
       expect.arrayContaining(['200', '400', '401', '403', '413', '503']),
     );
+    const fields =
+      doc.paths['/internal/lineage/writers/{resourceWriterId}/fields']?.get;
+    expect(fields).toBeDefined();
+    expect(Object.keys(fields.responses)).toEqual(
+      expect.arrayContaining(['200', '304', '400', '401', '403', '503']),
+    );
     const schemas = doc.components.schemas as Record<string, SchemaObject>;
+    expect(schemas.FieldLineageColumnDto.properties.verdict).toMatchObject({
+      enum: ['copy', 'id', 'transformed', 'constant', 'untraceable'],
+    });
     expect(schemas.RefusalDto.properties.reason).toMatchObject({
       enum: [...REFUSAL_REASONS],
     });

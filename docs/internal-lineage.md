@@ -12,6 +12,17 @@ every request. A request that came through the gateway must also carry an extern
 `LINEAGE_ALLOWED_CALLERS`; an empty list refuses every gateway caller. Per-route Unkey
 permissions (ISS-3025) replace the list. Not tenant-scoped: each cell names its Resource Writer.
 
+## Field Lineage
+
+`GET /internal/lineage/writers/{resourceWriterId}/fields[?sourcePrefix=AIRTABLE_]` (ISS-2998):
+for each column of the writer's ELT models, its `verdict` (`copy`, `id`, `transformed`,
+`constant`, or `untraceable` for lineage written before dagster #891), the source columns
+counted and the transformation; plus the app-field `bindings`, the `schema` and the `epoch`.
+Read from the `c211FieldTrace` facet with dagster's `column_verdict` rule, so the verdict is
+Record Push's. `sourcePrefix` is the writer's source-table prefix from Record Push's lineage
+spec; without it, source tables are those the lineage reads from a `*_SOURCE` database. The
+epoch is the ETag: send `If-None-Match` and an unchanged writer answers 304.
+
 ## Request and response
 
 1 to 1,000 cells; a single lookup is a batch of one. Body limit 2 MB. Each cell: `key`,
@@ -70,4 +81,4 @@ copy steps (trim, '' as NULL), in the same form as dagster's `values_match`.
 ## Not yet
 
 Set-based batches (ISS-2999), the epoch cache and priority lanes (ISS-3000), the coverage route
-(ISS-3001), the Field Lineage route (ISS-2998).
+(ISS-3001).

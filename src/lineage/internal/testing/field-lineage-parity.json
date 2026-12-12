@@ -1,0 +1,831 @@
+{
+ "source": "dagster lib/provenance/tests/fixtures/whatcom_service_translations_compiled.sql through parse_dbt_compiled_sql (dagster #891); expected = lib.delivery.lineage_map.trace_sql with source_prefix AIRTABLE_",
+ "sourcePrefix": "AIRTABLE_",
+ "event": {
+  "eventType": "COMPLETE",
+  "eventTime": "2026-12-12T01:13:38.907127+00:00",
+  "run": {
+   "runId": "00000000-0000-4000-8000-000000000000",
+   "facets": {
+    "tenant": {
+     "_producer": "https://github.com/OpenLineage/OpenLineage/tree/main/integration/sqlglot",
+     "_schemaURL": "https://c211.io/openlineage/facets/1-0-0/TenantFacet.json#",
+     "tenantId": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+     "jobName": "writer_whatcomcou_v2"
+    }
+   }
+  },
+  "job": {
+   "namespace": "dbt_elt.writer_whatcomcou_v2",
+   "name": "service_translations"
+  },
+  "inputs": [
+   {
+    "namespace": "snowflake",
+    "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE"
+   },
+   {
+    "namespace": "snowflake",
+    "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE"
+   },
+   {
+    "namespace": "snowflake",
+    "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_ORGANIZATION"
+   },
+   {
+    "namespace": "snowflake",
+    "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_ADDRESS"
+   }
+  ],
+  "outputs": [
+   {
+    "namespace": "snowflake",
+    "name": "NORSE_ELT.WHATCOMCOU_V2.SERVICE_TRANSLATIONS",
+    "facets": {
+     "columnLineage": {
+      "_producer": "https://github.com/OpenLineage/OpenLineage/tree/main/integration/sqlglot",
+      "_schemaURL": "https://openlineage.io/spec/facets/1-0-1/ColumnLineageDatasetFacet.json#",
+      "fields": {
+       "id": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE",
+          "field": "ID",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "c211:id",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "ID",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "c211:id",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "UUID_STRING(id, COALESCE(CAST(id AS VARCHAR), '') || '-' || COALESCE(CAST('en' AS VARCHAR), ''))",
+        "transformationType": "SQL"
+       },
+       "service_id": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE",
+          "field": "ID",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "c211:id",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "ID",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "c211:id",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "id",
+        "transformationType": "SQL"
+       },
+       "name": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "NAME",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE",
+          "field": "CUSTOM_NAME",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE",
+          "field": "SERVICE_DELIVERY_TYPE",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "ORGANIZATION",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "AGGREGATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_ORGANIZATION",
+          "field": "NAME",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "AGGREGATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE",
+          "field": "ADDRESSES",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "AGGREGATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_ADDRESS",
+          "field": "NAME",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "AGGREGATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "name",
+        "transformationType": "SQL"
+       },
+       "alternate_name": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "ALTERNATE_NAME",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "IDENTITY",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "alternate_name",
+        "transformationType": "SQL"
+       },
+       "description": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "DESCRIPTION",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "IDENTITY",
+            "description": "",
+            "masking": false
+           }
+          ]
+         },
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE",
+          "field": "RESOURCE_DESCRIPTION",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "IDENTITY",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "description",
+        "transformationType": "SQL"
+       },
+       "short_description": {
+        "inputFields": [],
+        "transformationDescription": "short_description",
+        "transformationType": "SQL"
+       },
+       "interpretation_services": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "INTERPRETATION_SERVICES",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "interpretation_services",
+        "transformationType": "SQL"
+       },
+       "application_process": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "APPLICATION_PROCESS",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "IDENTITY",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "application_process",
+        "transformationType": "SQL"
+       },
+       "fees_description": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "FEES_DESCRIPTION",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "IDENTITY",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "fees_description",
+        "transformationType": "SQL"
+       },
+       "accreditations": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "ACCREDITATIONS",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "IDENTITY",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "accreditations",
+        "transformationType": "SQL"
+       },
+       "eligibility_description": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE",
+          "field": "ELIGIBILITY_DESCRIPTION",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "TRANSFORMATION",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "eligibility_description",
+        "transformationType": "SQL"
+       },
+       "alert": {
+        "inputFields": [
+         {
+          "namespace": "snowflake",
+          "name": "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE",
+          "field": "ALERT",
+          "transformations": [
+           {
+            "type": "DIRECT",
+            "subtype": "IDENTITY",
+            "description": "",
+            "masking": false
+           }
+          ]
+         }
+        ],
+        "transformationDescription": "alert",
+        "transformationType": "SQL"
+       },
+       "is_canonical": {
+        "inputFields": [],
+        "transformationDescription": "CAST(TRUE AS BOOLEAN)",
+        "transformationType": "SQL"
+       },
+       "locale": {
+        "inputFields": [],
+        "transformationDescription": "'en'",
+        "transformationType": "SQL"
+       },
+       "tenant_id": {
+        "inputFields": [],
+        "transformationDescription": "tenant_id",
+        "transformationType": "SQL"
+       },
+       "resource_writer_id": {
+        "inputFields": [],
+        "transformationDescription": "resource_writer_id",
+        "transformationType": "SQL"
+       }
+      }
+     },
+     "c211FieldTrace": {
+      "_producer": "https://github.com/OpenLineage/OpenLineage/tree/main/integration/sqlglot",
+      "_schemaURL": "https://c211.io/openlineage/facets/1-0-0/FieldTraceFacet.json#",
+      "fields": {
+       "id": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_RESOURCE",
+          "field": "ID",
+          "steps": [
+           "id",
+           "copy",
+           "id",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "ID",
+          "steps": [
+           "id",
+           "copy",
+           "id",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "UUID_STRING(id, COALESCE(CAST(id AS VARCHAR), '') || '-' || COALESCE(CAST('en' AS VARCHAR), ''))"
+       },
+       "service_id": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_RESOURCE",
+          "field": "ID",
+          "steps": [
+           "id",
+           "copy",
+           "id",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "ID",
+          "steps": [
+           "id",
+           "copy",
+           "id",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "id"
+       },
+       "name": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "NAME",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "copy",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_RESOURCE",
+          "field": "CUSTOM_NAME",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_RESOURCE",
+          "field": "SERVICE_DELIVERY_TYPE",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "ORGANIZATION",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "other",
+           "other",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_ORGANIZATION",
+          "field": "NAME",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "other",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_RESOURCE",
+          "field": "ADDRESSES",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "other",
+           "other",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_ADDRESS",
+          "field": "NAME",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "other",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "name"
+       },
+       "alternate_name": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "ALTERNATE_NAME",
+          "steps": [
+           "copy",
+           "copy",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "alternate_name"
+       },
+       "description": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "DESCRIPTION",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "copy",
+           "copy"
+          ]
+         },
+         {
+          "table": "AIRTABLE_RESOURCE",
+          "field": "RESOURCE_DESCRIPTION",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "description"
+       },
+       "short_description": {
+        "leaves": [],
+        "transformationDescription": "short_description"
+       },
+       "interpretation_services": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "INTERPRETATION_SERVICES",
+          "steps": [
+           "copy",
+           "copy",
+           "other",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "interpretation_services"
+       },
+       "application_process": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "APPLICATION_PROCESS",
+          "steps": [
+           "copy",
+           "copy",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "application_process"
+       },
+       "fees_description": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "FEES_DESCRIPTION",
+          "steps": [
+           "copy",
+           "copy",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "fees_description"
+       },
+       "accreditations": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "ACCREDITATIONS",
+          "steps": [
+           "copy",
+           "copy",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "accreditations"
+       },
+       "eligibility_description": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_SERVICE",
+          "field": "ELIGIBILITY_DESCRIPTION",
+          "steps": [
+           "copy",
+           "copy",
+           "copy",
+           "other",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "eligibility_description"
+       },
+       "alert": {
+        "leaves": [
+         {
+          "table": "AIRTABLE_RESOURCE",
+          "field": "ALERT",
+          "steps": [
+           "copy",
+           "copy",
+           "copy",
+           "copy",
+           "copy",
+           "copy"
+          ]
+         }
+        ],
+        "transformationDescription": "alert"
+       },
+       "is_canonical": {
+        "leaves": [],
+        "transformationDescription": "CAST(TRUE AS BOOLEAN)"
+       },
+       "locale": {
+        "leaves": [],
+        "transformationDescription": "'en'"
+       },
+       "tenant_id": {
+        "leaves": [],
+        "transformationDescription": "tenant_id"
+       },
+       "resource_writer_id": {
+        "leaves": [],
+        "transformationDescription": "resource_writer_id"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "_id": "parity-service-translations"
+ },
+ "expected": [
+  {
+   "column": "id",
+   "verdict": "id",
+   "sources": [
+    "AIRTABLE_RESOURCE.ID",
+    "AIRTABLE_SERVICE.ID"
+   ]
+  },
+  {
+   "column": "service_id",
+   "verdict": "id",
+   "sources": [
+    "AIRTABLE_RESOURCE.ID",
+    "AIRTABLE_SERVICE.ID"
+   ]
+  },
+  {
+   "column": "name",
+   "verdict": "transformed",
+   "sources": [
+    "AIRTABLE_ADDRESS.NAME",
+    "AIRTABLE_ORGANIZATION.NAME",
+    "AIRTABLE_RESOURCE.ADDRESSES",
+    "AIRTABLE_RESOURCE.CUSTOM_NAME",
+    "AIRTABLE_RESOURCE.SERVICE_DELIVERY_TYPE",
+    "AIRTABLE_SERVICE.NAME",
+    "AIRTABLE_SERVICE.ORGANIZATION"
+   ]
+  },
+  {
+   "column": "alternate_name",
+   "verdict": "copy",
+   "sources": [
+    "AIRTABLE_SERVICE.ALTERNATE_NAME"
+   ]
+  },
+  {
+   "column": "description",
+   "verdict": "transformed",
+   "sources": [
+    "AIRTABLE_RESOURCE.RESOURCE_DESCRIPTION",
+    "AIRTABLE_SERVICE.DESCRIPTION"
+   ]
+  },
+  {
+   "column": "short_description",
+   "verdict": "constant",
+   "sources": []
+  },
+  {
+   "column": "interpretation_services",
+   "verdict": "transformed",
+   "sources": [
+    "AIRTABLE_SERVICE.INTERPRETATION_SERVICES"
+   ]
+  },
+  {
+   "column": "application_process",
+   "verdict": "copy",
+   "sources": [
+    "AIRTABLE_SERVICE.APPLICATION_PROCESS"
+   ]
+  },
+  {
+   "column": "fees_description",
+   "verdict": "copy",
+   "sources": [
+    "AIRTABLE_SERVICE.FEES_DESCRIPTION"
+   ]
+  },
+  {
+   "column": "accreditations",
+   "verdict": "copy",
+   "sources": [
+    "AIRTABLE_SERVICE.ACCREDITATIONS"
+   ]
+  },
+  {
+   "column": "eligibility_description",
+   "verdict": "transformed",
+   "sources": [
+    "AIRTABLE_SERVICE.ELIGIBILITY_DESCRIPTION"
+   ]
+  },
+  {
+   "column": "alert",
+   "verdict": "copy",
+   "sources": [
+    "AIRTABLE_RESOURCE.ALERT"
+   ]
+  },
+  {
+   "column": "is_canonical",
+   "verdict": "constant",
+   "sources": []
+  },
+  {
+   "column": "locale",
+   "verdict": "constant",
+   "sources": []
+  },
+  {
+   "column": "tenant_id",
+   "verdict": "constant",
+   "sources": []
+  },
+  {
+   "column": "resource_writer_id",
+   "verdict": "constant",
+   "sources": []
+  }
+ ]
+}

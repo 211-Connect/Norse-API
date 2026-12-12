@@ -68,6 +68,8 @@ export const LineageSql = {
     `SELECT * FROM ${fqn('NORSE_STAGING', schema, table)} WHERE ${identifier(parentColumn)} = ? AND LOCALE = ? LIMIT 1`,
   rowLineage: (schema: string) =>
     `SELECT SOURCE_TABLE_ID, SOURCE_RECORD_ID, DAGSTER_RUN_ID FROM ${fqn('NORSE_ELT', schema, 'PROV_RECORD_LINEAGE')} WHERE HSDS_RECORD_ID = ? ORDER BY CREATED_AT DESC LIMIT 1`,
+  latestRun: (schema: string) =>
+    `SELECT DAGSTER_RUN_ID FROM ${fqn('NORSE_ELT', schema, 'PROV_RECORD_LINEAGE')} ORDER BY CREATED_AT DESC LIMIT 1`,
   eltSchemaVisible: () =>
     'SELECT COUNT(*) AS N FROM NORSE_ELT.INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?',
   describe: (sourceFqn: string) => `DESCRIBE TABLE ${sourceTable(sourceFqn)}`,
@@ -299,6 +301,23 @@ export class SnowflakeLineageWarehouse
       sourceRecordId: String(row.SOURCE_RECORD_ID),
       runId: row.DAGSTER_RUN_ID == null ? null : String(row.DAGSTER_RUN_ID),
     };
+  }
+
+  async latestRun(schema: string): Promise<string | null> {
+    let r: Result;
+    try {
+      r = await this.raw(LineageSql.latestRun(schema), []);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!NOT_VISIBLE.test(message)) throw this.unavailable(error);
+      const visible = await this.read(LineageSql.eltSchemaVisible(), [
+        identifier(schema),
+      ]);
+      if (Number(visible.rows[0]?.N ?? 0) > 0) return null; // no PROV_RECORD_LINEAGE table
+      throw this.unavailable(error);
+    }
+    const run = r.rows[0]?.DAGSTER_RUN_ID;
+    return run == null ? null : String(run);
   }
 
   async sourceColumns(sourceFqn: string): Promise<string[]> {
