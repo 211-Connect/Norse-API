@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Span } from '@opentelemetry/api';
 import {
   SEARCH_PINS_LIMIT,
@@ -749,6 +750,60 @@ const CUTOFF_PROBE_TTL_MS = 5 * 60 * 1000;
 
 // Word rarity moves slowly (corpus-wide document counts), so a day is fresh enough.
 const WORD_RARITY_TTL_MS = 24 * 60 * 60 * 1000;
+const NEED_LIST_TTL_MS = 60 * 60 * 1000;
+
+type StoredNeedList = {
+  ids: string[];
+  top: number;
+  scores: [string, number][];
+  complete: boolean;
+  floor: number;
+  itemWeights: [string, number][];
+  keys?: [string, string][];
+};
+
+export const packNeedList = (list: RankedList): StoredNeedList => ({
+  ids: list.ids,
+  top: list.top,
+  scores: [...list.scores],
+  complete: list.complete,
+  floor: list.floor,
+  itemWeights: [...(list.itemWeights ?? [])],
+  ...(list.keys && { keys: [...list.keys] }),
+});
+
+export const unpackNeedList = (stored: unknown): RankedList | undefined => {
+  const list = stored as Partial<StoredNeedList> | null | undefined;
+  if (
+    !Array.isArray(list?.ids) ||
+    !Array.isArray(list.scores) ||
+    !Array.isArray(list.itemWeights) ||
+    typeof list.top !== 'number' ||
+    typeof list.floor !== 'number' ||
+    typeof list.complete !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return {
+    ids: list.ids,
+    top: list.top,
+    scores: new Map(list.scores),
+    complete: list.complete,
+    floor: list.floor,
+    partial: false,
+    itemWeights: new Map(list.itemWeights),
+    ...(list.keys && { keys: new Map(list.keys) }),
+  };
+};
+
+export const needListCacheKey = (
+  index: string,
+  query: QueryDslQueryContainer,
+  dedupe: boolean,
+): string =>
+  `needlist:v1:${createHash('sha256')
+    .update(JSON.stringify([index, RRF_LIST_SIZE, dedupe, query]))
+    .digest('hex')}`;
 
 // At most this many per-word rarity entries per process; the oldest go first.
 export const MAX_WORD_RARITY_CACHE_ENTRIES = 20000;
@@ -2786,6 +2841,51 @@ export class HybridSearchService {
     needTerms?: NeedScore[],
     sort?: Sort,
   ): Promise<RankedList> {
+    if (!needTerms || sort) {
+      return this.fetchRankedList(args, name, query, names, needTerms, sort);
+    }
+    return this.cachedNeedList(args, name, query, needTerms);
+  }
+
+  /**
+   * A need list reads no text: its filters and need codes decide it, so it is
+   * stored for an hour under a hash of the index name and the whole query. A
+   * partial list is never stored; a Redis failure is a miss.
+   */
+  private async cachedNeedList(
+    args: { index: string; preference: string; dedupe?: boolean },
+    name: string,
+    query: QueryDslQueryContainer,
+    needTerms: NeedScore[],
+  ): Promise<RankedList> {
+    const key = needListCacheKey(args.index, query, args.dedupe === true);
+    const [stored] = await this.requestCacheService.getMany<unknown>([key]);
+    const hit = unpackNeedList(stored);
+    if (hit) return hit;
+    const fresh = await this.fetchRankedList(
+      args,
+      name,
+      query,
+      false,
+      needTerms,
+    );
+    if (!fresh.partial) {
+      await this.requestCacheService.setMany(
+        { [key]: packNeedList(fresh) },
+        NEED_LIST_TTL_MS,
+      );
+    }
+    return fresh;
+  }
+
+  private fetchRankedList(
+    args: { index: string; preference: string; dedupe?: boolean },
+    name: string,
+    query: QueryDslQueryContainer,
+    names = false,
+    needTerms?: NeedScore[],
+    sort?: Sort,
+  ): Promise<RankedList> {
     const dedupe = args.dedupe === true;
     const source = dedupe
       ? needTerms
@@ -3188,7 +3288,8 @@ export class HybridSearchService {
               });
             ordered = nearer(keptScored);
             claimOrder =
-              claimOrder && nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
+              claimOrder &&
+              nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
           } else {
             const proximityIds = proximity.map((p) => p.id);
             const nearer = (
