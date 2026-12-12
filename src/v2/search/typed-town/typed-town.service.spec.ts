@@ -31,14 +31,19 @@ const SPOKANE = {
   names: ['Spokane', 'Spokane city'],
 };
 
-function build() {
+function build(memory?: Map<string, unknown>) {
   const search = jest.fn();
   const existsAlias = jest.fn().mockResolvedValue(false);
   const namedIn = jest.fn().mockResolvedValue([]);
   const service = new TypedTownService(
     { search, indices: { existsAlias } } as unknown as ElasticsearchService,
     {
-      getOrSet: (_key: string, compute: () => Promise<unknown>) => compute(),
+      getOrSet: async (key: string, compute: () => Promise<unknown>) => {
+        if (memory?.has(key)) return memory.get(key);
+        const value = await compute();
+        memory?.set(key, value);
+        return value;
+      },
     } as unknown as RequestCacheService,
     {
       observeDownstream: (
@@ -294,6 +299,72 @@ describe('TypedTownService', () => {
       ).toEqual({
         kind: 'none',
         failed: true,
+      });
+    });
+
+    describe('namedIn cache', () => {
+      const namedKeys = (memory: Map<string, unknown>) =>
+        [...memory.keys()].filter((key) =>
+          key.startsWith('typed-town:named-in:'),
+        );
+
+      const places = () =>
+        statesResponse(
+          10,
+          [{ key: 'WA', doc_count: 10 }],
+          [{ key: 'Spokane', doc_count: 9 }],
+        );
+
+      it('reads the Region index once for the same text', async () => {
+        const memory = new Map<string, unknown>();
+        const { service, search, namedIn } = build(memory);
+        search.mockResolvedValue(places());
+        namedIn.mockResolvedValue([SPOKANE]);
+        await service.resolve('food spokane', TENANT, 'en', signalsOf());
+        await service.resolve('food spokane', TENANT, 'en', signalsOf());
+        expect(namedIn).toHaveBeenCalledTimes(1);
+      });
+
+      it('keys on the name slices, so other text reads again', async () => {
+        const memory = new Map<string, unknown>();
+        const { service, search, namedIn } = build(memory);
+        search.mockResolvedValue(places());
+        await service.resolve('food spokane', TENANT, 'en', signalsOf());
+        await service.resolve('jobs spokane', TENANT, 'en', signalsOf());
+        expect(namedIn).toHaveBeenCalledTimes(2);
+        expect(namedKeys(memory)).toHaveLength(2);
+      });
+
+      it('does not share a key between different state sets', async () => {
+        const memory = new Map<string, unknown>();
+        const first = build(memory);
+        first.search.mockResolvedValue(places());
+        await first.service.resolve('food spokane', TENANT, 'en', signalsOf());
+        const second = build(memory);
+        second.search.mockResolvedValue(
+          statesResponse(
+            10,
+            [
+              { key: 'WA', doc_count: 5 },
+              { key: 'OR', doc_count: 5 },
+            ],
+            [{ key: 'Spokane', doc_count: 9 }],
+          ),
+        );
+        await second.service.resolve('food spokane', TENANT, 'en', signalsOf());
+        expect(second.namedIn).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not cache a failed lookup', async () => {
+        const memory = new Map<string, unknown>();
+        const { service, search, namedIn } = build(memory);
+        search.mockResolvedValue(places());
+        namedIn.mockRejectedValueOnce(new Error('down'));
+        await service.resolve('food spokane', TENANT, 'en', signalsOf());
+        namedIn.mockResolvedValue([SPOKANE]);
+        await service.resolve('food spokane', TENANT, 'en', signalsOf());
+        expect(namedIn).toHaveBeenCalledTimes(2);
+        expect(namedKeys(memory)).toHaveLength(1);
       });
     });
   });

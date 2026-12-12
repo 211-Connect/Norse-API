@@ -59,6 +59,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   let service: HybridSearchService;
   let requests: any[];
   let followersMode: 'ok' | 'reject' | 'missing';
+  let mainGate: Promise<void> | undefined;
   let keyword: string[];
   let vector: string[];
   let crisis: string[];
@@ -236,7 +237,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
           ? req.query.pinned.ids
           : req.query.bool.filter.find((f: any) => f.ids).ids.values;
         const ids = all.slice(req.from ?? 0, (req.from ?? 0) + req.size);
-        return Promise.resolve({
+        return (mainGate ?? Promise.resolve()).then(() => ({
           took: 1,
           timed_out: false,
           _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
@@ -251,7 +252,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
             })),
           },
           aggregations: {},
-        });
+        }));
       }
       return Promise.resolve({
         took: 1,
@@ -366,6 +367,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     mockServiceLift.mockReset();
     mockServiceLift.mockReturnValue([]);
     followersMode = 'ok';
+    mainGate = undefined;
     keyword = ['a', 'b', 'c'];
     vector = ['a', 'b'];
     crisis = [];
@@ -608,6 +610,18 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect(c.also_at_count).toBe(0);
       expect(a.group_size).toBeUndefined();
       expect(response.search.hits.total.value).toBe(3);
+      expect(followerRequests()).toHaveLength(1);
+    });
+
+    it('sends the follower request while the main search is still running', async () => {
+      let release: () => void = () => undefined;
+      mainGate = new Promise<void>((resolve) => (release = resolve));
+      const pending = run({ coords: COORDS });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(followerRequests()).toHaveLength(1);
+      release();
+      const response = await pending;
+      expect(ids(response)).toEqual(['b', 'a', 'c']);
       expect(followerRequests()).toHaveLength(1);
     });
 
