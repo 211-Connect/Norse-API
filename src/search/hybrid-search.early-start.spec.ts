@@ -809,9 +809,25 @@ describe('HybridSearchService — early retrieval start', () => {
           ? Promise.reject(new Error('es down'))
           : original(req),
       );
-      await service.searchHybrid(opts);
+      const result = await service.searchHybrid(opts);
       expect(sentWith([]).length).toBeGreaterThan(0);
       expect(strongRequests()).toHaveLength(0);
+      expect(result.needListFailed).toBe(true);
+    });
+
+    it('fused and the need list fails: the result says so', async () => {
+      const esSearch = (service as any).elasticsearchService
+        .search as jest.Mock;
+      const original = esSearch.getMockImplementation()!;
+      esSearch.mockImplementation((req: any) =>
+        isList(req) && kindOf(req) === 'need'
+          ? Promise.reject(new Error('es down'))
+          : original(req),
+      );
+      const result = await service.searchHybrid(
+        tab({ query: { ...baseQuery } }),
+      );
+      expect(result.needListFailed).toBe(true);
     });
   });
 });

@@ -650,7 +650,11 @@ export class V2SearchService {
     let failed = false;
     let partial = false;
     runs.forEach((run, i) => {
-      if (run.status === 'rejected' || isPartial(run.value)) {
+      if (
+        run.status === 'rejected' ||
+        isPartial(run.value) ||
+        run.value.needListFailed
+      ) {
         failed = true;
         partial ||= run.status === 'fulfilled';
         return;

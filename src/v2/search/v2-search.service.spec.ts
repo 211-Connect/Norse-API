@@ -5150,6 +5150,27 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(isMarkedNotStorable(response)).toBe(true);
   });
 
+  it('a tab whose need list failed is a failed tab, never an empty one', async () => {
+    const empty = page('x', 0);
+    (empty.search.hits.hits as unknown[]).length = 0;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockResolvedValueOnce({ ...empty, needListFailed: true })
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs_failed).toBe(true);
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+
   it('drops a failed tab and does not store the answer', async () => {
     const search = jest
       .fn()

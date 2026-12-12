@@ -392,6 +392,8 @@ export type HybridSearchResult = SearchResponse & {
   nameClaim?: NameClaim;
   crisisPinned?: string[];
   crisisPinsFailed?: true;
+  /** v2 only, internal. Present when `memberStrong` was asked and the need list was missing or partial. */
+  needListFailed?: true;
   /** v2 only. Present only when asked with `withPins`. */
   pins?: ResponsePin[];
   /** v2 only, internal. The pins were asked for and the read failed. */
@@ -1069,6 +1071,7 @@ export class HybridSearchService {
       nameClaim,
       crisisPinned,
       crisisPinsFailed,
+      needListFailed,
       dedupeInfo,
       pinsRequest,
       pinsGroupKeyOfDoc,
@@ -1235,6 +1238,7 @@ export class HybridSearchService {
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisPinned ? { crisisPinned } : {}),
       ...(crisisPinsFailed ? { crisisPinsFailed } : {}),
+      ...(needListFailed ? { needListFailed } : {}),
       ...(dedupeInfo ? { groupedBy: 'service' as const } : {}),
       ...(pins ? { pins } : {}),
       ...(pinsRequest && !pins ? { pinsFailed: true as const } : {}),
@@ -2113,7 +2117,7 @@ export class HybridSearchService {
     let nameHits: NameHits | undefined;
     let dedupeInfo: DedupeInfo | undefined;
     let claimOrder: string[] | undefined;
-    const strongOut: { ids?: string[] } = {};
+    const strongOut: { ids?: string[]; failed?: true } = {};
     if (fuseEligible) {
       // `baseFilters` already holds the relevance-cutoff `ids` filter when the
       // cutoff ran, so the lists only see kept services. The cutoff decides
@@ -2310,7 +2314,10 @@ export class HybridSearchService {
       } catch (error) {
         this.logger.warn(`RRF need list failed: ${(error as Error).message}`);
       }
-      if (!needList || needList.partial || !needList.strong) noteDegraded();
+      if (!needList || needList.partial || !needList.strong) {
+        strongOut.failed = true;
+        noteDegraded();
+      }
       const strongFilter = [{ ids: { values: strongIdsOf(needList) } }];
       baseFilters.push(...strongFilter);
       scopeFilters.push(...strongFilter);
@@ -2646,6 +2653,7 @@ export class HybridSearchService {
       ...(nameClaim ? { nameClaim } : {}),
       ...(crisisIds.length > 0 ? { crisisPinned: crisisIds } : {}),
       ...(crisisRead === null ? { crisisPinsFailed: true as const } : {}),
+      ...(strongOut.failed && { needListFailed: true as const }),
       ...(dedupeInfo ? { dedupeInfo } : {}),
       ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}),
       ...(pinsRequest
@@ -3201,7 +3209,7 @@ export class HybridSearchService {
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
     crisisPins: Promise<string[] | null>;
     browse?: { query: QueryDslQueryContainer; sort: Sort };
-    strongOut?: { ids?: string[] };
+    strongOut?: { ids?: string[]; failed?: true };
     cacheNeedList?: boolean;
     batch?: BatchSeat;
     narrowFilters?: () => QueryDslQueryContainer[] | undefined;
@@ -3296,6 +3304,7 @@ export class HybridSearchService {
       if (args.strongOut) {
         args.strongOut.ids = strongIdsOf(rawNeedList);
         if (!rawNeedList || rawNeedList.partial || !rawNeedList.strong) {
+          args.strongOut.failed = true;
           noteDegraded();
         }
       }
