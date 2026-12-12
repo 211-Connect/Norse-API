@@ -89,9 +89,22 @@ describe('orderByDistanceScore', () => {
     });
   const farTop = { key: 'farTop', share: 1, miles: 40 };
   const nearMid = { key: 'nearMid', share: 0.6, miles: 0.5 };
-  it('uses weight 0.5 for an exact place and 0.25 for a typed region', () => {
+  it('uses weight 0.5 for an exact place and for a typed region', () => {
     expect(FUSION_DISTANCE_WEIGHT_EXACT).toBe(0.5);
-    expect(FUSION_DISTANCE_WEIGHT_REGION).toBe(0.25);
+    expect(FUSION_DISTANCE_WEIGHT_REGION).toBe(0.5);
+  });
+  it('typed town: services inside the town outrank a somewhat stronger one outside it', () => {
+    const inTown = ['town1', 'town2', 'town3', 'town4', 'town5'];
+    const keys = ['outside', ...inTown];
+    const ranked = orderByDistanceScore({
+      order: keys,
+      relevance: rel(
+        Object.fromEntries(keys.map((k) => [k, k === 'outside' ? 1 : 0.75])),
+      ),
+      miles: new Map(keys.map((k) => [k, k === 'outside' ? 4 : 0])),
+      weight: FUSION_DISTANCE_WEIGHT_REGION,
+    });
+    expect(ranked.slice(0, 3)).toEqual(inTown.slice(0, 3));
   });
   it('S2: stretches relevance from the cut share, so a row just above the cut gets none of it', () => {
     const rows = [farTop, nearMid, ...fillerRows];
