@@ -16,6 +16,15 @@ export const isKnownCode = (code: string): boolean =>
   isTier1(code) || isTier2(code) || code === NX;
 export const tier1Of = (code: string): string | null =>
   isTier1(code) ? code : (PARENT.get(code) ?? null);
+/** The codes plus the Tier 1 parent of each Tier 2 code, picks first, no duplicates. */
+export const withParents = (codes: readonly string[]): string[] => {
+  const out = new Set(codes);
+  for (const c of codes) {
+    const parent = isTier2(c) ? tier1Of(c) : null;
+    if (parent) out.add(parent);
+  }
+  return [...out];
+};
 export const childrenOf = (tier1: string): string[] =>
   TIER2_CODES.filter((c) => PARENT.get(c) === tier1);
 /** A question's need options, without N-X. */

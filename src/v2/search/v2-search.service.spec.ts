@@ -955,7 +955,63 @@ describe('V2SearchService', () => {
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toEqual([
         'N-FOD-01',
         'N-HOU',
+        'N-FOD',
       ]);
+    });
+
+    it('a picked Tier 2 need adds its Tier 1 parent as a pick: selectedNeeds and boost', async () => {
+      const { service, searchHybrid } = build({});
+      await service.search({
+        headers,
+        query: dto({ needs: ['N-HOU-04', 'N-FOD-01'] }),
+      });
+      const call = searchHybrid.mock.calls[0][0];
+      expect(call.selectedNeeds).toEqual([
+        'N-HOU-04',
+        'N-FOD-01',
+        'N-HOU',
+        'N-FOD',
+      ]);
+      expect(call.needScores).toEqual(
+        expect.arrayContaining([
+          { code: 'N-HOU', tier: 'tier1', score: 1, picked: true },
+          { code: 'N-FOD', tier: 'tier1', score: 1, picked: true },
+        ]),
+      );
+    });
+
+    it('a URL that already holds the parents gives the same picks', async () => {
+      const a = build({});
+      await a.service.search({
+        headers,
+        query: dto({ needs: ['N-HOU-04', 'N-HOU'] }),
+      });
+      const b = build({});
+      await b.service.search({ headers, query: dto({ needs: ['N-HOU-04'] }) });
+      const ca = a.searchHybrid.mock.calls[0][0];
+      const cb = b.searchHybrid.mock.calls[0][0];
+      expect([...ca.selectedNeeds].sort()).toEqual(
+        [...cb.selectedNeeds].sort(),
+      );
+      const byCode = (x: { code: string }, y: { code: string }) =>
+        x.code.localeCompare(y.code);
+      expect([...ca.needScores].sort(byCode)).toEqual(
+        [...cb.needScores].sort(byCode),
+      );
+    });
+
+    it('a guessed child does not add its guessed parent', async () => {
+      const { service, searchHybrid } = build({
+        classify: jest
+          .fn()
+          .mockResolvedValue(okResult({ 'N-HOU-04': 0.99, 'N-HOU': 0.9 })),
+      });
+      await service.search({ headers, query: dto({ query: 'rent help' }) });
+      const call = searchHybrid.mock.calls[0][0];
+      expect(call.selectedNeeds).toBeUndefined();
+      expect(
+        call.needScores.map((n: { code: string }) => n.code),
+      ).not.toContain('N-HOU');
     });
 
     it('sends no selectedNeeds when N-X is the only need', async () => {
@@ -1298,9 +1354,10 @@ describe('V2SearchService', () => {
       const call = searchHybrid.mock.calls[0][0];
       expect(call.query.taxonomy).toEqual(['BD-1800.2000']);
       expect(call.query).not.toHaveProperty('needs');
-      expect(call.selectedNeeds).toEqual(['N-FOD-01']);
+      expect(call.selectedNeeds).toEqual(['N-FOD-01', 'N-FOD']);
       expect(call.needScores).toEqual([
         { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
+        { code: 'N-FOD', tier: 'tier1', score: 1, picked: true },
       ]);
     });
 
@@ -1408,8 +1465,9 @@ describe('V2SearchService with AI classification off', () => {
     const arg = searchHybrid.mock.calls[0][0];
     expect(arg.needScores).toEqual([
       { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
+      { code: 'N-FOD', tier: 'tier1', score: 1, picked: true },
     ]);
-    expect(arg.selectedNeeds).toEqual(['N-FOD-01']);
+    expect(arg.selectedNeeds).toEqual(['N-FOD-01', 'N-FOD']);
   });
 
   describe('where the setting comes from (tenant setting only)', () => {

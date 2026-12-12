@@ -24,7 +24,7 @@ import {
   isFullV2Locale,
   localizeClarification,
 } from '../rules/localize';
-import { isTier1, isTier2 } from '../rules/sune';
+import { isTier1, isTier2, withParents } from '../rules/sune';
 import {
   AiClassificationSetting,
   Decision,
@@ -635,10 +635,15 @@ export class V2SearchService {
     );
 
     const needScores: NeedScore[] = [];
-    for (const code of decision.boost_needs) {
+    const picks = withParents(callerNeeds);
+    const boostCodes = [
+      ...decision.boost_needs,
+      ...picks.filter((c) => !decision.boost_needs.includes(c)),
+    ];
+    for (const code of boostCodes) {
       const tier = isTier1(code) ? 'tier1' : isTier2(code) ? 'tier2' : null;
       if (!tier) continue;
-      const picked = callerNeeds.includes(code);
+      const picked = picks.includes(code);
       const score = picked ? 1 : scores[code];
       if (typeof score !== 'number') continue;
       needScores.push({ code, tier, score, ...(picked && { picked }) });
@@ -740,7 +745,7 @@ export class V2SearchService {
     // Only caller-sent needs count as picks. N-X is not a pick. Needs never
     // filter (Lucas 2026-11-12).
     const callerNeeds = dto.needs ?? [];
-    const selectedNeeds = callerNeeds.filter((c) => c !== 'N-X');
+    const selectedNeeds = withParents(callerNeeds.filter((c) => c !== 'N-X'));
 
     const retrievalOptionsFor = (query: V2SearchQueryDto, ranked = text) => {
       const orgWords = this.orgWordsOf(ranked, headers);
