@@ -101,8 +101,9 @@ export function milesToOutline(
 
 export function outlinesCenter(
   outlines: readonly ReachGeometry[],
-): [number, number] {
+): [number, number] | undefined {
   const points = outlines.flatMap(polygonsOf).flat(2);
+  if (points.length === 0) return undefined;
   const middle = (axis: 0 | 1) => {
     let low = Number.POSITIVE_INFINITY;
     let high = Number.NEGATIVE_INFINITY;
