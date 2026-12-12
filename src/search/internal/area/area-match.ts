@@ -114,7 +114,8 @@ export const REGION_PARAM_DESCRIPTION =
   'them or its location is inside one; with `distance`, also when its ' +
   'location is within `distance` miles of one (see `radius_match`). Takes ' +
   'precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, ' +
-  'only sets the origin for `sort=distance`. Unknown ids are a 400. Ids come ' +
+  'only sets the origin for `sort=distance`; without `coords`, that sort ' +
+  'measures miles from the Region outline (0 inside it). Unknown ids are a 400. Ids come ' +
   'from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.';
 
 export const AREA_MATCH_PARAM_DESCRIPTION =
