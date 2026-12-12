@@ -140,6 +140,9 @@ export class RegionService {
         },
       }),
     );
+    if (result.timed_out || (result._shards?.failed ?? 0) > 0) {
+      throw new Error('Region named in: partial reply');
+    }
     return result.hits.hits.map((hit) => {
       const source = hit._source ?? {};
       return {
