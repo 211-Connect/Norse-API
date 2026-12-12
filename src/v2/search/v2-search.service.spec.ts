@@ -3788,12 +3788,15 @@ describe('V2SearchService typed town (G6)', () => {
         typedTown: typed(apply),
         getSummaries: jest.fn().mockResolvedValue([spokane]),
       });
-      await service.search({ headers, query: dto({ query: 'food in Spokane' }) });
+      await service.search({
+        headers,
+        query: dto({ query: 'food in Spokane' }),
+      });
       expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
       expect(townWordSignals).not.toHaveBeenCalled();
     });
 
-    it('applies the town: area region, caller coords kept, same classify text', async () => {
+    it('applies the town: area region, saved coords dropped, same classify text', async () => {
       const town = typed(apply);
       const getSummaries = jest.fn().mockResolvedValue([spokane]);
       const { service, searchHybrid, classify, startEarlyRetrieval } = build({
@@ -3817,7 +3820,7 @@ describe('V2SearchService typed town (G6)', () => {
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg.area.regionIds).toEqual(['place:5367000']);
       expect(arg.query.region).toEqual(['place:5367000']);
-      expect(arg.query.coords).toEqual([-120, 47]);
+      expect(arg.query.coords).toBeUndefined();
       expect(getSummaries).toHaveBeenCalledWith(['place:5367000']);
       expect(startEarlyRetrieval).not.toHaveBeenCalled();
       expect(classify.mock.calls[0][0]).toBe(modelText('Food bank  Spokane?'));
@@ -3828,6 +3831,79 @@ describe('V2SearchService typed town (G6)', () => {
       });
       expect(res).not.toHaveProperty('location_note');
       expect(res.intent.query).toBe('Food bank  Spokane?');
+    });
+
+    it.each([
+      ['with a saved region', { region: ['place:5380010'] }],
+      ['with no saved area', {}],
+    ])('the pins read the town word counts %s', async (_name, saved) => {
+      const town = typed(apply);
+      const townWordSignals = jest
+        .fn()
+        .mockResolvedValue({ wordDocs: { food: 40 } });
+      const { service, searchPins } = build({
+        typedTown: town,
+        townWordSignals,
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.pins({
+        headers,
+        query: dto({ query: 'Food in  Spokane', ...saved }),
+      });
+      expect(townWordSignals).toHaveBeenCalledTimes(1);
+      expect(townWordSignals.mock.calls[0][0].query.query).toBe(
+        modelText('Food in  Spokane'),
+      );
+      const signals = town.resolve.mock.calls[0][3];
+      await expect(signals).resolves.toEqual({ wordDocs: { food: 40 } });
+      expect(searchPins.mock.calls[0][0].query.region).toEqual([
+        'place:5367000',
+      ]);
+    });
+
+    it('a typed town drops the saved point on the list and on the pins', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({
+        query: 'food in Spokane',
+        coords: [-122.33, 47.6],
+        region: ['place:5363000'],
+      });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.region).toEqual(['place:5367000']);
+        expect(arg.query.coords).toBeUndefined();
+      }
+    });
+
+    it('keeps the saved point when the query names no town', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed({ kind: 'none' }),
+      });
+      const query = dto({ query: 'food', coords: [-122.33, 47.6] });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.coords).toEqual([-122.33, 47.6]);
+      }
+    });
+
+    it.each([
+      ['town=off', { query: 'food in Spokane', town: 'off' as const }],
+      ['no text', { query: '' }],
+    ])('the pins read no town word counts: %s', async (_name, params) => {
+      const { service, townWordSignals } = build({});
+      await service.pins({ headers, query: dto(params) });
+      expect(townWordSignals).not.toHaveBeenCalled();
     });
 
     it('sets no search point for a typed town', async () => {
@@ -4033,7 +4109,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
       const call = searchHybrid.mock.calls[0][0];
       expect(call).not.toHaveProperty('early');
-      expect(call.query.coords).toEqual([-122.3, 47.6]);
+      expect(call.query.coords).toBeUndefined();
       expect(call.area).toBeDefined();
     });
 
@@ -4429,7 +4505,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(town.resolve).toHaveBeenCalledTimes(1);
       const query = searchPins.mock.calls[0][0].query;
       expect(query.region).toEqual(['place:5367000']);
-      expect(query.coords).toEqual([-120, 47]);
+      expect(query.coords).toBeUndefined();
       expect(query).not.toHaveProperty('town');
     });
 

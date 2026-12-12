@@ -1097,9 +1097,10 @@ export class HybridSearchService {
    * Counts only, for a request that cannot start the early stage (an area
    * search): the cached tenant document count per content word. Never rejects.
    */
-  async townWordSignals(
-    options: HybridSearchOptions,
-  ): Promise<EarlyTownSignals> {
+  async townWordSignals(options: {
+    headers: HybridSearchOptions['headers'];
+    query: Pick<HybridSearchOptions['query'], 'query'>;
+  }): Promise<EarlyTownSignals> {
     try {
       const { headers, query: q } = options;
       const tenantId = headers['x-tenant-id'];

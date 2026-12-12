@@ -367,6 +367,7 @@ function withTown(
   if (resolution?.kind !== 'apply') return dto;
   return {
     ...dto,
+    coords: undefined,
     region: [resolution.region.id],
     ...(dto.distance > MAX_AREA_DISTANCE_MI && { distance: 0 }),
   };
@@ -509,6 +510,20 @@ export class V2SearchService {
     );
   }
 
+  /** The word counts that tell a typed town from a common word, for a request with no early retrieval. */
+  private townSignals(
+    dto: V2SearchQueryDto,
+    headers: HeadersDto,
+  ): Promise<EarlyTownSignals> {
+    if (dto.town === 'off' || dto.query.trim().length === 0) {
+      return Promise.resolve(NO_TOWN_SIGNALS);
+    }
+    return this.hybridSearch.townWordSignals({
+      headers,
+      query: { query: modelText(dto.query) },
+    });
+  }
+
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
     return nameWords(contentWords(text, headers['accept-language'] || 'en'));
@@ -552,7 +567,7 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    const townRun = this.townOf(dto, headers, Promise.resolve(NO_TOWN_SIGNALS));
+    const townRun = this.townOf(dto, headers, this.townSignals(dto, headers));
     const townPending = townRun.outcome;
     // Read for an empty query too: the ranking below uses the same settings.
     const searchConfig = await this.tenantConfig.getSearchConfig(
@@ -872,9 +887,7 @@ export class V2SearchService {
       headers,
       earlyStart
         ? this.hybridSearch.earlyTownSignals(earlyStart)
-        : hasText
-          ? this.hybridSearch.townWordSignals(requestOptions)
-          : Promise.resolve(NO_TOWN_SIGNALS),
+        : this.townSignals(dto, headers),
     );
     const townPending = townRun.outcome;
 
