@@ -290,13 +290,16 @@ export function noMatchQuestion(
 const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
 
 /**
- * The urgency question. `ask`: the model is unsure (score from `drop` to
- * `use`), so the question blocks and asks "How soon". `confirm`: the model is
- * sure, the guess is already used, so the quiet question beside the results
- * asks "Does this look right?". The guessed level is ticked in both. Each
- * option sends its own code.
+ * The urgency question, built on every search (Lucas 2026-12-11). `ask`: the
+ * model is unsure or has no guess, so it asks "How soon"; the guess is ticked
+ * when the model has one. `confirm`: the model is sure, the guess is already
+ * used, so it asks "Does this look right?". Each option sends its own code.
+ * Finalize picks the placement from the spread gate.
  */
-function urgencyQuestion(level: string, mode: 'ask' | 'confirm'): Question {
+function urgencyQuestion(
+  level: string | undefined,
+  mode: 'ask' | 'confirm',
+): Question {
   const ask = mode === 'ask';
   return question({
     id: ask ? 'urgency_ask' : 'urgency_confirm',
@@ -345,18 +348,15 @@ export function buildCandidates(
     out.push(bandEmergencyQuestion(tenant, band));
   }
 
-  // 2. The urgency question (Lucas 2026-12-10). Never next to danger or a
-  // caller urgency. Finalize keeps it only when the answer can move the list.
+  // 2. The urgency question (Lucas 2026-12-11): built on every search. Never
+  // next to danger or a caller urgency. Finalize picks its placement.
   const model = signals.urgency;
-  if (
-    band === 'none' &&
-    !hasEmergency &&
-    !req.urgency &&
-    model &&
-    urgency.state !== 'drop'
-  ) {
+  if (band === 'none' && !hasEmergency && !req.urgency) {
     out.push(
-      urgencyQuestion(model.level, urgency.state === 'ask' ? 'ask' : 'confirm'),
+      urgencyQuestion(
+        urgency.state === 'drop' ? undefined : model?.level,
+        urgency.state === 'use' ? 'confirm' : 'ask',
+      ),
     );
   }
 
