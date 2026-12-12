@@ -99,6 +99,22 @@ export function milesToOutline(
   return best;
 }
 
+export function outlinesCenter(
+  outlines: readonly ReachGeometry[],
+): [number, number] {
+  const points = outlines.flatMap(polygonsOf).flat(2);
+  const middle = (axis: 0 | 1) => {
+    let low = Number.POSITIVE_INFINITY;
+    let high = Number.NEGATIVE_INFINITY;
+    for (const point of points) {
+      low = Math.min(low, point[axis]);
+      high = Math.max(high, point[axis]);
+    }
+    return (low + high) / 2;
+  };
+  return [middle(0), middle(1)];
+}
+
 export function milesToOutlines(
   point: readonly [number, number],
   outlines: readonly ReachGeometry[],
