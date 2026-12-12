@@ -275,6 +275,20 @@
             }
           },
           {
+            "name": "autocorrect",
+            "required": false,
+            "in": "query",
+            "description": "`off` searches the words as typed. `auto` may put a rare word right (`corrected_query` in the response).",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "group_by",
             "required": false,
             "in": "query",
@@ -659,6 +673,20 @@
             }
           },
           {
+            "name": "autocorrect",
+            "required": false,
+            "in": "query",
+            "description": "`off` searches the words as typed. `auto` may put a rare word right (`corrected_query` in the response).",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "group_by",
             "required": false,
             "in": "query",
@@ -1026,6 +1054,20 @@
             "required": false,
             "in": "query",
             "description": "`auto` lets a place typed in the query set the search area. `off` ignores a place typed in the query.",
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "autocorrect",
+            "required": false,
+            "in": "query",
+            "description": "`off` searches the words as typed. `auto` may put a rare word right (`corrected_query` in the response).",
             "schema": {
               "default": "auto",
               "enum": [
@@ -2296,6 +2338,10 @@
               "none"
             ],
             "description": "Sort relevance or distance with a search point. \"none\": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show \"We didn't find good matches nearby.\" Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed)."
+          },
+          "corrected_query": {
+            "type": "string",
+            "description": "The text that was searched, when the typed text had a misspelled word. Search the typed text with `autocorrect=off`."
           },
           "intent": {
             "$ref": "#/components/schemas/V2IntentDto"

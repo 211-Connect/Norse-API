@@ -8,6 +8,7 @@ import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { MetricsService } from 'src/metrics/metrics.service';
+import { spellAnswer } from './testing/spell-answer';
 
 const headers = {
   'x-tenant-id': 'tenant-a',
@@ -118,6 +119,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           },
         });
       }
+      if (req.suggest || req.aggs?.i) return Promise.resolve(spellAnswer(req));
       if (req.aggs?.df) {
         return Promise.resolve({
           hits: { total: { value: 100 } },

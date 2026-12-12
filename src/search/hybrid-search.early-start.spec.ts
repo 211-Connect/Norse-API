@@ -421,7 +421,9 @@ describe('HybridSearchService — early retrieval start', () => {
             hits: { total: { value: 10 } },
             aggregations: {
               df: { buckets: { w0: { doc_count: 2 }, c0: { doc_count: 2 } } },
+              i: { buckets: { g0: { doc_count: 2 } } },
             },
+            suggest: { x0_0: [{ options: [] }], x0_1: [{ options: [] }] },
           });
         await (service as any).getWordRarity('i', 't', 'en', 'pantry', 'p');
         expect(Object.keys(setMany.mock.calls[0][0])).toHaveLength(stored);

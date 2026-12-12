@@ -636,6 +636,11 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
       'Sort relevance or distance with a search point. "none": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show "We didn\'t find good matches nearby." Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed).',
   })
   nearby?: 'some' | 'none';
+  @ApiPropertyOptional({
+    description:
+      'The text that was searched, when the typed text had a misspelled word. Search the typed text with `autocorrect=off`.',
+  })
+  corrected_query?: string;
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({

@@ -29,6 +29,7 @@ import {
   AiClassificationSetting,
   Decision,
   FinalizeInput,
+  EmergencySignal,
   RulesRequest,
   RulesSignals,
   Hotline,
@@ -42,6 +43,7 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
+import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
 import { crisisPinsFor } from './crisis-pins';
 import { CRISIS_POOL } from './crisis-pool';
 import { RegionReachService, RegionService } from 'src/region/internal';
@@ -330,6 +332,17 @@ const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
 
 type TownOutcome = TownResolution & { failed?: true };
 
+/** A spelling correction never lowers the danger the typed text showed. */
+function moreUrgent(
+  typed: EmergencySignal | null,
+  corrected: EmergencySignal | null,
+): EmergencySignal | null {
+  if (typed?.status !== 'ok') return corrected;
+  const rank = (s: EmergencySignal | null) =>
+    s?.status === 'ok' ? (s.floor_hit ? 1 : 0) * 2 + (s.score ?? 0) : -1;
+  return rank(typed) > rank(corrected) ? typed : corrected;
+}
+
 function offerInstead(resolution: TownOutcome): TownOutcome {
   if (resolution.kind !== 'apply') return resolution;
   const { region, matched_text } = resolution;
@@ -500,13 +513,12 @@ export class V2SearchService {
     let needScores: NeedScore[] | undefined;
     let urgencyBoost: HybridCall['urgencyBoost'];
     let decided: Awaited<ReturnType<typeof this.classifyAndDecide>> | undefined;
+    let searched = text;
     if (text.trim().length > 0) {
-      decided = await this.classifyAndDecide({
-        headers,
-        dto,
-        text,
-        searchConfig,
-      });
+      ({ decided, searched } = await this.classifyCorrected(
+        { headers, dto, text, searchConfig },
+        this.spellingFor(dto, headers),
+      ));
       needScores = decided.needScores;
       // The same urgency as the list, so the pins come from the same kept set.
       urgencyBoost = urgencyBoostOf(decided.decision, decided.signals);
@@ -519,7 +531,7 @@ export class V2SearchService {
         )
       : await townPending;
     const ranked = rankingText(
-      text,
+      searched,
       resolution,
       headers['accept-language'] || 'en',
     );
@@ -533,6 +545,7 @@ export class V2SearchService {
       town,
       group_by,
       followers_per_service,
+      autocorrect,
       ...v1Fields
     } = withTown(this.withCutoffDefault(dto, searchConfig), resolution);
     /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -558,6 +571,45 @@ export class V2SearchService {
       .catch((error: unknown) => throwCallerError(error, headers));
   }
 
+  private spellingFor(
+    dto: V2SearchQueryDto,
+    headers: HeadersDto,
+    early?: Parameters<HybridSearchService['spellingOf']>[2],
+  ): Promise<Record<string, string>> {
+    if (dto.autocorrect === 'off' || dto.query.trim().length === 0) {
+      return Promise.resolve({});
+    }
+    return this.hybridSearch.spellingOf(headers, modelText(dto.query), early);
+  }
+
+  /**
+   * Classifies the typed text at once. When the index spells a word another
+   * way, classifies the corrected text too and searches that.
+   */
+  private async classifyCorrected(
+    args: {
+      headers: HeadersDto;
+      dto: V2SearchQueryDto;
+      text: string;
+      searchConfig: SearchConfigCache;
+    },
+    spelling: Promise<Record<string, string>>,
+  ) {
+    const [typed, corrections] = await Promise.all([
+      this.classifyAndDecide(args),
+      spelling,
+    ]);
+    const searched = applyCorrections(args.text, corrections);
+    if (searched === args.text) return { decided: typed, searched };
+    const corrected = await this.classifyAndDecide({
+      ...args,
+      text: searched,
+      typedEmergency: typed.signals.emergency,
+    });
+    const usable = classifyOutcomeOf(corrected.signals) === 'ok';
+    return { decided: usable ? corrected : typed, searched };
+  }
+
   /**
    * Classify the text, then run the rules to decide the need boosts. Shared by
    * `run` and `pins`, so the pins need list equals the search page need list.
@@ -568,11 +620,13 @@ export class V2SearchService {
     dto,
     text,
     searchConfig,
+    typedEmergency = null,
   }: {
     headers: HeadersDto;
     dto: V2SearchQueryDto;
     text: string;
     searchConfig: SearchConfigCache;
+    typedEmergency?: EmergencySignal | null;
   }) {
     const hasText = text.trim().length > 0;
     const callerNeeds = dto.needs ?? [];
@@ -611,7 +665,10 @@ export class V2SearchService {
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
       ? floorOnlyEmergency(classifiedSignals)
-      : classifiedSignals;
+      : {
+          ...classifiedSignals,
+          emergency: moreUrgent(typedEmergency, classifiedSignals.emergency),
+        };
     const scores = classified?.scores ?? {};
 
     const rulesRequest: RulesRequest = {
@@ -753,6 +810,7 @@ export class V2SearchService {
         town,
         group_by,
         followers_per_service,
+        autocorrect,
         ...v1Fields
       } = query;
       /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -805,6 +863,10 @@ export class V2SearchService {
     const searchConfig = await withSpan('v2.tenant_config', () =>
       this.tenantConfig.getSearchConfig(headers['x-tenant-id']),
     );
+    const { decided, searched } = await this.classifyCorrected(
+      { headers, dto, text, searchConfig },
+      this.spellingFor(dto, headers, earlyStart),
+    );
     const {
       signals,
       rulesRequest,
@@ -814,12 +876,8 @@ export class V2SearchService {
       aiClassification,
       tenantContext,
       eligibility,
-    } = await this.classifyAndDecide({
-      headers,
-      dto,
-      text,
-      searchConfig,
-    });
+    } = decided;
+    const corrected = searched !== text;
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
     const crisisPins = crisisPinsFor(
@@ -841,10 +899,14 @@ export class V2SearchService {
     );
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';
-    const retrievalOptions = townApplied
-      ? retrievalOptionsFor(searchQuery, rankingText(text, resolution, lang))
+    const restart = townApplied || corrected;
+    const retrievalOptions = restart
+      ? retrievalOptionsFor(
+          searchQuery,
+          rankingText(searched, resolution, lang),
+        )
       : requestOptions;
-    const early = townApplied ? undefined : earlyStart;
+    const early = restart ? undefined : earlyStart;
 
     const orgWords = retrievalOptions.nameWords ?? [];
 
@@ -893,7 +955,7 @@ export class V2SearchService {
         signals,
         ai: aiClassification,
         judges: judges ?? null,
-        has_content_word_raw: contentWords(text, lang).length > 0,
+        has_content_word_raw: contentWords(searched, lang).length > 0,
       }) && !(crisisPinned && callerNeeds.length === 0);
 
     const hybridCall: HybridCall = {
@@ -1094,6 +1156,7 @@ export class V2SearchService {
       weak_match: weak,
       ...(resolved && { resolved_location: resolved }),
       ...locationFields(dto, resolution),
+      ...(corrected && { corrected_query: searched }),
       intent: {
         query: hasText ? text : null,
         ...(dto.taxonomy &&

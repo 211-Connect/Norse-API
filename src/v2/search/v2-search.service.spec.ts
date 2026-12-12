@@ -106,6 +106,7 @@ function build(opts: {
   answerCache?: V2AnswerCache;
   metrics?: { recordEligibilitySignal: jest.Mock };
   typedTown?: { resolve: jest.Mock };
+  spelling?: Record<string, string>;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
@@ -131,6 +132,7 @@ function build(opts: {
       searchHybrid,
       startEarlyRetrieval,
       earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
+      spellingOf: jest.fn().mockResolvedValue(opts.spelling ?? {}),
     } as unknown as HybridSearchService,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
@@ -4449,5 +4451,77 @@ describe('V2SearchService group_by', () => {
     expect(res.weak_match).toBe(true);
     expect(res.grouped_by).toBe('location');
     expect(res.search.hits.hits).toEqual([]);
+  });
+});
+
+describe('V2SearchService spelling correction', () => {
+  const spelling = { homless: 'homeless' };
+  const textsOf = (classify: jest.Mock) => classify.mock.calls.map((c) => c[0]);
+  const searchedOf = (searchHybrid: jest.Mock) =>
+    searchHybrid.mock.calls[0][0].query.query;
+
+  it('classifies and searches the corrected text and says so', async () => {
+    const { service, classify, searchHybrid } = build({ spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless' }),
+    });
+    expect(textsOf(classify)).toEqual(['homless', 'homeless']);
+    expect(searchedOf(searchHybrid)).toBe('homeless');
+    expect(searchHybrid.mock.calls[0][0].early).toBeUndefined();
+    expect(res.corrected_query).toBe('homeless');
+    expect(res.intent.query).toBe('homless');
+  });
+
+  it('leaves a text with no correction as today', async () => {
+    const { service, classify, searchHybrid } = build({});
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(searchedOf(searchHybrid)).toBe('food');
+    expect(res).not.toHaveProperty('corrected_query');
+  });
+
+  it('searches the typed words when autocorrect is off', async () => {
+    const { service, searchHybrid } = build({ spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless', autocorrect: 'off' }),
+    });
+    expect(searchedOf(searchHybrid)).toBe('homless');
+    expect(res).not.toHaveProperty('corrected_query');
+  });
+
+  it('keeps the typed classify result when the second classify fails', async () => {
+    const classify = jest
+      .fn()
+      .mockResolvedValueOnce(okResult({}, { modelVersion: 'typed' }))
+      .mockResolvedValueOnce(errorResult());
+    const { service } = build({ classify, spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless' }),
+    });
+    expect(res.model_version).toBe('typed');
+    expect(res.corrected_query).toBe('homeless');
+  });
+
+  it('never lowers the danger the typed text showed', async () => {
+    const danger = okResult({});
+    danger.signals.emergency = { status: 'ok', score: 0.99, floor_hit: true };
+    const classify = jest
+      .fn()
+      .mockResolvedValueOnce(danger)
+      .mockResolvedValueOnce(okResult({}));
+    const { service } = build({ classify, spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless' }),
+    });
+    expect(res.clarification.questions.map((q) => q.type)).toContain(
+      'emergency',
+    );
   });
 });
