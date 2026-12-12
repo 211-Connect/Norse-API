@@ -369,7 +369,7 @@
             "name": "need_tab",
             "required": false,
             "in": "query",
-            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all`, `every` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
             "schema": {
               "example": "N-HOU",
               "type": "string"
@@ -829,7 +829,7 @@
             "name": "need_tab",
             "required": false,
             "in": "query",
-            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all`, `every` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
             "schema": {
               "example": "N-HOU",
               "type": "string"
@@ -1282,7 +1282,7 @@
             "name": "need_tab",
             "required": false,
             "in": "query",
-            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all`, `every` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
             "schema": {
               "example": "N-HOU",
               "type": "string"
@@ -2100,29 +2100,38 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "`all` (the whole answer), `every` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`."
+            "description": "`all_results` (the whole answer), `all_needs` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`."
           },
-          "covers_all": {
-            "type": "boolean",
-            "description": "True for the tab whose services serve every picked need: `every`, and the one area tab when only one area is picked. Open on it."
-          },
-          "total": {
+          "count": {
             "type": "number",
             "nullable": true,
             "description": "Services in the tab (null: not counted). With `group_by=service` this counts services."
           },
-          "hits": {
-            "description": "The requested page of this tab. Absent on `all`: its hits are `search.hits`.",
+          "areas": {
+            "description": "The need areas the tab is about: empty on `all_results`, every picked area on `all_needs`, one area on an area tab.",
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/V2SearchHitDto"
+              "type": "string"
             }
+          },
+          "ids": {
+            "description": "The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `search.hits.hits`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "default": {
+            "type": "boolean",
+            "description": "The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`."
           }
         },
         "required": [
           "key",
-          "covers_all",
-          "total"
+          "count",
+          "areas",
+          "ids",
+          "default"
         ]
       },
       "V2IntentTaxonomyDto": {
@@ -2618,7 +2627,7 @@
             }
           },
           "need_tabs": {
-            "description": "Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+            "description": "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `search.hits.hits` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2NeedTabDto"

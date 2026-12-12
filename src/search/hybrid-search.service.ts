@@ -75,6 +75,15 @@ import {
 import { envFlag } from 'src/common/config/configuration';
 import type { ReachGeometry } from './internal/area/area-match';
 import {
+  BatchSeat,
+  CopiesReply,
+  CopiesRequest,
+  EsCopies,
+  TabBatch,
+  extraFilters,
+  foldable,
+} from './tab-batch';
+import {
   lonLatOf,
   milesToOutlines,
   orderByRegion,
@@ -439,7 +448,25 @@ type RankedList = {
   strong?: string[];
 };
 
-type PinnedGate = { ids: string[]; outlineMeters?: Map<string, number> };
+export type PinnedGate = {
+  ids: string[];
+  outlineMeters?: Map<string, number>;
+};
+
+export type GateArgs = {
+  index: string;
+  preference: string;
+  queryStr: string;
+  queryVector: number[] | undefined;
+  predicted: PredictedTaxonomy[];
+  filters: QueryDslQueryContainer[];
+  wordRarity: WordRarity;
+  keyword: boolean;
+  coords: number[] | undefined;
+  distance: number;
+  v2: boolean;
+  outlines?: ReachGeometry[];
+};
 
 type ServiceCopies = {
   docs: string[];
@@ -496,6 +523,8 @@ type HybridSearchOptions = {
    * the green `matched_needs` mark. So a tab is as long as its need list.
    */
   memberStrong?: boolean;
+  /** v2 need tabs only. Shares the pinned-gate and copies reads across the searches of one request. */
+  batch?: BatchSeat;
   /**
    * v2 only. Need codes to count: results per code, from a terms aggregation
    * on `sune_needs`, over the same filters as the results but without the
@@ -1008,6 +1037,24 @@ export class HybridSearchService {
   async searchHybrid(
     options: HybridSearchOptions,
   ): Promise<HybridSearchResult> {
+    try {
+      return await this.runHybrid(options);
+    } finally {
+      options.batch?.batch.done(options.batch.party);
+    }
+  }
+
+  createTabBatch(parties: number): TabBatch {
+    return new TabBatch(
+      parties,
+      (requests) => this.runGateBatch(requests),
+      (requests) => this.runCopiesBatch(requests),
+    );
+  }
+
+  private async runHybrid(
+    options: HybridSearchOptions,
+  ): Promise<HybridSearchResult> {
     const {
       request,
       countRequest,
@@ -1389,9 +1436,12 @@ export class HybridSearchService {
     preference: string;
     ids: string[];
     filters: QueryDslQueryContainer[];
+    batch?: BatchSeat;
   }): Promise<Set<string>> {
-    const { index, preference, ids, filters } = args;
+    const { index, preference, ids, filters, batch } = args;
     if (ids.length === 0) return new Set();
+    const known = batch?.batch.narrowed(batch.party, ids, filters);
+    if (known) return known;
     const res = await this.metrics.observeDownstream(
       'elasticsearch',
       'hybrid_facet_narrow',
@@ -1425,6 +1475,7 @@ export class HybridSearchService {
     cap: number;
     filters: QueryDslQueryContainer[] | undefined;
     matchingLeaders: Set<string> | undefined;
+    batch?: BatchSeat;
   }): Promise<{ shown: string[]; promoted: Map<string, string> }> {
     const { dedupeInfo, leaderIds, cap, filters, index, preference } = args;
     const promoted = new Map<string, string>();
@@ -1447,6 +1498,7 @@ export class HybridSearchService {
       preference,
       ids: [...new Set([...keys].flatMap(followersOf))],
       filters,
+      batch: args.batch,
     });
     for (const leader of leaderIds) {
       const key = keyOf(leader);
@@ -1983,21 +2035,25 @@ export class HybridSearchService {
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
     // parallel with the need-boost top score and the fused order.
     const gatePromise: Promise<PinnedGate> = gateActive
-      ? this.fetchPinnedGate({
-          index,
-          preference,
-          queryStr,
-          queryVector,
-          predicted: predictedTaxonomies,
-          filters: [...baseFilters],
-          wordRarity,
-          keyword,
-          coords,
-          distance: distance ?? 0,
-          v2,
-          outlines,
-        })
+      ? this.fetchPinnedGate(
+          {
+            index,
+            preference,
+            queryStr,
+            queryVector,
+            predicted: predictedTaxonomies,
+            filters: [...baseFilters],
+            wordRarity,
+            keyword,
+            coords,
+            distance: distance ?? 0,
+            v2,
+            outlines,
+          },
+          options.batch,
+        )
       : Promise.resolve({ ids: [] });
+    if (!gateActive) options.batch?.batch.gate.skip(options.batch.party);
 
     const crisisPins = options.crisisPins;
     const crisisKeys = new Map<string, string>();
@@ -2092,6 +2148,17 @@ export class HybridSearchService {
           fusionPlanFor: options.fusionPlanFor,
           crisisPins: crisisPromise,
           ...(options.memberStrong && { strongOut, cacheNeedList: true }),
+          batch: options.batch,
+          narrowFilters: () => {
+            const strong = strongOut.ids
+              ? [{ ids: { values: strongOut.ids } }]
+              : [];
+            return facetFilters.length > 0 ||
+              sharedStageMembers.length > 0 ||
+              strong.length > 0
+              ? [...baseFilters, ...strong]
+              : undefined;
+          },
           ...(!queryStr.trim() && {
             browse: {
               query: this.buildHybridScoredQuery({
@@ -2111,6 +2178,7 @@ export class HybridSearchService {
           }),
         }),
       );
+      options.batch?.batch.copies.skip(options.batch.party);
       const cutMode = fusedOrder.plan?.cut ?? 'always';
       fusedIds = fusedOrder.ids;
       dedupeInfo = fusedOrder.dedupe;
@@ -2179,6 +2247,7 @@ export class HybridSearchService {
               preference,
               ids: fusedIds,
               filters: baseFilters,
+              batch: options.batch,
             })
           : undefined;
         const narrowed = await this.narrowFollowers({
@@ -2189,6 +2258,7 @@ export class HybridSearchService {
           cap: followerCap,
           filters: narrowsByFacet ? baseFilters : undefined,
           matchingLeaders: matching,
+          batch: options.batch,
         });
         cutFollowerIds = narrowed.shown;
         if (matching) {
@@ -3133,6 +3203,8 @@ export class HybridSearchService {
     browse?: { query: QueryDslQueryContainer; sort: Sort };
     strongOut?: { ids?: string[] };
     cacheNeedList?: boolean;
+    batch?: BatchSeat;
+    narrowFilters?: () => QueryDslQueryContainer[] | undefined;
   }): Promise<{
     plan?: FusionPlan;
     ids?: string[];
@@ -3405,7 +3477,8 @@ export class HybridSearchService {
               });
             ordered = nearer(keptScored);
             claimOrder =
-              claimOrder && nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
+              claimOrder &&
+              nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
           } else {
             const proximityIds = proximity.map((p) => p.id);
             const nearer = (
@@ -3469,6 +3542,8 @@ export class HybridSearchService {
       nearYou: boolean;
       strictDistance: boolean;
       wantsMeters: boolean;
+      batch?: BatchSeat;
+      narrowFilters?: () => QueryDslQueryContainer[] | undefined;
     };
     filters: QueryDslQueryContainer[];
     lists: string[][];
@@ -3884,14 +3959,13 @@ export class HybridSearchService {
     return byId;
   }
 
-  private async fetchServiceCopies(
+  private searchCopies(
     args: { index: string; preference: string },
-    filters: QueryDslQueryContainer[],
-    seenDocIds: string[],
+    query: QueryDslQueryContainer,
     coords: number[] | undefined,
-    outlines?: ReachGeometry[],
-  ): Promise<Map<string, ServiceCopies>> {
-    const response = await this.metrics.observeDownstream(
+    outlines: ReachGeometry[] | undefined,
+  ) {
+    return this.metrics.observeDownstream(
       'elasticsearch',
       'hybrid_rrf_copies',
       () =>
@@ -3903,16 +3977,15 @@ export class HybridSearchService {
             ? [...SERVICE_KEY_SOURCE, 'location.point']
             : SERVICE_KEY_SOURCE,
           track_total_hits: true,
-          query: {
-            bool: {
-              filter: [...filters, { ids: { values: seenDocIds } }],
-            },
-          },
+          query,
           sort: coords
             ? [SearchUtilsService.getGeoDistanceSort(coords)]
             : ['_doc'],
         }),
     );
+  }
+
+  private checkCopies(response: EsCopies): EsCopies['hits']['hits'] {
     if (response.timed_out || (response._shards?.failed ?? 0) > 0) {
       throw new Error('partial response');
     }
@@ -3921,8 +3994,126 @@ export class HybridSearchService {
     if (totalCount === undefined || totalCount > response.hits.hits.length) {
       throw new Error('copies cut short');
     }
+    return response.hits.hits;
+  }
+
+  private async readCopies(
+    request: CopiesRequest,
+  ): Promise<EsCopies['hits']['hits']> {
+    const { filters, ids, coords, outlines } = request;
+    const query = {
+      bool: { filter: [...filters, { ids: { values: ids } }] },
+    };
+    return this.checkCopies(
+      await this.searchCopies(request, query, coords, outlines),
+    );
+  }
+
+  private async runCopiesBatch(
+    requests: ReadonlyMap<number, CopiesRequest>,
+  ): Promise<Map<number, CopiesReply>> {
+    const { base, folded, alone } = foldable(
+      requests,
+      (r) => r.filters,
+      (r) => [r.index, r.preference, r.coords, r.outlines],
+    );
+    const union = [
+      ...new Set([...folded.keys()].flatMap((p) => requests.get(p)!.ids)),
+    ];
+    if (union.length > SERVICE_COPIES_LIMIT) {
+      alone.push(...folded.keys());
+      folded.clear();
+    }
+    const out = new Map<number, CopiesReply>();
+    if (folded.size > 0) {
+      const narrowExtra = new Map<number, QueryDslQueryContainer[]>();
+      const should: QueryDslQueryContainer[] = [];
+      const name = (_name: string, filter: QueryDslQueryContainer[]) => {
+        if (filter.length > 0) should.push({ bool: { filter, _name } });
+      };
+      for (const [party, extra] of folded) {
+        name(`copies${party}`, extra);
+        const narrow = requests.get(party)!.narrow;
+        const more = narrow && extraFilters(base.filters, narrow);
+        if (more) {
+          narrowExtra.set(party, more);
+          name(`narrow${party}`, more);
+        }
+      }
+      const response = await this.searchCopies(
+        base,
+        {
+          bool: {
+            filter: [...base.filters, { ids: { values: union } }],
+            ...(should.length > 0 && { should }),
+          },
+        },
+        base.coords,
+        base.outlines,
+      );
+      const hits = this.checkCopies(response);
+      for (const [party, extra] of folded) {
+        const request = requests.get(party)!;
+        const wanted = new Set(request.ids);
+        const matches = (hit: (typeof hits)[number], query: string) =>
+          (hit.matched_queries as string[] | undefined)?.includes(query) ===
+          true;
+        const own = hits.filter(
+          (hit) =>
+            wanted.has(hit._id as string) &&
+            (extra.length === 0 || matches(hit, `copies${party}`)),
+        );
+        const more = narrowExtra.get(party);
+        out.set(party, {
+          hits: own,
+          ...(more && {
+            narrowed: new Set(
+              hits
+                .filter(
+                  (hit) =>
+                    wanted.has(hit._id as string) &&
+                    (more.length === 0 || matches(hit, `narrow${party}`)),
+                )
+                .map((hit) => hit._id as string),
+            ),
+          }),
+        });
+      }
+    }
+    await Promise.all(
+      alone.map(async (party) => {
+        out.set(party, { hits: await this.readCopies(requests.get(party)!) });
+      }),
+    );
+    return out;
+  }
+
+  private async fetchServiceCopies(
+    args: {
+      index: string;
+      preference: string;
+      batch?: BatchSeat;
+      narrowFilters?: () => QueryDslQueryContainer[] | undefined;
+    },
+    filters: QueryDslQueryContainer[],
+    seenDocIds: string[],
+    coords: number[] | undefined,
+    outlines?: ReachGeometry[],
+  ): Promise<Map<string, ServiceCopies>> {
+    const request: CopiesRequest = {
+      index: args.index,
+      preference: args.preference,
+      filters,
+      ids: seenDocIds,
+      coords,
+      outlines,
+      narrow: args.batch && args.narrowFilters?.(),
+    };
+    const hits =
+      (await args.batch?.batch.joinCopies(args.batch.party, request))?.hits ??
+      (await this.readCopies(request));
     const found = new Map<string, ServiceCopies>();
-    for (const hit of response.hits.hits) {
+    for (const hit of hits) {
       if (hit._id === undefined) continue;
       const key = serviceKeyOf(hit._id, hit._source);
       let entry = found.get(key);
@@ -5542,23 +5733,23 @@ export class HybridSearchService {
    * relevance reaches PINNED_GATE_FRACTION x the best non-pinned relevance.
    * Never rejects: on error [] (no pinned bonus).
    */
-  private async fetchPinnedGate(args: {
-    index: string;
-    preference: string;
-    queryStr: string;
-    queryVector: number[] | undefined;
-    predicted: PredictedTaxonomy[];
-    filters: QueryDslQueryContainer[];
-    wordRarity: WordRarity;
-    keyword: boolean;
-    coords: number[] | undefined;
-    distance: number;
-    v2: boolean;
-    outlines?: ReachGeometry[];
-  }): Promise<PinnedGate> {
+  private async fetchPinnedGate(
+    args: GateArgs,
+    seat?: BatchSeat,
+  ): Promise<PinnedGate> {
+    try {
+      const shared = seat?.batch.gate.join(seat.party, args);
+      if (shared) return await shared;
+      const response = await this.searchGate(args, {});
+      return this.readGate(args, response.aggregations);
+    } catch (error) {
+      this.logger.warn(`Pinned gate skipped: ${(error as Error).message}`);
+      return { ids: [] };
+    }
+  }
+
+  private buildGateQuery(args: GateArgs): QueryDslQueryContainer {
     const {
-      index,
-      preference,
       queryStr,
       queryVector,
       predicted,
@@ -5568,107 +5759,159 @@ export class HybridSearchService {
       coords,
       distance,
       v2,
-      outlines,
     } = args;
-    try {
-      const innerBool: QueryDslQueryContainer = {
-        bool: {
-          minimum_should_match: 0,
-          filter: filters,
-          should: [
-            ...(queryStr && keyword
-              ? this.buildLexicalShouldClauses(queryStr, wordRarity)
-              : []),
-            ...this.buildTaxonomyBoostClauses(predicted, queryStr),
-          ],
-        },
-      };
-      const scoreFunctions = this.buildScoreFunctions(
-        queryVector,
-        coords,
-        distance,
-        v2,
-      );
-      const query: QueryDslQueryContainer =
-        scoreFunctions.length > 0
-          ? {
-              function_score: {
-                query: innerBool,
-                functions: scoreFunctions,
-                score_mode: 'sum',
-                boost_mode: 'sum',
-              },
-            }
-          : innerBool;
-
-      const response = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_pinned_gate',
-        () =>
-          this.elasticsearchService.search({
-            index,
-            preference,
-            size: 0,
-            track_total_hits: false,
-            query,
-            aggs: {
-              pinned: {
-                filter: { term: { pinned: true } },
-                aggs: {
-                  top: {
-                    top_hits: {
-                      size: PINNED_GATE_MAX_HITS,
-                      _source: outlines ? ['location.point'] : false,
-                    },
-                  },
-                },
-              },
-              other: {
-                filter: { bool: { must_not: [{ term: { pinned: true } }] } },
-                aggs: { top: { top_hits: { size: 1, _source: false } } },
-              },
+    const innerBool: QueryDslQueryContainer = {
+      bool: {
+        minimum_should_match: 0,
+        filter: filters,
+        should: [
+          ...(queryStr && keyword
+            ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+            : []),
+          ...this.buildTaxonomyBoostClauses(predicted, queryStr),
+        ],
+      },
+    };
+    const scoreFunctions = this.buildScoreFunctions(
+      queryVector,
+      coords,
+      distance,
+      v2,
+    );
+    const query: QueryDslQueryContainer =
+      scoreFunctions.length > 0
+        ? {
+            function_score: {
+              query: innerBool,
+              functions: scoreFunctions,
+              score_mode: 'sum',
+              boost_mode: 'sum',
             },
-          }),
-      );
+          }
+        : innerBool;
 
-      type GateAgg = {
-        top?: {
+    return query;
+  }
+
+  private searchGate(
+    args: GateArgs,
+    more: Record<string, QueryDslQueryContainer[]>,
+  ) {
+    const { index, preference, outlines } = args;
+    const sides = {
+      pinned: {
+        filter: { term: { pinned: true } },
+        aggs: {
+          top: {
+            top_hits: {
+              size: PINNED_GATE_MAX_HITS,
+              _source: outlines ? ['location.point'] : false,
+            },
+          },
+        },
+      },
+      other: {
+        filter: { bool: { must_not: [{ term: { pinned: true } }] } },
+        aggs: { top: { top_hits: { size: 1, _source: false } } },
+      },
+    };
+    const extras = Object.fromEntries(
+      Object.entries(more).map(([name, filter]) => [
+        name,
+        { filter: { bool: { filter } }, aggs: sides },
+      ]),
+    );
+    const query = this.buildGateQuery(args);
+    return this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_pinned_gate',
+      () =>
+        this.elasticsearchService.search({
+          index,
+          preference,
+          size: 0,
+          track_total_hits: false,
+          query,
+          aggs: { ...sides, ...extras },
+        }),
+    );
+  }
+
+  private readGate(args: GateArgs, raw: unknown): PinnedGate {
+    const { outlines } = args;
+    type GateAgg = {
+      top?: {
+        hits?: {
           hits?: {
-            hits?: {
-              _id?: string;
-              _score?: number | null;
-              _source?: { location?: { point?: unknown } };
-            }[];
-          };
+            _id?: string;
+            _score?: number | null;
+            _source?: { location?: { point?: unknown } };
+          }[];
         };
       };
-      const aggregations = response.aggregations as
-        { pinned?: GateAgg; other?: GateAgg } | undefined;
-      const pinnedHits = (aggregations?.pinned?.top?.hits?.hits ?? [])
-        .filter((h) => typeof h._id === 'string')
-        .map((h) => ({ id: h._id as string, score: h._score ?? 0 }));
-      const topOther = aggregations?.other?.top?.hits?.hits?.[0]?._score ?? 0;
-      const gated = selectGatedPinnedIds(pinnedHits, topOther);
-      this.logger.debug(
-        `Pinned gate: pinned hits=${pinnedHits.length}, top other=${topOther}, gated=${gated.length}`,
-      );
-      if (!outlines) return { ids: gated };
-      const wanted = new Set(gated);
-      const outlineMeters = new Map<string, number>();
-      for (const hit of aggregations?.pinned?.top?.hits?.hits ?? []) {
-        const point = lonLatOf(hit._source?.location?.point);
-        if (hit._id !== undefined && wanted.has(hit._id) && point) {
-          outlineMeters.set(
-            hit._id,
-            milesToOutlines(point, outlines) * METERS_PER_MILE,
-          );
-        }
+    };
+    const aggregations = raw as
+      { pinned?: GateAgg; other?: GateAgg } | undefined;
+    const pinnedHits = (aggregations?.pinned?.top?.hits?.hits ?? [])
+      .filter((h) => typeof h._id === 'string')
+      .map((h) => ({ id: h._id as string, score: h._score ?? 0 }));
+    const topOther = aggregations?.other?.top?.hits?.hits?.[0]?._score ?? 0;
+    const gated = selectGatedPinnedIds(pinnedHits, topOther);
+    this.logger.debug(
+      `Pinned gate: pinned hits=${pinnedHits.length}, top other=${topOther}, gated=${gated.length}`,
+    );
+    if (!outlines) return { ids: gated };
+    const wanted = new Set(gated);
+    const outlineMeters = new Map<string, number>();
+    for (const hit of aggregations?.pinned?.top?.hits?.hits ?? []) {
+      const point = lonLatOf(hit._source?.location?.point);
+      if (hit._id !== undefined && wanted.has(hit._id) && point) {
+        outlineMeters.set(
+          hit._id,
+          milesToOutlines(point, outlines) * METERS_PER_MILE,
+        );
       }
-      return { ids: gated, outlineMeters };
-    } catch (error) {
-      this.logger.warn(`Pinned gate skipped: ${(error as Error).message}`);
-      return { ids: [] };
     }
+    return { ids: gated, outlineMeters };
+  }
+
+  private async runGateBatch(
+    requests: ReadonlyMap<number, GateArgs>,
+  ): Promise<Map<number, PinnedGate>> {
+    const { base, folded, alone } = foldable(
+      requests,
+      (r) => r.filters,
+      (request) => ({
+        ...request,
+        filters: undefined,
+        wordRarity: undefined,
+        rarity: this.buildGateQuery({ ...request, filters: [] }),
+      }),
+    );
+    const out = new Map<number, PinnedGate>();
+    const named = Object.fromEntries(
+      [...folded]
+        .filter(([, extra]) => extra.length > 0)
+        .map(([party, extra]) => [`tab${party}`, extra]),
+    );
+    const response = await this.searchGate(base, named);
+    const aggregations = response.aggregations as Record<string, unknown>;
+    for (const [party, extra] of folded) {
+      out.set(
+        party,
+        this.readGate(
+          requests.get(party)!,
+          extra.length > 0 ? aggregations?.[`tab${party}`] : aggregations,
+        ),
+      );
+    }
+    await Promise.all(
+      alone.map(async (party) => {
+        const args = requests.get(party)!;
+        out.set(party, await this.fetchPinnedGate(args));
+      }),
+    );
+    return out;
   }
 
   /** Top score of a query (one hit, no source); 0 when absent or on error. */

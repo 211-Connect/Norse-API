@@ -366,9 +366,9 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     example: 'N-HOU',
     description:
-      'Implies `tabs=need`: read one tab only. The value is a tab key (`all`, `every` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.',
+      'Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.',
   })
   @IsOptional()
-  @Matches(/^(all|every|N-[A-Z]{2,4})$/)
+  @Matches(/^(all_results|all_needs|N-[A-Z]{2,4})$/)
   need_tab?: string;
 }

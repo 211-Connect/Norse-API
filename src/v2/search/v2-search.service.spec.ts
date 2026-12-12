@@ -132,6 +132,7 @@ function build(opts: {
         (opts.cutoffWindow ? { cutoff_window: opts.cutoffWindow } : {}),
     );
   const getSummaries = opts.getSummaries ?? jest.fn().mockResolvedValue([]);
+  const createTabBatch = jest.fn();
   const searchPins =
     opts.searchPins ??
     jest.fn().mockResolvedValue({ total: 0, truncated: false, pins: [] });
@@ -144,6 +145,7 @@ function build(opts: {
     { classify } as unknown as SearchClassificationClient,
     {
       searchHybrid,
+      createTabBatch,
       startEarlyRetrieval,
       earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
       townWordSignals,
@@ -173,6 +175,7 @@ function build(opts: {
     service,
     classify,
     searchHybrid,
+    createTabBatch,
     startEarlyRetrieval,
     townWordSignals,
     getSearchConfig,
@@ -4859,14 +4862,121 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberNeeds');
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberStrong');
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberStrong');
-    expect(response.need_tabs?.map((t) => [t.key, t.covers_all])).toEqual([
-      ['all', false],
-      ['every', true],
+    expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
+      ['all_results', false],
+      ['all_needs', true],
       ['N-FOD', false],
       ['N-HOU', false],
     ]);
-    expect(response.need_tabs?.[2].total).toBe(4);
-    expect(response.need_tabs?.[2].hits).toHaveLength(1);
+    expect(response.need_tabs?.map((t) => t.areas)).toEqual([
+      [],
+      ['N-FOD', 'N-HOU'],
+      ['N-FOD'],
+      ['N-HOU'],
+    ]);
+    expect(response.need_tabs?.[2].count).toBe(4);
+  });
+
+  it('sends every card of every tab once in hits.hits and lists each tab by ids', async () => {
+    const cards = (...ids: [string, string[]][]) =>
+      ({
+        ...hybridResponse({ value: ids.length }),
+        search: {
+          took: 1,
+          timed_out: false,
+          _shards: {},
+          hits: {
+            total: { value: ids.length },
+            hits: ids.map(([_id, matched_needs]) => ({
+              _id,
+              matched_needs,
+              _source: { name: _id, organization: { name: 'An Org' } },
+            })),
+          },
+        },
+      }) as unknown as SearchResponse;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(cards(['both', ['N-FOD', 'N-HOU']], ['main', []]))
+      .mockResolvedValueOnce(cards(['both', ['N-FOD', 'N-HOU']]))
+      .mockResolvedValueOnce(cards(['food', ['N-FOD']], ['both', ['N-FOD']]))
+      .mockResolvedValueOnce(cards(['food', ['N-HOU']], ['home', ['N-HOU']]));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => [t.key, t.ids])).toEqual([
+      ['all_results', ['both', 'main']],
+      ['all_needs', ['both']],
+      ['N-FOD', ['food', 'both']],
+      ['N-HOU', ['food', 'home']],
+    ]);
+    expect(
+      response.search.hits.hits.map((h) => [h._id, h.matched_needs]),
+    ).toEqual([
+      ['both', ['N-FOD', 'N-HOU']],
+      ['main', []],
+      ['food', ['N-FOD', 'N-HOU']],
+      ['home', ['N-HOU']],
+    ]);
+  });
+
+  it('asks for one shared batch of the main and tab searches', async () => {
+    const { service, searchHybrid, createTabBatch } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    createTabBatch.mockReturnValue({ id: 'batch' });
+    await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(createTabBatch).toHaveBeenCalledWith(4);
+    expect(searchHybrid.mock.calls.map((c) => c[0].batch.party)).toEqual([
+      0, 1, 2, 3,
+    ]);
+  });
+
+  it('counts a tab in services: a folded follower adds an id, not a count', async () => {
+    const folded = {
+      ...page('x'),
+      serviceTotal: 1,
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: {
+          total: { value: 2 },
+          hits: ['lead', 'follower'].map((_id) => ({
+            _id,
+            group_key: 'g',
+            _source: { name: _id, organization: { name: 'An Org' } },
+          })),
+        },
+      },
+    } as unknown as SearchResponse;
+    const { service } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(folded),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
+    });
+    expect(response.need_tabs?.[1]).toMatchObject({
+      key: 'N-FOD',
+      count: 1,
+      ids: ['lead', 'follower'],
+    });
   });
 
   it('need_tab reads one tab only and pages inside it', async () => {
@@ -4889,10 +4999,10 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(calls[0].memberStrong).toBe(true);
     expect(calls[0].query.page).toBe(2);
     expect(response.need_tabs?.map((t) => t.key)).toEqual(['N-HOU']);
-    expect(response.need_tabs?.[0].total).toBe(40);
+    expect(response.need_tabs?.[0].count).toBe(40);
   });
 
-  it('need_tab=all makes no tab call and returns the all total', async () => {
+  it('need_tab=all_results makes no tab call and returns the all count', async () => {
     const { service, searchHybrid } = build({
       classify: classify(),
       search: jest.fn().mockResolvedValue(page('x', 4)),
@@ -4902,11 +5012,11 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       query: dto({
         query: 'food',
         needs: ['N-FOD', 'N-HOU-02'],
-        need_tab: 'all',
+        need_tab: 'all_results',
       } as never),
     });
     expect(tabCalls(searchHybrid)).toHaveLength(0);
-    expect(response.need_tabs?.map((t) => t.key)).toEqual(['all']);
+    expect(response.need_tabs?.map((t) => t.key)).toEqual(['all_results']);
   });
 
   it('need_tab with a key that names no tab returns no need_tabs', async () => {
@@ -4935,8 +5045,8 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
     });
     expect(searchHybrid).toHaveBeenCalledTimes(2);
-    expect(response.need_tabs?.map((t) => [t.key, t.covers_all])).toEqual([
-      ['all', false],
+    expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
+      ['all_results', false],
       ['N-FOD', true],
     ]);
   });
@@ -4958,13 +5068,13 @@ describe('V2SearchService need tabs (tabs=need)', () => {
         page: 2,
       } as never),
     });
-    expect(response.need_tabs?.map((t) => [t.key, t.total])).toEqual([
-      ['all', 40],
-      ['every', 40],
+    expect(response.need_tabs?.map((t) => [t.key, t.count])).toEqual([
+      ['all_results', 40],
+      ['all_needs', 40],
       ['N-FOD', 40],
       ['N-HOU', 40],
     ]);
-    expect(response.need_tabs?.[2].hits).toEqual([]);
+    expect(response.need_tabs?.[2].ids).toEqual([]);
   });
 
   it('starts the tab searches before the main search returns', async () => {
@@ -4989,7 +5099,10 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(searchHybrid).toHaveBeenCalledTimes(4);
     release(page('all', 9));
     const response = await running;
-    expect(response.need_tabs?.[0]).toMatchObject({ key: 'all', total: 9 });
+    expect(response.need_tabs?.[0]).toMatchObject({
+      key: 'all_results',
+      count: 9,
+    });
   });
 
   it('leaves out a tab with no service', async () => {
@@ -5009,10 +5122,10 @@ describe('V2SearchService need tabs (tabs=need)', () => {
         tabs: 'need',
       } as never),
     });
-    expect(response.need_tabs?.map((t) => t.key)).toEqual([
-      'all',
-      'N-FOD',
-      'N-HOU',
+    expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
+      ['all_results', true],
+      ['N-FOD', false],
+      ['N-HOU', false],
     ]);
     expect(response.need_tabs_failed).toBeUndefined();
   });
@@ -5032,7 +5145,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
         tabs: 'need',
       } as never),
     });
-    expect(response.need_tabs?.every((t) => t.total !== null)).toBe(true);
+    expect(response.need_tabs?.every((t) => t.count !== null)).toBe(true);
     expect(response.need_tabs_failed).toBe(true);
     expect(isMarkedNotStorable(response)).toBe(true);
   });
@@ -5053,7 +5166,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       } as never),
     });
     expect(response.need_tabs?.map((t) => t.key)).toEqual([
-      'all',
+      'all_results',
       'N-FOD',
       'N-HOU',
     ]);

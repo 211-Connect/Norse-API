@@ -655,15 +655,9 @@ export class V2PinDto {
 export class V2NeedTabDto {
   @ApiProperty({
     description:
-      '`all` (the whole answer), `every` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`.',
+      '`all_results` (the whole answer), `all_needs` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`.',
   })
   key: string;
-
-  @ApiProperty({
-    description:
-      'True for the tab whose services serve every picked need: `every`, and the one area tab when only one area is picked. Open on it.',
-  })
-  covers_all: boolean;
 
   @ApiProperty({
     type: Number,
@@ -671,14 +665,27 @@ export class V2NeedTabDto {
     description:
       'Services in the tab (null: not counted). With `group_by=service` this counts services.',
   })
-  total: number | null;
+  count: number | null;
 
-  @ApiPropertyOptional({
-    type: [V2SearchHitDto],
+  @ApiProperty({
+    type: [String],
     description:
-      'The requested page of this tab. Absent on `all`: its hits are `search.hits`.',
+      'The need areas the tab is about: empty on `all_results`, every picked area on `all_needs`, one area on an area tab.',
   })
-  hits?: V2SearchHitDto[];
+  areas: string[];
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `search.hits.hits`.',
+  })
+  ids: string[];
+
+  @ApiProperty({
+    description:
+      'The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`.',
+  })
+  default: boolean;
 }
 
 export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
@@ -728,7 +735,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2NeedTabDto],
     description:
-      'Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.',
+      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `search.hits.hits` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
   })
   need_tabs?: V2NeedTabDto[];
   @ApiPropertyOptional({
