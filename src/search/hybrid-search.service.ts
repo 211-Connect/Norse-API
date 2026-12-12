@@ -533,6 +533,10 @@ const NEARBY_EDGE_MILES = 25;
 const METERS_PER_MILE = 1609.344;
 // Any sort value at or above this means the doc has no `location.point`.
 const NO_POINT_METERS = 1e12;
+
+const hasNoPoint = (sortValue: unknown): boolean =>
+  sortValue === 'Infinity' ||
+  (typeof sortValue === 'number' && sortValue >= NO_POINT_METERS);
 const SERVICE_COPIES_LIMIT = 1000;
 
 const BM25_NAME_BOOST = 15;
@@ -3229,14 +3233,13 @@ export class HybridSearchService {
       .filter((h): h is typeof h & { _id: string } => h._id !== undefined)
       .flatMap((h) => {
         const value = h.sort?.[0];
-        const readable = typeof value === 'number' && Number.isFinite(value);
-        if (!readable && strict) {
-          throw new Error('proximity sort value unreadable');
+        // Elasticsearch sorts a doc with no point last, with the value "Infinity".
+        if (hasNoPoint(value)) return [];
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+          if (strict) throw new Error('proximity sort value unreadable');
+          return [];
         }
-        // Elasticsearch sorts a doc with no point last, with a huge value.
-        return readable && value < NO_POINT_METERS
-          ? [{ id: h._id, meters: value }]
-          : [];
+        return [{ id: h._id, meters: value }];
       })
       .sort(
         (x, y) =>
