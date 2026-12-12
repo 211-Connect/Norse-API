@@ -1,0 +1,1053 @@
+{
+  "capturedAt": "2026-12-11T22:30:00Z/2026-12-11T23:00:00Z",
+  "contract": "ADR 0039 decision 12 (ISS-2993)",
+  "cases": [
+    {
+      "id": "dupage-service-application-process-eligible",
+      "data": "real",
+      "covers": [
+        "eligible",
+        "staging id space",
+        "translation_binding with row bridge"
+      ],
+      "description": "service.APPLICATION_PROCESS is bound to service_translations.application_process, bridged through the service's row lineage; the raw value equals the shown value.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call during listed hours for availability."
+      },
+      "expected": {
+        "eligibility": "eligible",
+        "target": {
+          "table": "wellsky_source.dupagec211.wellsky_service",
+          "recordId": "21640",
+          "column": "APPLICATION_PROCESS"
+        }
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": "Call during listed hours for availability.",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-last-modified-eligible",
+      "data": "real",
+      "covers": [
+        "eligible",
+        "date-shaped value",
+        "direct_match"
+      ],
+      "description": "service.LAST_MODIFIED copies WELLSKY_SERVICE.DATE_UPDATED; both are TEXT in ISO 8601, so the text forms match.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "LAST_MODIFIED",
+        "shownValue": "2026-02-18T23:08:29"
+      },
+      "expected": {
+        "eligibility": "eligible",
+        "target": {
+          "table": "wellsky_source.dupagec211.wellsky_service",
+          "recordId": "21640",
+          "column": "DATE_UPDATED"
+        }
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "LAST_MODIFIED",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": "2026-02-18T23:08:29",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-status-no-candidate-matches",
+      "data": "real",
+      "covers": [
+        "no_candidate_matches"
+      ],
+      "description": "service.STATUS is 'active' in staging; its one candidate, WELLSKY_SERVICE.STATUS, holds 'Available' (the model maps it). No candidate equals the shown value.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "STATUS",
+        "shownValue": "active"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "no_candidate_matches",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "STATUS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": "active",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-status-transformed-field",
+      "data": "constructed",
+      "constructed": "The stored lineage carries transformationType SQL only; ISS-2989 adds OpenLineage transformation subtypes. This case sets the subtype the producer will write for STATUS (a mapped value) on the real service event. ISS-3039 replaces it with produced lineage.",
+      "overlay": [
+        {
+          "op": "set",
+          "document": "6a5ff50a9064bd9e67c177d9",
+          "path": [
+            "outputs",
+            0,
+            "facets",
+            "columnLineage",
+            "fields",
+            "status",
+            "inputFields",
+            0,
+            "transformations"
+          ],
+          "value": [
+            {
+              "type": "DIRECT",
+              "subtype": "TRANSFORMATION",
+              "description": "",
+              "masking": false
+            }
+          ]
+        }
+      ],
+      "covers": [
+        "transformed_field"
+      ],
+      "description": "The path from WELLSKY_SERVICE.STATUS to service.status is a transformation, so no edit can be written back as a copy, whatever the values.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "STATUS",
+        "shownValue": "active"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "transformed_field",
+        "settles": false
+      },
+      "python": {
+        "evaluable": false,
+        "why": "resolver.py does not read transformation subtypes (transformed_field is new in the contract)."
+      }
+    },
+    {
+      "id": "dupage-service-assured-date-lineage-table-mismatch",
+      "data": "real",
+      "covers": [
+        "lineage_table_mismatch"
+      ],
+      "description": "service.assured_date's only candidate is WELLSKY_LOCATION.DATE_OFFICIALCHANGE, while the service's row lineage names WELLSKY_SERVICE.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "ASSURED_DATE",
+        "shownValue": "2026-02-18T23:08:39"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "lineage_table_mismatch",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "ASSURED_DATE",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": "2026-02-18T23:08:39",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-minimum-age-no-column-lineage",
+      "data": "real",
+      "covers": [
+        "no_column_lineage",
+        "null shown value"
+      ],
+      "description": "DuPage's service.minimum_age has an empty inputFields list (the model selects a NULL), so there is no column lineage to follow.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "MINIMUM_AGE",
+        "shownValue": null
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "no_column_lineage",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "MINIMUM_AGE",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": null,
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-application-process-value-superseded",
+      "data": "real",
+      "covers": [
+        "value_superseded"
+      ],
+      "description": "The shown value is not the current staging value (Call during listed hours for availability.), so the person edited something that has since changed. The shown value is the caller's input; no document is edited.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call ahead to check availability."
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "value_superseded",
+        "settles": false
+      },
+      "python": {
+        "evaluable": false,
+        "why": "resolver.py does not compare the shown value with current staging (value_superseded is new in the contract); it would answer no_candidate_matches."
+      }
+    },
+    {
+      "id": "dupage-service-application-process-binding-missing-row-bridge",
+      "data": "constructed",
+      "constructed": "Every stored translation binding has its row bridge. This case removes row_bridge_model from the real APPLICATION_PROCESS binding.",
+      "overlay": [
+        {
+          "op": "unset",
+          "document": "6aab2d0f9064bd9e67778e85",
+          "path": [
+            "outputs",
+            0,
+            "facets",
+            "c211SemanticBindings",
+            "bindings",
+            9,
+            "row_bridge_model"
+          ]
+        }
+      ],
+      "covers": [
+        "binding_missing_row_bridge"
+      ],
+      "description": "A translation binding without its row bridge cannot be placed on a row with row lineage.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call during listed hours for availability."
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "binding_missing_row_bridge",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": "Call during listed hours for availability.",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-application-process-lineage-table-unknown",
+      "data": "constructed",
+      "constructed": "Every stored inputField names its table. This case removes the name from the real application_process candidate.",
+      "overlay": [
+        {
+          "op": "unset",
+          "document": "6a5ff4fc9064bd9e67c1756f",
+          "path": [
+            "outputs",
+            0,
+            "facets",
+            "columnLineage",
+            "fields",
+            "application_process",
+            "inputFields",
+            0,
+            "name"
+          ]
+        }
+      ],
+      "covers": [
+        "lineage_table_unknown"
+      ],
+      "description": "A candidate without its table cannot be checked against the row's source table.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call during listed hours for availability."
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "lineage_table_unknown",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": "Call during listed hours for availability.",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-application-process-row-lineage-run-unknown",
+      "data": "constructed",
+      "constructed": "No stored row lineage for these writers lacks a run. This case sets the service's row-lineage run to 'manual', what log_provenance writes when a writer passes no dagster_run_id.",
+      "overlay": [
+        {
+          "op": "set",
+          "table": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE",
+          "where": {
+            "RECORD_LINEAGE_ID": "ca8ef2c43c4135d1838c567924bb2af3"
+          },
+          "values": {
+            "DAGSTER_RUN_ID": "manual"
+          }
+        }
+      ],
+      "covers": [
+        "row_lineage_run_unknown"
+      ],
+      "description": "Row lineage without a Dagster run id cannot be checked against the column lineage's run.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call during listed hours for availability."
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "row_lineage_run_unknown",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "current_hsds_value": "Call during listed hours for availability.",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-location-name-lineage-run-mismatch",
+      "data": "real",
+      "covers": [
+        "lineage_run_mismatch",
+        "settles"
+      ],
+      "description": "Captured while DuPage's writer was running: this location's row lineage is already from run d7d1cb57, while the stored column lineage is still from run 4386c922. A caller asks again later.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "location",
+        "record": {
+          "space": "staging",
+          "id": "00b39aad-2cbf-5f7d-98e5-2deaf105725f"
+        },
+        "field": "NAME",
+        "shownValue": "Darien, City of - Community Development"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "lineage_run_mismatch",
+        "settles": true
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "location",
+            "app_field": "NAME",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "00b39aad-2cbf-5f7d-98e5-2deaf105725f",
+            "current_hsds_value": "Darien, City of - Community Development",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-stale-row-lineage",
+      "data": "real",
+      "covers": [
+        "stale_row_lineage",
+        "settles"
+      ],
+      "description": "Row lineage from run 2c7273b4 (2026-12-07) names this service, which is no longer in staging. The shown value is what the raw row holds.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "93ce68f0-f53d-50e3-8a72-d8de855c7d8a"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "(1) Call the main number, email, or fill out the online application on the website: https://www.adoptpetshelter.org/clinic/crisis-assistance/ (2) Additional documents may be required, including pet's veterinary records (3) Indicate during application submission if help is needed in getting pet spayed/neutered or up-to-date on vaccinations"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "stale_row_lineage",
+        "settles": true
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "93ce68f0-f53d-50e3-8a72-d8de855c7d8a",
+            "current_hsds_value": "(1) Call the main number, email, or fill out the online application on the website: https://www.adoptpetshelter.org/clinic/crisis-assistance/ (2) Additional documents may be required, including pet's veterinary records (3) Indicate during application submission if help is needed in getting pet spayed/neutered or up-to-date on vaccinations",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-organization-name-no-binding",
+      "data": "real",
+      "covers": [
+        "no_binding"
+      ],
+      "description": "DuPage's app_organization_full binds no organization fields (Whatcom's does), so organization.NAME has no binding for this writer.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "organization",
+        "record": {
+          "space": "staging",
+          "id": "8a9cf0a9-b8cf-58e7-9f8b-8792bc8d1c61"
+        },
+        "field": "NAME",
+        "shownValue": "DuPage County Health Department"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "no_binding",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "organization",
+            "app_field": "NAME",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "8a9cf0a9-b8cf-58e7-9f8b-8792bc8d1c61",
+            "current_hsds_value": "DuPage County Health Department",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-record-not-found",
+      "data": "real",
+      "covers": [
+        "record_not_found",
+        "settles"
+      ],
+      "description": "A real staging service id of another writer (Whatcom), asked under DuPage: no DuPage staging row and no DuPage row lineage.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "cdd28706-aba5-5376-a440-3a0a4e19fe35"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Submit interest form online."
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "record_not_found",
+        "settles": true
+      },
+      "python": {
+        "evaluable": false,
+        "why": "resolver.py has no record_not_found; it answers no_row_lineage."
+      }
+    },
+    {
+      "id": "dupage-location-name-eligible",
+      "data": "real",
+      "covers": [
+        "eligible",
+        "direct_match"
+      ],
+      "description": "location.NAME copies WELLSKY_LOCATION.NAME.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "location",
+        "record": {
+          "space": "staging",
+          "id": "004bb711-2916-539f-ac54-69f0d1f3eee7"
+        },
+        "field": "NAME",
+        "shownValue": "The Outreach House"
+      },
+      "expected": {
+        "eligibility": "eligible",
+        "target": {
+          "table": "wellsky_source.dupagec211.wellsky_location",
+          "recordId": "4573",
+          "column": "NAME"
+        }
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "location",
+            "app_field": "NAME",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "004bb711-2916-539f-ac54-69f0d1f3eee7",
+            "current_hsds_value": "The Outreach House",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-location-latitude-no-candidate-matches",
+      "data": "real",
+      "covers": [
+        "no_candidate_matches",
+        "numeric value"
+      ],
+      "description": "Staging latitude is NUMBER 41.851674 (geocoded); the raw WELLSKY_LOCATION.LATITUDE is the TEXT 41.877628. Compared as text, they differ.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "location",
+        "record": {
+          "space": "staging",
+          "id": "004bb711-2916-539f-ac54-69f0d1f3eee7"
+        },
+        "field": "LATITUDE",
+        "shownValue": "41.851674"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "no_candidate_matches",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "location",
+            "app_field": "LATITUDE",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "004bb711-2916-539f-ac54-69f0d1f3eee7",
+            "current_hsds_value": "41.851674",
+            "snowflake_schema_fqn": "NORSE_STAGING.DUPAGEC211",
+            "prov_lineage_table_fqn": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "dupage-service-at-location-organization-table-grain-only",
+      "data": "constructed",
+      "constructed": "Nested lineage exists only on app models, and app-model rows have no row lineage (log_provenance hooks ELT models). This case inserts a row-lineage row for the service-at-location, pointing at its service's raw row, so the nested check is reached.",
+      "overlay": [
+        {
+          "op": "insert",
+          "table": "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE",
+          "row": {
+            "RECORD_LINEAGE_ID": "constructed-table-grain-only",
+            "HSDS_RECORD_ID": "f38303c3-56ab-5191-b81d-518a725e8075",
+            "SOURCE_TABLE_ID": "wellsky_source.dupagec211.wellsky_service",
+            "SOURCE_RECORD_ID": "21640",
+            "DAGSTER_RUN_ID": "4386c922-ba9b-4101-95b8-a72b3b7ec24b",
+            "CREATED_AT": "2026-12-11 11:12:58.934"
+          }
+        }
+      ],
+      "covers": [
+        "table_grain_only",
+        "nested path"
+      ],
+      "description": "app_service_at_location_full builds ORGANIZATION with OBJECT_CONSTRUCT(*), so its nested lineage names whole tables (field '*') for ORGANIZATION.*, never a column. Until ISS-2990 names those columns, any path inside ORGANIZATION refuses with table_grain_only.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "service_at_location",
+        "record": {
+          "space": "staging",
+          "id": "f38303c3-56ab-5191-b81d-518a725e8075"
+        },
+        "field": "ORGANIZATION",
+        "shownValue": "DuPage County Health Department",
+        "path": "ORGANIZATION.NAME"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "table_grain_only",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "resolve_nested_cell",
+          "args": {
+            "top_col": "ORGANIZATION",
+            "nested_path": "ORGANIZATION.*",
+            "target_model": "app_service_at_location_full",
+            "source_record_id": "21640",
+            "source_fqn": "wellsky_source.dupagec211.wellsky_service",
+            "current_hsds_value": "DuPage County Health Department",
+            "hsds_record_id": "f38303c3-56ab-5191-b81d-518a725e8075",
+            "hsds_table_fqn": "NORSE_STAGING.DUPAGEC211.APP_SERVICE_AT_LOCATION_FULL"
+          }
+        },
+        "note": "resolver.py matches nested paths exactly, so it is called with the facet's whole-row path ORGANIZATION.* that ORGANIZATION.NAME falls under."
+      }
+    },
+    {
+      "id": "niltraining-service-application-process-eligible",
+      "data": "real",
+      "covers": [
+        "eligible",
+        "translation_binding with row bridge"
+      ],
+      "description": "NIL Training: service.APPLICATION_PROCESS copies WELLSKY_SERVICE.APPLICATION_PROCESS.",
+      "request": {
+        "resourceWriterId": "72829fc6-154c-4cdd-b235-e10111871f97",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "0fae1ba8-ff02-58f9-9e56-ff90080f61cf"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call to verify availability"
+      },
+      "expected": {
+        "eligibility": "eligible",
+        "target": {
+          "table": "wellsky_source.niltraining.wellsky_service",
+          "recordId": "15131",
+          "column": "APPLICATION_PROCESS"
+        }
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "0fae1ba8-ff02-58f9-9e56-ff90080f61cf",
+            "current_hsds_value": "Call to verify availability",
+            "snowflake_schema_fqn": "NORSE_STAGING.NILTRAINING",
+            "prov_lineage_table_fqn": "NORSE_ELT.NILTRAINING.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "niltraining-service-application-process-trimmed-copy",
+      "data": "constructed",
+      "constructed": "No raw value among these writers differs from staging only by surrounding whitespace. This case pads the real raw value.",
+      "overlay": [
+        {
+          "op": "set",
+          "table": "WELLSKY_SOURCE.NILTRAINING.WELLSKY_SERVICE",
+          "where": {
+            "PROVIDER_SERVICE_CODE_ID": "15131"
+          },
+          "values": {
+            "APPLICATION_PROCESS": "  Call to verify availability \n"
+          }
+        }
+      ],
+      "covers": [
+        "eligible",
+        "trimmed copy"
+      ],
+      "description": "A copy may trim: the raw value with surrounding whitespace still equals the shown value.",
+      "request": {
+        "resourceWriterId": "72829fc6-154c-4cdd-b235-e10111871f97",
+        "entityType": "service",
+        "record": {
+          "space": "staging",
+          "id": "0fae1ba8-ff02-58f9-9e56-ff90080f61cf"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call to verify availability"
+      },
+      "expected": {
+        "eligibility": "eligible",
+        "target": {
+          "table": "wellsky_source.niltraining.wellsky_service",
+          "recordId": "15131",
+          "column": "APPLICATION_PROCESS"
+        }
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "0fae1ba8-ff02-58f9-9e56-ff90080f61cf",
+            "current_hsds_value": "Call to verify availability",
+            "snowflake_schema_fqn": "NORSE_STAGING.NILTRAINING",
+            "prov_lineage_table_fqn": "NORSE_ELT.NILTRAINING.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "vt211-location-latitude-second-candidate",
+      "data": "constructed",
+      "constructed": "VT211_V2's writer (f1d6cc9c-…) has no SERVICENET_AUTH.RESOURCE_WRITERS row today, so it cannot be addressed. This case inserts the row its staging data implies (writer → VT211_V2). Everything else is real.",
+      "overlay": [
+        {
+          "op": "insert",
+          "table": "SERVICENET.SERVICENET_AUTH.RESOURCE_WRITERS",
+          "row": {
+            "RESOURCE_WRITER_ID": "f1d6cc9c-bff5-47e2-9de0-496c4d1e84eb",
+            "SOURCE_SCHEMA": "VT211_V2"
+          }
+        }
+      ],
+      "covers": [
+        "eligible",
+        "second candidate matches",
+        "numeric value",
+        "source key column not ID"
+      ],
+      "description": "location.latitude's candidates are RTM_SITE.PHYSICALADDRESS then RTM_SITE.LATITUDE (a COALESCE over a parsed address). The first does not equal the shown value, the second does. Staging holds NUMBER 44.391173, the raw TEXT 44.391173. RTM_SITE's key is SITEID.",
+      "request": {
+        "resourceWriterId": "f1d6cc9c-bff5-47e2-9de0-496c4d1e84eb",
+        "entityType": "location",
+        "record": {
+          "space": "staging",
+          "id": "032fbb8e-cf0c-5691-ae72-cacb0c16299c"
+        },
+        "field": "LATITUDE",
+        "shownValue": "44.391173"
+      },
+      "expected": {
+        "eligibility": "eligible",
+        "target": {
+          "table": "rtm_source.vt211_v2.rtm_site",
+          "recordId": "2849",
+          "column": "LATITUDE"
+        }
+      },
+      "python": {
+        "evaluable": false,
+        "why": "resolver.py looks for the raw key among ID, ORIGINAL_ID and RECORD_ID (WELLSKY_SERVICE excepted) and falls back to ID; RTM_SITE has none of them, so its query fails."
+      }
+    },
+    {
+      "id": "whatcom-service-application-process-search-source-row-missing",
+      "data": "real",
+      "covers": [
+        "search id space",
+        "service id translation (stagingServiceId)",
+        "source_row_missing",
+        "settles"
+      ],
+      "description": "The search id translates to staging service cdd28706-… through search_engine.services.stagingServiceId. Whatcom's service row lineage names airtable_service, but its source record ids are AIRTABLE_RESOURCE ids (all 1,341), so the raw row is not found.",
+      "request": {
+        "resourceWriterId": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+        "entityType": "service",
+        "record": {
+          "space": "search",
+          "id": "24091779-b9ab-59ca-87b5-dfae54950f95"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Submit interest form online."
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "source_row_missing",
+        "settles": true
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "service",
+            "app_field": "APPLICATION_PROCESS",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "cdd28706-aba5-5376-a440-3a0a4e19fe35",
+            "current_hsds_value": "Submit interest form online.",
+            "snowflake_schema_fqn": "NORSE_STAGING.WHATCOMCOU_V2",
+            "prov_lineage_table_fqn": "NORSE_ELT.WHATCOMCOU_V2.PROV_RECORD_LINEAGE"
+          }
+        },
+        "note": "Called with the translated staging id; resolver.py does not translate ids."
+      }
+    },
+    {
+      "id": "whatcom-location-transportation-eligible",
+      "data": "real",
+      "covers": [
+        "eligible",
+        "translation_binding with row bridge"
+      ],
+      "description": "location.TRANSPORTATION is bound to location_translations.transportation, bridged through the location's row lineage (AIRTABLE_RESOURCE).",
+      "request": {
+        "resourceWriterId": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+        "entityType": "location",
+        "record": {
+          "space": "staging",
+          "id": "0bb08bca-1484-5f09-b94a-3911fa21e833"
+        },
+        "field": "TRANSPORTATION",
+        "shownValue": "Located near Winco Foods and Value Village"
+      },
+      "expected": {
+        "eligibility": "eligible",
+        "target": {
+          "table": "airtable_source.whatcomcou_v2.airtable_resource",
+          "recordId": "recno5TRgvd3Iy6Zj",
+          "column": "TRANSPORTATION"
+        }
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "location",
+            "app_field": "TRANSPORTATION",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "0bb08bca-1484-5f09-b94a-3911fa21e833",
+            "current_hsds_value": "Located near Winco Foods and Value Village",
+            "snowflake_schema_fqn": "NORSE_STAGING.WHATCOMCOU_V2",
+            "prov_lineage_table_fqn": "NORSE_ELT.WHATCOMCOU_V2.PROV_RECORD_LINEAGE"
+          }
+        }
+      }
+    },
+    {
+      "id": "whatcom-organization-name-search-binding-ends-at-stage-model",
+      "data": "real",
+      "covers": [
+        "search id space",
+        "organization id translation (service document fallback)",
+        "binding_ends_at_stage_model"
+      ],
+      "description": "Organization documents carry no stagingOrganizationId yet (ISS-2995), so the search id translates through a service document whose organizationId matches: its organization.ID is the staging id. Whatcom's organization bindings end at stg_organization_full, which has no row lineage.",
+      "request": {
+        "resourceWriterId": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+        "entityType": "organization",
+        "record": {
+          "space": "search",
+          "id": "aa22b063-6a54-572a-bdbd-c8345d8d5253"
+        },
+        "field": "NAME",
+        "shownValue": "Otters Den Nature School"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "binding_ends_at_stage_model",
+        "settles": false
+      },
+      "python": {
+        "evaluable": true,
+        "call": {
+          "function": "explain_app_facing_field",
+          "args": {
+            "app_entity_type": "organization",
+            "app_field": "NAME",
+            "target_model": "app_organization_full",
+            "hsds_record_id": "d3ae1c8d-4213-5d70-a5b5-19f01bfac36d",
+            "current_hsds_value": "Otters Den Nature School",
+            "snowflake_schema_fqn": "NORSE_STAGING.WHATCOMCOU_V2",
+            "prov_lineage_table_fqn": "NORSE_ELT.WHATCOMCOU_V2.PROV_RECORD_LINEAGE"
+          }
+        },
+        "note": "Called with the translated staging id; resolver.py does not translate ids."
+      }
+    },
+    {
+      "id": "dupage-organization-search-id-not-translated",
+      "data": "real",
+      "covers": [
+        "search id space",
+        "id_not_translated"
+      ],
+      "description": "A real DuPage organization search id. Its document has no stagingOrganizationId and no service document names it (DuPage has no documents in search_engine.services), so it cannot be translated.",
+      "request": {
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "entityType": "organization",
+        "record": {
+          "space": "search",
+          "id": "e2ee3025-1389-52a7-861d-ac8b42eb3f04"
+        },
+        "field": "NAME",
+        "shownValue": "Teen Line"
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "id_not_translated",
+        "settles": false
+      },
+      "python": {
+        "evaluable": false,
+        "why": "resolver.py does not translate ids."
+      }
+    },
+    {
+      "id": "wa211-service-application-process-search-no-row-lineage",
+      "data": "real",
+      "covers": [
+        "search id space",
+        "no_row_lineage",
+        "settles"
+      ],
+      "description": "WA211_V2 has column lineage but no NORSE_ELT.WA211_V2.PROV_RECORD_LINEAGE table at all.",
+      "request": {
+        "resourceWriterId": "bad518d2-c4f3-4e41-9692-17b48f2f384e",
+        "entityType": "service",
+        "record": {
+          "space": "search",
+          "id": "827e3620-ef27-5727-a4f9-241a7dd0cf57"
+        },
+        "field": "APPLICATION_PROCESS",
+        "shownValue": "Call or visit in person."
+      },
+      "expected": {
+        "eligibility": "refused",
+        "reason": "no_row_lineage",
+        "settles": true
+      },
+      "python": {
+        "evaluable": false,
+        "why": "resolver.py queries the missing table, and Snowflake raises instead of returning no row. The port must tell a missing table from a permission error (ISS-2994) and answer no_row_lineage."
+      }
+    }
+  ]
+}
