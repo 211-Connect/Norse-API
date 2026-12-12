@@ -494,7 +494,8 @@ export const isBroadenId = (id: string): boolean => id.startsWith('broaden:');
  * every tier 1 need and every tier 2 need of the tier 1 needs they have.
  * A guessed area gets its tier 2 broaden (every kind, the guess ticked); once
  * every area has a caller kind, one tier 1 broaden lists every area (the
- * areas in use ticked) until the caller picks a tier 1 code.
+ * areas in use ticked) until the caller picks a tier 1 code or a kind in an
+ * area the model did not guess.
  */
 function broadenQuestions(
   req: RulesRequest,
@@ -551,14 +552,12 @@ function broadenQuestions(
   }
 
   const tier1Seen = confirmed.some((c) => isTier1(c) && c !== NX);
-  const modelGuessed = (t: string) =>
-    scoreOf(scores, t) >= CUTOFFS.area.tier1Min ||
-    Math.max(0, ...childrenOf(t).map((c) => scoreOf(scores, c))) >=
-      CUTOFFS.area.tier2Max;
-  const guessedAreas = TIER1_CODES.filter(modelGuessed);
+  const guessedAreas = new Set(
+    clearAreas({ ...req, needs: [] }, signals, matchNone).map((a) => a.code),
+  );
   const alreadyBroadened =
-    guessedAreas.length > 0 &&
-    confirmed.some((c) => c !== NX && !modelGuessed(tier1Of(c)));
+    guessedAreas.size > 0 &&
+    confirmed.some((c) => c !== NX && !guessedAreas.has(tier1Of(c) ?? c));
   if (
     !tier1Seen &&
     !alreadyBroadened &&
