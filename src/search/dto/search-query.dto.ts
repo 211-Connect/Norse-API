@@ -365,7 +365,7 @@ export class SearchResourcesQueryDto {
       "'boundary': ignores coords/distance, matches service_area against a POST body geometry.",
   })
   @IsOptional()
-  @IsEnum(['boundary', 'proximity'])
+  @IsIn(['boundary', 'proximity'])
   geo_type?: 'boundary' | 'proximity';
 
   @ApiPropertyOptional({
@@ -373,7 +373,7 @@ export class SearchResourcesQueryDto {
     default: 'relevance',
   })
   @IsOptional()
-  @IsEnum(['relevance', 'distance', 'name', 'organization'])
+  @IsIn(['relevance', 'distance', 'name', 'organization'])
   sort: 'relevance' | 'distance' | 'name' | 'organization' = 'relevance';
 
   @ApiPropertyOptional({

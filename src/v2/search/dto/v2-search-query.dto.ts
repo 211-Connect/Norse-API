@@ -48,6 +48,13 @@ function unknownCodes(value: unknown): string[] {
   );
 }
 
+function withUpperCaseHint(code: string): string {
+  const upper = code.toUpperCase();
+  return upper !== code && isKnownCode(upper)
+    ? `${code} (codes are upper case: ${upper})`
+    : code;
+}
+
 /** `"lon,lat"` to `[lon, lat]`; anything else is left as is for the validator. */
 export function toCoords(value: unknown): unknown {
   if (typeof value !== 'string') return value;
@@ -89,7 +96,7 @@ class IsSelectableNeedCodeConstraint implements ValidatorConstraintInterface {
     const unknown = unknownCodes(args.value);
     const parts = [
       ...(unknown.length > 0
-        ? [`unknown need code(s): ${unknown.join(', ')}`]
+        ? [`unknown need code(s): ${unknown.map(withUpperCaseHint).join(', ')}`]
         : []),
       ...(Array.isArray(args.value) && args.value.includes(NX)
         ? ['N-X ("need not yet known") is internal and not accepted']
