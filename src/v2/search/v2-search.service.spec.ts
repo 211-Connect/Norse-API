@@ -4758,3 +4758,139 @@ describe('V2SearchService group_by', () => {
     expect(res.search.hits.hits).toEqual([]);
   });
 });
+
+describe('V2SearchService need tabs (tabs=need)', () => {
+  const page = (name: string, total = 1) =>
+    ({
+      ...hybridResponse({ value: total }),
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: {
+          total: { value: total },
+          hits: [{ _source: { name, organization: { name: 'An Org' } } }],
+        },
+      },
+    }) as unknown as SearchResponse;
+  const classify = () =>
+    jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.9, 'N-HOU': 0.8 }));
+  const tabCalls = (searchHybrid: jest.Mock) =>
+    searchHybrid.mock.calls.slice(1).map((c) => c[0]);
+
+  it('sends no tab call and no need_tabs without tabs=need', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('all')),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', needs: ['N-FOD', 'N-HOU'] } as never),
+    });
+    expect(searchHybrid).toHaveBeenCalledTimes(1);
+    expect(response).not.toHaveProperty('need_tabs');
+  });
+
+  it('runs one more search per area and one for every area, each with its own need list', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        tabs: 'need',
+      } as never),
+    });
+    const calls = tabCalls(searchHybrid);
+    expect(calls).toHaveLength(3);
+    const every = calls[0];
+    expect(every.memberNeeds).toEqual([['N-FOD'], ['N-HOU-02']]);
+    const food = calls[1];
+    expect(food.memberNeeds).toEqual([['N-FOD']]);
+    expect(food.selectedNeeds).toEqual(['N-FOD']);
+    expect(food.needScores.map((n: { code: string }) => n.code)).toEqual([
+      'N-FOD',
+    ]);
+    for (const call of calls) {
+      expect(call).not.toHaveProperty('early');
+      expect(call.withPins).toBe(false);
+      expect(call.countCodes).toBeUndefined();
+      expect(call.query).not.toHaveProperty('tabs');
+    }
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberNeeds');
+    expect(response.need_tabs?.map((t) => [t.key, t.covers_all])).toEqual([
+      ['all', false],
+      ['every', true],
+      ['N-FOD', false],
+      ['N-HOU', false],
+    ]);
+    expect(response.need_tabs?.[2].total).toBe(4);
+    expect(response.need_tabs?.[2].hits).toHaveLength(1);
+  });
+
+  it('one picked area: one area tab that covers all picks', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x')),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
+    });
+    expect(searchHybrid).toHaveBeenCalledTimes(2);
+    expect(response.need_tabs?.map((t) => [t.key, t.covers_all])).toEqual([
+      ['all', false],
+      ['N-FOD', true],
+    ]);
+  });
+
+  it('leaves out a tab with no service', async () => {
+    const empty = page('x');
+    (empty.search.hits.hits as unknown[]).length = 0;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => t.key)).toEqual([
+      'all',
+      'N-FOD',
+      'N-HOU',
+    ]);
+  });
+
+  it('drops a failed tab and does not store the answer', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockRejectedValueOnce(new Error('es down'))
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => t.key)).toEqual([
+      'all',
+      'N-FOD',
+      'N-HOU',
+    ]);
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+});

@@ -354,6 +354,18 @@
             }
           },
           {
+            "name": "tabs",
+            "required": false,
+            "in": "query",
+            "description": "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+            "schema": {
+              "enum": [
+                "need"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "x-parent-request-id",
             "in": "header",
             "description": "Analytics: the x-search-id of the search this one follows (next page or a refinement). Ignored unless a UUIDv7.",
@@ -792,6 +804,18 @@
             }
           },
           {
+            "name": "tabs",
+            "required": false,
+            "in": "query",
+            "description": "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+            "schema": {
+              "enum": [
+                "need"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -1218,6 +1242,18 @@
               "enum": [
                 "true",
                 "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "tabs",
+            "required": false,
+            "in": "query",
+            "description": "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+            "schema": {
+              "enum": [
+                "need"
               ],
               "type": "string"
             }
@@ -2029,6 +2065,36 @@
           "needs"
         ]
       },
+      "V2NeedTabDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "`all` (the whole answer), `every` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`."
+          },
+          "covers_all": {
+            "type": "boolean",
+            "description": "True for the tab whose services serve every picked need: `every`, and the one area tab when only one area is picked. Open on it."
+          },
+          "total": {
+            "type": "number",
+            "nullable": true,
+            "description": "Services in the tab (null: not counted). With `group_by=service` this counts services."
+          },
+          "hits": {
+            "description": "The requested page of this tab. Absent on `all`: its hits are `search.hits`.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2SearchHitDto"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "covers_all",
+          "total"
+        ]
+      },
       "V2IntentTaxonomyDto": {
         "type": "object",
         "properties": {
@@ -2519,6 +2585,13 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2PinDto"
+            }
+          },
+          "need_tabs": {
+            "description": "Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out and the answer is not cached.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2NeedTabDto"
             }
           },
           "intent": {

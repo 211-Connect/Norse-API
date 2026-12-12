@@ -327,6 +327,11 @@ export function buildMatchedNeedsField(codes: string[]) {
   };
 }
 
+/** A service is a member of a need area when `sune_needs` holds one of the area's sent codes (the `matched_needs` rule, without its tag-weight floor). */
+export function needMemberFilter(picks: string[]): QueryDslQueryContainer {
+  return { terms: { sune_needs: [...new Set(picks)] } };
+}
+
 const ordersByFusion = (
   sort: SearchResourcesQueryDto['sort'],
   coords: number[] | undefined,
@@ -462,6 +467,12 @@ type HybridSearchOptions = {
    * `matched_needs`, and a browse with them fuses.
    */
   selectedNeeds?: string[];
+  /**
+   * v2 need tabs only. Each inner list is one need area's picked codes. A
+   * service must carry a code of every list (an AND over areas, an OR inside
+   * one). Unlike `selectedNeeds` this filters.
+   */
+  memberNeeds?: string[][];
   /**
    * v2 only. Need codes to count: results per code, from a terms aggregation
    * on `sune_needs`, over the same filters as the results but without the
@@ -1445,6 +1456,9 @@ export class HybridSearchService {
             anyCase: v2,
           }),
         );
+      }
+      for (const picks of options.memberNeeds ?? []) {
+        scope.push(needMemberFilter(picks));
       }
       return scope;
     };

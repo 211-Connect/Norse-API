@@ -652,6 +652,35 @@ export class V2PinDto {
   needs: string[];
 }
 
+export class V2NeedTabDto {
+  @ApiProperty({
+    description:
+      '`all` (the whole answer), `every` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`.',
+  })
+  key: string;
+
+  @ApiProperty({
+    description:
+      'True for the tab whose services serve every picked need: `every`, and the one area tab when only one area is picked. Open on it.',
+  })
+  covers_all: boolean;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Services in the tab (null: not counted). With `group_by=service` this counts services.',
+  })
+  total: number | null;
+
+  @ApiPropertyOptional({
+    type: [V2SearchHitDto],
+    description:
+      'The requested page of this tab. Absent on `all`: its hits are `search.hits`.',
+  })
+  hits?: V2SearchHitDto[];
+}
+
 export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   'search',
   'facets',
@@ -696,6 +725,12 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
       'Only with `include_pins=true`. One entry for every located location of the kept results, after the relevance cut and the filters and before paging: the page `hits` are among them. With `group_by=service` a service holds up to 11 locations. Up to 10000 entries. Absent when the pin read failed (the page is still valid; use `/v2/search/pins`). Empty for a weak match with no `needs`.',
   })
   pins?: V2PinDto[];
+  @ApiPropertyOptional({
+    type: [V2NeedTabDto],
+    description:
+      'Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out and the answer is not cached.',
+  })
+  need_tabs?: V2NeedTabDto[];
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({

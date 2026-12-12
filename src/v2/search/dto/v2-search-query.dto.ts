@@ -45,6 +45,7 @@ export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
+export const V2_TABS_VALUES = ['need'] as const;
 export const V2_INCLUDE_PINS_VALUES = ['true', 'false'] as const;
 export const V2_GROUP_BY_VALUES = ['location', 'service'] as const;
 
@@ -351,4 +352,13 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_INCLUDE_PINS_VALUES)
   include_pins?: (typeof V2_INCLUDE_PINS_VALUES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_TABS_VALUES,
+    description:
+      "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+  })
+  @IsOptional()
+  @IsIn(V2_TABS_VALUES)
+  tabs?: (typeof V2_TABS_VALUES)[number];
 }
