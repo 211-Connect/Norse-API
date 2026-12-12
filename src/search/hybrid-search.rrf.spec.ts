@@ -1221,6 +1221,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(JSON.stringify(main.query.pinned.organic)).not.toContain('"ids"');
       expect(response.search.hits.total.value).toBe(1234);
       expect(response.judges).toBeUndefined();
+      expect(JSON.stringify(requests)).not.toContain('organization.name');
     });
 
     it('pinned-first orders the browse list, not the fused page', async () => {
