@@ -141,6 +141,14 @@ describe('a picked taxonomy is a clear need', () => {
     expect(r.rule).toBe('R2');
     expect(r.ids).toEqual([]);
   });
+  it('emergency stays first', () => {
+    const r = run(
+      'i want to end it',
+      {},
+      { request: { taxonomy_picked: true }, signals: danger({}) },
+    );
+    expect(r.ids).toEqual(['emergency']);
+  });
   it('no taxonomy: browse still asks start', () => {
     const r = run('', {}, { request: { has_text: false } });
     expect(r.rule).toBe('R4');
