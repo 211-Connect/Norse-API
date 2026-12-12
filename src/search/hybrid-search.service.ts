@@ -2221,6 +2221,23 @@ export class HybridSearchService {
       }
     }
 
+    if (options.memberStrong && !fuseEligible && boostActive) {
+      let needList: RankedList | undefined;
+      try {
+        needList = await this.fetchNeedList(
+          { index, preference, cacheNeedList: true },
+          baseFilters,
+          boostTerms,
+        );
+      } catch (error) {
+        this.logger.warn(`RRF need list failed: ${(error as Error).message}`);
+      }
+      if (!needList || needList.partial || !needList.strong) noteDegraded();
+      const strongFilter = [{ ids: { values: strongIdsOf(needList) } }];
+      baseFilters.push(...strongFilter);
+      scopeFilters.push(...strongFilter);
+    }
+
     const { ids: gatedOnlyIds, outlineMeters } = await gatePromise;
     const nameClaim =
       nameHits && (options.nameWords ?? []).length > 0
@@ -2889,6 +2906,31 @@ export class HybridSearchService {
     }
   }
 
+  private fetchNeedList(
+    args: {
+      index: string;
+      preference: string;
+      dedupe?: boolean;
+      cacheNeedList?: boolean;
+    },
+    filters: QueryDslQueryContainer[],
+    needs: NeedScore[],
+  ): Promise<RankedList> {
+    return this.runRankedList(
+      args,
+      'hybrid_rrf_need',
+      {
+        bool: {
+          filter: filters,
+          should: this.needRankFeatureClauses(needs, 1),
+          minimum_should_match: 1,
+        },
+      },
+      false,
+      needs,
+    );
+  }
+
   private runRankedList(
     args: {
       index: string;
@@ -3114,21 +3156,7 @@ export class HybridSearchService {
           ? this.fetchTaxonomyList({ ...args, queryVector })
           : undefined;
       const need =
-        needs.length > 0
-          ? this.runRankedList(
-              args,
-              'hybrid_rrf_need',
-              {
-                bool: {
-                  filter: filters,
-                  should: this.needRankFeatureClauses(needs, 1),
-                  minimum_should_match: 1,
-                },
-              },
-              false,
-              needs,
-            )
-          : undefined;
+        needs.length > 0 ? this.fetchNeedList(args, filters, needs) : undefined;
 
       const base = args.browse
         ? this.runRankedList(

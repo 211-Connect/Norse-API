@@ -4924,8 +4924,59 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     ]);
   });
 
+  it('keeps a tab with a total and an empty page (page 2 past the last hit)', async () => {
+    const past = page('x', 40);
+    (past.search.hits.hits as unknown[]).length = 0;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all', 40))
+      .mockResolvedValue(past);
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+        page: 2,
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => [t.key, t.total])).toEqual([
+      ['all', 40],
+      ['every', 40],
+      ['N-FOD', 40],
+      ['N-HOU', 40],
+    ]);
+    expect(response.need_tabs?.[2].hits).toEqual([]);
+  });
+
+  it('starts the tab searches before the main search returns', async () => {
+    let release: (value: SearchResponse) => void = () => undefined;
+    const main = new Promise<SearchResponse>((resolve) => {
+      release = resolve;
+    });
+    const search = jest
+      .fn()
+      .mockReturnValueOnce(main)
+      .mockResolvedValue(page('x', 4));
+    const { service, searchHybrid } = build({ classify: classify(), search });
+    const running = service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(searchHybrid).toHaveBeenCalledTimes(4);
+    release(page('all', 9));
+    const response = await running;
+    expect(response.need_tabs?.[0]).toMatchObject({ key: 'all', total: 9 });
+  });
+
   it('leaves out a tab with no service', async () => {
-    const empty = page('x');
+    const empty = page('x', 0);
     (empty.search.hits.hits as unknown[]).length = 0;
     const search = jest
       .fn()

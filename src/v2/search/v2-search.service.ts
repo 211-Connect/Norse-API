@@ -521,7 +521,6 @@ export class V2SearchService {
     headers: HeadersDto;
     selectedNeeds: string[];
     needScores: NeedScore[];
-    allTotal: number | null;
     onlyTab?: string;
   }): Promise<{ tabs: V2NeedTabDto[]; failed: boolean; partial: boolean }> {
     const { hybridCall, headers, selectedNeeds, needScores } = args;
@@ -576,10 +575,7 @@ export class V2SearchService {
         ),
       ),
     );
-    const tabs: V2NeedTabDto[] =
-      args.onlyTab === undefined || args.onlyTab === 'all'
-        ? [{ key: 'all', covers_all: false, total: args.allTotal }]
-        : [];
+    const tabs: V2NeedTabDto[] = [];
     let failed = false;
     let partial = false;
     runs.forEach((run, i) => {
@@ -589,11 +585,12 @@ export class V2SearchService {
         return;
       }
       const { hits } = run.value.search;
-      if (hits.hits.length === 0) return;
+      const total = countedTotal(run.value);
+      if (hits.hits.length === 0 && !(total !== null && total > 0)) return;
       tabs.push({
         key: wanted[i].key,
         covers_all: wanted[i].coversAll,
-        total: countedTotal(run.value),
+        total,
         hits: hits.hits as V2NeedTabDto['hits'],
       });
     });
@@ -1117,9 +1114,25 @@ export class V2SearchService {
     void _nameWords;
     void _eligibility;
     void _fusionPlanFor;
-    const first = await withSpan('v2.retrieval', () =>
+    const firstPending = withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
     );
+    const tabsWanted =
+      (dto.tabs === 'need' || dto.need_tab !== undefined) &&
+      selectedNeeds.length > 0;
+    const tabRunPending = tabsWanted
+      ? withSpan('v2.retrieval.need_tabs', () =>
+          this.runNeedTabs({
+            hybridCall,
+            headers,
+            selectedNeeds,
+            needScores,
+            onlyTab: dto.need_tab,
+          }),
+        )
+      : undefined;
+    tabRunPending?.catch(() => undefined);
+    const first = await firstPending;
     const {
       judges,
       needCounts: firstCounts,
@@ -1200,21 +1213,15 @@ export class V2SearchService {
       }
     }
 
-    const tabRun =
-      (dto.tabs === 'need' || dto.need_tab !== undefined) &&
-      selectedNeeds.length > 0
-        ? await withSpan('v2.retrieval.need_tabs', () =>
-            this.runNeedTabs({
-              hybridCall,
-              headers,
-              selectedNeeds,
-              needScores,
-              allTotal: counts.total,
-              onlyTab: dto.need_tab,
-            }),
-          )
-        : undefined;
+    const tabRun = tabRunPending ? await tabRunPending : undefined;
     if (tabRun?.partial) partial = true;
+    if (tabRun && (dto.need_tab === undefined || dto.need_tab === 'all')) {
+      tabRun.tabs.unshift({
+        key: 'all',
+        covers_all: false,
+        total: counts.total,
+      });
+    }
 
     // Question rule v1: what the returned hits say about the query. Only the
     // first relevance page is the top of the kept set; on any other page or
