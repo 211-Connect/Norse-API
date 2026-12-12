@@ -95,7 +95,7 @@ describe('HybridSearchService', () => {
       if (req.index === 'hybrid_taxonomies') {
         return Promise.resolve(taxonomyResponse);
       }
-      if (req.suggest) return Promise.resolve(spellAnswer(req));
+      if (req.suggest || req.aggs?.i) return Promise.resolve(spellAnswer(req));
       if (req.size === 0 && req.aggs?.df) {
         rarityRequests.push(req);
         return rarityImpl(req);
@@ -474,7 +474,8 @@ describe('HybridSearchService', () => {
           if (req.index === 'hybrid_taxonomies') {
             return Promise.resolve(taxonomyResponse);
           }
-          if (req.suggest) return Promise.resolve(spellAnswer(req));
+          if (req.suggest || req.aggs?.i)
+            return Promise.resolve(spellAnswer(req));
           if (req.size === 0 && req.aggs?.df) {
             rarityRequests.push(req);
             return rarityImpl(req);
@@ -572,7 +573,8 @@ describe('HybridSearchService', () => {
             if (req.index === 'hybrid_taxonomies') {
               return Promise.resolve(taxonomyResponse);
             }
-            if (req.suggest) return Promise.resolve(spellAnswer(req));
+            if (req.suggest || req.aggs?.i)
+              return Promise.resolve(spellAnswer(req));
             if (req.size === 0 && req.aggs?.df) {
               rarityRequests.push(req);
               return rarityImpl(req);
@@ -1101,8 +1103,8 @@ describe('HybridSearchService', () => {
     it('pins the taxonomy lookup, the rarity lookup and the main search to one preference', async () => {
       const preferences = await preferencesOf(baseQuery);
 
-      // taxonomy, rarity, spelling, three rank-fusion lists, pinned gate, main
-      expect(preferences).toHaveLength(8);
+      // taxonomy, rarity, two spelling, three rank-fusion lists, pinned gate, main
+      expect(preferences).toHaveLength(9);
       expect(preferences[0]).toEqual(expect.any(String));
       // A leading underscore is Elasticsearch's reserved preference syntax.
       expect(preferences[0]).not.toMatch(/^_/);
@@ -1122,8 +1124,8 @@ describe('HybridSearchService', () => {
 
       // Every search of all three requests, not just the first of each. Every
       // sort adds three rank-fusion lists; the relevance sorts add a pinned
-      // gate request each (8 + 8 + 7).
-      expect(preferences).toHaveLength(23);
+      // gate request each (9 + 9 + 8).
+      expect(preferences).toHaveLength(26);
       expect(preferences[0]).toEqual(expect.any(String));
       expect(new Set(preferences).size).toBe(1);
     });

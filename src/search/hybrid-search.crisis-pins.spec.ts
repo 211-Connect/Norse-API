@@ -119,7 +119,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           },
         });
       }
-      if (req.suggest) return Promise.resolve(spellAnswer(req));
+      if (req.suggest || req.aggs?.i) return Promise.resolve(spellAnswer(req));
       if (req.aggs?.df) {
         return Promise.resolve({
           hits: { total: { value: 100 } },

@@ -37,6 +37,23 @@ describe('pickCorrection', () => {
     ).toBeNull();
   });
 
+  it.each([
+    ['stole', 'store'],
+    ['forgot', 'forget'],
+    ['dinero', 'diners'],
+  ])('keeps %s, which is no key slip from %s', (word, other) => {
+    expect(pick({ word, options: [{ text: other, freq: 900 }] })).toBeNull();
+  });
+
+  it.each([
+    ['homless', 'homeless'],
+    ['shleter', 'shelter'],
+    ['suicude', 'suicide'],
+    ['majjor', 'major'],
+  ])('corrects the key slip %s to %s', (word, other) => {
+    expect(pick({ word, options: [{ text: other, freq: 900 }] })).toBe(other);
+  });
+
   it('never suggests a function word or a rare word', () => {
     expect(
       pick({

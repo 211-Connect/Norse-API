@@ -91,7 +91,7 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
           aggregations: { df: { buckets } },
         });
       }
-      if (req.suggest) {
+      if (req.aggs?.i) {
         spellRequests.push(req);
         return Promise.resolve({
           aggregations: {
@@ -104,6 +104,11 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
               ),
             },
           },
+        });
+      }
+      if (req.suggest) {
+        spellRequests.push(req);
+        return Promise.resolve({
           ...(suggestions && {
             suggest: Object.fromEntries(
               Object.entries<any>(req.suggest).map(([k, v]) => [
@@ -315,6 +320,15 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   it('corrects a word the tenant barely has to the word the index uses', async () => {
     docsByWord = { homless: 0, help: 900 };
     expect(await spelling('homless help')).toEqual({ homless: 'homeless' });
+  });
+
+  it('keeps a word that the Spanish index uses', async () => {
+    docsByWord = { homless: 0 };
+    await spelling('homless');
+    expect(spellRequests.map((r) => r.index)).toEqual([
+      'hybrid_search_resources_en,hybrid_search_resources_es',
+      expect.stringMatching(/hybrid_search_resources_en$/),
+    ]);
   });
 
   it('asks for no suggestion for a short word and corrects no common word', async () => {

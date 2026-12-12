@@ -110,6 +110,7 @@ import {
   WORD_RARITY_FIELDS,
   isSpellCandidate,
   pickCorrection,
+  SPELL_COUNT_INDEX,
   SPELL_FIELDS,
   SPELL_MIN_WORD,
   SPELL_WIDE_FIELDS,
@@ -3504,8 +3505,8 @@ export class HybridSearchService {
   }
 
   /**
-   * One more request, only for words the tenant barely has: what the index
-   * calls them, and how common the typed word is in the whole index. A word
+   * Asked only for words the tenant barely has: what the index calls them, and
+   * how often the English and Spanish indexes use the typed word. A word
    * maps to `undefined` when the index gave no answer: it is not checked.
    */
   private async probeSpelling(
@@ -3541,20 +3542,21 @@ export class HybridSearchService {
     });
 
     try {
-      const response: any = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_spelling',
-        () =>
-          this.elasticsearchService.search({
-            index,
-            preference,
-            size: 0,
-            aggs: { i: { filters: { filters: counts } } },
-            suggest,
-          }),
-      );
+      const ask = (request: SearchRequest): Promise<any> =>
+        this.metrics.observeDownstream('elasticsearch', 'hybrid_spelling', () =>
+          this.elasticsearchService.search(request),
+        );
+      const [usage, response] = await Promise.all([
+        ask({
+          index: SPELL_COUNT_INDEX,
+          preference,
+          size: 0,
+          aggs: { i: { filters: { filters: counts } } },
+        }),
+        ask({ index, preference, size: 0, suggest }),
+      ]);
       words.forEach((w, i) => {
-        const indexDocs = response.aggregations?.i?.buckets?.[`g${i}`];
+        const indexDocs = usage.aggregations?.i?.buckets?.[`g${i}`];
         const answers = SPELL_FIELDS.map(
           (_f, j) => response.suggest?.[`x${i}_${j}`]?.[0]?.options,
         );

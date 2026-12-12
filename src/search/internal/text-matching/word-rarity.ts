@@ -73,10 +73,48 @@ export const SPELL_WIDE_FIELDS = [
   'organization.description',
   'summary',
 ];
+export const SPELL_COUNT_INDEX =
+  'hybrid_search_resources_en,hybrid_search_resources_es';
 export const SPELL_MIN_WORD = 5;
 const SPELL_MIN_FREQ = 20;
 const SPELL_TENANT_RATIO = 10;
 const SPELL_INDEX_RATIO = 100;
+
+const KEY_ROWS = [
+  { keys: 'qwertyuiop', indent: 0 },
+  { keys: 'asdfghjkl', indent: 0.25 },
+  { keys: 'zxcvbnm', indent: 0.75 },
+];
+const KEY_PLACES = new Map(
+  KEY_ROWS.flatMap(({ keys, indent }, row) =>
+    [...keys].map((key, i) => [key, { x: i + indent, row }] as const),
+  ),
+);
+
+function areNeighbourKeys(a: string, b: string): boolean {
+  const p = KEY_PLACES.get(a);
+  const q = KEY_PLACES.get(b);
+  return !!p && !!q && Math.abs(p.x - q.x) <= 1 && Math.abs(p.row - q.row) <= 1;
+}
+
+/**
+ * True for the mistakes a hand makes within one edit: a letter left out or
+ * added, two letters swapped, or a neighbouring key. Another letter from
+ * across the keyboard makes another word.
+ */
+function isKeySlip(typed: string, meant: string): boolean {
+  if (typed.length !== meant.length) return true;
+  const [i, j, more] = [...typed]
+    .map((_, at) => at)
+    .filter((at) => typed[at] !== meant[at]);
+  if (j === undefined) return areNeighbourKeys(typed[i], meant[i]);
+  return (
+    more === undefined &&
+    j === i + 1 &&
+    typed[i] === meant[j] &&
+    typed[j] === meant[i]
+  );
+}
 
 export function isSpellCandidate(word: string, lang: string): boolean {
   return lang === 'en' && word.length >= SPELL_MIN_WORD && !/\d/.test(word);
@@ -99,7 +137,9 @@ export function pickCorrection(args: {
   const best = options
     .filter((o) => o.freq >= minFreq && !functionWords?.has(o.text))
     .sort((a, b) => b.freq - a.freq)[0];
-  return best && !best.text.startsWith(word) ? best.text : null;
+  return best && !best.text.startsWith(word) && isKeySlip(word, best.text)
+    ? best.text
+    : null;
 }
 
 export function applyCorrections(
