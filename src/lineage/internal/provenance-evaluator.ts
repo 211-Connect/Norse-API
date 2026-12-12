@@ -320,11 +320,21 @@ async function matchCandidates(
     );
   }
   const sourceFqn = `${source.database}.${source.schema}.${source.table}`;
-  const columns = onRow.map((f) => identifier(String(f.field)));
-  const keyColumn = pickKeyColumn(
-    source.table,
-    await sources.warehouse.sourceColumns(sourceFqn),
-  );
+  const tableColumns = await sources.warehouse.sourceColumns(sourceFqn);
+  // Stored lineage can name a column the source table does not have (dbt variables such as
+  // tenant_id credited to the FROM table, found on DuPage 2026-12-12). Reading it would be a
+  // Snowflake error, so a 503; it is a fact about the lineage, so it refuses instead.
+  const known = new Set(tableColumns.map((c) => c.toUpperCase()));
+  const present = onRow.filter((f) => known.has(String(f.field).toUpperCase()));
+  if (present.length === 0) {
+    return result(
+      'lineage_table_mismatch',
+      `${target.label}: lineage names ${onRow.map((f) => f.field).join(', ')}, which ${sourceFqn} does not have`,
+      { epoch },
+    );
+  }
+  const columns = present.map((f) => identifier(String(f.field)));
+  const keyColumn = pickKeyColumn(source.table, tableColumns);
   const raw = keyColumn
     ? await sources.warehouse.sourceRow(
         sourceFqn,
@@ -360,8 +370,8 @@ async function matchCandidates(
 
   if (
     matchIndex >= 0
-      ? isTransformed(onRow[matchIndex])
-      : onRow.some(isTransformed)
+      ? isTransformed(present[matchIndex])
+      : present.some(isTransformed)
   ) {
     return result('transformed_field', target.label, { epoch, explanation });
   }
