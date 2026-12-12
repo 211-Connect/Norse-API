@@ -26,6 +26,7 @@ export type V2SearchEventQuery = Pick<
   | 'passed_needs'
   | 'not_needed'
   | 'urgency'
+  | 'crisis'
   | 'page'
   | 'limit'
   | 'coords'
@@ -57,8 +58,8 @@ export type V2SearchEventResponse = V1SearchEventResponse &
 
 /** The location parameters `GET /search` and `GET /v2/search` share. */
 export interface SearchPlaceInput {
-  /** `[longitude, latitude]` as both query DTOs parse it; a `"longitude,latitude"` string is read too. */
-  coords?: string | readonly number[] | null;
+  /** `[longitude, latitude]` as both query DTOs parse it. */
+  coords?: readonly number[] | null;
   distance?: number | null;
   region?: string | readonly string[] | null;
 }

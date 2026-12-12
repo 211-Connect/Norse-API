@@ -55,11 +55,19 @@ describe('SearchPlaceService', () => {
       });
     });
 
-    it('reads a "longitude,latitude" string, and no distance stays null', async () => {
-      const place = await places.place({ coords: '-120.5,46.6' });
+    it.each([
+      [[-120.5, 46.6], '46.60,-120.50'],
+      [[0, 0], '0.00,0.00'],
+      [[180, 90], '90.00,180.00'],
+      [[-180, -90], '-90.00,-180.00'],
+    ])(
+      'accepts %p as cell %s; no distance stays null',
+      async (coords, cell) => {
+        const place = await places.place({ coords });
 
-      expect(place).toMatchObject({ cell: '46.60,-120.50', distance: null });
-    });
+        expect(place).toMatchObject({ mode: 'radius', cell, distance: null });
+      },
+    );
 
     it('a region: mode region, nothing geocoded', async () => {
       const place = await places.place({
@@ -79,10 +87,16 @@ describe('SearchPlaceService', () => {
 
     it.each([
       [{}],
-      [{ coords: 'bad', region: [] }],
-      [{ coords: '1,2,3' }],
+      [{ coords: [], region: [] }],
+      [{ coords: [1, 2, 3] }],
+      [{ coords: [Number.NaN, 2] }],
+      [{ coords: [Number.POSITIVE_INFINITY, 0] }],
+      [{ coords: [0, Number.NEGATIVE_INFINITY] }],
       [{ coords: [200, 10] }],
       [{ coords: [10, 95] }],
+      [{ coords: [180.01, 0] }],
+      [{ coords: [0, 90.01] }],
+      [{ coords: [46.6, -120.5] }],
     ])('no usable coordinates and no region: null (%p)', async (input) => {
       expect(await places.place(input)).toBeNull();
       expect(reverseGeocode).not.toHaveBeenCalled();

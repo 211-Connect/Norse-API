@@ -75,7 +75,7 @@ export class UrgencyStateDto {
   state: (typeof URGENCY_STATES)[number];
 }
 
-/** The v2 request parameters needs, passed_needs and urgency, as sent. */
+/** The v2 needs, passed_needs and urgency as the engine read them (`marksOf`). */
 export class SearchRequestDto {
   @ApiProperty({ type: [String], description: NEED_CODE_DESCRIPTION })
   @IsArray()

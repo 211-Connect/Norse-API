@@ -18,12 +18,15 @@ import {
 import {
   BOT_VERDICTS,
   BotVerdict,
+  HOST_MAX_LENGTH,
   ID_MAX_LENGTH,
+  NORSE_SURFACES,
   REFINEMENT_TYPES,
   RefinementType,
   SEARCH_API_VERSIONS,
   SEARCH_LIMIT_MAX,
   SearchApiVersion,
+  UTM_SOURCE_MAX_LENGTH,
 } from '../analytics-event.constants';
 import { AnalyticsEventPayloadDto } from './analytics-event-payload.dto';
 import {
@@ -76,33 +79,43 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    maxLength: ID_MAX_LENGTH,
     description: 'Widget id when surface is widget.',
   })
   @IsOptional()
   @IsString()
+  @Length(1, ID_MAX_LENGTH)
   widgetId?: string | null;
 
   @ApiPropertyOptional({
     type: String,
+    format: 'uuid',
     nullable: true,
     description: "Tenant's Umami website id (x-website-id).",
   })
   @IsOptional()
-  @IsString()
+  @IsUUID()
   websiteId?: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: UTM_SOURCE_MAX_LENGTH,
+  })
   @IsOptional()
   @IsString()
+  @Length(1, UTM_SOURCE_MAX_LENGTH)
   utmSource?: string | null;
 
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    maxLength: HOST_MAX_LENGTH,
     description: 'Host of the referring site, never a full URL.',
   })
   @IsOptional()
   @IsString()
+  @Length(1, HOST_MAX_LENGTH)
   referrerHost?: string | null;
 
   @ApiPropertyOptional({
@@ -224,7 +237,7 @@ export class SearchFromApiEventDto extends SearchEventDto {
     type: SearchRequestDto,
     nullable: true,
     description:
-      'v2 needs, passed_needs and urgency parameters as sent; null on v1.',
+      'v2 needs, passed_needs and urgency as the engine read them (passed_needs = not_needed and passed_needs; crisis=yes is urgency U-0); null on v1.',
   })
   @IsOptional()
   @ValidateNested()
@@ -323,6 +336,11 @@ export class SearchFromApiEventDto extends SearchEventDto {
  * fields): they come from the search resultsFromSearchId points to.
  */
 export class SearchFromCacheEventDto extends SearchEventDto {
+  // Adds to the parent's check: only Norse serves from its cache.
+  @ApiProperty({ enum: NORSE_SURFACES })
+  @IsIn(NORSE_SURFACES)
+  surface: (typeof NORSE_SURFACES)[number];
+
   @ApiProperty({ enum: ['norse_cache'] })
   @Equals('norse_cache')
   servedFrom: 'norse_cache';
