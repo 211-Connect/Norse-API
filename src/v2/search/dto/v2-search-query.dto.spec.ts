@@ -149,6 +149,12 @@ describe('V2SearchQueryDto', () => {
     }
   });
 
+  it('include_pins takes true or false and rejects 1', () => {
+    expect(parse({ include_pins: 'true' }).errors).toEqual([]);
+    expect(parse({ include_pins: 'false' }).errors).toEqual([]);
+    expect(parse({ include_pins: '1' }).props).toContain('include_pins');
+  });
+
   it('rejects an unknown group_by value', () => {
     expect(parse({ group_by: 'org' }).props).toContain('group_by');
   });

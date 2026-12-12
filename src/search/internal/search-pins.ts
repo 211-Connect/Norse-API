@@ -92,6 +92,7 @@ export type ResponsePin = {
   lat: number;
   lng: number;
   name: string | null;
+  service_at_location_id: string | null;
   group_key?: string;
   needs: string[];
 };
@@ -118,6 +119,7 @@ export const toResponsePins = (
         lat: point.lat,
         lng: point.lon,
         name: hit._source?.name ?? null,
+        service_at_location_id: hit._source?.service_at_location_id ?? null,
         ...(groupKey === undefined ? {} : { group_key: groupKey }),
         needs: Array.isArray(needs) ? needs : [],
       },

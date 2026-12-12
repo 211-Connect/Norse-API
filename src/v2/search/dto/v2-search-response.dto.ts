@@ -618,6 +618,14 @@ export class V2PinDto {
   name: string | null;
 
   @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The location id a result page and a pin click use (`service_at_location_id` of the hit). `null` when the document has none.',
+  })
+  service_at_location_id: string | null;
+
+  @ApiProperty({
     required: false,
     description:
       'Pins and hits with the same `group_key` are locations of one service. Present on a folded search.',

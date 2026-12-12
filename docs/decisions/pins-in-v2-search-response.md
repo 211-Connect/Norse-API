@@ -10,12 +10,15 @@ Norse drew its map from a second request, `GET /v2/search/pins`. That request re
 
 ## Decision
 
-- `GET /v2/search?include_pins=true` adds `pins`: one entry `{ id, lat, lng, name, group_key?, needs }` for every located location of the kept set, after the relevance cut and the filters, before paging.
+- `GET /v2/search?include_pins=true` adds `pins`: one entry `{ id, lat, lng, name, service_at_location_id, group_key?, needs }` for every located location of the kept set, after the relevance cut and the filters, before paging.
 - The pins come from the same prepared request as the page (same filters, same kept ids). The page and the pins share one membership by construction.
 - `needs` holds the need codes the location is tagged with, so a caller shows one need tab without a request.
 - Opt-in: absent or `false` sends no `pins` and makes no extra read. The v2 answer cache key already holds the whole query, so the two forms never share an entry.
 - A failed pin read leaves `pins` out and marks the answer not storable. The page stays valid.
 - A weak match with no `needs` has no hits, so its `pins` is empty.
+- When fusion does not run (no text query and no picks, a v1 ranking, or a non-relevance sort), the kept set is not bounded, so `pins` is left out and no extra read runs. A caller then uses `/v2/search/pins`, which has its own 10,000 limit.
+- `/v2/search/pins` ignores `include_pins`.
+- A caller treats an absent `pins` as "not sent" and falls back to `/v2/search/pins`, never as "no pins". Only `pins: []` means no pins.
 
 ## Size
 

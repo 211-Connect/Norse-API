@@ -1594,6 +1594,23 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
     r.clarification.questions.map((q) => q.id);
 
   describe('(a) weak, no needs', () => {
+    it('sends empty pins with include_pins=true, whatever the read returned', async () => {
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ...firstResponse(),
+          pins: [{ id: 'a', lat: 1, lng: 2, name: null, needs: [] }],
+        })
+        .mockResolvedValueOnce(secondResponse(40, { 'N-FOD': 5 }));
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text, include_pins: 'true' } as never),
+      });
+      expect(res.weak_match).toBe(true);
+      expect(res.pins).toEqual([]);
+    });
+
     it('returns no results; asks no_match; counts from a second call', async () => {
       const search = jest
         .fn()

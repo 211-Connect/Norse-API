@@ -70,6 +70,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   let crisis: string[];
   let universe: string[];
   let copiesMode: 'ok' | 'reject' | 'miss-key' | 'truncated';
+  let pinsMode: 'ok' | 'reject';
   let warn: jest.SpyInstance;
 
   const sourceOf = (id: string, withKey: boolean) =>
@@ -170,6 +171,9 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         });
       }
       if (isPinsRequest(req)) {
+        if (pinsMode === 'reject') {
+          return Promise.reject(new Error('pins down'));
+        }
         const all: string[] = req.query.bool.must[0].bool.filter.find(
           (f: any) => f.ids,
         ).ids.values;
@@ -183,6 +187,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
                 _source: {
                   ...sourceOf(id, true),
                   name: `Name of ${id}`,
+                  service_at_location_id: `sal-${id}`,
                   sune_needs: DOCS[id]?.needs ?? [],
                   location: { point: DOCS[id]?.point ?? [-87.6, 41.9] },
                 },
@@ -265,7 +270,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       ) {
         const all: string[] = req.query.pinned
           ? req.query.pinned.ids
-          : req.query.bool.filter.find((f: any) => f.ids).ids.values;
+          : (req.query.bool?.filter?.find((f: any) => f.ids)?.ids.values ??
+            universe);
         const ids = all.slice(req.from ?? 0, (req.from ?? 0) + req.size);
         return Promise.resolve({
           took: 1,
@@ -402,6 +408,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     crisis = [];
     universe = DEFAULT_UNIVERSE;
     copiesMode = 'ok';
+    pinsMode = 'ok';
     await build();
   });
 
@@ -1023,6 +1030,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         lat: 47.6,
         lng: -122.3,
         name: 'Name of G0',
+        service_at_location_id: 'sal-G0',
         group_key: keyOf('G'),
         needs: ['N-FOD', 'N-FOD-01'],
       });
@@ -1039,6 +1047,27 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
       expect(pinIds(response)).not.toContain('G1');
       expect(pinIds(response)).toContain('G0');
+    });
+
+    it('leaves pins out and marks the answer not storable when the pin read fails', async () => {
+      pinsMode = 'reject';
+
+      const response = await run({ coords: COORDS }, { withPins: true });
+
+      expect(response.pins).toBeUndefined();
+      expect(response.pinsFailed).toBe(true);
+      expect(response.search.hits.hits.length).toBeGreaterThan(0);
+    });
+
+    it('sends no pins and makes no pin read when fusion does not run', async () => {
+      const response = await run(
+        { coords: COORDS },
+        { withPins: true, rankingVersion: 'v1' },
+      );
+
+      expect(response.pins).toBeUndefined();
+      expect(response.pinsFailed).toBeUndefined();
+      expect(requests.some(isPinsRequest)).toBe(false);
     });
 
     it('reads the page from the same kept set as before', async () => {
