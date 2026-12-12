@@ -2349,7 +2349,7 @@ export class HybridSearchService {
           }
         : undefined;
 
-    const pinsRequest = wantsResponsePins
+    const pinsRequest = responsePins
       ? toPinsRequest(
           this.buildHybridQuery({
             index,
@@ -2363,18 +2363,15 @@ export class HybridSearchService {
             page: 1,
             limit: SEARCH_PINS_LIMIT,
             aggs: {},
-            pinnedMode:
-              !queryStr.trim() && responsePins !== undefined
-                ? 'ignore'
-                : rankingPinnedMode,
+            pinnedMode: !queryStr.trim() ? 'ignore' : rankingPinnedMode,
             sort,
             extraShould: needShould,
             wordRarity,
             keyword,
-            fusedIds: responsePins?.ids ?? fusedIds,
+            fusedIds: responsePins.ids,
             orderedByFusion: false,
             fusionOnlyOrders: !queryStr.trim(),
-            gatedPinnedIds: fusedIds === undefined ? gatedPinnedIds : [],
+            gatedPinnedIds: [],
             selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
             v2,
           }),
