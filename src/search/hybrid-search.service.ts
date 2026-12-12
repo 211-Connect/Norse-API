@@ -2389,11 +2389,13 @@ export class HybridSearchService {
     );
     if (crisisPOf.size < ids.length) noteDegraded();
     return gradePool(
-      ids.map((id) => ({
-        id,
-        fused: scores?.get(id) ?? 0,
-        crisisP: crisisPOf.get(id),
-      })),
+      ids
+        .filter((id) => crisisPOf.has(id))
+        .map((id) => ({
+          id,
+          fused: scores?.get(id) ?? 0,
+          crisisP: crisisPOf.get(id),
+        })),
       args.pool.grade,
     );
   }
