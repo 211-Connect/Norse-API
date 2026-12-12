@@ -547,6 +547,41 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         expect(mainRequest().query.pinned.ids).toEqual(['a', 'c', 'b', 'd']);
       });
 
+      it('S4. a browse is ordered by miles and reads candidates nearest first', async () => {
+        docPoints = points;
+        searchConfig = { pinned_resources_mode: 'ignore' };
+        await build();
+        await run({ sort: 'distance', query: '' }, { area });
+        const nearest = {
+          _geo_distance: {
+            'location.point': {
+              lat: expect.closeTo(47.25),
+              lon: expect.closeTo(-122.45),
+            },
+          },
+        };
+        const candidates = requests.find((r) => isList(r) && r.sort);
+        expect(candidates.sort[0]).toMatchObject(nearest);
+        expect(mainRequest().query.pinned.ids).toEqual(['a', 'c', 'b']);
+        expect(mainRequest().sort.slice(0, 2)).toMatchObject([
+          '_score',
+          nearest,
+        ]);
+      });
+
+      it('S5. a browse with no outlines is left as it was', async () => {
+        searchConfig = { pinned_resources_mode: 'ignore' };
+        await build();
+        await run(
+          { sort: 'distance', query: '' },
+          { area: { ...area, outlines: undefined } },
+        );
+        expect(requests.filter(isList)).toHaveLength(0);
+        expect(mainRequest().query.pinned).toBeUndefined();
+        expect(mainRequest().sort[0]).toBe('_score');
+        expect(JSON.stringify(mainRequest().sort)).not.toContain('_geo');
+      });
+
       it('S2. the point read fails: relevance order stays', async () => {
         docPoints = 'reject';
         await sorted();

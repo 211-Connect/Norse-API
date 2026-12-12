@@ -67,6 +67,7 @@ import type { ReachGeometry } from './internal/area/area-match';
 import {
   lonLatOf,
   milesToOutlines,
+  outlinesCenter,
   orderByRegion,
   orderByRegionHybrid,
   orderByRegionDistance,
@@ -1221,17 +1222,26 @@ export class HybridSearchService {
     // The embedding is not a condition: a missing vector is a failed vector
     // list, and the other lists still fuse.
     const hasQuery = queryStr.trim().length > 0;
-    const browsesWithPicks =
+    const presentOutlines = options.area?.outlines?.filter(
+      (outline): outline is ReachGeometry => outline !== null,
+    );
+    const outlines = presentOutlines?.length ? presentOutlines : undefined;
+    const outlineNearest =
+      v2 && sort === 'distance' && coords?.length !== 2 && !!outlines;
+    const browseOrigin =
+      !hasQuery && outlineNearest ? outlinesCenter(outlines) : undefined;
+    const fusesBrowse =
       !hasQuery &&
-      this.needBoostEnabled &&
-      (options.selectedNeeds ?? []).length > 0 &&
-      ordersByFusion(sort, coords);
+      (browseOrigin !== undefined ||
+        (this.needBoostEnabled &&
+          (options.selectedNeeds ?? []).length > 0 &&
+          ordersByFusion(sort, coords)));
     const fuseEligible = this.shouldFuse({
       fuse,
       v2,
       rank,
       queryStr,
-      browsesWithPicks,
+      fusesBrowse,
     });
     const fusedCut =
       cutoffRequested && options.fusedCutoff !== false && fuseEligible;
@@ -1404,6 +1414,9 @@ export class HybridSearchService {
       fusedCut,
       fuseEligible,
       dedupe,
+      outlines,
+      outlineNearest,
+      browseOrigin,
       baseFilters,
       earlyLists,
       aggs,
@@ -1444,6 +1457,9 @@ export class HybridSearchService {
       fusedCut,
       fuseEligible,
       dedupe,
+      outlines,
+      outlineNearest,
+      browseOrigin,
       earlyLists,
       aggs,
       predictedTaxonomies,
@@ -1584,10 +1600,6 @@ export class HybridSearchService {
     // or distance without a point (it falls back to relevance).
     const orderedByFusion = ordersByFusion(sort, coords);
     // Near-you list: sort relevance with a point and no area (plan rule 2).
-    const presentOutlines = options.area?.outlines?.filter(
-      (outline): outline is ReachGeometry => outline !== null,
-    );
-    const outlines = presentOutlines?.length ? presentOutlines : undefined;
     const nearYou =
       (sort ?? 'relevance') === 'relevance' &&
       coords !== undefined &&
@@ -1690,9 +1702,7 @@ export class HybridSearchService {
           ...(outlines && {
             outlines,
             outlineBandMiles: options.area?.distance,
-            sortByOutline:
-              sort === 'distance' &&
-              (coords === undefined || coords.length !== 2),
+            sortByOutline: outlineNearest,
           }),
           wantsMeters,
           strictDistance: nearestStrict,
@@ -1712,7 +1722,11 @@ export class HybridSearchService {
                 keyword,
                 v2,
               }),
-              sort: this.buildHybridSort(sort, coords, rankingPinnedMode),
+              sort: this.buildHybridSort(
+                sort,
+                browseOrigin ?? coords,
+                rankingPinnedMode,
+              ),
             },
           }),
         }),
@@ -1745,7 +1759,7 @@ export class HybridSearchService {
         }
       }
       if (
-        nearestStrict &&
+        (nearestStrict || outlineNearest) &&
         cutoffRequested &&
         cutMode !== 'never' &&
         queryStr.trim() &&
@@ -1952,6 +1966,7 @@ export class HybridSearchService {
           ? 'ignore'
           : rankingPinnedMode,
       sort,
+      tailOrigin: browseOrigin,
       extraShould: needShould,
       wordRarity,
       keyword,
@@ -2059,7 +2074,8 @@ export class HybridSearchService {
    * - `fuse`: only the ranked search page and its pins fuse.
    * - `v2`: v1 must not change at all.
    * - `rank`: an unranked request has no scores to order.
-   * - a query, or a browse with picked needs in a relevance order. That browse
+   * - a query, a region browse ordered nearest first, or a browse with picked
+   *   needs in a relevance order. That browse
    *   fuses its own order with the need list; its membership does not change.
    * - not a condition: the embedding (a missing vector is a failed vector
    *   list, the other lists still fuse), `coords` and `sort` (the sort only
@@ -2070,12 +2086,10 @@ export class HybridSearchService {
     v2: boolean;
     rank: boolean;
     queryStr: string;
-    browsesWithPicks: boolean;
+    fusesBrowse: boolean;
   }): boolean {
-    const { fuse, v2, rank, queryStr, browsesWithPicks } = args;
-    return (
-      fuse && v2 && rank && (queryStr.trim().length > 0 || browsesWithPicks)
-    );
+    const { fuse, v2, rank, queryStr, fusesBrowse } = args;
+    return fuse && v2 && rank && (queryStr.trim().length > 0 || fusesBrowse);
   }
 
   /**
@@ -4431,12 +4445,14 @@ export class HybridSearchService {
     sortOption: SearchResourcesQueryDto['sort'],
     coords: number[] | undefined,
     pinnedMode: PinnedResourcesMode,
+    firstTiers: SortCombinations[] = [],
   ): Sort {
     return SearchUtilsService.buildSortClause({
       fields: HYBRID_SORT_FIELDS,
       sortOption,
       coords,
       leadingTiers: [
+        ...firstTiers,
         ...(pinnedMode === 'top'
           ? [
               { pinned: 'desc' } as SortCombinations,
@@ -5123,6 +5139,7 @@ export class HybridSearchService {
     wordRarity: WordRarity;
     keyword: boolean;
     fusedIds?: string[];
+    tailOrigin?: number[];
     /** With `fusedIds`: the page is in the fused order (sort relevance). */
     orderedByFusion?: boolean;
     /** With `fusedIds`: they lead the page, and nothing is filtered out. */
@@ -5146,6 +5163,7 @@ export class HybridSearchService {
       aggs,
       pinnedMode,
       sort: sortOption,
+      tailOrigin,
       extraShould,
       wordRarity,
       keyword,
@@ -5157,7 +5175,12 @@ export class HybridSearchService {
       v2,
     } = args;
 
-    const sort = this.buildHybridSort(sortOption, coords, pinnedMode);
+    const sort = this.buildHybridSort(
+      sortOption,
+      tailOrigin ?? coords,
+      pinnedMode,
+      tailOrigin ? ['_score'] : [],
+    );
 
     // The kept set (fusion): the page is the ids filter, ordered by the fused
     // ranking (pinned query; every kept doc is pinned, so no scoring clauses)

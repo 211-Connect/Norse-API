@@ -23,7 +23,11 @@ constants in `src/search/internal/area/area-match.ts`.
 | `area_match`   | **Deprecated and ignored.** Accepted so old callers still validate; a request that sends it gets a `Deprecation: true` response header.                                                                                     |
 
 With `region` set, `geo_type` is ignored. `coords`, if also sent, only sets
-the origin for `sort=distance`; Norse sends the Region's centroid. Ranking is
+the origin for `sort=distance`. Without `coords`, `sort=distance` orders by
+miles from the Region's outline, 0 inside it: a text search keeps its strong
+matches only, then orders them by those miles; a browse takes the 100 services
+nearest the middle of the outline, orders them by the miles, and lists the rest
+by distance from that middle. Ranking is
 the same at every radius: with a Region, `distance` widens which resources
 match but is not the scale of hybrid's distance score (`withArea` hands the
 area the miles and sets the query's own `distance` to 0).
