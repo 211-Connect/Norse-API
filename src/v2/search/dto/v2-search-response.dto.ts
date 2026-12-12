@@ -728,9 +728,15 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2NeedTabDto],
     description:
-      'Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out and the answer is not cached.',
+      'Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.',
   })
   need_tabs?: V2NeedTabDto[];
+  @ApiPropertyOptional({
+    enum: [true],
+    description:
+      'Set when one or more need tabs could not be read: they are left out of `need_tabs`, which never means they are empty. Absent when every tab was read.',
+  })
+  need_tabs_failed?: true;
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({

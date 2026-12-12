@@ -5014,6 +5014,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       'N-FOD',
       'N-HOU',
     ]);
+    expect(response.need_tabs_failed).toBeUndefined();
   });
 
   it('drops a failed tab and does not store the answer', async () => {
@@ -5036,6 +5037,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       'N-FOD',
       'N-HOU',
     ]);
+    expect(response.need_tabs_failed).toBe(true);
     expect(isMarkedNotStorable(response)).toBe(true);
   });
 });

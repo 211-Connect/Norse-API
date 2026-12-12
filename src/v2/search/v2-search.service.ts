@@ -1297,6 +1297,7 @@ export class V2SearchService {
       grouped_by: groupedBy ?? 'location',
       ...(pins && { pins: weak && callerNeeds.length === 0 ? [] : pins }),
       ...(tabRun && tabRun.tabs.length > 0 && { need_tabs: tabRun.tabs }),
+      ...(tabRun?.failed && { need_tabs_failed: true as const }),
       weak_match: weak,
       ...(resolved && { resolved_location: resolved }),
       ...locationFields(dto, resolution),

@@ -366,6 +366,16 @@
             }
           },
           {
+            "name": "need_tab",
+            "required": false,
+            "in": "query",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all`, `every` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "schema": {
+              "example": "N-HOU",
+              "type": "string"
+            }
+          },
+          {
             "name": "x-parent-request-id",
             "in": "header",
             "description": "Analytics: the x-search-id of the search this one follows (next page or a refinement). Ignored unless a UUIDv7.",
@@ -816,6 +826,16 @@
             }
           },
           {
+            "name": "need_tab",
+            "required": false,
+            "in": "query",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all`, `every` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "schema": {
+              "example": "N-HOU",
+              "type": "string"
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -1255,6 +1275,16 @@
               "enum": [
                 "need"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "need_tab",
+            "required": false,
+            "in": "query",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all`, `every` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "schema": {
+              "example": "N-HOU",
               "type": "string"
             }
           },
@@ -2588,11 +2618,18 @@
             }
           },
           "need_tabs": {
-            "description": "Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out and the answer is not cached.",
+            "description": "Only with `tabs=need` and picked needs. `all` first, then `every` (two or more picked areas), then one tab per picked area with at least one service. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2NeedTabDto"
             }
+          },
+          "need_tabs_failed": {
+            "type": "number",
+            "enum": [
+              true
+            ],
+            "description": "Set when one or more need tabs could not be read: they are left out of `need_tabs`, which never means they are empty. Absent when every tab was read."
           },
           "intent": {
             "$ref": "#/components/schemas/V2IntentDto"
