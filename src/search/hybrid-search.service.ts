@@ -1720,8 +1720,12 @@ export class HybridSearchService {
       facetAggs,
       predictedTaxonomies,
     } = stage1;
-    const baseFilters = [...stage1.baseFilters];
-    const { cutFilters, facetFilters } = stage1;
+    const sharedStageMembers = options.early
+      ? (options.memberNeeds ?? []).map(needMemberFilter)
+      : [];
+    const baseFilters = [...stage1.baseFilters, ...sharedStageMembers];
+    const cutFilters = [...stage1.cutFilters, ...sharedStageMembers];
+    const { facetFilters } = stage1;
     const scopeFilters = [...cutFilters];
     const listFilters = fusedCut ? cutFilters : baseFilters;
     const preCutFilters = [...baseFilters];
@@ -2042,9 +2046,10 @@ export class HybridSearchService {
         fusedIds = fusedIds?.filter((id) => keep.has(id));
         claimOrder = claimOrder?.filter((id) => keep.has(id));
       }
-      const narrowsByFacet = facetFilters.length > 0;
+      const narrowsByFacet =
+        facetFilters.length > 0 || sharedStageMembers.length > 0;
       if (
-        fusedCut &&
+        (fusedCut || sharedStageMembers.length > 0) &&
         fusedIds !== undefined &&
         (narrowsByFacet || dedupeInfo !== undefined)
       ) {

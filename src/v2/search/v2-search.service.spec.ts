@@ -4814,8 +4814,9 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(food.needScores.map((n: { code: string }) => n.code)).toEqual([
       'N-FOD',
     ]);
+    const mainEarly = searchHybrid.mock.calls[0][0].early;
     for (const call of calls) {
-      expect(call).not.toHaveProperty('early');
+      expect(call.early).toBe(mainEarly);
       expect(call.withPins).toBe(false);
       expect(call.countCodes).toBeUndefined();
       expect(call.query).not.toHaveProperty('tabs');

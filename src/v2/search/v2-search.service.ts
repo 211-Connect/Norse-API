@@ -553,8 +553,7 @@ export class V2SearchService {
         scores: needScores.filter((n) => topNeedOf(n.code) === area),
       })),
     ];
-    const { early: _early, crisisPins: _crisisPins, ...shared } = hybridCall;
-    void _early;
+    const { crisisPins: _crisisPins, ...shared } = hybridCall;
     void _crisisPins;
     const runs = await Promise.allSettled(
       defs.map((def) =>
