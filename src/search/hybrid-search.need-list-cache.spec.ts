@@ -91,6 +91,18 @@ describe('need list key', () => {
     );
   });
 
+  it('the key changes with the score of an unpicked need term, not with a picked one', () => {
+    const scored = (score: number, picked: boolean) => [
+      { code: 'N-HOU-03', tier: 'tier2' as const, score, picked },
+    ];
+    expect(needListCacheKey('idx1', q, false, scored(0.6, false))).not.toBe(
+      needListCacheKey('idx1', q, false, scored(0.9, false)),
+    );
+    expect(needListCacheKey('idx1', q, false, scored(0.6, true))).toBe(
+      needListCacheKey('idx1', q, false, scored(0.9, true)),
+    );
+  });
+
   it('the key changes with the need tag cutoffs', () => {
     const before = needListCacheKey('idx1', q, false, terms(true));
     const label = CUTOFFS.needTags.label;

@@ -835,7 +835,12 @@ export const needListCacheKey = (
         RRF_LIST_SIZE,
         dedupe,
         query,
-        needTerms.map(({ code, tier, picked }) => [code, tier, !!picked]),
+        needTerms.map(({ code, tier, picked, score }) => [
+          code,
+          tier,
+          !!picked,
+          picked ? null : score,
+        ]),
         CUTOFFS.needTags,
       ]),
     )
