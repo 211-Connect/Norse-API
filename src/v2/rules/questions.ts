@@ -1,4 +1,4 @@
-import { confirmedCodes, needStates, passedCodes } from './bands';
+import { confirmedCodes, needStates, passedCodes, skippedCodes } from './bands';
 import { clearAreas, likelyAreas, needLevel, openAreas } from './need-level';
 import {
   CUTOFFS,
@@ -217,6 +217,8 @@ export function noMatchQuestion(
   const passed = passedCodes(req);
   const picks = fallbackAreas((c) => !confirmed.includes(c) && !passed.has(c));
   if (picks.length < MIN_OPTIONS) return null;
+  const skipped = skippedCodes(req);
+  if (picks.every((c) => skipped.has(c))) return null;
   const q = question({
     id: 'no_match',
     type: 'find_need',
@@ -286,9 +288,13 @@ export function buildCandidates(
     req.has_content_word === false &&
     !floorHit &&
     !((e?.score ?? 0) >= CUTOFFS.emergency.popup);
+  const answeredCrisis = req.crisis_declined || req.crisis_skipped;
   const hasEmergency =
     req.urgency === 'U-0' ||
-    ((band === 'popup' || band === 'soft') && !req.urgency && !thinSoft);
+    ((band === 'popup' || band === 'soft') &&
+      !req.urgency &&
+      !thinSoft &&
+      !answeredCrisis);
   if (req.urgency === 'U-0') {
     out.push(callerU0EmergencyQuestion(tenant));
   } else if (hasEmergency) {
@@ -298,7 +304,8 @@ export function buildCandidates(
   // 2. The urgency question (Lucas 2026-12-11): built on every search. Never
   // next to danger or a caller urgency. Finalize picks its placement.
   const model = signals.urgency;
-  if (band === 'none' && !hasEmergency && !req.urgency) {
+  const dangerLive = hasEmergency || (band !== 'none' && !req.crisis_declined);
+  if (!dangerLive && !req.urgency && !req.urgency_skipped) {
     out.push(
       urgencyQuestion(
         urgency.state === 'drop' ? undefined : model?.level,
@@ -421,6 +428,14 @@ export function buildCandidates(
     out.push(...broadenQuestions(req, signals, tenant, matchNone));
   }
 
+  const marked = new Set([...confirmed, ...passed, ...skippedCodes(req)]);
+  const open = out.filter(
+    (q) =>
+      !asksNeeds(q) ||
+      !needOptions(q.options).every((o) => marked.has(o.value)),
+  );
+  out.length = 0;
+  out.push(...open);
   for (const q of out) {
     q.uncertainty = uncertainty(q, signals);
     q.value = valueOf(q.uncertainty, effort(q), 1);

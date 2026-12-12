@@ -43,8 +43,11 @@ export function decide(
   tenant: TenantContext = {},
 ): Decision {
   // U-X means "time not known": same as no urgency sent (ISS-2499).
-  const req: RulesRequest =
-    request.urgency === 'U-X' ? { ...request, urgency: undefined } : request;
+  const skippedUrgency =
+    request.urgency === 'U-X' || (request.urgency as string) === 'skipped';
+  const req: RulesRequest = skippedUrgency
+    ? { ...request, urgency: undefined, urgency_skipped: true }
+    : request;
   const aiOff = tenant.ai_classification === 'off';
   // AI classification off (question 14): the need and urgency guesses are
   // dropped; the emergency signal stays, so the check always runs.

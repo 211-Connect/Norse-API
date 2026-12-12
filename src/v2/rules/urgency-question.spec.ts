@@ -70,9 +70,9 @@ describe('urgency question: build', () => {
     expect(q.id).toBe('urgency_ask');
     expect(q.options.some((o) => o.preselected)).toBe(false);
   });
-  it('caller urgency U-X still gets the question', () => {
+  it('caller urgency U-X (the person skipped it) builds no question', () => {
     const d = decide(req({ urgency: 'U-X' }), sig(foodBank));
-    expect(urgencyOf(d).id).toBe('urgency_ask');
+    expect(urgencyOf(d)).toBeUndefined();
   });
   it('clarify=never builds none', () => {
     expect(
