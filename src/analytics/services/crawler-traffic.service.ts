@@ -40,7 +40,6 @@ const OUTCOME_FIELDS: Record<
   rate_limited: 'rateLimited',
   busy: 'busy',
   allowed: 'allowed',
-  shed: 'shed',
 };
 
 /** `$group` accumulators: one sum per outcome, plus the total. */
@@ -64,7 +63,6 @@ function toCounts(
     rateLimited: row?.rateLimited ?? 0,
     busy: row?.busy ?? 0,
     allowed: row?.allowed ?? 0,
-    shed: row?.shed ?? 0,
     total: row?.total ?? 0,
   };
 }
@@ -162,6 +160,8 @@ export class CrawlerTrafficService {
     const match = {
       tenantId,
       hour: { $gte: new Date(startMs), $lte: new Date(endMs) },
+      // Rows of a retired outcome (e.g. `shed`) stay out of every total.
+      outcome: { $in: [...CRAWLER_TRAFFIC_OUTCOMES] },
     };
 
     // Day buckets: the hour minus its offset into the UTC day.

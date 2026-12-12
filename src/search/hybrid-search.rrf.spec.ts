@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import { shouldRecordFixture } from './testing/should-record-fixture';
 import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { HYBRID_SORT_FIELDS } from './search-utils.service';
 
@@ -50,6 +51,7 @@ type NeedHit = { id: string; source?: Record<string, unknown> };
 type Mode =
   | 'ok'
   | 'reject-vector'
+  | 'partial-vector'
   | 'reject-all'
   | 'reject-proximity'
   | 'empty-lists'
@@ -82,7 +84,10 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     vector?: string[];
     taxonomy?: string[];
     need?: NeedHit[];
+    keywordSource?: Record<string, Record<string, unknown>>;
   };
+  let eligibilityDocs: Record<string, Record<string, unknown>>;
+  let eligibilityFails: boolean;
 
   // The first hit of the keyword list scores 12.5, of the vector list 0.61
   // (the weak-match judges, ISS-2796).
@@ -94,13 +99,17 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       })),
     },
   });
+  const isEligibilityRead = (r: any) =>
+    Array.isArray(r._source) && r._source.includes('elig_restrictions');
   const isProximity = (r: any) =>
     r._source === false &&
     Array.isArray(r.sort) &&
     !r.query?.bool?.should &&
     r.query?.bool?.filter?.some?.((f: any) => f.ids);
   const isList = (r: any) =>
-    (r._source === false || Array.isArray(r._source?.includes)) &&
+    (r._source === false ||
+      Array.isArray(r._source?.includes) ||
+      (Array.isArray(r._source) && r._source.includes('organization.name'))) &&
     r.size === 100 &&
     !Array.isArray(r.sort);
   // The filter of the main page request, whatever the sort made of the query.
@@ -129,6 +138,16 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       }
       requests.push(req);
 
+      if (isEligibilityRead(req)) {
+        if (eligibilityFails) return Promise.reject(new Error('es down'));
+        return Promise.resolve({
+          hits: {
+            hits: req.query.ids.values
+              .filter((id: string) => eligibilityDocs[id])
+              .map((id: string) => ({ _id: id, _source: eligibilityDocs[id] })),
+          },
+        });
+      }
       if (isProximity(req)) {
         if (mode === 'reject-proximity') {
           return Promise.reject(new Error('proximity down'));
@@ -153,6 +172,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         if (kind === 'vector' && mode === 'reject-vector') {
           return Promise.reject(new Error('es down'));
         }
+        if (kind === 'vector' && mode === 'partial-vector') {
+          return Promise.resolve({ ...hitsOf(VECTOR, 0.1), timed_out: true });
+        }
         if (mode === 'long-lists' && kind !== 'taxonomy') {
           const prefix = kind === 'keyword' ? 'k' : 'v';
           return Promise.resolve(
@@ -174,6 +196,17 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               hits: (overrides.need ?? NEED_HITS).map((h) => ({
                 _id: h.id,
                 ...(h.source && { _source: h.source }),
+              })),
+            },
+          });
+        }
+        if (kind === 'keyword' && overrides.keywordSource) {
+          const base = hitsOf(overrides.keyword ?? KEYWORD, 12.5);
+          return Promise.resolve({
+            hits: {
+              hits: base.hits.hits.map((h) => ({
+                ...h,
+                _source: overrides.keywordSource![h._id] ?? {},
               })),
             },
           });
@@ -245,7 +278,15 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           provide: ElasticsearchService,
           useValue: {
             search: esSearch,
-            count: jest.fn(),
+            count: jest.fn((req: any) =>
+              req?.query?.term?.elig_status
+                ? Promise.resolve({
+                    count: Object.values(eligibilityDocs).filter(
+                      (d) => d.elig_status === 'labelled',
+                    ).length,
+                  })
+                : undefined,
+            ),
             // No per-tenant hybrid alias: searches read the shared name.
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -320,6 +361,8 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   beforeEach(async () => {
     mode = 'ok';
     overrides = {};
+    eligibilityDocs = {};
+    eligibilityFails = false;
     enabled = 'false';
     proximityMeters = undefined;
     taxonomyGate = undefined;
@@ -642,7 +685,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     const FOD = (w: number): NeedHit['source'] => ({
       sune_need_weights: { 'N-FOD-01': w },
     });
-    const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }];
+    const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 1 }];
     const fusedIds = () => mainRequest().query.pinned.ids;
 
     beforeEach(async () => {
@@ -771,6 +814,140 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(lists()).toHaveLength(3);
   });
 
+  describe('graded eligibility demote', () => {
+    const FOD_NEED = [{ code: 'N-FOD-01', tier: 'tier2', score: 1 }];
+    const FOD = { sune_need_weights: { 'N-FOD-01': 0.95 } };
+    const hivOnly = {
+      elig_status: 'labelled',
+      elig_restrictions: ['E-DIS-05:hiv'],
+    };
+    const eligRequests = () => requests.filter(isEligibilityRead);
+    const fusedIds = () => mainRequest().query.pinned.ids;
+
+    beforeEach(async () => {
+      enabled = 'true';
+      await build();
+      overrides = {
+        taxonomy: ['e'],
+        need: [{ id: 'e', source: FOD }],
+      };
+      eligibilityDocs = { e: hivOnly };
+    });
+
+    it("without eligibility: no field read and today's order", async () => {
+      await run({}, { needScores: FOD_NEED });
+      expect(eligRequests()).toHaveLength(0);
+      expect(fusedIds()[0]).toBe('e');
+    });
+
+    it('an HIV-only service ranked 1 in the taxonomy and need lists moves down', async () => {
+      await run({}, { needScores: FOD_NEED, eligibility: { values: [] } });
+      expect(eligRequests()).toHaveLength(1);
+      expect(eligRequests()[0].query.ids.values).toEqual(['e']);
+      expect(eligRequests()[0].track_total_hits).toBe(false);
+      expect(fusedIds()).toEqual(['b', 'a', 'd', 'c', 'e']);
+    });
+
+    it('a named group keeps the order', async () => {
+      await run(
+        {},
+        { needScores: FOD_NEED, eligibility: { values: ['E-DIS-05:hiv'] } },
+      );
+      expect(fusedIds()[0]).toBe('e');
+    });
+
+    it('keeps the keyword and vector votes of a demoted service', async () => {
+      overrides = { ...overrides, keyword: ['e'], vector: ['e'] };
+      await run({}, { needScores: FOD_NEED, eligibility: { values: [] } });
+      expect(fusedIds()[0]).toBe('e');
+    });
+
+    describe('a name match', () => {
+      const bailey = {
+        name: 'HIV Housing',
+        organization: { id: 'o1', name: 'Bailey Boushay House' },
+      };
+      beforeEach(() => {
+        overrides = {
+          keyword: ['x1', 'x2', 'e'],
+          vector: ['x1'],
+          taxonomy: ['e'],
+          need: [{ id: 'e', source: FOD }],
+          keywordSource: { e: bailey },
+        };
+      });
+
+      it('keeps a full name query at rank 3 or better through the name lists', async () => {
+        await run(
+          { query: 'bailey boushay house' },
+          {
+            needScores: FOD_NEED,
+            eligibility: { values: [] },
+            nameWords: ['bailey', 'boushay', 'house'],
+          },
+        );
+        expect(fusedIds().indexOf('e')).toBeLessThan(3);
+      });
+    });
+
+    it("a failed field read keeps today's order, warns and marks degraded", async () => {
+      eligibilityFails = true;
+      const spy = jest.spyOn(degradedScope, 'noteDegraded');
+      const warn = jest.spyOn((service as any).logger, 'warn');
+      await run({}, { needScores: FOD_NEED, eligibility: { values: [] } });
+      expect(fusedIds()[0]).toBe('e');
+      expect(spy).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Eligibility fields read failed'),
+      );
+    });
+
+    it('an index with no labelled documents skips the field read', async () => {
+      eligibilityDocs = {};
+      await run({}, { needScores: FOD_NEED, eligibility: { values: [] } });
+      expect(eligRequests()).toHaveLength(0);
+      expect(fusedIds()[0]).toBe('e');
+    });
+
+    describe('when the ml-broker eligibility answer failed', () => {
+      const unavailable = { values: [], unavailable: true };
+
+      it('marks degraded only when a read service has a card', async () => {
+        const spy = jest.spyOn(degradedScope, 'noteDegraded');
+        const degradedCalls = async (docs: typeof eligibilityDocs) => {
+          eligibilityDocs = docs;
+          spy.mockClear();
+          await run({}, { needScores: FOD_NEED, eligibility: unavailable });
+          expect(fusedIds()[0]).toBe('e');
+          return spy.mock.calls.length;
+        };
+        const withoutCard = await degradedCalls({ z: hivOnly });
+        const withCard = await degradedCalls({ e: hivOnly });
+        expect(withCard).toBe(withoutCard + 1);
+      });
+
+      it('does not mark degraded for a labelled service with no restrictions', async () => {
+        const spy = jest.spyOn(degradedScope, 'noteDegraded');
+        const base = async (docs: typeof eligibilityDocs) => {
+          eligibilityDocs = docs;
+          spy.mockClear();
+          await run({}, { needScores: FOD_NEED, eligibility: unavailable });
+          return spy.mock.calls.length;
+        };
+        const withoutCard = await base({ z: hivOnly });
+        const noRestrictions = await base({
+          e: { elig_status: 'labelled', elig_restrictions: [] },
+        });
+        expect(noRestrictions).toBe(withoutCard);
+      });
+    });
+
+    it('v1 sends no field read', async () => {
+      await run({}, { rankingVersion: undefined, eligibility: { values: [] } });
+      expect(eligRequests()).toHaveLength(0);
+    });
+  });
+
   it('6. the vector list fails: keyword and taxonomy still fuse, no judges, a warning', async () => {
     mode = 'reject-vector';
     const warn = jest.spyOn((service as any).logger, 'warn');
@@ -823,7 +1000,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('proximity'));
   });
 
-  describe('weak-match judges and needFilter (ISS-2796, Lucas 2026-11-18)', () => {
+  describe('weak-match judges (ISS-2796, Lucas 2026-11-18)', () => {
     it('J1. fused search returns the top raw score of the keyword and vector lists', async () => {
       const response = await run();
       expect(response.judges).toEqual({ keyword_top: 12.5, vector_top: 0.61 });
@@ -841,6 +1018,14 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(response.judges).toBeUndefined();
     });
 
+    it('J5. a partial vector list: no judges, and the answer is degraded', async () => {
+      const noted = jest.spyOn(degradedScope, 'noteDegraded');
+      mode = 'partial-vector';
+      const response = await run();
+      expect(response.judges).toBeUndefined();
+      expect(noted).toHaveBeenCalled();
+    });
+
     it('J4. v1 has no judges; coords and any sort have them (fusion runs everywhere)', async () => {
       expect((await run({}, { rankingVersion: undefined })).judges).toBe(
         undefined,
@@ -851,40 +1036,99 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       ).toEqual(judges);
       expect((await run({ sort: 'name' })).judges).toEqual(judges);
     });
+  });
 
-    const needTerms = { terms: { sune_needs: ['N-HOU', 'N-FOD'] } };
-    const tenantTerm = { term: { tenant_id: 'tenant-a' } };
+  describe('one search: fusion plan and picks', () => {
+    const PICK = [{ code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true }];
+    const taggedHit: NeedHit = {
+      id: 'n1',
+      source: { sune_need_weights: { 'N-FOD-01': 0.95 } },
+    };
+    const planOf = (textWeight: number, cutMode: string) =>
+      jest.fn().mockReturnValue({ textWeight, cut: cutMode });
+    const fusedIds = () => mainRequest().query.pinned.ids;
 
-    it('N1. needFilter adds the terms filter right after the tenant filter, in the main and the count request', async () => {
-      await run(
-        { query: '', relevance_cutoff: 'off' },
-        { needFilter: ['N-HOU', 'N-FOD'], countCodes: ['N-HOU', 'N-FOD'] },
+    beforeEach(async () => {
+      enabled = 'true';
+      await build();
+      overrides = { need: [taggedHit] };
+    });
+
+    it('a weak plan weighs text 0.25 and a pick 4: the picked service leads', async () => {
+      await run({}, { needScores: PICK, fusionPlanFor: planOf(0.25, 'never') });
+      expect(fusedIds()).toEqual(['n1', ...FUSED]);
+    });
+
+    it('the plan reads the judges and whether crisis pins lead', async () => {
+      const fusionPlanFor = planOf(1, 'always');
+      await run({}, { fusionPlanFor });
+      expect(fusionPlanFor).toHaveBeenCalledTimes(1);
+      expect(fusionPlanFor).toHaveBeenCalledWith(
+        { keyword_top: 12.5, vector_top: 0.61 },
+        false,
       );
-      const main = requests.find((r) => r.size === 25 && r.min_score == null);
-      const mainFilter =
-        main.query.function_score?.query.bool.filter ?? main.query.bool.filter;
-      expect(mainFilter.slice(0, 2)).toEqual([tenantTerm, needTerms]);
-      const count = requests.find((r) => r.aggs?.need_counts);
-      expect(count.query.bool.filter.slice(0, 2)).toEqual([
-        tenantTerm,
-        needTerms,
-      ]);
     });
 
-    it('N2. needFilter is in the keyword and vector lists too', async () => {
-      await run({}, { needFilter: ['N-HOU', 'N-FOD'] });
-      expect(lists().length).toBeGreaterThan(0);
-      for (const req of lists()) {
-        expect(filterOf(req).slice(0, 2)).toEqual([tenantTerm, needTerms]);
-      }
+    it('no plan: full text weight, a guess does not outrank strong text', async () => {
+      await run({}, { needScores: [{ ...PICK[0], picked: false }] });
+      expect(fusedIds()[0]).toBe('b');
     });
 
-    it('N3. no needFilter or an empty one: no sune_needs terms filter', async () => {
-      await run({}, { needFilter: [] });
-      await run();
-      for (const req of requests) {
-        expect(JSON.stringify(req.query)).not.toContain('"sune_needs"');
-      }
+    it('cut never: no cut is applied or reported', async () => {
+      (service as any).runClassifyIndependentStage.mockRestore();
+      const response = await run(
+        { relevance_cutoff: 'on' },
+        { fusionPlanFor: planOf(1, 'never') },
+      );
+      expect(response.relevance_cutoff).toBeUndefined();
+      expect(fusedIds()).toEqual(FUSED);
+    });
+  });
+
+  describe('browse with picks (B1)', () => {
+    const PICK = [{ code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true }];
+    const extra = { needScores: PICK, selectedNeeds: ['N-FOD-01'] };
+    const browse = { query: '', page: 2, limit: 25 };
+    const page = () => requests.find((r) => r.track_total_hits === true);
+
+    beforeEach(async () => {
+      enabled = 'true';
+      await build();
+      overrides = {
+        need: [
+          { id: 'n1', source: { sune_need_weights: { 'N-FOD-01': 0.95 } } },
+        ],
+      };
+    });
+
+    it('fused ids lead the page; membership, paging and total stay the browse', async () => {
+      const response = await run(browse, extra);
+      const main = page();
+      expect(main.query.pinned.ids[0]).toBe('n1');
+      expect(main.from).toBe(25);
+      expect(JSON.stringify(main.query.pinned.organic)).not.toContain('"ids"');
+      expect(response.search.hits.total.value).toBe(1234);
+      expect(response.judges).toBeUndefined();
+    });
+
+    it('pinned-first orders the browse list, not the fused page', async () => {
+      searchConfig = { pinned_resources_mode: 'top' };
+      await run(browse, extra);
+      const tiered = requests.filter((r) =>
+        JSON.stringify(r.sort ?? []).includes('"pinned"'),
+      );
+      expect(tiered).toHaveLength(1);
+      expect(tiered[0]).not.toBe(page());
+    });
+
+    it('a browse with no picks does not fuse', async () => {
+      await run(browse);
+      expect(page().query.pinned).toBeUndefined();
+    });
+
+    it('a distance sort with a point does not fuse', async () => {
+      await run({ ...browse, sort: 'distance', coords: [-93.1, 44.9] }, extra);
+      expect(page().query.pinned).toBeUndefined();
     });
   });
 
@@ -1073,7 +1317,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         `v1-hybrid-request-${name}.json`,
       );
       const actual = JSON.parse(JSON.stringify(mainRequest()));
-      if (process.env.RECORD_V1_FIXTURE === '1') {
+      if (shouldRecordFixture()) {
         writeFileSync(file, JSON.stringify(actual, null, 2) + '\n');
       }
       expect(lists()).toHaveLength(0);

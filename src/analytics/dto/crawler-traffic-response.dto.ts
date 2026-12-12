@@ -39,13 +39,6 @@ export class CrawlerTrafficCountsDto {
   @ApiProperty({ description: 'Allowed crawlers, served.', example: 900 })
   allowed: number;
 
-  @ApiProperty({
-    description:
-      '429 from either load limit, recorded before busy and rate_limited were split.',
-    example: 0,
-  })
-  shed: number;
-
   @ApiProperty({ description: 'Sum of all outcomes.', example: 1065 })
   total: number;
 }

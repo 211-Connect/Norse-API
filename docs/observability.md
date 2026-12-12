@@ -94,7 +94,7 @@ NestJS logs through `nestjs-pino`. Each line is one JSON object on stdout:
 | `time`                                  | ISO 8601 timestamp                                             |
 | `msg`                                   | Message (`messageKey: 'msg'`)                                  |
 | `trace_id`, `span_id`, `trace_flags`    | Present only when a valid span is active; snake_case for the collector and Grafana trace↔log links |
-| `req.method`, `req.url`, `req.id`, `req.tenant_id` | Request serializer: `req.url` is the **path only** |
+| `req.method`, `req.url`, `req.id`, `req.tenant_id` | Request serializer: `req.url` is the **path only**; `req.id` is the request ID (`x-request-id`) |
 
 `LOG_LEVEL` (`error|warn|log|debug|verbose`, default `warn`) maps to pino levels
 (`log` → `info`, `verbose` → `trace`). Per-request access logging is off
@@ -105,6 +105,13 @@ Redacted paths (`[redacted]`): `req.headers.authorization`, `req.headers["x-api-
 `req.headers["x-internal-api-key"]`, `req.headers.cookie`, `req.query`,
 `req.params.query`. Never log API keys, tokens, cache keys, search text or full URLs
 with query strings.
+
+## Request and search IDs
+
+ISS-2915. `requestIdMiddleware` ([src/common/request-id/](../src/common/request-id/)) gives
+every request a new UUIDv7: `req.id`, the `x-request-id` response header and `req.id` in the
+logs. A client-sent `x-request-id` is ignored. `GET` and `POST` `/search` and `/v2/search`
+also send `x-search-id`, equal to `x-request-id`.
 
 ## Pipeline spans
 
@@ -131,7 +138,6 @@ search apart: they all post to the same `_search` path.
 | `hybrid.fused_order` | Rank fusion lists that wait for the taxonomy lookup |
 | `hybrid.early_start` | Retrieval stage that starts before classify ends (the part that does not need classify) |
 | `v2.retrieval.weak_counts` | Second retrieval after a weak match: the count requests |
-| `v2.retrieval.weak_pick` | Second retrieval after a weak match: the page request |
 
 Downstream spans carry `downstream.outcome` (`ok`, `error`, `timeout`),
 `downstream.took_ms` (Elasticsearch's own `took`, so span time minus `took` is network

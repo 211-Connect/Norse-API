@@ -156,8 +156,12 @@ export class ResourceTranslationOpenApiDto {
   @ApiPropertyOptional()
   alert?: string;
 
-  @ApiPropertyOptional()
-  alertDate?: string;
+  @ApiPropertyOptional({
+    description:
+      "The alert's post date (the service's alert_start custom attribute), ISO YYYY-MM-DD.",
+    example: '2026-09-08',
+  })
+  alertStartDate?: string;
 
   @ApiPropertyOptional({ type: [ResourceQualityLinkOpenApiDto] })
   linkQualityUrls?: ResourceQualityLinkOpenApiDto[];

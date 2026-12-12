@@ -24,6 +24,7 @@ import { BlockedTrafficService } from './services/blocked-traffic.service';
 import { CrawlerTrafficService } from './services/crawler-traffic.service';
 import { UmamiAnalyticsService } from './services/umami-analytics.service';
 import { UmamiHttpService } from './services/umami-http.service';
+import { AnalyticsRedisService } from './v2/analytics-redis.service';
 
 @Module({
   imports: [
@@ -50,6 +51,8 @@ import { UmamiHttpService } from './services/umami-http.service';
     CrawlerTrafficService,
     UmamiHttpService,
     UmamiAnalyticsService,
+    AnalyticsRedisService,
   ],
+  exports: [AnalyticsRedisService],
 })
 export class AnalyticsModule {}

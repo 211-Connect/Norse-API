@@ -1,10 +1,12 @@
 import { HeadersDto } from '../../common/dto/headers.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { CRISIS_POOL } from './crisis-pool';
 import {
   ANSWER_CACHE_KEY_VERSION,
   AnswerCacheRequest,
   answerCacheKey,
 } from './answer-cache-key';
+import { ELIGIBILITY_DEMOTE } from '../rules/config';
 
 const base = (): AnswerCacheRequest => ({
   headers: {
@@ -20,6 +22,7 @@ const base = (): AnswerCacheRequest => ({
     limit: 25,
   }),
   cutoffWindow: false,
+  crisisPool: CRISIS_POOL,
 });
 
 const withQuery = (over: Record<string, unknown>): AnswerCacheRequest => {
@@ -35,8 +38,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 3', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(3);
+  it('uses key version 4', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(4);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -77,7 +80,7 @@ describe('answerCacheKey', () => {
     expect(answerCacheKey(withQuery(over))).not.toBe(answerCacheKey(base()));
   });
 
-  it('changes with the tenant, the locale, the body and the rule switch', () => {
+  it('changes with the tenant, the locale, the body, the rule switch and the crisis pool values', () => {
     const tenant = base();
     tenant.headers = {
       ...tenant.headers,
@@ -96,7 +99,67 @@ describe('answerCacheKey', () => {
       body(1),
       body(2),
       { ...base(), cutoffWindow: true },
+      { ...base(), crisisPool: { ...CRISIS_POOL, cutoff: 0.4 } },
+      { ...base(), crisisPool: { ...CRISIS_POOL, grade: 0.25 } },
     ].map(answerCacheKey);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it.each(['step', 'floor'] as const)(
+    'changes with the eligibility demote %s',
+    (field) => {
+      const before = answerCacheKey(base());
+      const saved = ELIGIBILITY_DEMOTE[field];
+      ELIGIBILITY_DEMOTE[field] = saved / 2;
+      try {
+        expect(answerCacheKey(base())).not.toBe(before);
+      } finally {
+        ELIGIBILITY_DEMOTE[field] = saved;
+      }
+    },
+  );
+
+  it.each(['CHILD_MAX_BELOW', 'OLDER_MIN'])(
+    'changes when %s changes',
+    (name) => {
+      const digestWith = (over: Record<string, number>): string => {
+        let digest = '';
+        try {
+          jest.isolateModules(() => {
+            jest.doMock('../rules/eligibility-settings', () => ({
+              ...jest.requireActual('../rules/eligibility-settings'),
+              ...over,
+            }));
+            digest = require('./answer-cache-key').eligibilityDemoteDigest();
+          });
+        } finally {
+          jest.dontMock('../rules/eligibility-settings');
+        }
+        return digest;
+      };
+      expect(digestWith({ [name]: 1 })).not.toBe(digestWith({ [name]: 2 }));
+    },
+  );
+
+  describe('town', () => {
+    it('keeps the key of a request with no town field', () => {
+      expect(answerCacheKey(base())).toMatch(
+        /^answer:v2:11111111-1111-4111-8111-111111111111:[0-9a-f]{64}$/,
+      );
+      expect(answerCacheKey({ ...base(), town: undefined })).toBe(
+        answerCacheKey(base()),
+      );
+    });
+
+    it('changes with the town and its kind', () => {
+      const keys = [
+        undefined,
+        'none',
+        'apply:place:5367000',
+        'apply:place:5380010',
+        'offer:place:5301920,place:5325160',
+      ].map((town) => answerCacheKey({ ...base(), town }));
+      expect(new Set(keys).size).toBe(keys.length);
+    });
   });
 });

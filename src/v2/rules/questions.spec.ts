@@ -1,3 +1,4 @@
+import { placementOf } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import {
@@ -500,7 +501,7 @@ describe('one-word Tier 1 query: food (Lucas 2026-11-17)', () => {
     );
     expect(d.needs.map((n) => [n.code, n.state])).toEqual([['N-FOD', 'use']]);
     expect(ids(d)).toEqual(['area:N-FOD']);
-    expect(d.candidates[0].stem).toBe('Which kind of help with Food & Water?');
+    expect(d.candidates[0].stem).toBe('What kind of help with Food & Water?');
     expect(d.candidates[0].reason).toBe('area_only');
   });
   it('a clear Tier 1 below the new gate (0.79) asks no area question', () => {
@@ -591,7 +592,7 @@ describe('area questions', () => {
       'N-HOU-03',
     ]);
     expect(d.candidates[0].reason).toBe('area_confirmed');
-    expect(d.candidates[0].stem).toBe('Which kind of help with Housing?');
+    expect(d.candidates[0].stem).toBe('What kind of help with Housing?');
     expect(d.candidates[0].stem).toContain(needText('N-HOU').display);
   });
   it('confirmed Tier 1 + unsure needs elsewhere: only the area question (no narrow)', () => {
@@ -711,19 +712,18 @@ describe('importance per question type', () => {
 describe('no_match question (weak match, Lucas 2026-11-18)', () => {
   const codes = (q: ReturnType<typeof noMatchQuestion>) =>
     q.options.map((o) => o.value);
-  it('no tenant areas: the defaults', () => {
-    expect(codes(noMatchQuestion(req(), {}))).toEqual([
-      'N-HOU',
-      'N-FOD',
-      'N-MON',
-    ]);
+  it('offers every need area, the default areas first before counts', () => {
+    const got = codes(noMatchQuestion(req(), {}));
+    expect(got.slice(0, 3)).toEqual(['N-HOU', 'N-FOD', 'N-MON']);
+    expect([...got].sort()).toEqual([...TIER1_CODES].sort());
   });
   it('skips passed and confirmed codes', () => {
-    const q = noMatchQuestion(
-      req({ passed_needs: ['N-HOU'], needs: ['N-FOD'] }),
-      {},
+    const got = codes(
+      noMatchQuestion(req({ passed_needs: ['N-HOU'], needs: ['N-FOD'] }), {}),
     );
-    expect(q).toBeNull(); // one option left: never a 1-option question
+    expect(got).toHaveLength(TIER1_CODES.length - 2);
+    expect(got).not.toContain('N-HOU');
+    expect(got).not.toContain('N-FOD');
   });
   it('shape: id, type, importance, reason, step, stem, flags, parameter', () => {
     const q = noMatchQuestion(req(), {});
@@ -733,7 +733,7 @@ describe('no_match question (weak match, Lucas 2026-11-18)', () => {
       importance: 'high',
       reason: 'weak_match',
       step: 2,
-      stem: 'We could not find a good match. What do you need help with?',
+      stem: 'What do you need help with?',
       multi_select: true,
       allow_other: true,
       none_of_these: true,
@@ -745,7 +745,7 @@ describe('no_match question (weak match, Lucas 2026-11-18)', () => {
   });
   it('null when fewer than 2 options are left', () => {
     expect(
-      noMatchQuestion(req({ passed_needs: ['N-HOU', 'N-FOD', 'N-MON'] }), {}),
+      noMatchQuestion(req({ passed_needs: TIER1_CODES.slice(1) }), {}),
     ).toBeNull();
   });
 });
@@ -755,8 +755,10 @@ describe('weakMatchDecision', () => {
   it('replaces candidates with the no_match question; count codes and scores follow', () => {
     const d = weakMatchDecision(base(), req(), {});
     expect(d.candidates.map((q) => q.id)).toEqual(['no_match']);
-    expect(d.count_codes).toEqual(['N-FOD', 'N-HOU', 'N-MON']);
-    expect(d.option_scores).toEqual({ 'N-FOD': 0, 'N-HOU': 0, 'N-MON': 0 });
+    expect(d.count_codes).toEqual([...TIER1_CODES].sort());
+    expect(d.option_scores).toEqual(
+      Object.fromEntries(TIER1_CODES.map((c) => [c, 0])),
+    );
   });
   it('copies the other fields', () => {
     const b = base();
@@ -772,7 +774,7 @@ describe('weakMatchDecision', () => {
     expect(d.option_scores).toEqual({});
   });
   it('no option left: no candidates', () => {
-    const r = req({ passed_needs: ['N-HOU', 'N-FOD', 'N-MON'] });
+    const r = req({ passed_needs: [...TIER1_CODES] });
     expect(weakMatchDecision(base(), r, {}).candidates).toEqual([]);
   });
   it('keeps the emergency question (soft card) next to no_match', () => {
@@ -940,8 +942,7 @@ describe('need name: option label and area stem read needText', () => {
         sig({ [`${t1}-01`]: 0.3, [`${t1}-02`]: 0.2 }),
       );
       const q = d.candidates.find((c) => c.id === `area:${t1}`);
-      if (q)
-        expect(q.stem).toBe(`Which kind of help with ${needText(t1).display}?`);
+      if (q) expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
     }
   });
   it('an unknown code falls back to the code', () => {
@@ -1132,5 +1133,27 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
       );
       expect(q.options.map((o) => o.value)).toEqual(['N-A', 'N-B']);
     });
+  });
+});
+
+describe('placement follows the need bands (D1 = C + D)', () => {
+  const asked = (scores: Record<string, number>) => {
+    const d = decide(
+      req({ query: 'food pantry', content_words: ['food', 'pantry'] }),
+      sig(scores),
+    );
+    const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
+    const c = finalize(d, { counts: { total: 100, by_code } });
+    return c.questions.map((q) => [q.id, placementOf(q)]);
+  };
+
+  it('a likely kind asks which kind beside the results', () => {
+    expect(asked({ 'N-FOD': 0.9, 'N-FOD-01': 0.8 })).toEqual([
+      ['area:N-FOD', 'with_results'],
+    ]);
+  });
+
+  it('no kind score asks which kind before the results', () => {
+    expect(asked({ 'N-FOD': 0.9 })).toEqual([['area:N-FOD', 'before_results']]);
   });
 });

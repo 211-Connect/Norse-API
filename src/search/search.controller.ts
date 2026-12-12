@@ -31,11 +31,15 @@ import { SearchResourcesBodyDto } from './dto/search-body.dto';
 import { HeadersDto, headersSchema } from '../common/dto/headers.dto';
 import { CustomHeaders } from '../common/decorators/CustomHeaders';
 import { ApiTenantIdQuery, ApiLocaleQuery } from '../common/decorators';
+import { ApiSearchNavigationHeaders } from '../analytics/v2/context/analytics-context.swagger';
 import { ApiQueryForComplexSearch } from './api-query-decorator';
 import { SEARCH_QUERY_TYPES } from './dto/search-query-type';
 import { RELEVANCE_CUTOFF_VALUES } from './internal/relevance-cutoff/types';
 import {
+  AREA_DISTANCE_PARAM_DESCRIPTION,
   AREA_MATCH_PARAM_DESCRIPTION,
+  RADIUS_MATCH_PARAM_DESCRIPTION,
+  RADIUS_MATCH_VALUES,
   AREA_MATCH_VALUES,
   UNLOCATED_PARAM_DESCRIPTION,
   UNLOCATED_VALUES,
@@ -61,8 +65,11 @@ import {
   searchOutcomeFromHits,
   searchTypeFor,
 } from '../metrics/usage-metrics.service';
+import { SearchEventService } from '../analytics/v2/events/search-event.service';
 import { Request } from 'express';
 import { V1_AND_LEGACY } from '../common/versioning/api-version';
+import { setSearchIdHeader } from '../common/request-id/request-id';
+import { SEARCH_RESPONSE_HEADERS } from '../common/swagger/response-headers';
 
 // Shared Swagger descriptions for params documented identically on both the GET
 // and POST /search handlers — kept here so the two endpoints can't drift.
@@ -112,8 +119,7 @@ const ApiSearchParams = () =>
     ApiQuery({
       name: 'distance',
       required: false,
-      description:
-        'Radius in miles. Only takes effect when `coords` is also set; ignored with `region`.',
+      description: AREA_DISTANCE_PARAM_DESCRIPTION,
       schema: { default: 0, type: 'integer', minimum: 0 },
     }),
     ApiQuery({ name: 'filters', required: false, schema: { type: 'object' } }),
@@ -136,6 +142,13 @@ const ApiSearchParams = () =>
       required: false,
       enum: AREA_MATCH_VALUES,
       description: AREA_MATCH_PARAM_DESCRIPTION,
+      deprecated: true,
+    }),
+    ApiQuery({
+      name: 'radius_match',
+      required: false,
+      enum: RADIUS_MATCH_VALUES,
+      description: RADIUS_MATCH_PARAM_DESCRIPTION,
     }),
     ApiQuery({
       name: 'unlocated',
@@ -217,6 +230,7 @@ export class SearchController {
     private readonly searchService: SearchService,
     private readonly aiSearchService: AiSearchService,
     private readonly usageMetrics: UsageMetricsService,
+    private readonly searchEvents: SearchEventService,
   ) {}
 
   @Get()
@@ -227,6 +241,7 @@ export class SearchController {
   @ApiResponse({
     status: 200,
     type: SearchResponseDto,
+    headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiHeader({
     name: 'accept-language',
@@ -246,13 +261,31 @@ export class SearchController {
   })
   @ApiQuery({ name: 'page', required: false, schema: { default: 1 } })
   @ApiSearchParams()
-  getResources(
+  @ApiSearchNavigationHeaders()
+  async getResources(
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
     @Query(new ValidationPipe({ transform: true, whitelist: true }))
     query: SearchResourcesQueryDto,
     @Req() req: Request,
   ): Promise<SearchResponse> {
+    const startedAt = Date.now();
+    const response = await this.searchResources(headers, query, req);
+    this.searchEvents.recordV1(req, {
+      acceptLanguage: headers['accept-language'],
+      query,
+      response,
+      startedAt,
+    });
+    return response;
+  }
+
+  private searchResources(
+    headers: HeadersDto,
+    query: SearchResourcesQueryDto,
+    req: Request,
+  ): Promise<SearchResponse> {
     try {
+      setSearchIdHeader(req);
       return this.trackSearch(
         req,
         searchTypeFor(query.query_type, query.query),
@@ -288,6 +321,7 @@ export class SearchController {
     status: 200,
     description: 'Search resources (POST)',
     type: SearchResponseDto,
+    headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiHeader({
     name: 'accept-language',
@@ -409,6 +443,7 @@ export class SearchController {
       throw new BadRequestException('Content-Type must be application/json');
     }
 
+    setSearchIdHeader(req);
     return this.trackSearch(
       req,
       searchTypeFor(query.query_type, query.query),

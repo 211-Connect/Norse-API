@@ -46,6 +46,8 @@ export default () => ({
   URGENCY_BOOST_ENABLED: process.env.URGENCY_BOOST_ENABLED,
   // One switch for all /v2/search routes (ISS-2499); on only for the exact string `true`.
   V2_SEARCH_ENABLED: process.env.V2_SEARCH_ENABLED,
+  // Far pinned service ranks behind two near results in v2; on only for `true` (envFlag).
+  V2_PIN_LOCALITY: process.env.V2_PIN_LOCALITY,
   // Timeout of the /v2/search classify call, in ms (integer; default 1000).
   V2_CLASSIFY_TIMEOUT_MS: process.env.V2_CLASSIFY_TIMEOUT_MS,
   // Own sockets and a limit for the Elasticsearch calls of /v2; default in
@@ -72,6 +74,15 @@ export default () => ({
         parseInt(process.env.ANALYTICS_SESSION_CACHE_TTL_MS, 10) || 60_000,
       l1Enabled: process.env.ANALYTICS_L1_CACHE_ENABLED !== 'false',
     },
+    v2Enabled: envFlag(process.env.ANALYTICS_V2_ENABLED, false),
+    redisUrl: process.env.ANALYTICS_REDIS_URL || '',
+    // Dev only (ISS-2921): trust Norse's context headers without the gateway's
+    // x-connect211-consumer: norse-web. On only for `true` (any case), and only
+    // with NODE_ENV=development (AnalyticsContextMiddleware).
+    trustContextHeaders: envFlag(
+      process.env.ANALYTICS_TRUST_CONTEXT_HEADERS,
+      false,
+    ),
   },
   permissionsSideChannelUrl:
     process.env.PERMISSIONS_SIDECHANNEL_BASE_URL || 'http://unkey-auth:8081',

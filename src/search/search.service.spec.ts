@@ -1,4 +1,4 @@
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 import { Test, TestingModule } from '@nestjs/testing';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { SearchService } from './search.service';
@@ -52,6 +52,10 @@ describe('SearchService', () => {
           provide: RegionService,
           useValue: { getSummaries: jest.fn(async () => []) },
         },
+        {
+          provide: RegionReachService,
+          useValue: { reach: jest.fn(async () => null) },
+        },
       ],
     }).compile();
 
@@ -93,20 +97,22 @@ describe('SearchService', () => {
     expect(request.size).toBe(100);
   });
 
+  const housingSearch = {
+    headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
+    query: {
+      query: 'housing',
+      query_type: 'text',
+      page: 1,
+      limit: 25,
+      filters: {},
+      taxonomy: [],
+      distance: 0,
+      sort: 'relevance',
+    } as SearchResourcesQueryDto,
+  };
+
   it('leaves taxonomy curated references out of the hits, but keeps descriptions', async () => {
-    await service.searchResources({
-      headers: { 'x-tenant-id': 'tenant-1', 'accept-language': 'en' } as any,
-      query: {
-        query: 'housing',
-        query_type: 'text',
-        page: 1,
-        limit: 25,
-        filters: {},
-        taxonomy: [],
-        distance: 0,
-        sort: 'relevance',
-      } as SearchResourcesQueryDto,
-    });
+    await service.searchResources(housingSearch);
 
     const request = elasticsearchService.search.mock.calls[0][0];
     expect(request._source_excludes).toEqual(
@@ -117,6 +123,46 @@ describe('SearchService', () => {
       ]),
     );
     expect(request._source_excludes).not.toContain('taxonomies.description');
+  });
+
+  it('excludes every crisis_* and elig_* label field from the v1 request', async () => {
+    await service.searchResources(housingSearch);
+
+    const request = elasticsearchService.search.mock.calls[0][0];
+    expect(request._source_excludes).toEqual(
+      expect.arrayContaining(['crisis_*', 'elig_*']),
+    );
+  });
+
+  it('removes elig_* and crisis_* fields from each v1 hit in the response', async () => {
+    elasticsearchService.search.mockResolvedValueOnce({
+      took: 1,
+      timed_out: false,
+      _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+      hits: {
+        total: { value: 1, relation: 'eq' },
+        hits: [
+          {
+            _id: '1',
+            _source: {
+              name: 'Shelter',
+              elig_status: 'eligible',
+              crisis_p: 0.9,
+            },
+          },
+        ],
+      },
+    } as any);
+
+    const result = await service.searchResources(housingSearch);
+
+    const source = result.search.hits.hits[0]._source as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(source.name).toBe('Shelter');
+    expect(source).not.toHaveProperty('elig_status');
+    expect(source).not.toHaveProperty('crisis_p');
   });
 
   it('accepts complex taxonomy query objects', async () => {

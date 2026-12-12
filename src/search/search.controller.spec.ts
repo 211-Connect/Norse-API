@@ -1,7 +1,8 @@
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 // `@arcjet/nest` ships ESM only; the guard decorator only needs the token.
 jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
 
+import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { createUsageMetricsServiceMock } from 'src/metrics/testing/usage-metrics-service.mock';
@@ -16,6 +17,7 @@ import { AiSearchService } from './ai-search.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { Request } from 'express';
 import { MetricsService } from 'src/metrics/metrics.service';
+import { SearchEventService } from 'src/analytics/v2/events/search-event.service';
 
 describe('SearchController', () => {
   let controller: SearchController;
@@ -77,6 +79,14 @@ describe('SearchController', () => {
           provide: RegionService,
           useValue: { getSummaries: jest.fn(async () => []) },
         },
+        {
+          provide: RegionReachService,
+          useValue: { reach: jest.fn(async () => null) },
+        },
+        {
+          provide: SearchEventService,
+          useValue: { recordV1: jest.fn() },
+        },
       ],
     }).compile();
 
@@ -115,6 +125,56 @@ describe('SearchController', () => {
     );
   });
 
+  it('writes one search event with the query and the response', async () => {
+    const response = { search: { hits: { total: { value: 0 }, hits: [] } } };
+    jest
+      .spyOn(module.get(SearchService), 'searchResources')
+      .mockResolvedValue(response as never);
+    const query = { query: 'housing', query_type: 'text' } as never;
+
+    await controller.getResources(headers, query, req);
+
+    const recordV1 = module.get(SearchEventService).recordV1 as jest.Mock;
+    expect(recordV1).toHaveBeenCalledTimes(1);
+    expect(recordV1).toHaveBeenCalledWith(req, {
+      acceptLanguage: 'es',
+      query,
+      response,
+      startedAt: expect.any(Number),
+    });
+  });
+
+  it('writes no search event when the search fails', async () => {
+    jest
+      .spyOn(module.get(SearchService), 'searchResources')
+      .mockRejectedValue(new Error('boom'));
+
+    await expect(
+      controller.getResources(headers, { query: '' } as never, req),
+    ).rejects.toThrow('boom');
+
+    expect(module.get(SearchEventService).recordV1).not.toHaveBeenCalled();
+  });
+
+  it('the deprecated POST /search writes no search event', async () => {
+    jest
+      .spyOn(module.get(SearchService), 'searchResources')
+      .mockResolvedValue({ search: { hits: { hits: [] } } } as never);
+    const postReq = {
+      ...req,
+      headers: { ...req.headers, 'content-type': 'application/json' },
+    } as unknown as Request;
+
+    await controller.getResourcesPost(
+      headers,
+      {} as never,
+      {} as never,
+      postReq,
+    );
+
+    expect(module.get(SearchEventService).recordV1).not.toHaveBeenCalled();
+  });
+
   it('records an error outcome when the search rejects', async () => {
     jest
       .spyOn(module.get(SearchService), 'searchResources')
@@ -134,5 +194,53 @@ describe('SearchController', () => {
       'match_all',
       'error',
     );
+  });
+  // ISS-2915: the search ID is the request ID of the search call.
+  describe('x-search-id', () => {
+    const requestId = '01938f6a-7b2c-7d3e-8f40-123456789abc';
+    const withResponse = (extra: Record<string, unknown> = {}) => {
+      const setHeader = jest.fn();
+      const searchReq = {
+        ...req,
+        ...extra,
+        id: requestId,
+        res: { setHeader },
+      } as unknown as Request;
+      return { searchReq, setHeader };
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    beforeEach(() => {
+      jest
+        .spyOn(module.get(SearchService), 'searchResources')
+        .mockResolvedValue({
+          search: { hits: { total: { value: 0 }, hits: [] } },
+        } as never);
+    });
+
+    it('GET /search sets x-search-id to the request ID', async () => {
+      const { searchReq, setHeader } = withResponse();
+      await controller.getResources(
+        headers,
+        { query: 'housing', query_type: 'text' } as never,
+        searchReq,
+      );
+      expect(setHeader).toHaveBeenCalledWith('x-search-id', requestId);
+    });
+
+    it('POST /search sets x-search-id to the request ID', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const { searchReq, setHeader } = withResponse({
+        headers: { 'content-type': 'application/json' },
+      });
+      await controller.getResourcesPost(
+        headers,
+        { query: 'housing', query_type: 'text' } as never,
+        {} as never,
+        searchReq,
+      );
+      expect(setHeader).toHaveBeenCalledWith('x-search-id', requestId);
+    });
   });
 });
