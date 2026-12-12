@@ -599,6 +599,47 @@ export class V2LocationNoteDto {
  * emergency is only the emergency question in `clarification` (ADR 0039
  * Decision 54).
  */
+export class V2PinDto {
+  @ApiProperty({ description: 'Document id, the same `_id` as a hit.' })
+  id: string;
+
+  @ApiProperty({ description: 'Latitude.' })
+  lat: number;
+
+  @ApiProperty({ description: 'Longitude.' })
+  lng: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Service name of the location, so a group-pin popup lists names for locations whose card is not loaded yet.',
+  })
+  name: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The location id a result page and a pin click use (`service_at_location_id` of the hit). `null` when the document has none.',
+  })
+  service_at_location_id: string | null;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Pins and hits with the same `group_key` are locations of one service. Present on a folded search.',
+  })
+  group_key?: string;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'The need codes (Tier 1 and Tier 2) the location is tagged with. A caller shows the pins of one need tab by keeping the entries that hold its code.',
+  })
+  needs: string[];
+}
+
 export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   'search',
   'facets',
@@ -636,6 +677,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
       'Sort relevance or distance with a search point. "none": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show "We didn\'t find good matches nearby." Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed).',
   })
   nearby?: 'some' | 'none';
+  @ApiProperty({
+    required: false,
+    type: [V2PinDto],
+    description:
+      'Only with `include_pins=true`. One entry for every located location of the kept results, after the relevance cut and the filters and before paging: the page `hits` are among them. With `group_by=service` a service holds up to 11 locations. Up to 10000 entries. Absent when the pin read failed (the page is still valid; use `/v2/search/pins`). Empty for a weak match with no `needs`.',
+  })
+  pins?: V2PinDto[];
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({

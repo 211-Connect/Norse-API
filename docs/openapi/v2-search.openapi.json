@@ -300,6 +300,20 @@
             }
           },
           {
+            "name": "include_pins",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400. Ignored by `/v2/search/pins`, which always returns pins.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "x-parent-request-id",
             "in": "header",
             "description": "Analytics: the x-search-id of the search this one follows (next page or a refinement). Ignored unless a UUIDv7.",
@@ -684,6 +698,20 @@
             }
           },
           {
+            "name": "include_pins",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400. Ignored by `/v2/search/pins`, which always returns pins.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -1058,6 +1086,20 @@
               "minimum": 0,
               "maximum": 10,
               "type": "number"
+            }
+          },
+          {
+            "name": "include_pins",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400. Ignored by `/v2/search/pins`, which always returns pins.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
             }
           },
           {
@@ -1823,6 +1865,52 @@
           "values"
         ]
       },
+      "V2PinDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Document id, the same `_id` as a hit."
+          },
+          "lat": {
+            "type": "number",
+            "description": "Latitude."
+          },
+          "lng": {
+            "type": "number",
+            "description": "Longitude."
+          },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "description": "Service name of the location, so a group-pin popup lists names for locations whose card is not loaded yet."
+          },
+          "service_at_location_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The location id a result page and a pin click use (`service_at_location_id` of the hit). `null` when the document has none."
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Pins and hits with the same `group_key` are locations of one service. Present on a folded search."
+          },
+          "needs": {
+            "description": "The need codes (Tier 1 and Tier 2) the location is tagged with. A caller shows the pins of one need tab by keeping the entries that hold its code.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "lat",
+          "lng",
+          "name",
+          "service_at_location_id",
+          "needs"
+        ]
+      },
       "V2IntentTaxonomyDto": {
         "type": "object",
         "properties": {
@@ -2296,6 +2384,13 @@
               "none"
             ],
             "description": "Sort relevance or distance with a search point. \"none\": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show \"We didn't find good matches nearby.\" Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed)."
+          },
+          "pins": {
+            "description": "Only with `include_pins=true`. One entry for every located location of the kept results, after the relevance cut and the filters and before paging: the page `hits` are among them. With `group_by=service` a service holds up to 11 locations. Up to 10000 entries. Absent when the pin read failed (the page is still valid; use `/v2/search/pins`). Empty for a weak match with no `needs`.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2PinDto"
+            }
           },
           "intent": {
             "$ref": "#/components/schemas/V2IntentDto"
