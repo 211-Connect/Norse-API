@@ -619,6 +619,7 @@ export class V2SearchService {
       has_content_word: hasContentWord(text, lang),
       needs: callerNeeds,
       passed_needs: dto.passed_needs ?? [],
+      taxonomy_picked: (dto.taxonomy?.length ?? 0) > 0,
       urgency: dto.urgency,
       clarify: dto.clarify ?? 'auto',
       query: hasText ? modelText(text) : undefined,
