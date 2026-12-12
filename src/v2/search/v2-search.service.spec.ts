@@ -4810,6 +4810,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(every.memberNeeds).toEqual([['N-FOD'], ['N-HOU-02']]);
     const food = calls[1];
     expect(food.memberNeeds).toEqual([['N-FOD']]);
+    expect(food.memberStrong).toBe(true);
     expect(food.selectedNeeds).toEqual(['N-FOD']);
     expect(food.needScores.map((n: { code: string }) => n.code)).toEqual([
       'N-FOD',
@@ -4822,6 +4823,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       expect(call.query).not.toHaveProperty('tabs');
     }
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberNeeds');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberStrong');
     expect(response.need_tabs?.map((t) => [t.key, t.covers_all])).toEqual([
       ['all', false],
       ['every', true],

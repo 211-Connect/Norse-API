@@ -563,6 +563,7 @@ export class V2SearchService {
             needScores: def.scores,
             selectedNeeds: def.picks,
             memberNeeds: def.memberNeeds,
+            memberStrong: true,
             countCodes: undefined,
             countUrgent: undefined,
             withPins: false,

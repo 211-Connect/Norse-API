@@ -1,4 +1,5 @@
 import {
+  hasLabelWeight,
   needListCacheKey,
   packNeedList,
   unpackNeedList,
@@ -22,6 +23,7 @@ const list = () => ({
     ['a', 'k1'],
     ['b', 'k2'],
   ]),
+  strong: ['a'],
 });
 
 describe('need list cache', () => {
@@ -35,6 +37,12 @@ describe('need list cache', () => {
     void _keys;
     const stored = JSON.parse(JSON.stringify(packNeedList(plain)));
     expect(unpackNeedList(stored)).toEqual(plain);
+  });
+
+  it('a list stored without its strong ids is a miss', () => {
+    const { strong: _strong, ...old } = packNeedList(list());
+    void _strong;
+    expect(unpackNeedList(JSON.parse(JSON.stringify(old)))).toBeUndefined();
   });
 
   it('a stored value of the wrong shape is a miss', () => {
@@ -55,5 +63,26 @@ describe('need list cache', () => {
         false,
       ),
     ).not.toBe(base);
+  });
+});
+
+describe('hasLabelWeight', () => {
+  const housing = [
+    { code: 'N-HOU-01', tier: 'tier2' as const, score: 1, picked: true },
+    { code: 'N-HOU', tier: 'tier1' as const, score: 1, picked: true },
+  ];
+  it('is true when a picked need carries a weight of 0.9 or more', () => {
+    expect(
+      hasLabelWeight({ sune_need_weights: { 'N-HOU-01': 0.9 } }, housing),
+    ).toBe(true);
+  });
+  it('is false for a 0.8 tag, another area or no weights', () => {
+    expect(
+      hasLabelWeight({ sune_need_weights: { 'N-HOU-01': 0.8 } }, housing),
+    ).toBe(false);
+    expect(
+      hasLabelWeight({ sune_need_weights: { 'N-FOD-01': 0.95 } }, housing),
+    ).toBe(false);
+    expect(hasLabelWeight(undefined, housing)).toBe(false);
   });
 });

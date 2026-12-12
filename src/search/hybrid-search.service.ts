@@ -244,6 +244,19 @@ const needTagBandOf = (weight: unknown): number => {
   return 0;
 };
 
+export const hasLabelWeight = (
+  source: NeedTagSource,
+  terms: NeedScore[],
+): boolean =>
+  terms.some((term) => {
+    const weight = source?.[boostGroupOf(term)]?.[term.code];
+    return (
+      term.tier !== 'urgency' &&
+      typeof weight === 'number' &&
+      weight >= CUTOFFS.needTags.label
+    );
+  });
+
 const PICK_WEIGHT = 4;
 const termWeight = (term: NeedScore): number =>
   term.picked ? PICK_WEIGHT : term.score;
@@ -421,6 +434,8 @@ type RankedList = {
   names?: NameHits;
   itemWeights?: Map<string, number>;
   keys?: Map<string, string>;
+  /** Need lists only: the hits that carry a picked need at label weight (the `matched_needs` rule). */
+  strong?: string[];
 };
 
 type PinnedGate = { ids: string[]; outlineMeters?: Map<string, number> };
@@ -474,6 +489,12 @@ type HybridSearchOptions = {
    * one). Unlike `selectedNeeds` this filters.
    */
   memberNeeds?: string[][];
+  /**
+   * v2 need tabs only, with `memberNeeds`. A tab keeps only the services of
+   * its need list that carry a picked need at label weight, the rule behind
+   * the green `matched_needs` mark. So a tab is as long as its need list.
+   */
+  memberStrong?: boolean;
   /**
    * v2 only. Need codes to count: results per code, from a terms aggregation
    * on `sune_needs`, over the same filters as the results but without the
@@ -760,6 +781,7 @@ type StoredNeedList = {
   floor: number;
   itemWeights: [string, number][];
   keys?: [string, string][];
+  strong: string[];
 };
 
 export const packNeedList = (list: RankedList): StoredNeedList => ({
@@ -770,6 +792,7 @@ export const packNeedList = (list: RankedList): StoredNeedList => ({
   floor: list.floor,
   itemWeights: [...(list.itemWeights ?? [])],
   ...(list.keys && { keys: [...list.keys] }),
+  strong: [...(list.strong ?? [])],
 });
 
 export const unpackNeedList = (stored: unknown): RankedList | undefined => {
@@ -778,6 +801,7 @@ export const unpackNeedList = (stored: unknown): RankedList | undefined => {
     !Array.isArray(list?.ids) ||
     !Array.isArray(list.scores) ||
     !Array.isArray(list.itemWeights) ||
+    !Array.isArray(list.strong) ||
     typeof list.top !== 'number' ||
     typeof list.floor !== 'number' ||
     typeof list.complete !== 'boolean'
@@ -792,6 +816,7 @@ export const unpackNeedList = (stored: unknown): RankedList | undefined => {
     floor: list.floor,
     partial: false,
     itemWeights: new Map(list.itemWeights),
+    strong: list.strong,
     ...(list.keys && { keys: new Map(list.keys) }),
   };
 };
@@ -801,7 +826,7 @@ export const needListCacheKey = (
   query: QueryDslQueryContainer,
   dedupe: boolean,
 ): string =>
-  `needlist:v1:${createHash('sha256')
+  `needlist:v2:${createHash('sha256')
     .update(JSON.stringify([index, RRF_LIST_SIZE, dedupe, query]))
     .digest('hex')}`;
 
@@ -2011,6 +2036,7 @@ export class HybridSearchService {
     let nameHits: NameHits | undefined;
     let dedupeInfo: DedupeInfo | undefined;
     let claimOrder: string[] | undefined;
+    const strongOut: { ids?: string[] } = {};
     if (fuseEligible) {
       // `baseFilters` already holds the relevance-cutoff `ids` filter when the
       // cutoff ran, so the lists only see kept services. The cutoff decides
@@ -2044,6 +2070,7 @@ export class HybridSearchService {
           strictDistance: nearestStrict,
           fusionPlanFor: options.fusionPlanFor,
           crisisPins: crisisPromise,
+          ...(options.memberStrong && { strongOut }),
           ...(!queryStr.trim() && {
             browse: {
               query: this.buildHybridScoredQuery({
@@ -2101,10 +2128,19 @@ export class HybridSearchService {
         fusedIds = fusedIds?.filter((id) => keep.has(id));
         claimOrder = claimOrder?.filter((id) => keep.has(id));
       }
+      const strongFilter: QueryDslQueryContainer[] = strongOut.ids
+        ? [{ ids: { values: strongOut.ids } }]
+        : [];
+      baseFilters.push(...strongFilter);
+      scopeFilters.push(...strongFilter);
       const narrowsByFacet =
-        facetFilters.length > 0 || sharedStageMembers.length > 0;
+        facetFilters.length > 0 ||
+        sharedStageMembers.length > 0 ||
+        strongFilter.length > 0;
       if (
-        (fusedCut || sharedStageMembers.length > 0) &&
+        (fusedCut ||
+          sharedStageMembers.length > 0 ||
+          strongFilter.length > 0) &&
         fusedIds !== undefined &&
         (narrowsByFacet || dedupeInfo !== undefined)
       ) {
@@ -2912,6 +2948,7 @@ export class HybridSearchService {
       )
       .then((response) => {
         const itemWeights = new Map<string, number>();
+        const strong: string[] = [];
         const hits = response.hits.hits.filter((h) => {
           if (!needTerms) return true;
           if (h._id === undefined) return false;
@@ -2920,6 +2957,9 @@ export class HybridSearchService {
             needTerms,
           );
           if (multiplier > 0) itemWeights.set(h._id, multiplier);
+          if (hasLabelWeight(h._source as NeedTagSource, needTerms)) {
+            strong.push(h._id);
+          }
           return multiplier > 0;
         });
         if (
@@ -2941,7 +2981,7 @@ export class HybridSearchService {
           }
         }
         return {
-          ...(needTerms && { itemWeights }),
+          ...(needTerms && { itemWeights, strong }),
           ...(dedupe && { keys }),
           ids: hits
             .map((h) => h._id)
@@ -3009,6 +3049,7 @@ export class HybridSearchService {
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
     crisisPins: Promise<string[] | null>;
     browse?: { query: QueryDslQueryContainer; sort: Sort };
+    strongOut?: { ids?: string[] };
   }): Promise<{
     plan?: FusionPlan;
     ids?: string[];
@@ -3110,6 +3151,13 @@ export class HybridSearchService {
         rawNeedList,
         eligibilityById,
       );
+      if (args.strongOut) {
+        if (rawNeedList && !rawNeedList.partial && rawNeedList.strong) {
+          args.strongOut.ids = rawNeedList.strong;
+        } else {
+          noteDegraded();
+        }
+      }
 
       // Judges only when the keyword and the vector list both fully succeeded. No
       // lexical clause sends no keyword list: that is a success with top 0.
