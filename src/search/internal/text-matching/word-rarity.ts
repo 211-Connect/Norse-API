@@ -66,12 +66,9 @@ export function splitCandidates(word: string): string[] {
 }
 
 export const SPELL_FIELDS = ['name.clean', 'organization.name.clean'];
-export const SPELL_WIDE_FIELDS = [
-  'name',
-  'description',
-  'service.description',
-  'organization.description',
-  'summary',
+export const SPELL_OWN_NAME_FIELDS = [
+  'organization.name',
+  'organization.alternate_name',
 ];
 export const SPELL_COUNT_INDEX =
   'hybrid_search_resources_en,hybrid_search_resources_es';

@@ -113,7 +113,7 @@ import {
   SPELL_COUNT_INDEX,
   SPELL_FIELDS,
   SPELL_MIN_WORD,
-  SPELL_WIDE_FIELDS,
+  SPELL_OWN_NAME_FIELDS,
 } from './internal/text-matching/word-rarity';
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
@@ -3524,7 +3524,7 @@ export class HybridSearchService {
     const suggest: Record<string, any> = {};
     words.forEach((w, i) => {
       counts[`g${i}`] = {
-        multi_match: { query: w, fields: SPELL_WIDE_FIELDS },
+        multi_match: { query: w, fields: SearchUtilsService.FIELDS_TO_QUERY },
       };
       SPELL_FIELDS.forEach((field, j) => {
         suggest[`x${i}_${j}`] = {
@@ -3555,28 +3555,78 @@ export class HybridSearchService {
         }),
         ask({ index, preference, size: 0, suggest }),
       ]);
+      if ([usage, response].some(isPartialElasticsearchResult)) {
+        noteDegraded();
+        return out;
+      }
+      const found = new Map<string, string>();
       words.forEach((w, i) => {
         const indexDocs = usage.aggregations?.i?.buckets?.[`g${i}`];
         const answers = SPELL_FIELDS.map(
           (_f, j) => response.suggest?.[`x${i}_${j}`]?.[0]?.options,
         );
         if (!indexDocs || answers.some((options) => !options)) return;
-        out.set(
-          w,
-          pickCorrection({
-            word: w,
-            tenantDocs: tenantDocs.get(w)!,
-            indexDocs: indexDocs.doc_count,
-            options: answers.flat(),
-            lang,
-          }),
-        );
+        const best = pickCorrection({
+          word: w,
+          tenantDocs: tenantDocs.get(w)!,
+          indexDocs: indexDocs.doc_count,
+          options: answers.flat(),
+          lang,
+        });
+        if (best) found.set(w, best);
+        else out.set(w, null);
       });
+      await this.keepTenantSpellings(found, out, ask, { index, preference });
     } catch (error) {
       this.logger.warn(`Spelling lookup failed: ${(error as Error).message}`);
     }
     if ([...out.values()].includes(undefined)) noteDegraded();
     return out;
+  }
+
+  /**
+   * A suggestion comes from the words of every tenant. It stands only when this
+   * tenant has it, and when no organization of this tenant is named with the
+   * typed word.
+   */
+  private async keepTenantSpellings(
+    found: Map<string, string>,
+    out: Map<string, string | null | undefined>,
+    ask: (request: SearchRequest) => Promise<any>,
+    target: { index: string; preference: string },
+  ): Promise<void> {
+    if (found.size === 0) return;
+    const pairs = [...found];
+    const filters: Record<string, QueryDslQueryContainer> = {};
+    pairs.forEach(([word, correction], i) => {
+      filters[`o${i}`] = {
+        multi_match: { query: word, fields: SPELL_OWN_NAME_FIELDS },
+      };
+      filters[`h${i}`] = {
+        multi_match: {
+          query: correction,
+          fields: SearchUtilsService.FIELDS_TO_QUERY,
+        },
+      };
+    });
+    const response = await ask({
+      ...target,
+      size: 0,
+      aggs: { t: { filters: { filters } } },
+    });
+    if (isPartialElasticsearchResult(response)) {
+      noteDegraded();
+      return;
+    }
+    pairs.forEach(([word, correction], i) => {
+      const ownName = response.aggregations?.t?.buckets?.[`o${i}`];
+      const has = response.aggregations?.t?.buckets?.[`h${i}`];
+      if (!ownName || !has) return;
+      out.set(
+        word,
+        ownName.doc_count === 0 && has.doc_count > 0 ? correction : null,
+      );
+    });
   }
 
   /**

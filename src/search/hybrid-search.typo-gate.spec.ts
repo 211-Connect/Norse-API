@@ -57,6 +57,9 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   let spellRequests: any[];
   let docsByWord: Record<string, number>;
   let rarityFails: boolean;
+  let orgNameDocs: number;
+  let tenantHasSuggestion: number;
+  let spellPartial: boolean;
   let suggestions: Record<string, { text: string; freq: number }[]> | undefined;
   let cacheStore: Map<string, unknown>;
   let setManyCalls: Record<string, unknown>[];
@@ -91,9 +94,28 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
           aggregations: { df: { buckets } },
         });
       }
+      if (req.aggs?.t) {
+        return Promise.resolve({
+          aggregations: {
+            t: {
+              buckets: Object.fromEntries(
+                Object.keys(req.aggs.t.filters.filters).map((k) => [
+                  k,
+                  {
+                    doc_count: k.startsWith('o')
+                      ? orgNameDocs
+                      : tenantHasSuggestion,
+                  },
+                ]),
+              ),
+            },
+          },
+        });
+      }
       if (req.aggs?.i) {
         spellRequests.push(req);
         return Promise.resolve({
+          timed_out: spellPartial,
           aggregations: {
             i: {
               buckets: Object.fromEntries(
@@ -193,6 +215,9 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   beforeEach(async () => {
     docsByWord = {};
     rarityFails = false;
+    orgNameDocs = 0;
+    tenantHasSuggestion = 40;
+    spellPartial = false;
     suggestions = { homless: [{ text: 'homeless', freq: 5221 }] };
     await build();
   });
@@ -329,6 +354,25 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
       'hybrid_search_resources_en,hybrid_search_resources_es',
       expect.stringMatching(/hybrid_search_resources_en$/),
     ]);
+  });
+
+  it('keeps a word that an organization of the tenant is named with', async () => {
+    docsByWord = { homless: 0 };
+    orgNameDocs = 1;
+    expect(await spelling('homless')).toEqual({});
+  });
+
+  it('offers no word that the tenant does not have', async () => {
+    docsByWord = { homless: 0 };
+    tenantHasSuggestion = 0;
+    expect(await spelling('homless')).toEqual({});
+  });
+
+  it('neither corrects nor caches on a partial spelling answer', async () => {
+    docsByWord = { homless: 0 };
+    spellPartial = true;
+    expect(await spelling('homless')).toEqual({});
+    expect(setManyCalls.flatMap((e) => Object.keys(e))).toEqual([]);
   });
 
   it('asks for no suggestion for a short word and corrects no common word', async () => {
