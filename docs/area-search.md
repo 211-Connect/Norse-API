@@ -26,8 +26,9 @@ With `region` set, `geo_type` is ignored. `coords`, if also sent, only sets
 the origin for `sort=distance`. Without `coords`, `sort=distance` orders by
 miles from the Region's outline, 0 inside it: a text search keeps its strong
 matches only, then orders them by those miles; a browse takes the 100 services
-nearest the middle of the outline, orders them by the miles, and lists the rest
-by distance from that middle. Ranking is
+nearest the middle of the outline, services inside the outline first, orders
+them by the miles, and lists the rest the same way: inside first, then by
+distance from that middle. Picked needs do not reorder a browse. Ranking is
 the same at every radius: with a Region, `distance` widens which resources
 match but is not the scale of hybrid's distance score (`withArea` hands the
 area the miles and sets the query's own `distance` to 0).

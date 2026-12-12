@@ -2194,6 +2194,9 @@ export class HybridSearchService {
       }
     }
 
+    const insideOutlines = browseOrigin
+      ? [this.buildInsideOutlinesClause(outlines!)]
+      : [];
     let fusedIds: string[] | undefined;
     let pageIds: string[] | undefined;
     let pageFollowerIds: string[] = [];
@@ -2225,7 +2228,7 @@ export class HybridSearchService {
           predicted: predictedTaxonomies,
           wordRarity,
           keyword,
-          needs: boostActive ? boostTerms : [],
+          needs: boostActive && !browseOrigin ? boostTerms : [],
           nameWords: options.nameWords,
           eligibility: options.eligibility,
           earlyLists,
@@ -2268,11 +2271,13 @@ export class HybridSearchService {
                 wordRarity,
                 keyword,
                 v2,
+                extraShould: insideOutlines,
               }),
               sort: this.buildHybridSort(
                 sort,
                 browseOrigin ?? coords,
                 rankingPinnedMode,
+                browseOrigin ? ['_score'] : [],
               ),
             },
           }),
@@ -2617,7 +2622,7 @@ export class HybridSearchService {
           : rankingPinnedMode,
       sort,
       tailOrigin: browseOrigin,
-      extraShould: needShould,
+      extraShould: browseOrigin ? insideOutlines : needShould,
       wordRarity,
       keyword,
       fusedIds,
@@ -6759,6 +6764,25 @@ export class HybridSearchService {
           ? { pinned: { ids: fusedIds, organic: esQuery } }
           : esQuery,
       sort,
+    };
+  }
+
+  private buildInsideOutlinesClause(
+    outlines: ReachGeometry[],
+  ): QueryDslQueryContainer {
+    return {
+      constant_score: {
+        filter: {
+          bool: {
+            should: outlines.map((shape) => ({
+              geo_shape: {
+                'location.point': { shape, relation: 'intersects' },
+              },
+            })) as QueryDslQueryContainer[],
+          },
+        },
+        boost: PINNED_GATE_TIER_BOOST,
+      },
     };
   }
 
