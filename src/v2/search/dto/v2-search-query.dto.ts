@@ -9,6 +9,7 @@ import {
   Min,
   IsOptional,
   IsString,
+  Matches,
   Validate,
   ValidationArguments,
   ValidatorConstraint,
@@ -45,6 +46,7 @@ export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
+export const V2_TABS_VALUES = ['need'] as const;
 export const V2_INCLUDE_PINS_VALUES = ['true', 'false'] as const;
 export const V2_GROUP_BY_VALUES = ['location', 'service'] as const;
 
@@ -351,4 +353,22 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_INCLUDE_PINS_VALUES)
   include_pins?: (typeof V2_INCLUDE_PINS_VALUES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_TABS_VALUES,
+    description:
+      "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+  })
+  @IsOptional()
+  @IsIn(V2_TABS_VALUES)
+  tabs?: (typeof V2_TABS_VALUES)[number];
+
+  @ApiPropertyOptional({
+    example: 'N-HOU',
+    description:
+      'Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.',
+  })
+  @IsOptional()
+  @Matches(/^(all_results|all_needs|N-[A-Z]{2,4})$/)
+  need_tab?: string;
 }

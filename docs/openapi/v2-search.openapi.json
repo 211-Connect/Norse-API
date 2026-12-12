@@ -354,6 +354,28 @@
             }
           },
           {
+            "name": "tabs",
+            "required": false,
+            "in": "query",
+            "description": "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+            "schema": {
+              "enum": [
+                "need"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "need_tab",
+            "required": false,
+            "in": "query",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "schema": {
+              "example": "N-HOU",
+              "type": "string"
+            }
+          },
+          {
             "name": "x-parent-request-id",
             "in": "header",
             "description": "Analytics: the x-search-id of the search this one follows (next page or a refinement). Ignored unless a UUIDv7.",
@@ -792,6 +814,28 @@
             }
           },
           {
+            "name": "tabs",
+            "required": false,
+            "in": "query",
+            "description": "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+            "schema": {
+              "enum": [
+                "need"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "need_tab",
+            "required": false,
+            "in": "query",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "schema": {
+              "example": "N-HOU",
+              "type": "string"
+            }
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -1219,6 +1263,28 @@
                 "true",
                 "false"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "tabs",
+            "required": false,
+            "in": "query",
+            "description": "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+            "schema": {
+              "enum": [
+                "need"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "need_tab",
+            "required": false,
+            "in": "query",
+            "description": "Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.",
+            "schema": {
+              "example": "N-HOU",
               "type": "string"
             }
           },
@@ -2029,6 +2095,45 @@
           "needs"
         ]
       },
+      "V2NeedTabDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "`all_results` (the whole answer), `all_needs` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`."
+          },
+          "count": {
+            "type": "number",
+            "nullable": true,
+            "description": "Services in the tab (null: not counted). With `group_by=service` this counts services."
+          },
+          "areas": {
+            "description": "The need areas the tab is about: empty on `all_results`, every picked area on `all_needs`, one area on an area tab.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ids": {
+            "description": "The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `search.hits.hits`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "default": {
+            "type": "boolean",
+            "description": "The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`."
+          }
+        },
+        "required": [
+          "key",
+          "count",
+          "areas",
+          "ids",
+          "default"
+        ]
+      },
       "V2IntentTaxonomyDto": {
         "type": "object",
         "properties": {
@@ -2520,6 +2625,20 @@
             "items": {
               "$ref": "#/components/schemas/V2PinDto"
             }
+          },
+          "need_tabs": {
+            "description": "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `search.hits.hits` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2NeedTabDto"
+            }
+          },
+          "need_tabs_failed": {
+            "type": "number",
+            "enum": [
+              true
+            ],
+            "description": "Set when one or more need tabs could not be read: they are left out of `need_tabs`, which never means they are empty. Absent when every tab was read."
           },
           "intent": {
             "$ref": "#/components/schemas/V2IntentDto"

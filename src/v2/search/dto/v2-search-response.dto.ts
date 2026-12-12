@@ -652,6 +652,42 @@ export class V2PinDto {
   needs: string[];
 }
 
+export class V2NeedTabDto {
+  @ApiProperty({
+    description:
+      '`all_results` (the whole answer), `all_needs` (services that serve every picked area; only with two or more areas), or a need area code such as `N-LEG`.',
+  })
+  key: string;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Services in the tab (null: not counted). With `group_by=service` this counts services.',
+  })
+  count: number | null;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'The need areas the tab is about: empty on `all_results`, every picked area on `all_needs`, one area on an area tab.',
+  })
+  areas: string[];
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `search.hits.hits`.',
+  })
+  ids: string[];
+
+  @ApiProperty({
+    description:
+      'The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`.',
+  })
+  default: boolean;
+}
+
 export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   'search',
   'facets',
@@ -696,6 +732,18 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
       'Only with `include_pins=true`. One entry for every located location of the kept results, after the relevance cut and the filters and before paging: the page `hits` are among them. With `group_by=service` a service holds up to 11 locations. Up to 10000 entries. Absent when the pin read failed (the page is still valid; use `/v2/search/pins`). Empty for a weak match with no `needs`.',
   })
   pins?: V2PinDto[];
+  @ApiPropertyOptional({
+    type: [V2NeedTabDto],
+    description:
+      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `search.hits.hits` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+  })
+  need_tabs?: V2NeedTabDto[];
+  @ApiPropertyOptional({
+    enum: [true],
+    description:
+      'Set when one or more need tabs could not be read: they are left out of `need_tabs`, which never means they are empty. Absent when every tab was read.',
+  })
+  need_tabs_failed?: true;
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({

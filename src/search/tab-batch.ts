@@ -1,0 +1,168 @@
+import {
+  QueryDslQueryContainer,
+  SearchResponse,
+} from '@elastic/elasticsearch/lib/api/types';
+import type { GateArgs, PinnedGate } from './hybrid-search.service';
+import type { ReachGeometry } from './internal/area/area-match';
+
+export const MAIN_PARTY = 0;
+
+export class Rendezvous<Request, Result> {
+  private readonly requests = new Map<number, Request>();
+  private readonly waiters = new Map<
+    number,
+    { resolve: (r: Result) => void; reject: (e: unknown) => void }
+  >();
+  private readonly settled = new Set<number>();
+
+  constructor(
+    private readonly parties: number,
+    private readonly run: (
+      requests: ReadonlyMap<number, Request>,
+    ) => Promise<ReadonlyMap<number, Result>>,
+  ) {}
+
+  join(party: number, request: Request): Promise<Result> | undefined {
+    if (this.settled.has(party)) return undefined;
+    this.settled.add(party);
+    this.requests.set(party, request);
+    const result = new Promise<Result>((resolve, reject) =>
+      this.waiters.set(party, { resolve, reject }),
+    );
+    this.fire();
+    return result;
+  }
+
+  skip(party: number): void {
+    if (this.settled.has(party)) return;
+    this.settled.add(party);
+    this.fire();
+  }
+
+  private fire(): void {
+    if (this.settled.size < this.parties || this.waiters.size === 0) return;
+    const waiters = [...this.waiters];
+    this.waiters.clear();
+    void this.run(this.requests).then(
+      (results) =>
+        waiters.forEach(([party, w]) => w.resolve(results.get(party)!)),
+      (error) => waiters.forEach(([, w]) => w.reject(error)),
+    );
+  }
+}
+
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+export const extraFilters = (
+  base: readonly QueryDslQueryContainer[],
+  filters: readonly QueryDslQueryContainer[],
+): QueryDslQueryContainer[] | null => {
+  const sent = filters.map((f) => JSON.stringify(f));
+  const held = base.map((f) => JSON.stringify(f));
+  if (!held.every((f) => sent.includes(f))) return null;
+  return filters.filter((_, i) => !held.includes(sent[i]));
+};
+
+export function baseParty<Request>(
+  requests: ReadonlyMap<number, Request>,
+  filtersOf: (request: Request) => readonly QueryDslQueryContainer[],
+): [number, Request] {
+  return [...requests].sort(
+    ([, a], [, b]) => filtersOf(a).length - filtersOf(b).length,
+  )[0];
+}
+
+export function foldable<Request>(
+  requests: ReadonlyMap<number, Request>,
+  filtersOf: (request: Request) => readonly QueryDslQueryContainer[],
+  contextOf: (request: Request) => unknown,
+): {
+  base: Request;
+  folded: Map<number, QueryDslQueryContainer[]>;
+  alone: number[];
+} {
+  const [, base] = baseParty(requests, filtersOf);
+  const folded = new Map<number, QueryDslQueryContainer[]>();
+  const alone: number[] = [];
+  for (const [party, request] of requests) {
+    const extra = same(contextOf(base), contextOf(request))
+      ? extraFilters(filtersOf(base), filtersOf(request))
+      : null;
+    if (extra) folded.set(party, extra);
+    else alone.push(party);
+  }
+  return { base, folded, alone };
+}
+
+export type CopiesRequest = {
+  index: string;
+  preference: string;
+  filters: QueryDslQueryContainer[];
+  narrow?: QueryDslQueryContainer[];
+  ids: string[];
+  coords: number[] | undefined;
+  outlines?: ReachGeometry[];
+};
+
+export type EsCopies = SearchResponse<unknown>;
+
+export type CopiesReply = {
+  hits: EsCopies['hits']['hits'];
+  narrowed?: Set<string>;
+};
+
+export type BatchSeat = { batch: TabBatch; party: number };
+
+export class TabBatch {
+  readonly gate: Rendezvous<GateArgs, PinnedGate>;
+  readonly copies: Rendezvous<CopiesRequest, CopiesReply>;
+  private readonly known = new Map<
+    number,
+    { ids: Set<string>; filters: string; matching: Set<string> }
+  >();
+
+  constructor(
+    parties: number,
+    gate: (
+      requests: ReadonlyMap<number, GateArgs>,
+    ) => Promise<Map<number, PinnedGate>>,
+    copies: (
+      requests: ReadonlyMap<number, CopiesRequest>,
+    ) => Promise<Map<number, CopiesReply>>,
+  ) {
+    this.gate = new Rendezvous(parties, gate);
+    this.copies = new Rendezvous(parties, copies);
+  }
+
+  async joinCopies(
+    party: number,
+    request: CopiesRequest,
+  ): Promise<CopiesReply | undefined> {
+    const reply = await this.copies.join(party, request);
+    if (reply?.narrowed && request.narrow) {
+      this.known.set(party, {
+        ids: new Set(request.ids),
+        filters: JSON.stringify(request.narrow),
+        matching: reply.narrowed,
+      });
+    }
+    return reply;
+  }
+
+  narrowed(
+    party: number,
+    ids: readonly string[],
+    filters: QueryDslQueryContainer[],
+  ): Set<string> | undefined {
+    const known = this.known.get(party);
+    if (!known || known.filters !== JSON.stringify(filters)) return undefined;
+    if (!ids.every((id) => known.ids.has(id))) return undefined;
+    return new Set(ids.filter((id) => known.matching.has(id)));
+  }
+
+  done(party: number): void {
+    this.gate.skip(party);
+    this.copies.skip(party);
+  }
+}

@@ -5,7 +5,7 @@ import {
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
-import { HybridSearchService } from './hybrid-search.service';
+import { HybridSearchService, needMemberFilter } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -735,6 +735,83 @@ describe('HybridSearchService — early retrieval start', () => {
       await service.buildPinsRequest(options({ rankingVersion: undefined }));
       await service.getDocumentsCount(headers, 'food shelf', ['BH-1800']);
       expect(urls).toEqual([]);
+    });
+  });
+
+  describe('need tab calls (memberNeeds, memberStrong)', () => {
+    const needScores = [{ code: 'N-01', tier: 'tier1', score: 1 }];
+    const tab = (extra: Record<string, unknown> = {}) =>
+      options({
+        needScores,
+        selectedNeeds: ['N-01'],
+        memberNeeds: [['N-01']],
+        memberStrong: true,
+        ...extra,
+      });
+    const idsFilter = (values: string[]) => JSON.stringify({ ids: { values } });
+    const sentWith = (values: string[]) =>
+      requests.filter((r) =>
+        JSON.stringify(r.query ?? {}).includes(idsFilter(values)),
+      );
+    const strongRequests = () => sentWith(['n1']);
+    const memberFilter = needMemberFilter(['N-01']);
+    const hasMember = (r: any) =>
+      JSON.stringify(r.query?.bool?.filter ?? []).includes(
+        JSON.stringify(memberFilter),
+      );
+
+    beforeEach(async () => {
+      enabled = 'true';
+      await build();
+    });
+
+    it('shared early stage: the lists and the page both see the area filter and only the strong ids', async () => {
+      const opts = tab({ query: { ...baseQuery } });
+      const early = service.startEarlyRetrieval(opts);
+      await service.searchHybrid({ ...opts, early });
+
+      const need = requests.find((r) => isList(r) && kindOf(r) === 'need');
+      expect(hasMember(need)).toBe(true);
+      expect(strongRequests().length).toBeGreaterThan(0);
+      expect(requests.filter(hasMember).length).toBeGreaterThan(1);
+    });
+
+    it('not fused (no text, sort by distance with a point): the strong ids still narrow the tab', async () => {
+      const opts = tab({
+        query: {
+          ...baseQuery,
+          query: '',
+          sort: 'distance',
+          coords: [-122.3, 47.6],
+        },
+      });
+      await service.searchHybrid(opts);
+
+      const need = requests.find((r) => isList(r) && kindOf(r) === 'need');
+      expect(need).toBeDefined();
+      expect(strongRequests().length).toBeGreaterThan(0);
+    });
+
+    it('not fused and the need list fails: an empty tab, never the whole area', async () => {
+      const opts = tab({
+        query: {
+          ...baseQuery,
+          query: '',
+          sort: 'distance',
+          coords: [-122.3, 47.6],
+        },
+      });
+      const esSearch = (service as any).elasticsearchService
+        .search as jest.Mock;
+      const original = esSearch.getMockImplementation()!;
+      esSearch.mockImplementation((req: any) =>
+        isList(req) && kindOf(req) === 'need'
+          ? Promise.reject(new Error('es down'))
+          : original(req),
+      );
+      await service.searchHybrid(opts);
+      expect(sentWith([]).length).toBeGreaterThan(0);
+      expect(strongRequests()).toHaveLength(0);
     });
   });
 });
