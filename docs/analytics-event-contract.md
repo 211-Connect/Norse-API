@@ -12,11 +12,12 @@ M1 has two events: `search` and `resource_fetch`. Browser events (`resource_view
 | `src/analytics/contract/dto/search-event.dto.ts` | `search`: `SearchEventDto` (the fields both kinds share) with `SearchFromApiEventDto` (`servedFrom: "norse_api"`, a search Norse-API answered) and `SearchFromCacheEventDto` (`servedFrom: "norse_cache"`, one Norse answered from its Redis cache, with `resultsFromSearchId` and no copied query, locale, needs or results). |
 | `src/analytics/contract/dto/search-parts.dto.ts` | Nested DTOs: `CacheHitsDto`, `NeedStateDto`, `UrgencyStateDto`, `SearchRequestDto`, `SearchPlaceDto`, `UserPlaceDto`. |
 | `src/analytics/contract/dto/resource-fetch-event.dto.ts` | `ResourceFetchEventDto`: `requestId`, `searchId`, `rank`, `serviceAtLocationId`, `outcome`. |
+| `src/analytics/contract/contract-class.ts` | `contractClassFor`: the class an unknown payload is checked against. |
 | `src/analytics/contract/analytics-event.constants.ts` | Allowed values and limits. Urgency codes come from `V2_URGENCY_CODES`. |
 
 ## Validating a payload
 
-There is no shared helper yet: the producer knows which class it builds, so it validates that class directly. A helper that picks the class from an unknown payload (by `event`, and for `search` by `servedFrom`) comes with the ingest endpoint (T15), which is the first place that needs it.
+A producer that builds one class validates that class directly. For a payload of unknown shape, `contractClassFor(payload)` (`src/analytics/contract/contract-class.ts`) picks the class by `event`, and for `search` by `servedFrom`; it returns `null` for an unknown event name or `servedFrom`. The ingest endpoint uses it (see below).
 
 ```ts
 const event = plainToInstance(SearchFromApiEventDto, payload);
@@ -55,10 +56,41 @@ npx jest src/analytics/contract
 
 The `search` event (`SearchFromApiEventDto`) is written by `GET /search` (v1) and `GET /v2/search` through `SearchEventService` (`src/analytics/v2/events/`), in the controllers and not in the search service, so printable directories are not counted. Only a search that answered gives an event; a failed one gives none. A call from `norse-web` without `x-surface` gives none either: Norse sends `x-surface` on every visitor's request, so such a call is one of Norse's own jobs (landing page warm-up, hybrid config cache), not a person searching. `eventId`, `requestId` and `searchId` are all `req.id`.
 
-- After the response has been sent, the service fills in `place` and checks the event against the contract. Until the queue (ISS-2920) exists, it logs the event on one line at debug level (`[analytics-event] {...}`), plus a warning with the failing fields when it breaks the contract. Nothing here can fail or slow the request.
+- After the response has been sent, or the client has gone away (also when the connection dropped before the search answered: every search still gives one event), the service fills in `place` and checks the event against the contract. Until the queue (ISS-2920) exists, it logs the event on one line at debug level (`[analytics-event] {...}`), plus a warning with the failing fields when it breaks the contract. Nothing here can fail or slow the request.
 - `place` and `userPlace` come from `SearchPlaceService` (same folder). `place` comes from the request's location parameters only. With `coords`: `mode: "radius"`, `distance`, the point rounded to 2 decimals (about 1 km) as `cell`, and `zip`, `city`, `county` and `state` from reverse geocoding that rounded point with OpenCage (cached in Redis; on an error or after 2 s they stay `null`). With `region`: `mode: "region"` only, for now. Neither: `null`.
 - `userPlace`: where the visitor is, from `x-user-coords` (the browser location the visitor shared, sent by Norse, rounded to about 1 km): reverse-geocoded like `place`, giving only `zip`, `city`, `county` and `state`, never the point; `null` without the header or when nothing is found.
 - `null` for now: `widgetId`, `filters`, `cacheHits` (the cache flags live only on trace spans).
+
+The `resource_fetch` event (`ResourceFetchEventDto`) is written by `GET /resource/:id` through `ResourceFetchEventService` (same folder), from the controller once the lookup has settled. `GET /resource/original/:id` and the batch and titles routes give none.
+
+- `outcome`: `found` for a 200, `not_found` for a 404 (including a moved listing that answers with a redirect). Any other failure (a 400, e.g. no translation for the locale, or a 5xx) gives no event, like a failed search, so `error` is not produced for now. The outcome is the lookup's, not the final HTTP status: a later failure (e.g. in an interceptor) does not change it.
+- `serviceAtLocationId` is the id from the path, as asked for. An id longer than `ID_MAX_LENGTH` (anything typed into the path) gives no event; a legacy Mongo `_id` link still gives one.
+- `searchId` and `rank` come from `x-search-id` and `x-rank` (`req.analyticsContext`, read from any caller). A deep link has neither: both `null`. A `rank` without a valid `searchId` is dropped (`null`): a position means nothing without its search.
+- `eventId` and `requestId` are `req.id`. Norse's own jobs give no event, and the event is logged after the response, as for `search`.
+
+## Events from Norse: `POST /analytics/v2/events`
+
+Norse posts the events Norse-API cannot see itself (ISS-2926): in M1 the cache-hit `search` (`SearchFromCacheEventDto`, built in Norse by ISS-2927); in M2 browser events. Code: `src/analytics/v2/ingest/`. Not in the OpenAPI document (`@ApiExcludeController`): Norse keeps its own types.
+
+```json
+POST /analytics/v2/events
+x-tenant-id: <tenant uuid>
+
+{ "events": [ { "event": "search", "servedFrom": "norse_cache", ... } ] }
+```
+
+- Caller: only the gateway consumer `norse-web` (`NorseWebGuard`, reading `x-connect211-consumer` like docs/analytics-context-headers.md); anyone else gets `403`. The check relies on every request reaching the pod through Envoy, which sets `x-connect211-consumer` and drops a client-sent one; nothing reaches the pod around it. Locally, `ANALYTICS_TRUST_CONTEXT_HEADERS=true` with `NODE_ENV=development` lets any caller in, and `NorseWebGuard` logs a warning at start.
+- Tenant: `x-tenant-id` is required (`TenantMiddleware`, `400` without it). The route is `@NotTenantScoped()` at the gateway (Norse's key spans tenants); instead every event's `tenantId` must equal `x-tenant-id` (case ignored), else `403` for the whole batch. The tenant is checked before the contract: a batch with an event for another tenant gets `403` even if other events would give `400`. An event's `tenantId` that passed is logged as the `x-tenant-id` value, like the events Norse-API makes itself; a missing or non-string one is a contract error (`400`).
+- Batch: 1-50 events (`IngestEventsDto`), each an object; Express's default 100 kB body limit applies.
+- Accepted events: only `search` with `servedFrom: "norse_cache"` in M1. Other known events (`search` from `norse_api`, `resource_fetch`) are produced by Norse-API itself and are refused like an unknown name.
+- Limits on the fields Norse fills from its context (all `search` events): `websiteId` a UUID, `utmSource` 1-100 characters, `referrerHost` 1-253, `widgetId` 1-128. A cache-hit `search` has `surface` `website` or `widget`, never `api`.
+- Server-owned fields: `ts` (when the event reached Norse-API) and `consumerId` (from the gateway) are set by Norse-API; values in the body are replaced. Everything else (`sessionId`, `surface`, `utmSource`, ...) is taken from the event: one batch can mix sessions, and `norse-web` is trusted.
+- All or nothing: one event that breaks its contract gives `400` with one `events[i].field: message` per violation, and nothing is recorded. Norse is our code, so a bad event is a bug to see at once.
+- Success: `202` with no body. Each event is logged like the other producers (`logAnalyticsEvent`) until the queue (ISS-2920) exists. That log is at debug level, so with the default `LOG_LEVEL=warn` an accepted event is not kept anywhere until then.
+
+```bash
+npx jest src/analytics/v2/ingest
+```
 
 ## Python writer
 
@@ -66,7 +98,7 @@ The writer (ISS-2923) has no copy of these DTOs. It validates with its own model
 
 ## Norse
 
-Norse (a separate repo) sends the cache-hit `search` event and, in M2, browser events. It keeps its own TypeScript types. A change starts here.
+Norse (a separate repo) sends the cache-hit `search` event and, in M2, browser events, to `POST /analytics/v2/events`. It keeps its own TypeScript types. A change starts here.
 
 ## Add an event or change one
 

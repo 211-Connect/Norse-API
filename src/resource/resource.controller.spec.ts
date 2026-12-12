@@ -8,10 +8,12 @@ import { createUsageMetricsServiceMock } from 'src/metrics/testing/usage-metrics
 import { UsageMetricsService } from 'src/metrics/usage-metrics.service';
 import { ResourceController } from './resource.controller';
 import { ResourceService } from './resource.service';
+import { ResourceFetchEventService } from '../analytics/v2/events/resource-fetch-event.service';
 
 describe('ResourceController', () => {
   let controller: ResourceController;
   let usageMetrics: { recordResourceRequest: jest.Mock };
+  const resourceFetchEvents = { record: jest.fn() };
 
   const resourceServiceMock = {
     findById: jest.fn(),
@@ -39,6 +41,7 @@ describe('ResourceController', () => {
           provide: UsageMetricsService,
           useValue: createUsageMetricsServiceMock(),
         },
+        { provide: ResourceFetchEventService, useValue: resourceFetchEvents },
       ],
     }).compile();
 
@@ -91,5 +94,52 @@ describe('ResourceController', () => {
       { tenantId: 'tenant-1', acceptLanguage: 'es-MX' },
       'error',
     );
+  });
+
+  describe('resource_fetch event', () => {
+    it('records found with the requested id', async () => {
+      resourceServiceMock.findById.mockResolvedValue({ id: 'resource-1' });
+
+      await controller.getResourceById('sal-1', headers, req);
+
+      expect(resourceFetchEvents.record).toHaveBeenCalledTimes(1);
+      expect(resourceFetchEvents.record).toHaveBeenCalledWith(
+        req,
+        'sal-1',
+        'found',
+      );
+    });
+
+    it('records not_found for a 404', async () => {
+      resourceServiceMock.findById.mockRejectedValue(new NotFoundException());
+
+      await expect(
+        controller.getResourceById('sal-1', headers, req),
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(resourceFetchEvents.record).toHaveBeenCalledWith(
+        req,
+        'sal-1',
+        'not_found',
+      );
+    });
+
+    it('is not recorded for a failed lookup', async () => {
+      resourceServiceMock.findById.mockRejectedValue(new Error('mongo down'));
+
+      await expect(
+        controller.getResourceById('sal-1', headers, req),
+      ).rejects.toThrow('mongo down');
+
+      expect(resourceFetchEvents.record).not.toHaveBeenCalled();
+    });
+
+    it('is not recorded for original/:id', async () => {
+      resourceServiceMock.findByOriginalId.mockResolvedValue({ id: 'r-1' });
+
+      await controller.getResourceByOriginalId('orig-1', headers, req);
+
+      expect(resourceFetchEvents.record).not.toHaveBeenCalled();
+    });
   });
 });

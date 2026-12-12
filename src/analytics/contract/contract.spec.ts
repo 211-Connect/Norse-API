@@ -138,7 +138,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     consumerId: 'norse-web',
     surface: 'website',
     widgetId: null,
-    websiteId: '3c1f…',
+    websiteId: '3c1f9a2b-4d5e-4f60-8a7b-9c0d1e2f3a4b',
     utmSource: 'yakima-health-district',
     referrerHost: 'www.google.com',
     apiVersion: 'v2',
@@ -217,7 +217,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     consumerId: 'norse-web',
     surface: 'website',
     widgetId: null,
-    websiteId: '3c1f…',
+    websiteId: '3c1f9a2b-4d5e-4f60-8a7b-9c0d1e2f3a4b',
     utmSource: 'yakima-health-district',
     referrerHost: 'www.google.com',
     apiVersion: 'v2',
@@ -296,7 +296,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     consumerId: 'norse-web',
     surface: 'website',
     widgetId: null,
-    websiteId: '3c1f…',
+    websiteId: '3c1f9a2b-4d5e-4f60-8a7b-9c0d1e2f3a4b',
     utmSource: 'yakima-health-district',
     referrerHost: 'www.google.com',
     apiVersion: 'v2',
@@ -563,6 +563,23 @@ describe('analytics event contract (class-validator)', () => {
       ]);
       const urgency = { value: 'U-9', source: 'caller', state: 'use' };
       expect(isValid(API, { ...v2(), urgency })).toBe(false);
+    });
+
+    it('a context field outside its limits', () => {
+      expect(isValid(API, { ...v2(), websiteId: '3c1f' })).toBe(false);
+      expect(isValid(API, { ...v2(), utmSource: '' })).toBe(false);
+      expect(isValid(API, { ...v2(), utmSource: 'u'.repeat(101) })).toBe(false);
+      expect(isValid(API, { ...v2(), referrerHost: 'h'.repeat(254) })).toBe(
+        false,
+      );
+      expect(isValid(API, { ...v2(), widgetId: 'w'.repeat(129) })).toBe(false);
+      expect(isValid(API, { ...v2(), utmSource: 'u'.repeat(100) })).toBe(true);
+    });
+
+    it('surface api on a cache-hit search', () => {
+      expect(isValid(CACHE, { ...cache(), surface: 'api' })).toBe(false);
+      expect(isValid(CACHE, { ...cache(), surface: 'widget' })).toBe(true);
+      expect(isValid(API, { ...v2(), surface: 'api' })).toBe(true);
     });
 
     it('a refinementType or botVerdict outside its list', () => {
