@@ -123,7 +123,8 @@ The fetch-based calls below has an explicit timeout so slow downstreams surface 
 | Dependency / operation       | Timeout                            |
 | ---------------------------- | ---------------------------------- |
 | `ml_broker`                  | 10s                                |
-| `embedding`                  | 10s                                |
+| `embedding` `embed`          | 10s                                |
+| `embedding` `embed_local`    | 1s (`EMBEDDING_LOCAL_TIMEOUT_MS`)  |
 | `cms`                        | 10s                                |
 | `umami` analytics fetch/send | 60s (`ANALYTICS_FETCH_TIMEOUT_MS`) |
 
