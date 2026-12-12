@@ -84,6 +84,25 @@ export default () => ({
       false,
     ),
   },
+  // Lineage resolution (ADR 0039, docs/internal-lineage.md). Snowflake: key-pair in
+  // production (SNOWFLAKE_PRIVATE_KEY, PEM or base64); a password only for local runs.
+  lineage: {
+    snowflake: {
+      account: process.env.SNOWFLAKE_ACCOUNT || '',
+      username: process.env.SNOWFLAKE_USERNAME || '',
+      privateKey: process.env.SNOWFLAKE_PRIVATE_KEY || '',
+      privateKeyPassphrase: process.env.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE || '',
+      password: process.env.SNOWFLAKE_PASSWORD || '',
+      role: process.env.SNOWFLAKE_ROLE || '',
+      warehouse: process.env.SNOWFLAKE_WAREHOUSE || '',
+    },
+    // Gateway external ids allowed to call the lineage routes (ISS-3025 replaces this).
+    allowedCallers: (process.env.LINEAGE_ALLOWED_CALLERS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    eventsDatabase: process.env.LINEAGE_EVENTS_DATABASE || 'openlineage',
+  },
   permissionsSideChannelUrl:
     process.env.PERMISSIONS_SIDECHANNEL_BASE_URL || 'http://unkey-auth:8081',
 });
