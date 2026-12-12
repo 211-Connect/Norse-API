@@ -745,6 +745,28 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(tracked.degraded).toBe(true);
     });
 
+    it('a document the crisis_p read did not return is not pinned, not ranked as 1', async () => {
+      const normal = await run({ crisisPins: pins() });
+      const unread = normal.crisisPinned![0];
+      const searchSpy = jest.spyOn(
+        (service as any).elasticsearchService,
+        'search',
+      );
+      const original = searchSpy.getMockImplementation();
+      searchSpy.mockImplementation(async (req: any) => {
+        const res = await (original as any)?.(req);
+        if (isPoolRead(req)) {
+          return {
+            hits: { hits: res.hits.hits.filter((h: any) => h._id !== unread) },
+          };
+        }
+        return res;
+      });
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisPinned).not.toContain(unread);
+      expect(result.crisisPinned?.length).toBeGreaterThan(0);
+    });
+
     it('a document with no crisis_p counts as 1 and keeps its fused place', async () => {
       poolCrisisP = { n1: 0.9, a: 0.5, b: undefined, c: 0.1, d: 0.8 };
       const result = await run({ crisisPins: pins() });
