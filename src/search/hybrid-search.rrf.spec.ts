@@ -76,7 +76,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let requests: any[];
   let mode: Mode;
   let enabled: string | undefined;
-  let proximityMeters: Record<string, number> | undefined;
+  let proximityMeters: Record<string, number | string> | undefined;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
   let overrides: {
@@ -497,6 +497,26 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     it('NF10. distance sort, an unreadable distance value: no nearby, never none', async () => {
       proximityMeters = { a: NaN, b: NaN, c: NaN, d: NaN };
       expect((await nearest()).nearby).toBeUndefined();
+    });
+
+    it('NF13. distance sort, a service with no point (sort value "Infinity"): nearby from the others', async () => {
+      proximityMeters = {
+        a: 2 * MILE,
+        b: 'Infinity',
+        c: 3 * MILE,
+        d: 4 * MILE,
+      };
+      expect((await nearest()).nearby).toBe('some');
+    });
+
+    it('NF14. distance sort, no kept service has a point: nearby is none', async () => {
+      proximityMeters = {
+        a: 'Infinity',
+        b: 'Infinity',
+        c: 'Infinity',
+        d: 'Infinity',
+      };
+      expect((await nearest()).nearby).toBe('none');
     });
 
     const HEALTHY_DEGRADED_NOTES = 1;
