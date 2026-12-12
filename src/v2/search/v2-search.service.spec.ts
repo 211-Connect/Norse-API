@@ -4778,6 +4778,22 @@ describe('V2SearchService need tabs (tabs=need)', () => {
   const tabCalls = (searchHybrid: jest.Mock) =>
     searchHybrid.mock.calls.slice(1).map((c) => c[0]);
 
+  it('a weak match with no pick sends no tab call and no need_tabs', async () => {
+    const weak = jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
+    const search = jest.fn().mockResolvedValue({
+      ...hybridResponse({ value: 3 }),
+      judges: { keyword_top: 0.4, vector_top: 0.3 },
+    });
+    const { service, searchHybrid } = build({ classify: weak, search });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'blorptastic zzz', tabs: 'need' } as never),
+    });
+    expect(res.weak_match).toBe(true);
+    expect(tabCalls(searchHybrid).filter((c) => c.memberNeeds)).toHaveLength(0);
+    expect(res).not.toHaveProperty('need_tabs');
+  });
+
   it('sends no tab call and no need_tabs without tabs=need', async () => {
     const { service, searchHybrid } = build({
       classify: classify(),

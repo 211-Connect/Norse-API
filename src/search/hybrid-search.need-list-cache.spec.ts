@@ -1,9 +1,12 @@
+import { CUTOFFS } from '../v2/rules/config';
 import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from '../v2/search/v2-answer-cache';
 import {
   NEED_LIST_TTL_MS,
   hasLabelWeight,
+  HybridSearchService,
   needListCacheKey,
   packNeedList,
+  strongIdsOf,
   unpackNeedList,
 } from './hybrid-search.service';
 
@@ -58,17 +61,101 @@ describe('need list cache', () => {
 
   it('the key changes with the index, the filters and the dedupe flag', () => {
     const q = { bool: { filter: [{ term: { tenant_id: 't' } }] } };
-    const base = needListCacheKey('idx1', q, false);
-    expect(needListCacheKey('idx1', q, false)).toBe(base);
-    expect(needListCacheKey('idx2', q, false)).not.toBe(base);
-    expect(needListCacheKey('idx1', q, true)).not.toBe(base);
+    const base = needListCacheKey('idx1', q, false, []);
+    expect(needListCacheKey('idx1', q, false, [])).toBe(base);
+    expect(needListCacheKey('idx2', q, false, [])).not.toBe(base);
+    expect(needListCacheKey('idx1', q, true, [])).not.toBe(base);
     expect(
       needListCacheKey(
         'idx1',
         { bool: { filter: [{ term: { tenant_id: 'u' } }] } },
         false,
+        [],
       ),
     ).not.toBe(base);
+  });
+});
+
+describe('need list key', () => {
+  const q = { bool: { filter: [{ term: { tenant_id: 't' } }] } };
+  const terms = (picked: boolean, tier: 'tier1' | 'tier2' = 'tier2') => [
+    { code: 'N-HOU-01', tier, score: 1, picked },
+  ];
+
+  it('the key changes with the tier and the picked flag of the need terms', () => {
+    const base = needListCacheKey('idx1', q, false, terms(true));
+    expect(needListCacheKey('idx1', q, false, terms(true))).toBe(base);
+    expect(needListCacheKey('idx1', q, false, terms(false))).not.toBe(base);
+    expect(needListCacheKey('idx1', q, false, terms(true, 'tier1'))).not.toBe(
+      base,
+    );
+  });
+
+  it('the key changes with the need tag cutoffs', () => {
+    const before = needListCacheKey('idx1', q, false, terms(true));
+    const label = CUTOFFS.needTags.label;
+    try {
+      CUTOFFS.needTags.label = label - 0.1;
+      expect(needListCacheKey('idx1', q, false, terms(true))).not.toBe(before);
+    } finally {
+      CUTOFFS.needTags.label = label;
+    }
+  });
+});
+
+describe('strongIdsOf', () => {
+  it('reads the strong ids of a complete need list', () => {
+    expect(strongIdsOf(list())).toEqual(['a']);
+  });
+
+  it('a missing, partial or strong-less need list has no strong ids (an empty tab)', () => {
+    expect(strongIdsOf(undefined)).toEqual([]);
+    expect(strongIdsOf({ ...list(), partial: true })).toEqual([]);
+    const { strong: _strong, ...plain } = list();
+    void _strong;
+    expect(strongIdsOf(plain)).toEqual([]);
+  });
+});
+
+describe('need list cache scope', () => {
+  const terms = [
+    { code: 'N-HOU-01', tier: 'tier2' as const, score: 1, picked: true },
+  ];
+  const q = { bool: { filter: [] } };
+  const build = () => {
+    const getMany = jest.fn().mockResolvedValue([undefined]);
+    const setMany = jest.fn().mockResolvedValue(undefined);
+    const fetchRankedList = jest.fn().mockResolvedValue(list());
+    const service = Object.create(HybridSearchService.prototype) as never as {
+      runRankedList: (...a: unknown[]) => Promise<unknown>;
+    };
+    Object.assign(service, {
+      requestCacheService: { getMany, setMany },
+      fetchRankedList,
+    });
+    return { service, getMany, setMany, fetchRankedList };
+  };
+  const args = { index: 'idx1', preference: 'p' };
+
+  it('the main search need list never reads or writes the cache', async () => {
+    const { service, getMany, setMany, fetchRankedList } = build();
+    await service.runRankedList(args, 'hybrid_rrf_need', q, false, terms);
+    expect(getMany).not.toHaveBeenCalled();
+    expect(setMany).not.toHaveBeenCalled();
+    expect(fetchRankedList).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tab call need list reads and writes the cache', async () => {
+    const { service, getMany, setMany } = build();
+    await service.runRankedList(
+      { ...args, cacheNeedList: true },
+      'hybrid_rrf_need',
+      q,
+      false,
+      terms,
+    );
+    expect(getMany).toHaveBeenCalledTimes(1);
+    expect(setMany).toHaveBeenCalledTimes(1);
   });
 });
 

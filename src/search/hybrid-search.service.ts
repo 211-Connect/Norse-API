@@ -826,10 +826,24 @@ export const needListCacheKey = (
   index: string,
   query: QueryDslQueryContainer,
   dedupe: boolean,
+  needTerms: NeedScore[],
 ): string =>
   `needlist:v2:${createHash('sha256')
-    .update(JSON.stringify([index, RRF_LIST_SIZE, dedupe, query]))
+    .update(
+      JSON.stringify([
+        index,
+        RRF_LIST_SIZE,
+        dedupe,
+        query,
+        needTerms.map(({ code, tier, picked }) => [code, tier, !!picked]),
+        CUTOFFS.needTags,
+      ]),
+    )
     .digest('hex')}`;
+
+/** The ids a tab keeps. A need list that is missing or partial keeps none: the tab is empty, never every member. */
+export const strongIdsOf = (list: RankedList | undefined): string[] =>
+  list && !list.partial && list.strong ? list.strong : [];
 
 // At most this many per-word rarity entries per process; the oldest go first.
 export const MAX_WORD_RARITY_CACHE_ENTRIES = 20000;
@@ -2071,7 +2085,7 @@ export class HybridSearchService {
           strictDistance: nearestStrict,
           fusionPlanFor: options.fusionPlanFor,
           crisisPins: crisisPromise,
-          ...(options.memberStrong && { strongOut }),
+          ...(options.memberStrong && { strongOut, cacheNeedList: true }),
           ...(!queryStr.trim() && {
             browse: {
               query: this.buildHybridScoredQuery({
@@ -2871,23 +2885,30 @@ export class HybridSearchService {
   }
 
   private runRankedList(
-    args: { index: string; preference: string; dedupe?: boolean },
+    args: {
+      index: string;
+      preference: string;
+      dedupe?: boolean;
+      cacheNeedList?: boolean;
+    },
     name: string,
     query: QueryDslQueryContainer,
     names = false,
     needTerms?: NeedScore[],
     sort?: Sort,
   ): Promise<RankedList> {
-    if (!needTerms || sort) {
+    if (!needTerms || sort || !args.cacheNeedList) {
       return this.fetchRankedList(args, name, query, names, needTerms, sort);
     }
     return this.cachedNeedList(args, name, query, needTerms);
   }
 
   /**
-   * A need list reads no text: its filters and need codes decide it, so it is
-   * stored for an hour under a hash of the index name and the whole query. A
-   * partial list is never stored; a Redis failure is a miss.
+   * Need tab calls only. A need list reads no text: its filters and need
+   * codes decide it, so it is stored for as long as a cached answer (5
+   * minutes) under a hash of the index name, the whole query, the need terms
+   * and the need tag cutoffs. A partial list is never stored; a Redis failure
+   * is a miss.
    */
   private async cachedNeedList(
     args: { index: string; preference: string; dedupe?: boolean },
@@ -2895,7 +2916,12 @@ export class HybridSearchService {
     query: QueryDslQueryContainer,
     needTerms: NeedScore[],
   ): Promise<RankedList> {
-    const key = needListCacheKey(args.index, query, args.dedupe === true);
+    const key = needListCacheKey(
+      args.index,
+      query,
+      args.dedupe === true,
+      needTerms,
+    );
     const [stored] = await this.requestCacheService.getMany<unknown>([key]);
     const hit = unpackNeedList(stored);
     if (hit) return hit;
@@ -3051,6 +3077,7 @@ export class HybridSearchService {
     crisisPins: Promise<string[] | null>;
     browse?: { query: QueryDslQueryContainer; sort: Sort };
     strongOut?: { ids?: string[] };
+    cacheNeedList?: boolean;
   }): Promise<{
     plan?: FusionPlan;
     ids?: string[];
@@ -3153,9 +3180,8 @@ export class HybridSearchService {
         eligibilityById,
       );
       if (args.strongOut) {
-        if (rawNeedList && !rawNeedList.partial && rawNeedList.strong) {
-          args.strongOut.ids = rawNeedList.strong;
-        } else {
+        args.strongOut.ids = strongIdsOf(rawNeedList);
+        if (!rawNeedList || rawNeedList.partial || !rawNeedList.strong) {
           noteDegraded();
         }
       }
@@ -3337,8 +3363,7 @@ export class HybridSearchService {
               });
             ordered = nearer(keptScored);
             claimOrder =
-              claimOrder &&
-              nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
+              claimOrder && nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
           } else {
             const proximityIds = proximity.map((p) => p.id);
             const nearer = (
