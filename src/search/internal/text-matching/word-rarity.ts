@@ -64,3 +64,49 @@ export function splitCandidates(word: string): string[] {
   }
   return out;
 }
+
+export const SPELL_FIELDS = ['name.clean', 'organization.name.clean'];
+export const SPELL_WIDE_FIELDS = [
+  'name',
+  'description',
+  'service.description',
+  'organization.description',
+  'summary',
+];
+export const SPELL_MIN_WORD = 5;
+const SPELL_MIN_FREQ = 20;
+const SPELL_TENANT_RATIO = 10;
+const SPELL_INDEX_RATIO = 100;
+
+export function isSpellCandidate(word: string, lang: string): boolean {
+  return lang === 'en' && word.length >= SPELL_MIN_WORD && !/\d/.test(word);
+}
+
+export function pickCorrection(args: {
+  word: string;
+  tenantDocs: number;
+  indexDocs: number;
+  options: { text: string; freq: number }[];
+  lang: string;
+}): string | null {
+  const { word, tenantDocs, indexDocs, options, lang } = args;
+  const minFreq = Math.max(
+    SPELL_MIN_FREQ,
+    SPELL_TENANT_RATIO * tenantDocs,
+    SPELL_INDEX_RATIO * indexDocs,
+  );
+  const functionWords = functionWordsFor(lang);
+  const best = options
+    .filter((o) => o.freq >= minFreq && !functionWords?.has(o.text))
+    .sort((a, b) => b.freq - a.freq)[0];
+  return best && !best.text.startsWith(word) ? best.text : null;
+}
+
+export function applyCorrections(
+  text: string,
+  corrections: Record<string, string>,
+): string {
+  return text.replace(/[\p{L}\p{M}]+/gu, (word) => {
+    return corrections[word.toLowerCase()] ?? word;
+  });
+}

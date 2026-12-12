@@ -35,6 +35,7 @@ export const V2_URGENCY_CODES = [
 ] as const;
 export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
+export const V2_AUTOCORRECT_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
@@ -240,6 +241,16 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_TOWN_VALUES)
   town?: (typeof V2_TOWN_VALUES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_AUTOCORRECT_VALUES,
+    default: 'auto',
+    description:
+      '`off` searches the words as typed. `auto` may put a rare word right (`corrected_query` in the response).',
+  })
+  @IsOptional()
+  @IsIn(V2_AUTOCORRECT_VALUES)
+  autocorrect?: (typeof V2_AUTOCORRECT_VALUES)[number];
 
   @ApiPropertyOptional({
     enum: V2_GROUP_BY_VALUES,

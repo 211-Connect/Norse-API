@@ -91,6 +91,8 @@ import {
 import { RelevanceCutoffDto } from './dto/search-response.dto';
 import {
   fuzzyFallbackFor,
+  FUZZY_PREFIX_LENGTH,
+  TYPO_GATE_MAX_DOCS,
   needsTypoClauses,
 } from './internal/text-matching/fuzzy-match';
 import { stripEnrichment } from './internal/enrichment-fields';
@@ -106,6 +108,11 @@ import {
   adjacentJoins,
   splitCandidates,
   WORD_RARITY_FIELDS,
+  isSpellCandidate,
+  pickCorrection,
+  SPELL_FIELDS,
+  SPELL_MIN_WORD,
+  SPELL_WIDE_FIELDS,
 } from './internal/text-matching/word-rarity';
 import { assertQueryLength, describeQueryForLog } from './internal/query-log';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
@@ -693,6 +700,8 @@ type WordRarity = {
   unknown: string[];
   /** Tenant documents per content word. */
   docs: Record<string, number>;
+  /** Rare words that the index spells another way. */
+  corrections?: Record<string, string>;
 } | null;
 
 /** What one word contributes: its idf and its best split, if any. Cached per word. */
@@ -701,6 +710,8 @@ type WordRarityEntry = {
   /** Tenant documents that match the word (general recall fields). */
   docs: number;
   split: { phrase: string; idf: number } | null;
+  /** Absent on an entry that was never checked. */
+  correction?: string | null;
 };
 
 const MAX_SPLIT_BUCKETS = 60;
@@ -3282,7 +3293,8 @@ export class HybridSearchService {
         if (
           hit &&
           typeof hit.idf === 'number' &&
-          typeof hit.docs === 'number'
+          typeof hit.docs === 'number' &&
+          (hit.correction !== undefined || !isSpellCandidate(w, lang))
         ) {
           entries.set(w, hit);
         } else missing.push(w);
@@ -3295,6 +3307,7 @@ export class HybridSearchService {
           tenantId,
           missing,
           preference,
+          lang,
         );
         const toCache: Record<string, WordRarityEntry> = {};
         for (const [w, probe] of probed) {
@@ -3315,6 +3328,7 @@ export class HybridSearchService {
         typoClauses: true,
         unknown: [],
         docs: {},
+        corrections: {},
       };
       const docs: number[] = [];
       for (const w of words) {
@@ -3323,6 +3337,7 @@ export class HybridSearchService {
         rarity.docs[w] = entry.docs;
         if (entry.docs === 0) rarity.unknown.push(w);
         rarity.words[w] = entry.idf;
+        if (entry.correction) rarity.corrections![w] = entry.correction;
         if (entry.split) rarity.splits.push({ word: w, ...entry.split });
       }
       rarity.typoClauses = needsTypoClauses(docs, words.length);
@@ -3361,6 +3376,7 @@ export class HybridSearchService {
     tenantId: string,
     words: string[],
     preference: string,
+    lang: string,
   ): Promise<Map<string, { entry: WordRarityEntry; complete: boolean }>> {
     const buckets: Record<string, QueryDslQueryContainer> = {};
     words.forEach((w, i) => {
@@ -3432,6 +3448,19 @@ export class HybridSearchService {
     }
 
     const partial = isPartialElasticsearchResult(response);
+    const corrections = await this.probeSpelling(
+      index,
+      new Map(
+        words
+          .map((w, i) => [w, counts[`c${i}`]?.doc_count as number] as const)
+          .filter(
+            ([w, docs]) =>
+              isSpellCandidate(w, lang) && docs <= TYPO_GATE_MAX_DOCS,
+          ),
+      ),
+      preference,
+      lang,
+    );
     const out = new Map<
       string,
       { entry: WordRarityEntry; complete: boolean }
@@ -3457,6 +3486,7 @@ export class HybridSearchService {
         }
       });
       const top = best as { phrase: string; df: number } | null;
+      const correction = corrections.has(w) ? corrections.get(w) : null;
       out.set(w, {
         entry: {
           idf: idf(n, df),
@@ -3465,11 +3495,118 @@ export class HybridSearchService {
             top && top.df > df && top.df > 0
               ? { phrase: top.phrase, idf: idf(n, top.df) }
               : null,
+          ...(correction !== undefined && { correction }),
         },
-        complete: complete[i] && !partial,
+        complete: complete[i] && !partial && correction !== undefined,
       });
     });
     return out;
+  }
+
+  /**
+   * One more request, only for words the tenant barely has: what the index
+   * calls them, and how common the typed word is in the whole index. A word
+   * maps to `undefined` when the index gave no answer: it is not checked.
+   */
+  private async probeSpelling(
+    index: string,
+    tenantDocs: Map<string, number>,
+    preference: string,
+    lang: string,
+  ): Promise<Map<string, string | null | undefined>> {
+    const words = [...tenantDocs.keys()];
+    const out = new Map<string, string | null | undefined>(
+      words.map((w) => [w, undefined]),
+    );
+    if (words.length === 0) return out;
+    const counts: Record<string, QueryDslQueryContainer> = {};
+    const suggest: Record<string, any> = {};
+    words.forEach((w, i) => {
+      counts[`g${i}`] = {
+        multi_match: { query: w, fields: SPELL_WIDE_FIELDS },
+      };
+      SPELL_FIELDS.forEach((field, j) => {
+        suggest[`x${i}_${j}`] = {
+          text: w,
+          term: {
+            field,
+            suggest_mode: 'always',
+            prefix_length: FUZZY_PREFIX_LENGTH,
+            min_word_length: SPELL_MIN_WORD,
+            max_edits: 1,
+            size: 8,
+          },
+        };
+      });
+    });
+
+    try {
+      const response: any = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_spelling',
+        () =>
+          this.elasticsearchService.search({
+            index,
+            preference,
+            size: 0,
+            aggs: { i: { filters: { filters: counts } } },
+            suggest,
+          }),
+      );
+      words.forEach((w, i) => {
+        const indexDocs = response.aggregations?.i?.buckets?.[`g${i}`];
+        const answers = SPELL_FIELDS.map(
+          (_f, j) => response.suggest?.[`x${i}_${j}`]?.[0]?.options,
+        );
+        if (!indexDocs || answers.some((options) => !options)) return;
+        out.set(
+          w,
+          pickCorrection({
+            word: w,
+            tenantDocs: tenantDocs.get(w)!,
+            indexDocs: indexDocs.doc_count,
+            options: answers.flat(),
+            lang,
+          }),
+        );
+      });
+    } catch (error) {
+      this.logger.warn(`Spelling lookup failed: ${(error as Error).message}`);
+    }
+    if ([...out.values()].includes(undefined)) noteDegraded();
+    return out;
+  }
+
+  /**
+   * The words of `text` that the index spells another way, with their spelling.
+   * Reads the word counts of the early stage when one runs. Never rejects.
+   */
+  async spellingOf(
+    headers: HeadersDto,
+    text: string,
+    early?: EarlyRetrieval,
+  ): Promise<Record<string, string>> {
+    try {
+      if (early) {
+        const stage1 = (await early.stage) as Awaited<
+          ReturnType<typeof this.runClassifyIndependentStage>
+        >;
+        return stage1.wordRarity?.corrections ?? {};
+      }
+      const tenantId = headers['x-tenant-id'];
+      const lang = headers['accept-language'] || 'en';
+      const rarity = await this.getWordRarity(
+        await this.resolveHybridIndex(tenantId, lang),
+        tenantId,
+        lang,
+        text,
+        shardPreference('hybrid', text),
+      );
+      return rarity?.corrections ?? {};
+    } catch {
+      noteDegraded();
+      return {};
+    }
   }
 
   /**

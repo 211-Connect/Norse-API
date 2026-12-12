@@ -54,14 +54,17 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   let service: HybridSearchService;
   let requests: any[];
   let rarityRequests: any[];
+  let spellRequests: any[];
   let docsByWord: Record<string, number>;
   let rarityFails: boolean;
+  let suggestions: Record<string, { text: string; freq: number }[]> | undefined;
   let cacheStore: Map<string, unknown>;
   let setManyCalls: Record<string, unknown>[];
 
   const build = async () => {
     requests = [];
     rarityRequests = [];
+    spellRequests = [];
     setManyCalls = [];
     cacheStore = new Map();
     const esSearch = jest.fn((req: any) => {
@@ -86,6 +89,29 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
         return Promise.resolve({
           hits: { total: { value: 1000, relation: 'eq' }, hits: [] },
           aggregations: { df: { buckets } },
+        });
+      }
+      if (req.suggest) {
+        spellRequests.push(req);
+        return Promise.resolve({
+          aggregations: {
+            i: {
+              buckets: Object.fromEntries(
+                Object.keys(req.aggs.i.filters.filters).map((k) => [
+                  k,
+                  { doc_count: 0 },
+                ]),
+              ),
+            },
+          },
+          ...(suggestions && {
+            suggest: Object.fromEntries(
+              Object.entries<any>(req.suggest).map(([k, v]) => [
+                k,
+                [{ options: suggestions![v.text] ?? [] }],
+              ]),
+            ),
+          }),
         });
       }
       requests.push(req);
@@ -162,6 +188,7 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   beforeEach(async () => {
     docsByWord = {};
     rarityFails = false;
+    suggestions = { homless: [{ text: 'homeless', freq: 5221 }] };
     await build();
   });
 
@@ -281,5 +308,35 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     const tail = (list: any[]) =>
       JSON.stringify(list.slice(list.findIndex((c) => c.multi_match)));
     expect(tail(gated)).toBe(tail(without));
+  });
+
+  const spelling = (text: string) => service.spellingOf(headers, text);
+
+  it('corrects a word the tenant barely has to the word the index uses', async () => {
+    docsByWord = { homless: 0, help: 900 };
+    expect(await spelling('homless help')).toEqual({ homless: 'homeless' });
+  });
+
+  it('asks for no suggestion for a short word and corrects no common word', async () => {
+    docsByWord = { food: 0, homless: 900 };
+    expect(await spelling('food homless')).toEqual({});
+    expect(spellRequests).toEqual([]);
+  });
+
+  it('probes again for a cached word that was never checked', async () => {
+    docsByWord = { homless: 0 };
+    cacheStore.set(wordRarityCacheKey('tenant-a', 'en', 'homless'), {
+      idf: 1,
+      docs: 0,
+      split: null,
+    });
+    expect(await spelling('homless')).toEqual({ homless: 'homeless' });
+  });
+
+  it('does not cache a word when the suggester answers nothing', async () => {
+    docsByWord = { homless: 0 };
+    suggestions = undefined;
+    expect(await spelling('homless')).toEqual({});
+    expect(setManyCalls.flatMap((e) => Object.keys(e))).toEqual([]);
   });
 });
