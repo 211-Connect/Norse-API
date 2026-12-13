@@ -5,6 +5,7 @@ import {
 } from './lineage-lanes';
 
 const limits = (over: Partial<LaneLimits> = {}): LaneLimits => ({
+  requests: { interactive: 2, bulk: 1 },
   slots: 1,
   queue: { interactive: 5, bulk: 5 },
   maxWaitMs: 1_000,
@@ -20,6 +21,36 @@ function gate() {
 }
 
 describe('LineageLanes', () => {
+  describe('admit', () => {
+    it('refuses a request at once when its lane already runs its limit, and leaves the other lane open', async () => {
+      const lanes = new LineageLanes(limits());
+      const g = gate();
+      const first = lanes.admit('bulk', () => g.opened);
+      await expect(lanes.admit('bulk', async () => 'x')).rejects.toEqual(
+        expect.objectContaining({ lane: 'bulk', retryAfterSeconds: 7 }),
+      );
+      await expect(lanes.admit('interactive', async () => 'ran')).resolves.toBe(
+        'ran',
+      );
+      expect(lanes.running()).toEqual({ interactive: 0, bulk: 1 });
+      g.open();
+      await first;
+      await expect(lanes.admit('bulk', async () => 'next')).resolves.toBe(
+        'next',
+      );
+    });
+
+    it('frees the request when it fails', async () => {
+      const lanes = new LineageLanes(limits());
+      await expect(
+        lanes.admit('bulk', async () => {
+          throw new Error('snowflake said no');
+        }),
+      ).rejects.toThrow('snowflake said no');
+      expect(lanes.running()).toEqual({ interactive: 0, bulk: 0 });
+    });
+  });
+
   it('runs at most `slots` queries at once', async () => {
     const lanes = new LineageLanes(limits({ slots: 2 }));
     const g = gate();

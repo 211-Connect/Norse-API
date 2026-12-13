@@ -32,6 +32,7 @@ async function appWith(
 }
 
 const LIMITS: LaneLimits = {
+  requests: { interactive: 4, bulk: 1 },
   slots: 4,
   queue: { interactive: 50, bulk: 100 },
   maxWaitMs: 20_000,
@@ -219,9 +220,9 @@ describe('POST /internal/lineage/provenance', () => {
   it.each([
     ['no cells', { cells: [] }],
     [
-      'over 1,000 cells',
+      'over 50 cells',
       {
-        cells: Array.from({ length: 1001 }, (_, i) => cell({ key: String(i) })),
+        cells: Array.from({ length: 51 }, (_, i) => cell({ key: String(i) })),
       },
     ],
     [
@@ -342,6 +343,55 @@ describe('POST /internal/lineage/provenance', () => {
       .set('x-lineage-lane', 'urgent')
       .send({ cells: [cell()] })
       .expect(400);
+  });
+
+  it('answers 50 cells, the most a request may hold', async () => {
+    app = await appWith();
+    const res = await request(app.getHttpServer())
+      .post('/internal/lineage/provenance')
+      .set('x-internal-api-key', KEY)
+      .send({
+        cells: Array.from({ length: 50 }, (_, i) => cell({ key: String(i) })),
+      })
+      .expect(200);
+    expect(res.body.results).toHaveLength(50);
+  });
+
+  it('is a 429 for a second bulk request while one runs, and still answers interactive', async () => {
+    const sources = fixtureSources(loadFixture());
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const stagingRow = sources.warehouse.stagingRow.bind(sources.warehouse);
+    let holdNext = true;
+    sources.warehouse.stagingRow = async (...args) => {
+      if (holdNext) {
+        holdNext = false;
+        await gate;
+      }
+      return stagingRow(...args);
+    };
+    app = await appWithSources(sources);
+    const post = () =>
+      request(app.getHttpServer())
+        .post('/internal/lineage/provenance')
+        .set('x-internal-api-key', KEY);
+    const running = post()
+      .send({ cells: [cell()] })
+      .then((r) => r);
+    while (holdNext) await new Promise((r) => setTimeout(r, 5));
+    const second = await post()
+      .send({ cells: [cell({ shownValue: 'other' })] })
+      .expect(429);
+    expect(second.headers['retry-after']).toBe('10');
+    await post()
+      .set('x-lineage-lane', 'interactive')
+      .send({ cells: [cell({ shownValue: 'interactive' })] })
+      .expect(200);
+    release();
+    expect((await running).status).toBe(200);
+    await post()
+      .send({ cells: [cell({ shownValue: 'after' })] })
+      .expect(200);
   });
 
   it('is a 429 with Retry-After when the lane is full, never a refusal', async () => {

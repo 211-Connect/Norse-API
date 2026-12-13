@@ -13,7 +13,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-export const MAX_CELLS = 1000;
+/**
+ * Cells per request. Cells are evaluated one by one (about 0.13 s each on dev, 2026-12-13), so
+ * 50 cells take about 7 s; ISS-2999 makes batches set-based and raises this.
+ */
+export const MAX_CELLS = 50;
 
 export class RecordRefDto {
   @ApiProperty({

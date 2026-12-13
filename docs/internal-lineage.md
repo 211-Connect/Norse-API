@@ -29,7 +29,8 @@ epoch is the ETag: send `If-None-Match` and an unchanged writer answers 304.
 
 ## Request and response
 
-1 to 1,000 cells; a single lookup is a batch of one. Body limit 2 MB. Each cell: `key`,
+1 to 50 cells; a single lookup is a batch of one. Body limit 2 MB. Send a caller's batches one
+after another, not at once: see *Load limits* below. Each cell: `key`,
 `resourceWriterId`, `entityType`, `record: {space: staging | search, id}`, an upper-case app
 `field`, optional `path` inside an object field, `shownValue` (`string | null`).
 
@@ -41,10 +42,10 @@ Each result, in request order: `key`, `epoch` (the writer run whose row lineage 
 | Status | Meaning |
 | --- | --- |
 | 200 | Every cell is a fact the caller may store. |
-| 400 | A caller's mistake: unknown Resource Writer, malformed cell, over 1,000 cells. |
+| 400 | A caller's mistake: unknown Resource Writer, malformed cell, over 50 cells. |
 | 401 | No internal key, or a wrong one. |
-| 429 | Lineage unavailable: the caller's lane is full. `Retry-After` says when to retry; never store. Cells answered before it are cached, so the retry is cheap. |
-| 503 | Lineage unavailable for the whole request (a source could not be read, or a table is not visible to the reader's role). Retry; never store. |
+| 429 | Lineage unavailable: the caller's lane is busy (already running its limit of requests, or its queue is full). `Retry-After` says when to retry; never store. Cells answered before it are cached, so the retry is cheap. |
+| 503 | Lineage unavailable for the whole request (a source could not be read, a table is not visible to the reader's role, or the work passed its deadline). Retry; never store. |
 
 The 17 refusal reasons and the five that settle are in `src/lineage/internal/lineage.types.ts`.
 
@@ -94,7 +95,31 @@ copy steps (trim, '' as NULL), in the same form as dagster's `values_match`.
   size). A freed slot goes to the oldest interactive query, then the oldest bulk one. A query
   that finds its lane's queue full, or waits longer than `LINEAGE_QUEUE_WAIT_MS`, makes the
   whole request a 429. Lanes are per pod. Mongo reads are not gated.
+- **Redis slow** is Redis down: a read or write with no answer in 1 s is skipped.
 - Metrics: `norse_cache_requests_total{cache="lineage-epoch"|"lineage-redis"}`.
+
+## Load limits
+
+Measured on dev on 2026-12-13, with cells evaluated one by one (until ISS-2999): about 0.13 s
+per cell, so 50 cells take about 7 s and 100 about 13.5 s. Throughput per pod is fixed (about 7
+cells a second with 4 Snowflake connections), and concurrent requests share it evenly: two
+50-cell batches at once took about 15 s each, and four at once all passed the gateway's timeout,
+none answered. The limits below keep that from happening.
+
+- **Batch size:** at most 50 cells (`MAX_CELLS`). ISS-2999 raises it.
+- **Requests per lane:** a pod runs at most `LINEAGE_BULK_REQUESTS` (1) bulk and
+  `LINEAGE_INTERACTIVE_REQUESTS` (4) interactive provenance requests at once. One more is a
+  429 with `Retry-After` at once, with no queue, so a caller waits instead of slowing down the
+  request already running. Field Lineage is not limited this way.
+- **Slot wait:** `LINEAGE_QUEUE_WAIT_MS` (5 s), well under the gateway timeout, so the 429 reaches
+  the caller.
+- **Deadline:** shared work (a cell, an epoch, Field Lineage) that runs past
+  `LINEAGE_WORK_DEADLINE_MS` (30 s) answers Lineage Unavailable (503) to everyone waiting on it,
+  and is forgotten, so a retry starts fresh instead of joining stuck work. A caller that gives up
+  does not stop Norse-API's work; the deadline does.
+- **Mongo:** every lineage read carries `maxTimeMS` 10 s.
+- **Gateway:** the `/norse-api/internal/lineage` route has a 60 s request timeout (charts,
+  `gateway.slowPaths`); every other Norse-API path keeps Envoy's 15 s default.
 
 ## Tests
 

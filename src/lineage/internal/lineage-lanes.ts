@@ -8,6 +8,11 @@ import type { LineageWarehouse } from './lineage.ports';
  * of slots; a freed slot goes to the oldest interactive query first, then the oldest bulk query.
  * Lanes are per process, so each Norse-API pod has its own.
  *
+ * Before any of that, a whole provenance request must be admitted: each lane runs at most
+ * `requests` of them at once per process, and another is refused at once (measured on dev
+ * 2026-12-13: concurrent batches share a fixed throughput, so past it they all slow down
+ * together and all miss the gateway's timeout; refusing early keeps the ones admitted fast).
+ *
  * A query that finds its lane's queue full, or waits longer than the limit, is
  * LineageSaturatedError: a 429 for the whole request with Retry-After, which callers treat as
  * Lineage Unavailable (never stored). Cells answered before it are already cached, so the retry
@@ -20,6 +25,8 @@ export type LineageLane = (typeof LINEAGE_LANES)[number];
 export const LINEAGE_LANE_HEADER = 'x-lineage-lane';
 
 export interface LaneLimits {
+  /** Whole provenance requests running at once, per lane; one more is refused at once. */
+  requests: Record<LineageLane, number>;
   /** Snowflake queries in flight at once (the connection pool's size). */
   slots: number;
   /** Queries allowed to wait, per lane. */
@@ -53,7 +60,33 @@ export class LineageLanes {
     bulk: [],
   };
 
+  private readonly admitted: Record<LineageLane, number> = {
+    interactive: 0,
+    bulk: 0,
+  };
+
   constructor(readonly limits: LaneLimits) {}
+
+  /**
+   * Runs a whole request if its lane has room, else throws LineageSaturatedError at once (no
+   * queue: the caller waits Retry-After instead of holding a connection open).
+   */
+  async admit<T>(lane: LineageLane, fn: () => Promise<T>): Promise<T> {
+    if (this.admitted[lane] >= this.limits.requests[lane]) {
+      throw this.saturated(lane);
+    }
+    this.admitted[lane]++;
+    try {
+      return await fn();
+    } finally {
+      this.admitted[lane]--;
+    }
+  }
+
+  /** Requests running now, per lane. For tests and logs. */
+  running(): Record<LineageLane, number> {
+    return { ...this.admitted };
+  }
 
   /** Runs `fn` once a slot is free; releases the slot however `fn` ends. */
   async run<T>(lane: LineageLane, fn: () => Promise<T>): Promise<T> {

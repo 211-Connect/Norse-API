@@ -2,8 +2,10 @@ import {
   cellCacheKey,
   cellTtlMs,
   LINEAGE_CACHE_TTL_MS,
+  LINEAGE_REDIS_TIMEOUT_MS,
   LineageCache,
 } from './lineage-cache';
+import { LineageUnavailableError } from './lineage.ports';
 import { refusal } from './lineage.types';
 import type {
   CellResult,
@@ -132,6 +134,63 @@ describe('LineageCache', () => {
     const [ra, rb] = await Promise.all([a, b]);
     expect(load).toHaveBeenCalledTimes(1);
     expect([ra.key, rb.key]).toEqual(['a', 'b']);
+  });
+
+  describe('deadline on shared work', () => {
+    const withDeadline = (ms: number) =>
+      new LineageCache(new MemoryCache() as any, undefined, {
+        get: () => ms,
+      } as any);
+
+    it('gives everyone waiting Lineage Unavailable, and lets the next caller start fresh', async () => {
+      const cache = withDeadline(50);
+      const hung = jest.fn(() => new Promise<CellResult>(() => undefined));
+      const first = cache.cell(cell({ key: 'a' }), 'run-1', hung);
+      const joined = cache.cell(cell({ key: 'b' }), 'run-1', hung);
+      await expect(first).rejects.toBeInstanceOf(LineageUnavailableError);
+      await expect(joined).rejects.toBeInstanceOf(LineageUnavailableError);
+      expect(hung).toHaveBeenCalledTimes(1);
+
+      const load = jest.fn(async () => eligible());
+      await expect(
+        cache.cell(cell({ key: 'c' }), 'run-1', load),
+      ).resolves.toMatchObject({ key: 'c' });
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it('bounds a hung epoch read, which every request for the writer shares', async () => {
+      const cache = withDeadline(50);
+      await expect(
+        cache.epoch('DUPAGEC211', () => new Promise<string>(() => undefined)),
+      ).rejects.toBeInstanceOf(LineageUnavailableError);
+      await expect(
+        cache.epoch('DUPAGEC211', async () => 'run-2'),
+      ).resolves.toBe('run-2');
+    });
+
+    it('does not cut work that finishes in time', async () => {
+      const cache = withDeadline(1_000);
+      const load = jest.fn(
+        () =>
+          new Promise<CellResult>((r) => setTimeout(() => r(eligible()), 20)),
+      );
+      await expect(cache.cell(cell(), 'run-1', load)).resolves.toMatchObject({
+        key: 'k1',
+      });
+    });
+  });
+
+  it('answers without the cache when a Redis read hangs', async () => {
+    const redis = new MemoryCache();
+    redis.get = () => new Promise(() => undefined);
+    const cache = new LineageCache(redis as any);
+    const load = jest.fn(async () => eligible());
+    const started = Date.now();
+    await expect(cache.cell(cell(), 'run-1', load)).resolves.toMatchObject({
+      key: 'k1',
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(Date.now() - started).toBeLessThan(LINEAGE_REDIS_TIMEOUT_MS + 500);
   });
 
   it('reads an epoch once per minute, a null epoch included', async () => {

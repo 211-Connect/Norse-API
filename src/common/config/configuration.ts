@@ -103,14 +103,22 @@ export default () => ({
       warehouse: process.env.SNOWFLAKE_WAREHOUSE || '',
     },
     eventsDatabase: process.env.LINEAGE_EVENTS_DATABASE || 'openlineage',
+    // Longest any shared lineage work (a cell, an epoch, Field Lineage) may run before its
+    // callers get Lineage Unavailable and the next caller starts fresh. Under the gateway's 60 s.
+    workDeadlineMs: positiveInt(process.env.LINEAGE_WORK_DEADLINE_MS, 30_000),
     // Priority lanes for the reader's Snowflake queries (ISS-3000). slots is also the pool size.
     lanes: {
+      requests: {
+        interactive: positiveInt(process.env.LINEAGE_INTERACTIVE_REQUESTS, 4),
+        bulk: positiveInt(process.env.LINEAGE_BULK_REQUESTS, 1),
+      },
       slots: positiveInt(process.env.LINEAGE_SNOWFLAKE_SLOTS, 4),
       queue: {
         interactive: positiveInt(process.env.LINEAGE_INTERACTIVE_QUEUE, 50),
         bulk: positiveInt(process.env.LINEAGE_BULK_QUEUE, 100),
       },
-      maxWaitMs: positiveInt(process.env.LINEAGE_QUEUE_WAIT_MS, 20_000),
+      // Well under the gateway's timeout, so the 429 reaches the caller.
+      maxWaitMs: positiveInt(process.env.LINEAGE_QUEUE_WAIT_MS, 5_000),
       retryAfterSeconds: positiveInt(
         process.env.LINEAGE_RETRY_AFTER_SECONDS,
         10,

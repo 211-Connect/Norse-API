@@ -83,7 +83,7 @@ const LANE_HEADER_DOC = {
 const TOO_MANY = {
   status: 429,
   description:
-    "Lineage unavailable: the caller's lane is full. Retry after Retry-After seconds; never store.",
+    "Lineage unavailable: the caller's lane is busy (it is already running its limit of requests, or its queue is full). Retry after Retry-After seconds; never store.",
 };
 
 /**
@@ -110,7 +110,7 @@ export class ProvenanceController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'Where each shown value came from, and whether an edit to it can be written back to its source. 1 to 1,000 cells; a single lookup is a batch of one.',
+      'Where each shown value came from, and whether an edit to it can be written back to its source. 1 to 50 cells; a single lookup is a batch of one. Send batches one after another: a second bulk request while one runs is a 429.',
   })
   @ApiHeader(LANE_HEADER_DOC)
   @ApiBody({ type: ProvenanceRequestDto })
@@ -122,7 +122,7 @@ export class ProvenanceController {
   @ApiResponse({
     status: 400,
     description:
-      "A caller's mistake: unknown Resource Writer, malformed cell, over 1,000 cells.",
+      "A caller's mistake: unknown Resource Writer, malformed cell, over 50 cells.",
   })
   @ApiResponse({
     status: 401,

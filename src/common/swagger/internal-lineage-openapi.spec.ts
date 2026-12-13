@@ -34,7 +34,7 @@ describe('internal lineage OpenAPI', () => {
     });
     expect(schemas.ProvenanceRequestDto.properties.cells).toMatchObject({
       minItems: 1,
-      maxItems: 1000,
+      maxItems: 50,
     });
     expect(schemas.CellResultDto.properties.eligibility).toHaveProperty(
       'oneOf',

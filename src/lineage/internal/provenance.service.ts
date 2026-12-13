@@ -45,8 +45,9 @@ const CONCURRENCY = 8;
  * time; ISS-2999 makes the batch set-based. A caller's mistake is a 400 for the whole request;
  * a source that cannot be read is a 503 for the whole request, so every cell of a 200 is a fact
  * the caller may store (ADR 0039 decision 12). Answers are cached by the writer's lineage epoch,
- * and every Snowflake query takes a slot in the caller's lane (ISS-3000): a full lane throws
- * LineageSaturatedError, which the controller answers with 429.
+ * and every Snowflake query takes a slot in the caller's lane (ISS-3000). A lane already running
+ * its limit of requests, or a full lane queue, throws LineageSaturatedError, which the
+ * controller answers with 429.
  */
 @Injectable()
 export class ProvenanceService {
@@ -63,6 +64,13 @@ export class ProvenanceService {
   async provenance(
     cells: ProvenanceCell[],
     lane: LineageLane = 'bulk',
+  ): Promise<CellResult[]> {
+    return this.lanes.admit(lane, () => this.evaluate(cells, lane));
+  }
+
+  private async evaluate(
+    cells: ProvenanceCell[],
+    lane: LineageLane,
   ): Promise<CellResult[]> {
     try {
       const warehouse = gatedWarehouse(this.warehouse, this.lanes, lane);
