@@ -30,7 +30,6 @@ import {
   ProvenanceRequestDto,
   ProvenanceResponseDto,
 } from './dto';
-import { LineageCallerGuard } from './lineage-caller.guard';
 import { ProvenanceService } from './provenance.service';
 
 /**
@@ -47,7 +46,7 @@ import { ProvenanceService } from './provenance.service';
   schema: { type: 'string', enum: ['1'], default: '1' },
 })
 @NotTenantScoped()
-@UseGuards(InternalApiGuard, LineageCallerGuard)
+@UseGuards(InternalApiGuard)
 @Controller('internal/lineage')
 export class ProvenanceController {
   constructor(private readonly provenanceService: ProvenanceService) {}

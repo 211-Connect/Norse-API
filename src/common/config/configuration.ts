@@ -96,11 +96,6 @@ export default () => ({
       role: process.env.SNOWFLAKE_ROLE || '',
       warehouse: process.env.SNOWFLAKE_WAREHOUSE || '',
     },
-    // Gateway external ids allowed to call the lineage routes (ISS-3025 replaces this).
-    allowedCallers: (process.env.LINEAGE_ALLOWED_CALLERS || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
     eventsDatabase: process.env.LINEAGE_EVENTS_DATABASE || 'openlineage',
   },
   permissionsSideChannelUrl:
