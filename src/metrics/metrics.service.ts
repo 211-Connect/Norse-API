@@ -53,7 +53,9 @@ export type CacheName =
   | 'analytics-redis' // AnalyticsCacheService L2, app Redis
   | 'tenant-config-lru' // TenantConfigService in-process LRUs
   | 'tenant-config-redis' // TenantConfigService CMS Redis (DB 2, written by PayloadCMS)
-  | 'tenant-config-app-redis'; // TenantConfigService app-Redis fallback (Keycloak realm id only)
+  | 'tenant-config-app-redis' // TenantConfigService app-Redis fallback (Keycloak realm id only)
+  | 'lineage-epoch' // LineageCache: writer lineage epochs, in process
+  | 'lineage-redis'; // LineageCache: Value Provenance and Field Lineage answers, app Redis
 
 export type EligibilitySignalStatus = 'ok' | 'error' | 'skipped';
 

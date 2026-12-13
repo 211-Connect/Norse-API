@@ -8,6 +8,10 @@ import {
   SearchIds,
 } from './lineage.ports';
 
+/** Server-side limit on every lineage read from Mongo; a slower read is Lineage Unavailable. */
+export const LINEAGE_MONGO_MAX_TIME_MS = 10_000;
+const bounded = { maxTimeMS: LINEAGE_MONGO_MAX_TIME_MS };
+
 const unavailable = (what: string) => (error: unknown) => {
   throw new LineageUnavailableError(
     `${what}: ${error instanceof Error ? error.message : String(error)}`,
@@ -31,7 +35,7 @@ export class MongoLineageEvents implements LineageEventsCollection {
   /** At most 500: a writer has a few dozen ELT models, one event each. */
   async find(filter: Record<string, unknown>, sort: Record<string, 1 | -1>) {
     return this.events()
-      .find(filter, { sort })
+      .find(filter, { sort, ...bounded })
       .limit(500)
       .toArray()
       .then((docs) => docs as Record<string, unknown>[])
@@ -40,7 +44,7 @@ export class MongoLineageEvents implements LineageEventsCollection {
 
   async findOne(filter: Record<string, unknown>, sort: Record<string, 1 | -1>) {
     return this.events()
-      .findOne(filter, { sort })
+      .findOne(filter, { sort, ...bounded })
       .then((doc) => (doc as Record<string, unknown> | null) ?? null)
       .catch(unavailable('openlineage.events'));
   }
@@ -54,7 +58,13 @@ export class MongoSearchIds implements SearchIds {
   async serviceStagingId(searchId: string): Promise<string | null> {
     const doc = await this.connection
       .collection('services')
-      .findOne({ serviceId: searchId }, { projection: { stagingServiceId: 1 } })
+      .findOne(
+        { serviceId: searchId },
+        {
+          projection: { stagingServiceId: 1 },
+          ...bounded,
+        },
+      )
       .catch(unavailable('search_engine.services'));
     return typeof doc?.stagingServiceId === 'string'
       ? doc.stagingServiceId
@@ -67,7 +77,7 @@ export class MongoSearchIds implements SearchIds {
       .collection('organizations')
       .findOne(
         { organizationId: searchId },
-        { projection: { stagingOrganizationId: 1 } },
+        { projection: { stagingOrganizationId: 1 }, ...bounded },
       )
       .catch(unavailable('search_engine.organizations'));
     if (typeof org?.stagingOrganizationId === 'string')
@@ -76,7 +86,7 @@ export class MongoSearchIds implements SearchIds {
       .collection('services')
       .findOne(
         { organizationId: searchId },
-        { projection: { 'organization.ID': 1 } },
+        { projection: { 'organization.ID': 1 }, ...bounded },
       )
       .catch(unavailable('search_engine.services'));
     const id = (service?.organization as { ID?: unknown } | undefined)?.ID;
