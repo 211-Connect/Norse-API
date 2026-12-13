@@ -8,7 +8,6 @@ import {
   LineageUnavailableError,
   SEARCH_IDS,
 } from './lineage.ports';
-import { LineageCallerGuard } from './lineage-caller.guard';
 import { ProvenanceController } from './provenance.controller';
 import { ProvenanceService } from './provenance.service';
 import { useInternalLineageBodyLimit } from './lineage-body';
@@ -48,7 +47,6 @@ async function appWithSources(
         load: [
           () => ({
             internalApiKey: KEY,
-            lineage: { allowedCallers: ['dagster'] },
           }),
         ],
       }),
@@ -56,7 +54,6 @@ async function appWithSources(
     controllers: [ProvenanceController],
     providers: [
       ProvenanceService,
-      LineageCallerGuard,
       { provide: LINEAGE_EVENTS, useValue: sources.events },
       { provide: SEARCH_IDS, useValue: sources.search },
       { provide: LINEAGE_WAREHOUSE, useValue: sources.warehouse },
@@ -250,20 +247,17 @@ describe('POST /internal/lineage/provenance', () => {
     expect(res.body.message).toMatch(/Lineage unavailable/);
   });
 
-  it('refuses a gateway caller that is not on the allowlist, and admits one that is', async () => {
-    app = await appWith({ externalId: 'some-partner', keyId: 'k' });
-    await request(app.getHttpServer())
-      .post('/internal/lineage/provenance')
-      .set('x-internal-api-key', KEY)
-      .send({ cells: [cell()] })
-      .expect(403);
-    await app.close();
-    app = await appWith({ externalId: 'dagster', keyId: 'k' });
+  it('admits a gateway caller with the internal key, and refuses one without it', async () => {
+    app = await appWith({ externalId: 'any-gateway-caller', keyId: 'k' });
     await request(app.getHttpServer())
       .post('/internal/lineage/provenance')
       .set('x-internal-api-key', KEY)
       .send({ cells: [cell()] })
       .expect(200);
+    await request(app.getHttpServer())
+      .post('/internal/lineage/provenance')
+      .send({ cells: [cell()] })
+      .expect(401);
   });
 
   it('answers a search-space cell through id translation', async () => {

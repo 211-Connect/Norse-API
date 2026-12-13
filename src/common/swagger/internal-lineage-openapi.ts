@@ -5,7 +5,6 @@ import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { DECORATORS } from '@nestjs/swagger/dist/constants';
 import { ProvenanceController } from 'src/lineage/internal/provenance.controller';
 import { ProvenanceService } from 'src/lineage/internal/provenance.service';
-import { LineageCallerGuard } from 'src/lineage/internal/lineage-caller.guard';
 import { apiVersioningOptions } from 'src/common/versioning/api-version';
 import { withoutV1Duplicates } from './setup-swagger';
 
@@ -24,7 +23,6 @@ Reflect.defineMetadata(
   imports: [ConfigModule],
   controllers: [DocumentedProvenanceController],
   providers: [
-    LineageCallerGuard,
     // Swagger scans metadata only; nothing is read.
     { provide: ProvenanceService, useValue: {} },
   ],
@@ -41,7 +39,7 @@ export async function createInternalLineageOpenApi(): Promise<OpenAPIObject> {
     const config = new DocumentBuilder()
       .setTitle('Norse API: internal lineage')
       .setDescription(
-        'Value Provenance for Dagster and ServiceNet (ADR 0039). Requires the internal API key; a gateway caller must also be on the lineage allowlist.',
+        'Value Provenance for Dagster and ServiceNet (ADR 0039). Requires the internal API key.',
       )
       .setVersion('1.0.0')
       .addApiKey(

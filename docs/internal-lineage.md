@@ -8,9 +8,8 @@ for the contract); terms in architecture-docs `CONTEXT.md` under *Lineage resolu
 ## Callers and access
 
 Dagster's configurable deliverers and ServiceNet. `InternalApiGuard` (`x-internal-api-key`) on
-every request. A request that came through the gateway must also carry an external id listed in
-`LINEAGE_ALLOWED_CALLERS`; an empty list refuses every gateway caller. Per-route Unkey
-permissions (ISS-3025) replace the list. Not tenant-scoped: each cell names its Resource Writer.
+every request, whether it reached Norse-API directly or through the gateway; there is no caller
+list (removed after #467). Not tenant-scoped: each cell names its Resource Writer.
 
 ## Field Lineage
 
@@ -38,7 +37,7 @@ Each result, in request order: `key`, `epoch` (the writer run whose row lineage 
 | --- | --- |
 | 200 | Every cell is a fact the caller may store. |
 | 400 | A caller's mistake: unknown Resource Writer, malformed cell, over 1,000 cells. |
-| 401 / 403 | No internal key / gateway caller not on the allowlist. |
+| 401 | No internal key, or a wrong one. |
 | 503 | Lineage unavailable for the whole request (a source could not be read, or a table is not visible to the reader's role). Retry; never store. |
 
 The 17 refusal reasons and the five that settle are in `src/lineage/internal/lineage.types.ts`.

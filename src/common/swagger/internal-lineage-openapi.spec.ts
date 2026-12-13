@@ -51,16 +51,11 @@ describe('internal lineage OpenAPI', () => {
       await import('src/lineage/internal/provenance.controller');
     const { ProvenanceService } =
       await import('src/lineage/internal/provenance.service');
-    const { LineageCallerGuard } =
-      await import('src/lineage/internal/lineage-caller.guard');
     const { createPublicDocument } = await import('./setup-swagger');
     const moduleRef = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ ignoreEnvFile: true })],
       controllers: [ProvenanceController],
-      providers: [
-        LineageCallerGuard,
-        { provide: ProvenanceService, useValue: {} },
-      ],
+      providers: [{ provide: ProvenanceService, useValue: {} }],
     }).compile();
     const app = moduleRef.createNestApplication();
     try {
