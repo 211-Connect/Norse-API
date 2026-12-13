@@ -12,6 +12,7 @@
   "scripts": {
     "build": "nest build",
     "openapi:internal-regions": "ts-node --files -r tsconfig-paths/register src/common/swagger/internal-regions-openapi.ts",
+    "openapi:internal-lineage": "ts-node --files -r tsconfig-paths/register src/common/swagger/internal-lineage-openapi.ts",
     "openapi:v2-search": "ts-node --files -r tsconfig-paths/register src/common/swagger/v2-search-openapi.ts",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
@@ -72,6 +73,7 @@
     "qs": "^6.14.1",
     "redis": "^5.11.0",
     "rxjs": "^7.8.2",
+    "snowflake-sdk": "3.4.1",
     "uuid": "^11.1.1",
     "zod": "^4.3.6"
   },
