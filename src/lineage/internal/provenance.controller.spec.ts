@@ -11,6 +11,10 @@ import {
 import { ProvenanceController } from './provenance.controller';
 import { ProvenanceService } from './provenance.service';
 import { useInternalLineageBodyLimit } from './lineage-body';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { LineageCache } from './lineage-cache';
+import { LaneLimits, LineageLanes } from './lineage-lanes';
+import { MemoryCache } from './testing/memory-cache';
 import {
   fixtureCases,
   fixtureSources,
@@ -27,10 +31,18 @@ async function appWith(
   return appWithSources(fixtureSources(loadFixture()), principal, unavailable);
 }
 
+const LIMITS: LaneLimits = {
+  slots: 4,
+  queue: { interactive: 50, bulk: 100 },
+  maxWaitMs: 20_000,
+  retryAfterSeconds: 10,
+};
+
 async function appWithSources(
   sources: ReturnType<typeof fixtureSources>,
   principal?: { externalId: string; keyId: string },
   unavailable = false,
+  lanes: LineageLanes = new LineageLanes(LIMITS),
 ) {
   if (unavailable) {
     sources.warehouse.stagingRow = async () => {
@@ -54,6 +66,9 @@ async function appWithSources(
     controllers: [ProvenanceController],
     providers: [
       ProvenanceService,
+      LineageCache,
+      { provide: CACHE_MANAGER, useValue: new MemoryCache() },
+      { provide: LineageLanes, useValue: lanes },
       { provide: LINEAGE_EVENTS, useValue: sources.events },
       { provide: SEARCH_IDS, useValue: sources.search },
       { provide: LINEAGE_WAREHOUSE, useValue: sources.warehouse },
@@ -273,5 +288,91 @@ describe('POST /internal/lineage/provenance', () => {
     expect(res.body.results[0].eligibility.refusal.reason).toBe(
       'id_not_translated',
     );
+  });
+
+  it('answers a repeated cell from the cache, without reading Snowflake again', async () => {
+    const sources = fixtureSources(loadFixture());
+    const stagingRow = jest.spyOn(sources.warehouse, 'stagingRow');
+    const latestRun = jest.spyOn(sources.warehouse, 'latestRun');
+    app = await appWithSources(sources);
+    const ask = (key: string) =>
+      request(app.getHttpServer())
+        .post('/internal/lineage/provenance')
+        .set('x-internal-api-key', KEY)
+        .send({ cells: [cell({ key })] })
+        .expect(200);
+    const first = await ask('a');
+    const calls = stagingRow.mock.calls.length;
+    const second = await ask('b');
+    expect(calls).toBeGreaterThan(0);
+    expect(stagingRow.mock.calls.length).toBe(calls);
+    expect(latestRun).toHaveBeenCalledTimes(1);
+    expect(second.body.results[0]).toEqual({
+      ...first.body.results[0],
+      key: 'b',
+    });
+  });
+
+  it('takes the lane from x-lineage-lane, bulk by default, and refuses an unknown lane', async () => {
+    const lanes = new LineageLanes(LIMITS);
+    const run = jest.spyOn(lanes, 'run');
+    app = await appWithSources(
+      fixtureSources(loadFixture()),
+      undefined,
+      false,
+      lanes,
+    );
+    const post = () =>
+      request(app.getHttpServer())
+        .post('/internal/lineage/provenance')
+        .set('x-internal-api-key', KEY);
+    await post()
+      .send({ cells: [cell()] })
+      .expect(200);
+    expect(new Set(run.mock.calls.map((c) => c[0]))).toEqual(new Set(['bulk']));
+    run.mockClear();
+    await post()
+      .set('x-lineage-lane', 'interactive')
+      .send({ cells: [cell({ shownValue: 'not cached yet' })] })
+      .expect(200);
+    expect(new Set(run.mock.calls.map((c) => c[0]))).toEqual(
+      new Set(['interactive']),
+    );
+    await post()
+      .set('x-lineage-lane', 'urgent')
+      .send({ cells: [cell()] })
+      .expect(400);
+  });
+
+  it('is a 429 with Retry-After when the lane is full, never a refusal', async () => {
+    const lanes = new LineageLanes({
+      ...LIMITS,
+      slots: 1,
+      queue: { interactive: 0, bulk: 0 },
+    });
+    let release!: () => void;
+    const held = lanes.run(
+      'bulk',
+      () => new Promise<void>((r) => (release = r)),
+    );
+    app = await appWithSources(
+      fixtureSources(loadFixture()),
+      undefined,
+      false,
+      lanes,
+    );
+    const res = await request(app.getHttpServer())
+      .post('/internal/lineage/provenance')
+      .set('x-internal-api-key', KEY)
+      .send({ cells: [cell()] })
+      .expect(429);
+    expect(res.headers['retry-after']).toBe('10');
+    expect(res.body.message).toMatch(/Lineage unavailable/);
+    await request(app.getHttpServer())
+      .get('/internal/lineage/writers/' + DUPAGE + '/fields')
+      .set('x-internal-api-key', KEY)
+      .expect(429);
+    release();
+    await held;
   });
 });

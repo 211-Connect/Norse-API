@@ -6,6 +6,12 @@ import { releaseInfo } from '../release/release-info';
  * reads as the default. A switch that is on by default turns off only for
  * `false`; a switch that is off by default turns on only for `true`.
  */
+/** A positive integer from the environment, or the fallback when unset or invalid. */
+export function positiveInt(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
 export function envFlag(
   value: string | undefined | null,
   defaultOn: boolean,
@@ -97,6 +103,19 @@ export default () => ({
       warehouse: process.env.SNOWFLAKE_WAREHOUSE || '',
     },
     eventsDatabase: process.env.LINEAGE_EVENTS_DATABASE || 'openlineage',
+    // Priority lanes for the reader's Snowflake queries (ISS-3000). slots is also the pool size.
+    lanes: {
+      slots: positiveInt(process.env.LINEAGE_SNOWFLAKE_SLOTS, 4),
+      queue: {
+        interactive: positiveInt(process.env.LINEAGE_INTERACTIVE_QUEUE, 50),
+        bulk: positiveInt(process.env.LINEAGE_BULK_QUEUE, 100),
+      },
+      maxWaitMs: positiveInt(process.env.LINEAGE_QUEUE_WAIT_MS, 20_000),
+      retryAfterSeconds: positiveInt(
+        process.env.LINEAGE_RETRY_AFTER_SECONDS,
+        10,
+      ),
+    },
   },
   permissionsSideChannelUrl:
     process.env.PERMISSIONS_SIDECHANNEL_BASE_URL || 'http://unkey-auth:8081',

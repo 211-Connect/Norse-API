@@ -11,6 +11,11 @@ Dagster's configurable deliverers and ServiceNet. `InternalApiGuard` (`x-interna
 every request, whether it reached Norse-API directly or through the gateway; there is no caller
 list (removed after #467). Not tenant-scoped: each cell names its Resource Writer.
 
+A caller names its priority lane in `x-lineage-lane`: `interactive` when a person is waiting
+(ServiceNet), `bulk` otherwise (Dagster). Without the header the request is `bulk`; any other
+value is a 400. Every caller holds the internal key, so the header is trusted like the rest of
+the request.
+
 ## Field Lineage
 
 `GET /internal/lineage/writers/{resourceWriterId}/fields[?sourcePrefix=AIRTABLE_]` (ISS-2998):
@@ -38,6 +43,7 @@ Each result, in request order: `key`, `epoch` (the writer run whose row lineage 
 | 200 | Every cell is a fact the caller may store. |
 | 400 | A caller's mistake: unknown Resource Writer, malformed cell, over 1,000 cells. |
 | 401 | No internal key, or a wrong one. |
+| 429 | Lineage unavailable: the caller's lane is full. `Retry-After` says when to retry; never store. Cells answered before it are cached, so the retry is cheap. |
 | 503 | Lineage unavailable for the whole request (a source could not be read, or a table is not visible to the reader's role). Retry; never store. |
 
 The 17 refusal reasons and the five that settle are in `src/lineage/internal/lineage.types.ts`.
@@ -63,10 +69,32 @@ copy steps (trim, '' as NULL), in the same form as dagster's `values_match`.
   off. Pool of 0–4 connections; JSON columns parsed with `JSON.parse`; driver logs in the temp
   directory. `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USERNAME`, `SNOWFLAKE_PRIVATE_KEY` (PEM or base64;
   `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` if encrypted), `SNOWFLAKE_ROLE`, `SNOWFLAKE_WAREHOUSE`;
-  `SNOWFLAKE_PASSWORD` only for local runs. Production uses the read-only role and warehouse from
-  ISS-2994's grants.
+  `SNOWFLAKE_PASSWORD` only for local runs. Deployed environments use the orchestration login
+  (role SYSADMIN, warehouse SYS_COMPUTE_WH) from the SOPS secret (ADR 0039 decision 10, amended
+  2026-12-13). No database grant limits it to reads: the reader issues only SELECTs and refuses
+  unknown SQL names (`identifiers.ts`), and every change to it must keep that.
 - A missing `PROV_RECORD_LINEAGE` table refuses `no_row_lineage` only when its `NORSE_ELT` schema
   is visible; any other "does not exist or not authorized" is a 503.
+
+## Caching and lanes (ISS-3000)
+
+- **Epoch.** A writer's lineage epoch is its newest `PROV_RECORD_LINEAGE` run id, read at most
+  once a minute per process. Answers move to a new run within that minute; there is no
+  mid-run unavailability.
+- **Answers** are cached in the app Redis (`REDIS_URL`) under `lineage:v1:`, keyed by the epoch,
+  the writer, entity type, record, field, path and a hash of the shown value; the caller's `key`
+  is not part of it. A new epoch makes old entries unreachable. Final answers are kept 6 hours,
+  which bounds the window in which a run has moved the epoch but not yet rewritten its column
+  lineage. Settling refusals and `id_not_translated` (search ids are published after the writer
+  run) are kept 10 minutes. Field Lineage is kept 10 minutes per writer, epoch and prefix.
+  Writers with no epoch are never cached. Errors are never cached.
+- **Redis down** never fails a request: the answer is computed and not stored.
+- **Coalescing.** Identical work in flight in one process runs once.
+- **Lanes.** Every Snowflake query takes one of `LINEAGE_SNOWFLAKE_SLOTS` slots (also the pool
+  size). A freed slot goes to the oldest interactive query, then the oldest bulk one. A query
+  that finds its lane's queue full, or waits longer than `LINEAGE_QUEUE_WAIT_MS`, makes the
+  whole request a 429. Lanes are per pod. Mongo reads are not gated.
+- Metrics: `norse_cache_requests_total{cache="lineage-epoch"|"lineage-redis"}`.
 
 ## Tests
 
@@ -79,5 +107,4 @@ copy steps (trim, '' as NULL), in the same form as dagster's `values_match`.
 
 ## Not yet
 
-Set-based batches (ISS-2999), the epoch cache and priority lanes (ISS-3000), the coverage route
-(ISS-3001).
+Set-based batches (ISS-2999), the coverage route (ISS-3001).

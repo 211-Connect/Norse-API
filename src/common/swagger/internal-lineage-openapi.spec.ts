@@ -9,13 +9,18 @@ describe('internal lineage OpenAPI', () => {
     expect(op).toBeDefined();
     expect(op.security).toContainEqual({ 'x-internal-api-key': [] });
     expect(Object.keys(op.responses)).toEqual(
-      expect.arrayContaining(['200', '400', '401', '403', '413', '503']),
+      expect.arrayContaining(['200', '400', '401', '413', '429', '503']),
+    );
+    // The caller allowlist is gone (#476): no route answers 403.
+    expect(Object.keys(op.responses)).not.toContain('403');
+    expect(op.parameters).toContainEqual(
+      expect.objectContaining({ name: 'x-lineage-lane', in: 'header' }),
     );
     const fields =
       doc.paths['/internal/lineage/writers/{resourceWriterId}/fields']?.get;
     expect(fields).toBeDefined();
     expect(Object.keys(fields.responses)).toEqual(
-      expect.arrayContaining(['200', '304', '400', '401', '403', '503']),
+      expect.arrayContaining(['200', '304', '400', '401', '429', '503']),
     );
     const schemas = doc.components.schemas as Record<string, SchemaObject>;
     expect(schemas.FieldLineageColumnDto.properties.verdict).toMatchObject({

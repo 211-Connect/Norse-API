@@ -114,8 +114,8 @@ export function privateKeyPem(raw: string, passphrase: string): string {
 }
 
 /**
- * The lineage reads on Snowflake, through snowflake-sdk 3.4.1 (ISS-2994): a pool of 0–4
- * connections, opened on the first read and never in the health check; JSON columns parsed
+ * The lineage reads on Snowflake, through snowflake-sdk 3.4.1 (ISS-2994): a pool of 0 to
+ * LINEAGE_SNOWFLAKE_SLOTS (default 4) connections, opened on the first read and never in the health check; JSON columns parsed
  * with plain JSON.parse (the driver's default would run invalid JSON as JavaScript); driver
  * logs in the temp directory (the pod's filesystem is read-only). Any read that fails, or a
  * table the role cannot see, is LineageUnavailableError: a 503, never a refusal.
@@ -160,7 +160,8 @@ export class SnowflakeLineageWarehouse
         application: 'norse-api-lineage',
       },
       {
-        max: 4,
+        // One connection per lane slot (ISS-3000): the lanes decide who runs.
+        max: this.config.get<number>('lineage.lanes.slots') ?? 4,
         min: 0,
         evictionRunIntervalMillis: 60_000,
         idleTimeoutMillis: 120_000,
