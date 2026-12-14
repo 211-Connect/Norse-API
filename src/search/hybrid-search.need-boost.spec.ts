@@ -5,6 +5,8 @@ import {
   HybridSearchService,
   needBoostGateOf,
   needTagMultiplier,
+  nameLiftNeedsOf,
+  serviceKeepsNameLift,
 } from './hybrid-search.service';
 import { CUTOFFS } from 'src/v2/rules/config';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -399,6 +401,29 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
     it('is the tier 1 gate for tier1 and the tier 2 gate for tier2', () => {
       expect(needBoostGateOf('tier1')).toBe(CUTOFFS.needs.tier1Use);
       expect(needBoostGateOf('tier2')).toBe(CUTOFFS.needs.use);
+    });
+  });
+
+  describe('name lift need rule', () => {
+    const t2 = [{ code: 'N-HOU-04', tier: 'tier2' as const, score: 1 }];
+    it('a service with the clear need keeps its lift', () => {
+      expect(
+        serviceKeepsNameLift({ 'N-HOU-04': 0.9 }, nameLiftNeedsOf(t2)),
+      ).toBe(true);
+    });
+    it('a service with the tier-1 parent of the clear need keeps its lift (solid ground housing)', () => {
+      expect(serviceKeepsNameLift({ 'N-HOU': 0.91 }, nameLiftNeedsOf(t2))).toBe(
+        true,
+      );
+    });
+    it('a service with no need tags keeps its lift (desc food)', () => {
+      expect(serviceKeepsNameLift(undefined, nameLiftNeedsOf(t2))).toBe(true);
+      expect(serviceKeepsNameLift({}, nameLiftNeedsOf(t2))).toBe(true);
+    });
+    it('a service tagged only with another need loses its lift', () => {
+      expect(
+        serviceKeepsNameLift({ 'N-LEG-02': 0.9 }, nameLiftNeedsOf(t2)),
+      ).toBe(false);
     });
   });
 

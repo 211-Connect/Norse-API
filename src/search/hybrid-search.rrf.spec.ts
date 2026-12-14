@@ -46,7 +46,11 @@ const mainResponse = {
   aggregations: {},
 };
 
-type NeedHit = { id: string; source?: Record<string, unknown> };
+type NeedHit = {
+  id: string;
+  score?: number;
+  source?: Record<string, unknown>;
+};
 
 type Mode =
   | 'ok'
@@ -214,6 +218,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
             hits: {
               hits: (overrides.need ?? NEED_HITS).map((h) => ({
                 _id: h.id,
+                ...(h.score !== undefined && { _score: h.score }),
                 ...(h.source && { _source: h.source }),
               })),
             },
@@ -954,6 +959,46 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         );
         expect(fusedIds().indexOf('e')).toBeLessThan(3);
       });
+
+      describe('the name lift filter with a clear need', () => {
+        const nameOnly = (needWeights: Record<string, number>) => {
+          eligibilityDocs = {};
+          overrides = {
+            keyword: ['x1', 'x2', 'e'],
+            vector: ['x1', 'x2'],
+            taxonomy: [],
+            need: [],
+            keywordSource: { e: { ...bailey, sune_need_weights: needWeights } },
+          };
+        };
+        const searchWith = (needScores: unknown[]) =>
+          run(
+            { query: 'boushay house' },
+            {
+              needScores,
+              eligibility: { values: [] },
+              nameWords: ['boushay', 'house'],
+            },
+          );
+
+        it('a service tagged with another need loses the lift', async () => {
+          nameOnly({ 'N-HOU-01': 0.95 });
+          await searchWith(FOD_NEED);
+          expect(fusedIds().indexOf('e')).toBe(2);
+        });
+
+        it('a service tagged with the clear need keeps the lift', async () => {
+          nameOnly({ 'N-FOD-01': 0.95 });
+          await searchWith(FOD_NEED);
+          expect(fusedIds()[0]).toBe('e');
+        });
+
+        it('after a pick the filter is off: the service tagged with another need keeps the lift', async () => {
+          nameOnly({ 'N-HOU-01': 0.95 });
+          await searchWith([{ ...FOD_NEED[0], picked: true }]);
+          expect(fusedIds()[0]).toBe('e');
+        });
+      });
     });
 
     it("a failed field read keeps today's order, warns and marks degraded", async () => {
@@ -1123,6 +1168,89 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     it('a weak plan weighs text 0.25 and a pick 4: the picked service leads', async () => {
       await run({}, { needScores: PICK, fusionPlanFor: planOf(0.25, 'never') });
       expect(fusedIds()).toEqual(['n1', ...FUSED]);
+    });
+
+    const planWith = (needWeight: number) =>
+      jest.fn().mockReturnValue({ textWeight: 1, needWeight, cut: 'always' });
+
+    it('a plan needWeight of 2 keeps the picked service first', async () => {
+      await run({}, { needScores: PICK, fusionPlanFor: planWith(2) });
+      expect(fusedIds()[0]).toBe('n1');
+    });
+
+    it('a plan needWeight of 0.5 lets text agreement lead', async () => {
+      await run({}, { needScores: PICK, fusionPlanFor: planWith(0.5) });
+      expect(fusedIds()[0]).toBe('b');
+    });
+
+    it('equal need scores take equal ranks in the near-you order: the nearer service leads', async () => {
+      overrides = {
+        need: [
+          { ...taggedHit, score: 3 },
+          { ...taggedHit, id: 'n2', score: 3 },
+        ],
+        keyword: [],
+        vector: [],
+        taxonomy: [],
+      };
+      proximityMeters = { n1: 5000, n2: 1000 };
+      await run(
+        { coords: [-93.1, 44.9], distance: 25, sort: 'relevance' },
+        {
+          needScores: PICK,
+          fusionPlanFor: jest.fn().mockReturnValue({
+            textWeight: 1,
+            needWeight: 1,
+            tieAwareNeeds: true,
+            cut: 'always',
+          }),
+        },
+      );
+      const ids = mainRequest().query.pinned.ids;
+      expect(ids.slice(0, 2)).toEqual(['n2', 'n1']);
+    });
+
+    it('a name lift keeps tied need ranks in the Nearest first floor', async () => {
+      (service as any).runClassifyIndependentStage.mockRestore();
+      const tied = Array.from({ length: 80 }, (_, i) => ({
+        ...taggedHit,
+        id: `n${i + 1}`,
+        score: 3,
+      }));
+      overrides = {
+        need: tied,
+        keyword: ['e'],
+        vector: [],
+        taxonomy: [],
+        keywordSource: {
+          e: {
+            name: 'HIV Housing',
+            organization: { id: 'o1', name: 'Bailey Boushay House' },
+          },
+        },
+      };
+      await run(
+        {
+          coords: [-93.1, 44.9],
+          distance: 25,
+          sort: 'distance',
+          relevance_cutoff: 'on',
+        },
+        {
+          needScores: PICK,
+          nameWords: ['bailey', 'boushay', 'house'],
+          fusionPlanFor: jest.fn().mockReturnValue({
+            textWeight: 1,
+            needWeight: 10,
+            tieAwareNeeds: true,
+            cut: 'always',
+          }),
+        },
+      );
+      expect(
+        (mainRequest().query.bool.filter as any[]).find((f) => f.ids).ids
+          .values,
+      ).toContain('n80');
     });
 
     it('the plan reads the judges and whether crisis pins lead', async () => {
