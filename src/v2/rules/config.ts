@@ -28,7 +28,7 @@ export const CUTOFFS = {
   // The spread question (L0 spread): an area is in play from this score; the
   // question is asked for a query of 1 to this many topic words (`coverageTokens`).
   spread: { areaInPlayMin: 0.05, maxContentWords: 2 },
-  maxQuestions: 3,
+  maxNeedQuestions: 1,
   optionsPerQuestion: 3,
 };
 

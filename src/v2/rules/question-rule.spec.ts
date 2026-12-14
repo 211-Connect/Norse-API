@@ -117,14 +117,14 @@ describe('R1: the hits are concentrated', () => {
     const r = run('ymca', { 'N-HLT': 0.9 }, { match: 'concentrated' });
     expect(r.rule).toBe('R1');
     const area = need(r).find((q) => q.id === 'area:N-HLT');
-    expect(area?.importance).toBe('low');
+    expect(placementOf(area!)).toBe('with_results');
   });
   it('an unclear need keeps start, quiet, nothing ticked (YMCA)', () => {
     const r = run('ymca', {}, { match: 'concentrated' });
     expect(r.rule).toBe('R1');
     const start = need(r).find((q) => q.id === 'start');
     expect(start).toBeDefined();
-    expect(start?.importance).toBe('low');
+    expect(placementOf(start!)).toBe('with_results');
     expect(start?.options.some((o) => o.preselected)).toBe(false);
     expect(start?.options.length).toBeGreaterThanOrEqual(16);
   });
@@ -245,7 +245,7 @@ describe('R3: an open area', () => {
     expect(r.clar.questions[0].reason).toBe('area_only');
     expect(r.clar.questions[0].importance).toBe('medium');
   });
-  it('D2: with two open areas the most uncertain stays high, the other is medium', () => {
+  it('with two open areas the most uncertain asks before the results, the other waits beside', () => {
     const r = run('housing food', {
       'N-HOU': 0.85,
       'N-FOD': 0.85,
@@ -253,12 +253,10 @@ describe('R3: an open area', () => {
     });
     expect(r.rule).toBe('R3');
     expect(r.decision.open_areas).toHaveLength(2);
-    const imp = r.clar.questions
+    const places = r.clar.questions
       .filter((q) => q.id.startsWith('area:'))
-      .map((q) => q.importance);
-    expect(imp.filter((i) => i === 'high')).toHaveLength(1);
-    expect(imp.filter((i) => i === 'medium')).toHaveLength(1);
-    expect(imp[0]).toBe('high');
+      .map(placementOf);
+    expect(places).toEqual(['before_results', 'with_results']);
   });
   it('D2: one open area stays high', () => {
     const r = run('food', { 'N-FOD': 0.85 });

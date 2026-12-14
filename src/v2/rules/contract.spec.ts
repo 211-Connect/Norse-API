@@ -57,7 +57,8 @@ const clar = (...questions: Question[]): Clarification => ({
 });
 
 describe('question contract v2: mapping rows', () => {
-  const rows: [string, Pick<Question, 'type' | 'importance'>, string][] = [
+  type In = Parameters<typeof placementOf>[0];
+  const rows: [string, In, string][] = [
     [
       'danger, strong band',
       { type: 'emergency', importance: 'critical' },
@@ -69,24 +70,39 @@ describe('question contract v2: mapping rows', () => {
       'before_results',
     ],
     [
-      'need: start / spread / least-certain area / no_match',
+      'need question with no pre-tick (start, spread, area, no_match)',
       { type: 'find_need', importance: 'high' },
       'before_results',
     ],
     [
-      '"is it urgent today?"',
+      'likely kind with no pre-tick (C3)',
+      { type: 'find_need', importance: 'medium' },
+      'before_results',
+    ],
+    [
+      'urgency the model is unsure of',
       { type: 'confirm_urgency', importance: 'high' },
       'before_results',
     ],
     [
-      'likely kind and other open R3 areas',
-      { type: 'find_need', importance: 'medium' },
+      'broaden: the search already uses its ticked guess',
+      { type: 'find_need', importance: 'low', guess_used: true },
       'with_results',
     ],
     [
-      '"how soon?"',
-      { type: 'confirm_urgency', importance: 'low' },
+      'urgency the search already uses',
+      { type: 'confirm_urgency', importance: 'medium', guess_used: true },
       'with_results',
+    ],
+    [
+      'the results never wait (no spread, named organization, past the cap)',
+      { type: 'find_need', importance: 'high', results_first: true },
+      'with_results',
+    ],
+    [
+      'danger is never moved beside the results',
+      { type: 'emergency', importance: 'high', results_first: true },
+      'before_results',
     ],
   ];
   it.each(rows)('%s', (_n, input, placement) => {

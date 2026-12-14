@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+import { placementOf } from './contract';
 import { decide, finalize } from './engine';
 import { LABELS, RULES_VERSION } from './config';
 import { BAND_BASE } from './importance';
@@ -88,11 +89,10 @@ describe('finalize', () => {
       counts: counts(10, { 'N-HOU': 5 }),
       match: 'concentrated',
     });
-    expect(r.questions.map((q) => q.id)).toEqual([
-      'emergency',
-      'start',
-    ]);
-    expect(r.questions.find((q) => q.id === 'start')?.importance).toBe('low');
+    expect(r.questions.map((q) => q.id)).toEqual(['emergency', 'start']);
+    expect(placementOf(r.questions.find((q) => q.id === 'start')!)).toBe(
+      'with_results',
+    );
   });
   it('match concentrated with a picked need keeps emergency + time, and need questions quiet', () => {
     const d = withNeed(
@@ -111,7 +111,9 @@ describe('finalize', () => {
       'urgency_ask',
       'start',
     ]);
-    expect(r.questions.find((q) => q.id === 'start')?.importance).toBe('low');
+    expect(placementOf(r.questions.find((q) => q.id === 'start')!)).toBe(
+      'with_results',
+    );
   });
   it('sets counts and keeps 0-count options; a code missing from counted by_code is 0', () => {
     // An Elasticsearch aggregation can leave out a code with no matches, so a

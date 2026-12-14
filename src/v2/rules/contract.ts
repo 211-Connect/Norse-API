@@ -46,18 +46,20 @@ const TYPE_OF: Record<QuestionType, ContractType> = {
 };
 
 /**
- * Importance is the engine's own band: critical = strong danger, high = soft
- * danger and every question that blocks, medium or low = beside the results.
+ * Placement (C3, Lucas 2026-12-14). Importance only ranks questions.
+ * - emergency, strong danger: popup
+ * - emergency, soft danger: before_results
+ * - the results never wait for it: with_results
+ * - the search already uses its ticked guess: with_results
+ * - any other question: before_results
  */
 export function placementOf(
-  q: Pick<Question, 'type' | 'importance'>,
+  q: Pick<Question, 'type' | 'importance' | 'results_first' | 'guess_used'>,
 ): Placement {
   if (q.type === 'emergency') {
     return q.importance === 'critical' ? 'popup' : 'before_results';
   }
-  return q.importance === 'critical' || q.importance === 'high'
-    ? 'before_results'
-    : 'with_results';
+  return q.results_first || q.guess_used ? 'with_results' : 'before_results';
 }
 
 const toContractOption = (o: QuestionOption): ContractOption => ({
