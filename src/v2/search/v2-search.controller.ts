@@ -34,6 +34,7 @@ import {
   UsageMetricsService,
   searchOutcomeFromHits,
 } from '../../metrics/usage-metrics.service';
+import { SearchEventService } from '../../analytics/v2/events/search-event.service';
 import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
@@ -44,6 +45,7 @@ import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
 import { V2SearchService } from './v2-search.service';
 import { setSearchIdHeader } from '../../common/request-id/request-id';
 import { SEARCH_RESPONSE_HEADERS } from '../../common/swagger/response-headers';
+import { ApiSearchNavigationHeaders } from '../../analytics/v2/context/analytics-context.swagger';
 
 const OK_DESCRIPTION =
   'The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.';
@@ -81,6 +83,7 @@ export class V2SearchController {
   constructor(
     private readonly v2SearchService: V2SearchService,
     private readonly usageMetrics: UsageMetricsService,
+    private readonly searchEvents: SearchEventService,
   ) {}
 
   @Get()
@@ -117,6 +120,7 @@ export class V2SearchController {
     description:
       'Required. Exactly one supported language code, for example `en` or `es`; a region tag (`en-US`) or a weighted list is a 400. v2 reads it from the URL only; the accept-language header is not read.',
   })
+  @ApiSearchNavigationHeaders()
   async getResources(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
     @Query(new ValidationPipe({ transform: true, whitelist: true }))
@@ -124,12 +128,20 @@ export class V2SearchController {
     @Req() req: Request,
   ): Promise<V2SearchResponseDto> {
     setSearchIdHeader(req);
-    return this.trackSearch(req, () =>
+    const startedAt = Date.now();
+    const response = await this.trackSearch(req, () =>
       this.v2SearchService.search({
         headers,
         query,
       }),
     );
+    this.searchEvents.recordV2(req, {
+      acceptLanguage: headers['accept-language'],
+      query,
+      response,
+      startedAt,
+    });
+    return response;
   }
 
   @Get('pins')

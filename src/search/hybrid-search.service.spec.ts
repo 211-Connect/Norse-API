@@ -848,10 +848,10 @@ describe('HybridSearchService', () => {
         '"prefix":{"taxonomies.code"',
       );
       expect(JSON.stringify(v2.query)).toContain(
-        '"prefix":{"taxonomies.code":"BH-1800."}',
+        '"prefix":{"taxonomies.code":{"value":"BH-1800.","case_insensitive":true}}',
       );
       expect(JSON.stringify(v2.query)).toContain(
-        '"prefix":{"taxonomies.code":"BH-1800-"}',
+        '"prefix":{"taxonomies.code":{"value":"BH-1800-","case_insensitive":true}}',
       );
     });
 

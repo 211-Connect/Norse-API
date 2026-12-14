@@ -6,7 +6,7 @@ import { needText } from './need-text';
 import { isTier1, isTier2, NX, tier1Of } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 import { Decision } from './types';
-import { asksNeeds } from './questions';
+import { asksNeeds, isBroadenId } from './questions';
 
 const golden: {
   rows: {
@@ -70,7 +70,7 @@ describe('finalize', () => {
     total,
     by_code,
   });
-  it('match concentrated keeps emergency + time, drops needs', () => {
+  it('match concentrated keeps emergency + time, and need questions quiet', () => {
     const d = dec([
       mk('emergency', 0, ['U-3'], 'urgency'),
       mk('urgency_today', 1, ['U-1'], 'urgency'),
@@ -83,7 +83,9 @@ describe('finalize', () => {
     expect(r.questions.map((q) => q.id)).toEqual([
       'emergency',
       'urgency_today',
+      'start',
     ]);
+    expect(r.questions.find((q) => q.id === 'start')?.importance).toBe('low');
   });
   it('sets counts and keeps 0-count options; a code missing from counted by_code is 0', () => {
     // An Elasticsearch aggregation can leave out a code with no matches, so a
@@ -380,7 +382,9 @@ describe('golden fixture', () => {
       const first = JSON.stringify(run(r));
       for (let i = 0; i < 1000; i++) expect(JSON.stringify(run(r))).toBe(first);
       const d = run(r);
-      for (const q of d.candidates.filter((c) => asksNeeds(c))) {
+      for (const q of d.candidates.filter(
+        (c) => asksNeeds(c) && !isBroadenId(c.id),
+      )) {
         for (const o of q.options) {
           expect(d.boost_needs).not.toContain(o.value);
         }
@@ -396,7 +400,9 @@ describe('golden fixture', () => {
 
   it('food bank -> no needs candidate', () => {
     const d = run(row('food bank'));
-    expect(d.candidates.filter((c) => asksNeeds(c))).toEqual([]);
+    expect(
+      d.candidates.filter((c) => asksNeeds(c) && !isBroadenId(c.id)),
+    ).toEqual([]);
     expect(d.needs.find((n) => n.code === 'N-FOD-01').state).toBe('use');
   });
   it('mental health counseling -> area:N-MHS', () => {

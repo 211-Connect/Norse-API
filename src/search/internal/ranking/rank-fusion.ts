@@ -26,6 +26,17 @@ export function reciprocalRankFusion(
   weights?: readonly number[],
   itemWeights?: readonly (ReadonlyMap<string, number> | undefined)[],
 ): string[] {
+  return reciprocalRankFusionScored(lists, k, weights, itemWeights).map(
+    (e) => e.id,
+  );
+}
+
+export function reciprocalRankFusionScored(
+  lists: readonly (readonly string[])[],
+  k: number,
+  weights?: readonly number[],
+  itemWeights?: readonly (ReadonlyMap<string, number> | undefined)[],
+): { id: string; score: number }[] {
   if (weights !== undefined && weights.length !== lists.length) {
     throw new Error('weights must match lists');
   }
@@ -72,5 +83,5 @@ export function reciprocalRankFusion(
       if (a.bestList !== b.bestList) return a.bestList - b.bestList;
       return idA < idB ? -1 : idA > idB ? 1 : 0;
     })
-    .map(([id]) => id);
+    .map(([id, entry]) => ({ id, score: entry.score }));
 }

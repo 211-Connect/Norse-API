@@ -249,6 +249,13 @@ export class V2SearchHitDto {
   folded?: true;
 
   @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Always true when present: the hit is one of the crisis pins, pinned to the top because the search shows the crisis popup or the caller sent urgency U-0. Absent on every other hit and on every search without crisis pins.',
+  })
+  crisis_pin?: true;
+
+  @ApiPropertyOptional({
     type: Number,
     description:
       'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
@@ -459,6 +466,19 @@ export class V2QuestionOptionDto {
   })
   // Optional in TS only: the rules engine's finalize always sets it (null when not counted).
   results_count?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs.',
+  })
+  preselected?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['U-1'],
+    description:
+      'Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it.',
+  })
+  urgency?: 'U-1';
 }
 
 export class V2HotlineDto {
@@ -638,6 +658,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   })
   model_version: string | null;
   @ApiProperty() rules_version: string;
+
+  @ApiPropertyOptional({
+    type: [V2SearchHitDto],
+    description:
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+  })
+  crisis_more?: V2SearchHitDto[];
 
   @ApiPropertyOptional({
     type: V2LocationUsedDto,

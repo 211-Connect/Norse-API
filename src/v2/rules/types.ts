@@ -8,6 +8,7 @@ export interface RulesRequest {
   needs: string[]; // confirmed, URL order
   passed_needs: string[];
   urgency?: UrgencyCode; // from the URL; U-X means "time not known" (same as none)
+  crisis_declined?: boolean; // the person answered "not in a crisis"; drops the crisis pins, no other effect
   /**
    * The query text has a content word: 2+ letters, not a function word. The
    * soft emergency card needs one (a floor hit or a score at the popup cutoff
@@ -77,7 +78,9 @@ export type QuestionReason =
   | 'area_only'
   | 'area_confirmed'
   | 'weak_match'
-  | 'several_areas';
+  | 'several_areas'
+  | 'broaden_same'
+  | 'broaden_areas';
 /** The URL parameter that a pick of an option adds (ADR 0039 Decision 55). */
 export type OptionParameter = 'needs' | 'passed_needs' | 'urgency';
 export interface QuestionOption {
@@ -91,6 +94,10 @@ export interface QuestionOption {
   results_count?: number | null;
   /** Need options only: classifier confidence of the need (0..1). The build sets it; finalize adds 0.3 * log(1+count)/log(1+max count of the question) (null or 0 count adds 0) and sorts high to low. */
   score?: number;
+  /** Broaden option only: a need the search already uses, shown ticked so the person can untick a wrong guess. */
+  preselected?: boolean;
+  /** Need option only: urgency the pick also sends (additive; absent for most options). */
+  urgency?: 'U-1';
 }
 export interface Question {
   id: string;

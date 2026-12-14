@@ -247,6 +247,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -297,6 +309,31 @@
               "minimum": 0,
               "maximum": 10,
               "type": "number"
+            }
+          },
+          {
+            "name": "x-parent-request-id",
+            "in": "header",
+            "description": "Analytics: the x-search-id of the search this one follows (next page or a refinement). Ignored unless a UUIDv7.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "x-refinement-type",
+            "in": "header",
+            "description": "Analytics: how this search follows x-parent-request-id. Other values are ignored.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "next_page",
+                "refine",
+                "widened_distance",
+                "answered_questions"
+              ]
             }
           },
           {
@@ -601,6 +638,18 @@
                 "U-3",
                 "U-4",
                 "U-X"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
               ],
               "type": "string"
             }
@@ -983,6 +1032,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -1265,9 +1326,11 @@
             "type": "string",
             "nullable": true
           },
-          "alert_date": {
+          "alert_start_date": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "The alert's post date (the service's alert_start custom attribute), ISO YYYY-MM-DD.",
+            "example": "2026-09-08"
           },
           "alternate_name": {
             "type": "string",
@@ -1293,7 +1356,7 @@
         "required": [
           "name",
           "alert",
-          "alert_date",
+          "alert_start_date",
           "alternate_name",
           "description",
           "summary",
@@ -1670,6 +1733,10 @@
             "type": "boolean",
             "description": "Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader."
           },
+          "crisis_pin": {
+            "type": "boolean",
+            "description": "Always true when present: the hit is one of the crisis pins, pinned to the top because the search shows the crisis popup or the caller sent urgency U-0. Absent on every other hit and on every search without crisis pins."
+          },
           "group_size": {
             "type": "number",
             "description": "Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1."
@@ -1959,6 +2026,17 @@
             "type": "number",
             "nullable": true,
             "description": "Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included."
+          },
+          "preselected": {
+            "type": "boolean",
+            "description": "Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs."
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "U-1"
+            ],
+            "description": "Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it."
           }
         },
         "required": [
@@ -2279,6 +2357,13 @@
           },
           "rules_version": {
             "type": "string"
+          },
+          "crisis_more": {
+            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2SearchHitDto"
+            }
           },
           "location_used": {
             "description": "Where the search was placed.",

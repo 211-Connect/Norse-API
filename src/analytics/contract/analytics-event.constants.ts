@@ -17,6 +17,8 @@ export type AnalyticsEventVersion = (typeof ANALYTICS_EVENT_VERSIONS)[number];
  */
 export const ANALYTICS_SURFACES = ['website', 'widget', 'api'] as const;
 export type AnalyticsSurface = (typeof ANALYTICS_SURFACES)[number];
+/** Surfaces Norse may send; `api` is never sent, Norse-API sets it. */
+export const NORSE_SURFACES = ['website', 'widget'] as const;
 
 export const SEARCH_API_VERSIONS = ['v1', 'v2'] as const;
 export type SearchApiVersion = (typeof SEARCH_API_VERSIONS)[number];
@@ -27,6 +29,27 @@ export const NEED_SOURCES = ['caller', 'inferred'] as const;
 export const URGENCY_SOURCES = ['caller', 'inferred', 'default'] as const;
 export const URGENCY_STATES = ['use', 'ask', 'drop'] as const;
 
+/**
+ * Norse's Arcjet verdict (x-bot-verdict): allow, bot (an allowed crawler),
+ * challenge, error (no decision, served anyway). Closed: a new verdict starts
+ * in Norse and is added here in the same change.
+ */
+export const BOT_VERDICTS = ['allow', 'bot', 'challenge', 'error'] as const;
+export type BotVerdict = (typeof BOT_VERDICTS)[number];
+
+/**
+ * Why a search follows parentRequestId (x-refinement-type, from Norse's
+ * nav-from cookie). Closed: a new type starts in Norse and is added here in
+ * the same change.
+ */
+export const REFINEMENT_TYPES = [
+  'next_page',
+  'refine',
+  'widened_distance',
+  'answered_questions',
+] as const;
+export type RefinementType = (typeof REFINEMENT_TYPES)[number];
+
 /** found: returned; not_found: 404; error: the fetch failed. Closed. */
 export const RESOURCE_FETCH_OUTCOMES = ['found', 'not_found', 'error'] as const;
 export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];
@@ -34,5 +57,9 @@ export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];
 /** Ids that are not UUIDs: sessionId, consumerId, serviceAtLocationId, result ids. */
 export const ID_MAX_LENGTH = 128;
 export const NEED_CODE_MAX_LENGTH = 64;
+/** Norse cuts utm_source to 100 characters before encoding it. */
+export const UTM_SOURCE_MAX_LENGTH = 100;
+/** Longest DNS name. */
+export const HOST_MAX_LENGTH = 253;
 /** Results asked for: 25-300 on v1, 1-300 on v2. */
 export const SEARCH_LIMIT_MAX = 300;

@@ -1,3 +1,4 @@
+import { CRISIS_POOL } from 'src/v2/search/crisis-pool';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -88,6 +89,9 @@ describe('HybridSearchService, fused-window relevance cut', () => {
         return Promise.resolve({
           hits: { hits: [{ _id: 'x1', _score: 0.5 }, { _id: 'x2' }] },
         });
+      }
+      if (isList(req) && JSON.stringify(req.query).includes('crisis_p')) {
+        return Promise.resolve({ hits: { hits: [] } });
       }
       if (isList(req)) {
         if (mode === 'reject-all') {
@@ -247,7 +251,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   it('b) crisis pins outside the kept set stay in the page ids', async () => {
     await run(
       { relevance_cutoff: 'on' },
-      { crisisPins: { count: 2, preferSelfHarm: false } },
+      { crisisPins: { count: 2, pool: CRISIS_POOL } },
     );
 
     expect(probeRequests()).toHaveLength(0);

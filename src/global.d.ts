@@ -1,6 +1,8 @@
 import { ConfigService } from '@nestjs/config';
 import { Cache } from 'cache-manager';
 
+import type { AnalyticsRequestContext } from './analytics/v2/context/analytics-context';
+
 declare global {
   namespace Express {
     interface Request {
@@ -18,6 +20,8 @@ declare global {
       gatewayPrincipal?: { externalId: string; keyId: string };
       gatewayPermissions?: string[];
       targetTenantId?: string;
+      /** Analytics V2 context (AnalyticsContextMiddleware, ISS-2921): search and resource routes only. */
+      analyticsContext?: AnalyticsRequestContext;
     }
   }
 

@@ -1,3 +1,4 @@
+import { MetricsService } from 'src/metrics/metrics.service';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
@@ -38,10 +39,14 @@ import { V2SearchResponseDto } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
-import { SearchClassificationClient } from './search-classification.client';
+import {
+  ClassifyResult,
+  SearchClassificationClient,
+} from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor } from './crisis-pins';
+import { CRISIS_POOL } from './crisis-pool';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -52,9 +57,14 @@ import {
   runTrackingDegraded,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
-import { TownResolution, withoutTownText } from './typed-town/detect';
-import { TypedTownService } from './typed-town/typed-town.service';
+import {
+  QuickTown,
+  TownResolution,
+  withoutTownText,
+} from './typed-town/detect';
+import { TownRun, TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
+import { EligibilitySignal } from './eligibility-signal';
 import { V2AnswerCache } from './v2-answer-cache';
 import {
   isMarkedNotStorable,
@@ -318,6 +328,13 @@ function urgencyBoostOf(
     : undefined;
 }
 
+const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
+  'error',
+  'malformed',
+  'failed',
+  'missing',
+]);
+
 type TownOutcome = TownResolution & { failed?: true };
 
 function offerInstead(resolution: TownOutcome): TownOutcome {
@@ -369,6 +386,61 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
+const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  en: new Set(['in', 'near', 'for', 'at']),
+  es: new Set(['en', 'para']),
+};
+
+/** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
+function modelInputText(
+  text: string,
+  town: QuickTown | undefined,
+  lang: string,
+): string {
+  if (!town) return text;
+  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
+  const rest = withoutTownText(
+    text,
+    town.matched_text,
+    town.state,
+    (word) => leads?.has(word) ?? false,
+  );
+  return hasContentWord(rest, lang) ? rest : text;
+}
+
+const QUICK_TOWN_WAIT_MS = 300;
+
+async function quickTownWithin(
+  quick: Promise<QuickTown | undefined>,
+  ms: number,
+): Promise<QuickTown | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([quick, slow]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The full-text read keeps the emergency and urgency; the stripped read gives the needs. A failed stripped read leaves the full-text result whole. */
+function withStrippedNeeds(
+  full: ClassifyResult,
+  stripped: ClassifyResult,
+): ClassifyResult {
+  if (full.signals.emergency?.status !== 'ok') {
+    return stripped.signals.emergency?.status === 'ok' ? stripped : full;
+  }
+  if (stripped.signals.needs.status !== 'ok') return full;
+  return {
+    ...full,
+    scores: stripped.scores,
+    signals: { ...full.signals, needs: stripped.signals.needs },
+  };
+}
+
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
@@ -413,6 +485,7 @@ export class V2SearchService {
     private readonly searchService: SearchService,
     private readonly configService: ConfigService,
     private readonly answerCache: V2AnswerCache,
+    private readonly metrics: MetricsService,
     private readonly typedTown: TypedTownService,
   ) {}
 
@@ -421,11 +494,14 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
     signals: Promise<EarlyTownSignals>,
-  ): Promise<TownOutcome> {
+  ): TownRun {
     if (dto.town === 'off' || dto.query.trim().length === 0) {
-      return Promise.resolve({ kind: 'none' });
+      return {
+        quick: Promise.resolve(undefined),
+        outcome: Promise.resolve({ kind: 'none' }),
+      };
     }
-    return this.typedTown.resolve(
+    return this.typedTown.begin(
       dto.query,
       headers['x-tenant-id'],
       headers['accept-language'] || 'en',
@@ -476,11 +552,8 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    const townPending = this.townOf(
-      dto,
-      headers,
-      Promise.resolve(NO_TOWN_SIGNALS),
-    );
+    const townRun = this.townOf(dto, headers, Promise.resolve(NO_TOWN_SIGNALS));
+    const townPending = townRun.outcome;
     // Read for an empty query too: the ranking below uses the same settings.
     const searchConfig = await this.tenantConfig.getSearchConfig(
       headers['x-tenant-id'],
@@ -494,6 +567,11 @@ export class V2SearchService {
         headers,
         dto,
         text,
+        modelInput: modelInputText(
+          text,
+          await quickTownWithin(townRun.quick, QUICK_TOWN_WAIT_MS),
+          headers['accept-language'] || 'en',
+        ),
         searchConfig,
       });
       needScores = decided.needScores;
@@ -556,11 +634,13 @@ export class V2SearchService {
     headers,
     dto,
     text,
+    modelInput = text,
     searchConfig,
   }: {
     headers: HeadersDto;
     dto: V2SearchQueryDto;
     text: string;
+    modelInput?: string;
     searchConfig: SearchConfigCache;
   }) {
     const hasText = text.trim().length > 0;
@@ -578,11 +658,17 @@ export class V2SearchService {
       : tenantAiClassification(searchConfig);
     const classified = hasText
       ? await withSpan('v2.classify', async (classifySpan) => {
-          const result = await this.classifier.classify(
-            cutWholeCharacters(modelText(text), CLASSIFY_MAX_TEXT_LENGTH),
-            headers['x-tenant-id'],
-            aiClassification,
-          );
+          const read = (input: string) =>
+            this.classifier.classify(
+              cutWholeCharacters(modelText(input), CLASSIFY_MAX_TEXT_LENGTH),
+              headers['x-tenant-id'],
+              aiClassification,
+            );
+          const [full, stripped] = await Promise.all([
+            read(text),
+            modelInput === text ? undefined : read(modelInput),
+          ]);
+          const result = stripped ? withStrippedNeeds(full, stripped) : full;
           // Classify never throws; error signals mark a failed call.
           classifySpan.setAttribute(
             'v2.classify.failed',
@@ -591,6 +677,11 @@ export class V2SearchService {
           return result;
         })
       : null;
+    const eligibility: EligibilitySignal = !classified
+      ? { status: 'unknown', cause: 'no_text' }
+      : aiClassification === 'off'
+        ? { status: 'unknown', cause: 'ai_off' }
+        : classified.eligibility;
     const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
@@ -604,6 +695,7 @@ export class V2SearchService {
       needs: callerNeeds,
       passed_needs: dto.passed_needs ?? [],
       urgency: dto.urgency,
+      crisis_declined: dto.crisis === 'declined',
       clarify: dto.clarify ?? 'auto',
       query: hasText ? modelText(text) : undefined,
       content_words: contentWords(text, lang),
@@ -635,6 +727,7 @@ export class V2SearchService {
       modelVersion: classified?.modelVersion ?? null,
       aiClassification,
       tenantContext,
+      eligibility,
     };
   }
 
@@ -683,6 +776,7 @@ export class V2SearchService {
       ...args,
       query: withoutTown as V2SearchQueryDto,
       cutoffWindow,
+      crisisPool: CRISIS_POOL,
       town: args.query.town === 'off' ? 'off' : 'auto',
     });
     const stored = await this.answerCache.read(key, args.query.query);
@@ -773,13 +867,14 @@ export class V2SearchService {
       hasText && !dto.region
         ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
-    const townPending = this.townOf(
+    const townRun = this.townOf(
       dto,
       headers,
       earlyStart
         ? this.hybridSearch.earlyTownSignals(earlyStart)
         : Promise.resolve(NO_TOWN_SIGNALS),
     );
+    const townPending = townRun.outcome;
 
     // `off`: one classify call still runs for the emergency check; the rules
     // engine drops its need and urgency guesses (question 14). getSearchConfig
@@ -795,15 +890,21 @@ export class V2SearchService {
       modelVersion,
       aiClassification,
       tenantContext,
+      eligibility,
     } = await this.classifyAndDecide({
       headers,
       dto,
       text,
+      modelInput: modelInputText(
+        text,
+        await quickTownWithin(townRun.quick, QUICK_TOWN_WAIT_MS),
+        headers['accept-language'] || 'en',
+      ),
       searchConfig,
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
-    const crisisPins = crisisPinsFor(decision, rulesRequest, signals);
+    const crisisPins = crisisPinsFor(decision, rulesRequest, CRISIS_POOL);
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
@@ -844,6 +945,22 @@ export class V2SearchService {
       ...(resolution && { 'v2.typed_town': resolution.kind }),
     });
 
+    span.setAttributes({
+      'v2.eligibility.status': eligibility.status,
+      'v2.eligibility.cause':
+        eligibility.status === 'unknown' ? eligibility.cause : 'none',
+      'v2.eligibility.code_count':
+        eligibility.status === 'ok' ? eligibility.codes.length : 0,
+    });
+
+    this.metrics.recordEligibilitySignal(
+      eligibility.status === 'ok'
+        ? 'ok'
+        : ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause)
+          ? 'error'
+          : 'skipped',
+    );
+
     const isWeak = (
       judges: HybridSearchResult['judges'],
       crisisPinned: boolean,
@@ -868,6 +985,15 @@ export class V2SearchService {
       ...(crisisPins && { crisisPins }),
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
+      ...(eligibility.status === 'ok' && {
+        eligibility: {
+          values: eligibility.codes,
+        },
+      }),
+      ...(eligibility.status === 'unknown' &&
+        ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause) && {
+          eligibility: { values: [], unavailable: true },
+        }),
       nullCountsWithoutNeedTags: true,
       fusionPlanFor: (judges, crisisPinned) =>
         fusionPlanOf(isWeak(judges, crisisPinned) && callerNeeds.length > 0),
@@ -879,6 +1005,7 @@ export class V2SearchService {
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
+      eligibility: _eligibility,
       fusionPlanFor: _fusionPlanFor,
       ...withoutEarly
     } = hybridCall;
@@ -886,6 +1013,7 @@ export class V2SearchService {
     void _urgencyBoost;
     void _crisisPins;
     void _nameWords;
+    void _eligibility;
     void _fusionPlanFor;
     const first = await withSpan('v2.retrieval', () =>
       this.runSearch(hybridCall, headers),
@@ -901,6 +1029,7 @@ export class V2SearchService {
       needCountsFailed: _cf1,
       nameClaim,
       crisisPinned,
+      crisisMore,
       crisisPinsFailed,
       groupedBy: firstGroupedBy,
       ...firstResponse
@@ -1041,6 +1170,11 @@ export class V2SearchService {
       ...response,
       grouped_by: groupedBy ?? 'location',
       weak_match: weak,
+      ...(crisisMore &&
+        !(weak && callerNeeds.length === 0) &&
+        (dto.page ?? 1) === 1 && {
+          crisis_more: crisisMore as V2SearchResponseDto['crisis_more'],
+        }),
       ...(resolved && { resolved_location: resolved }),
       ...locationFields(dto, resolution),
       intent: {
