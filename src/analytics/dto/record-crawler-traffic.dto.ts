@@ -28,8 +28,13 @@ import {
 export const CRAWLER_TRAFFIC_MAX_BUCKETS_PER_PUSH = 1000;
 /** Max count in one bucket of one push; far above one instance's minute. */
 export const CRAWLER_TRAFFIC_MAX_BUCKET_COUNT = 10_000_000;
-/** Arcjet bot names are upper-case identifiers, e.g. `AHREFS_CRAWLER`. */
-export const CRAWLER_NAME_PATTERN = /^[A-Z0-9_]*$/;
+/**
+ * Printable ASCII without spaces. Arcjet bot names are upper-case
+ * identifiers (`AHREFS_CRAWLER`), and Norse normalizes to that form, but
+ * Arcjet's service can return labels its SDK does not list yet: a name with
+ * an unexpected character must not get a whole push rejected.
+ */
+export const CRAWLER_NAME_PATTERN = /^[!-~]*$/;
 
 export class CrawlerTrafficBucketDto {
   @ApiProperty({
@@ -53,7 +58,7 @@ export class CrawlerTrafficBucketDto {
 
   @ApiProperty({
     description:
-      'blocked: 403 from bot protection. logged: denied on an observe-only host, served. ip_rate_limited: 403 from the per-IP rate limit. rate_limited: 429 from the per-minute limit (tenant or bot, Redis). busy: 429 from the per-instance concurrency limit. allowed: an allowed crawler, served. shed: 429 from either load limit (before the split; no longer written).',
+      'blocked: 403 from bot protection. logged: denied on an observe-only host, served. ip_rate_limited: 403 from the per-IP rate limit. rate_limited: 429 from the per-minute limit (tenant or bot, Redis). busy: 429 from the per-instance concurrency limit. allowed: an allowed crawler, served.',
     enum: CRAWLER_TRAFFIC_OUTCOMES,
     example: 'blocked',
   })

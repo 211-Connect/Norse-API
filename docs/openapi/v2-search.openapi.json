@@ -247,6 +247,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -631,6 +643,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -1003,6 +1027,18 @@
                 "U-3",
                 "U-4",
                 "U-X"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
               ],
               "type": "string"
             }
@@ -1993,7 +2029,7 @@
           },
           "preselected": {
             "type": "boolean",
-            "description": "Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs."
+            "description": "Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option."
           },
           "urgency": {
             "type": "string",
@@ -2114,7 +2150,7 @@
             "type": "string"
           },
           "questions": {
-            "description": "At most 3 per answer, ranked. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
+            "description": "Ranked. At most 3 with placement `before_results` per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2QuestionDto"
@@ -2321,6 +2357,13 @@
           },
           "rules_version": {
             "type": "string"
+          },
+          "crisis_more": {
+            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2SearchHitDto"
+            }
           },
           "location_used": {
             "description": "Where the search was placed.",

@@ -34,7 +34,6 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     tenantId: 'bad518d2-c4f3-4e41-9692-17b48f2f384e',
     consumerId: 'norse-web',
     surface: 'website',
-    purpose: 'list',
     servedFrom: 'norse_cache',
     resultsFromSearchId: '01a2ee3d-4f9c-7b65-86e8-a67220e5cf56',
     page: 1,
@@ -89,7 +88,6 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     resultCount: 2,
     weakMatch: true,
     results: [],
-    pinned: [],
     userPlace: null,
     botVerdict: null,
     servedFrom: 'norse_api',
@@ -107,9 +105,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     surface: 'website',
     apiVersion: 'v1',
     engine: 'classic',
-    queryShape: 'free_text',
     query: 'food pantry open saturday',
-    queryPolicy: 'enhanced',
     locale: 'en',
     limitedLocale: null,
     request: null,
@@ -126,7 +122,6 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     resultCount: 37,
     weakMatch: null,
     results: [],
-    pinned: [],
     servedFrom: 'norse_api',
   },
   'search.website-v2-answered-questions': {
@@ -143,7 +138,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     consumerId: 'norse-web',
     surface: 'website',
     widgetId: null,
-    websiteId: '3c1f…',
+    websiteId: '3c1f9a2b-4d5e-4f60-8a7b-9c0d1e2f3a4b',
     utmSource: 'yakima-health-district',
     referrerHost: 'www.google.com',
     apiVersion: 'v2',
@@ -151,10 +146,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     modelVersion: 'm-2026.11',
     rulesVersion: 'r-14',
     queryType: 'text',
-    queryShape: 'free_text',
     query: 'we got a shut off notice for the 28th and the kids havent eaten',
-    queryPolicy: 'enhanced',
-    queryScrubbed: false,
     locale: 'en',
     limitedLocale: false,
     request: {
@@ -203,8 +195,6 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     resultCount: 31,
     weakMatch: false,
     results: ['sal-7c41', 'sal-3f17', 'sal-8821'],
-    pinned: [],
-    purpose: 'list',
     servedFrom: 'norse_api',
     cacheHits: {
       classify: false,
@@ -227,7 +217,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     consumerId: 'norse-web',
     surface: 'website',
     widgetId: null,
-    websiteId: '3c1f…',
+    websiteId: '3c1f9a2b-4d5e-4f60-8a7b-9c0d1e2f3a4b',
     utmSource: 'yakima-health-district',
     referrerHost: 'www.google.com',
     apiVersion: 'v2',
@@ -235,10 +225,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     modelVersion: 'm-2026.11',
     rulesVersion: 'r-14',
     queryType: 'text',
-    queryShape: 'free_text',
     query: 'we got a shut off notice for the 28th and the kids havent eaten',
-    queryPolicy: 'enhanced',
-    queryScrubbed: false,
     locale: 'en',
     limitedLocale: false,
     request: {
@@ -287,8 +274,6 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     resultCount: 31,
     weakMatch: false,
     results: ['sal-7c41', 'sal-3f17', 'sal-8821'],
-    pinned: [],
-    purpose: 'list',
     servedFrom: 'norse_api',
     cacheHits: {
       classify: false,
@@ -311,7 +296,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     consumerId: 'norse-web',
     surface: 'website',
     widgetId: null,
-    websiteId: '3c1f…',
+    websiteId: '3c1f9a2b-4d5e-4f60-8a7b-9c0d1e2f3a4b',
     utmSource: 'yakima-health-district',
     referrerHost: 'www.google.com',
     apiVersion: 'v2',
@@ -319,10 +304,7 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     modelVersion: 'm-2026.11',
     rulesVersion: 'r-14',
     queryType: 'text',
-    queryShape: 'free_text',
     query: 'we got a shut off notice for the 28th and the kids havent eaten',
-    queryPolicy: 'enhanced',
-    queryScrubbed: false,
     locale: 'en',
     limitedLocale: false,
     request: {
@@ -379,8 +361,6 @@ const FIXTURES: Record<string, Record<string, unknown>> = {
     resultCount: 24,
     weakMatch: false,
     results: ['sal-7c41', 'sal-2b90', 'sal-8821', 'sal-5102'],
-    pinned: ['sal-5102'],
-    purpose: 'list',
     servedFrom: 'norse_api',
     cacheHits: {
       classify: false,
@@ -583,6 +563,23 @@ describe('analytics event contract (class-validator)', () => {
       ]);
       const urgency = { value: 'U-9', source: 'caller', state: 'use' };
       expect(isValid(API, { ...v2(), urgency })).toBe(false);
+    });
+
+    it('a context field outside its limits', () => {
+      expect(isValid(API, { ...v2(), websiteId: '3c1f' })).toBe(false);
+      expect(isValid(API, { ...v2(), utmSource: '' })).toBe(false);
+      expect(isValid(API, { ...v2(), utmSource: 'u'.repeat(101) })).toBe(false);
+      expect(isValid(API, { ...v2(), referrerHost: 'h'.repeat(254) })).toBe(
+        false,
+      );
+      expect(isValid(API, { ...v2(), widgetId: 'w'.repeat(129) })).toBe(false);
+      expect(isValid(API, { ...v2(), utmSource: 'u'.repeat(100) })).toBe(true);
+    });
+
+    it('surface api on a cache-hit search', () => {
+      expect(isValid(CACHE, { ...cache(), surface: 'api' })).toBe(false);
+      expect(isValid(CACHE, { ...cache(), surface: 'widget' })).toBe(true);
+      expect(isValid(API, { ...v2(), surface: 'api' })).toBe(true);
     });
 
     it('a refinementType or botVerdict outside its list', () => {
