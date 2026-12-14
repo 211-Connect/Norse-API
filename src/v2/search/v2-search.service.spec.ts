@@ -1805,6 +1805,33 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(second).not.toHaveProperty('needFilter');
     });
 
+    it('the default top areas lead the no_match question; an area with no services goes last', async () => {
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(firstResponse())
+        .mockResolvedValueOnce(
+          secondResponse(40, {
+            'N-HLT': 5390,
+            'N-REL': 4022,
+            'N-HOU': 10,
+            'N-FOD': 5,
+            'N-MON': 3,
+          }),
+        );
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text }),
+      });
+      const options = res.clarification.questions[0].options;
+      expect(options.slice(0, 3).map((o) => o.value)).toEqual([
+        'N-HOU',
+        'N-FOD',
+        'N-MON',
+      ]);
+      expect(options[options.length - 1].results_count).toBe(0);
+    });
+
     it('a used urgency boosts the first call only, never the text-free second call (ISS-2867)', async () => {
       const search = jest
         .fn()
@@ -1903,16 +1930,17 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(call.urgencyBoost).toEqual({ code: 'U-1', score: 1 });
     });
 
-    it('trusted judges: text keeps full weight and the cut', async () => {
+    it('a pick with trusted judges: need list 2, text 1, name lift 1, tie-aware needs, the cut stays', async () => {
       const { call } = await run({ needs: ['N-FOD'] });
-      expect(call.fusionPlanFor(loudJudges, false)).toEqual({
+      const pickedPlan = {
         textWeight: 1,
+        needWeight: 2,
+        nameLiftWeight: 1,
+        tieAwareNeeds: true,
         cut: 'always',
-      });
-      expect(call.fusionPlanFor(undefined, false)).toEqual({
-        textWeight: 1,
-        cut: 'always',
-      });
+      };
+      expect(call.fusionPlanFor(loudJudges, false)).toEqual(pickedPlan);
+      expect(call.fusionPlanFor(undefined, false)).toEqual(pickedPlan);
     });
 
     it('no pick: weak text keeps the default plan', async () => {

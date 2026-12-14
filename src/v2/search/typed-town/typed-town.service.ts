@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { MetricsService } from 'src/metrics/metrics.service';
-import { RegionService } from 'src/region/internal';
+import { RegionService, type NameSlices } from 'src/region/internal';
 import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
@@ -19,6 +20,7 @@ import {
 } from './detect';
 
 export const TENANT_STATES_TTL_MS = 60 * 60 * 1000;
+export const NAMED_IN_TTL_MS = 60 * 60 * 1000;
 export const TENANT_STATE_MIN_SHARE = 0.01;
 const STATE_FIELD = 'location.physical_address.state';
 const CITY_FIELD = 'location.physical_address.city';
@@ -127,6 +129,17 @@ export class TypedTownService {
     return places;
   }
 
+  private namedIn(slices: NameSlices, states: string[]) {
+    const digest = createHash('sha1')
+      .update(JSON.stringify([slices.names, slices.zips, [...states].sort()]))
+      .digest('hex');
+    return this.cache.getOrSet(
+      `typed-town:named-in:${digest}`,
+      () => this.regions.namedIn(slices, states),
+      NAMED_IN_TTL_MS,
+    );
+  }
+
   /**
    * Starts the lookup of the town the text names, once. `quick` comes from
    * names alone, `outcome` adds the early retrieval counts. A failure answers
@@ -148,7 +161,7 @@ export class TypedTownService {
     const named = this.tenantPlaces(tenantId, lang).then(
       async ({ states, cityDocs }) => ({
         cityDocs,
-        candidates: (await this.regions.namedIn(townSlices(words), states)).map(
+        candidates: (await this.namedIn(townSlices(words), states)).map(
           ({ region, names }) => toCandidate(region, names),
         ),
       }),

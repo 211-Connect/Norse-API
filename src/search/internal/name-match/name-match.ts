@@ -54,6 +54,7 @@ export const NAME_SOURCE = [
   'organization.id',
   'organization.name',
   'organization.alternate_name',
+  'sune_need_weights',
 ];
 
 /** Most services of the named org(s) that lead the relevance order. */
@@ -67,12 +68,15 @@ export type NameHit = {
   alternate_names: string[];
   service_name: string;
   taxonomy_names: string[];
+  need_weights?: Record<string, unknown>;
 };
 
 /** `failed`: no list, or only a part of it. `skipped`: the keyword leg is off. */
 export type NameHits = {
   state: 'ok' | 'failed' | 'skipped';
   hits: NameHit[];
+  /** The service key of each hit, so a named pin folds with a copy of its service. */
+  keys?: ReadonlyMap<string, string>;
 };
 
 export type NameClaim = {
@@ -98,6 +102,10 @@ export function nameHit(id: string, source: unknown): NameHit {
     alternate_names: alternateNames(org.alternate_name),
     service_name: (str(src.name) ?? '').replace(/\s+/g, ' '),
     taxonomy_names: taxonomyNames(src),
+    need_weights:
+      typeof src.sune_need_weights === 'object' && src.sune_need_weights
+        ? (src.sune_need_weights as Record<string, unknown>)
+        : undefined,
   };
 }
 
@@ -413,6 +421,18 @@ export function serviceLift(words: string[], list: NameHits): string[] {
           holdsEvery(query, liftServiceName(h.service_name)),
         );
   return fits.slice(0, LIFT.max).map((h) => h.id);
+}
+
+/**
+ * A search with a clear need lifts only the named services that also match
+ * that need. `matchesNeed` is undefined when the search has no clear need (an
+ * organization-name search): then the whole lift stays.
+ */
+export function liftMatchingNeed(
+  lift: string[],
+  matchesNeed: ((id: string) => boolean) | undefined,
+): string[] {
+  return matchesNeed ? lift.filter(matchesNeed) : lift;
 }
 
 /** The query words a name match reads; empty: there is no name to look for. */
