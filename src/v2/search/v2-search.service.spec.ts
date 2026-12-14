@@ -306,9 +306,12 @@ describe('V2SearchService', () => {
         expect(res).not.toHaveProperty('urgentCount');
       });
 
-      it('a missing urgent count (failed read) shows no urgency question', async () => {
-        const { urgencyIds } = await run(undefined);
-        expect(urgencyIds).toEqual([]);
+      it('a missing urgent count (failed read) keeps the urgency question beside the results', async () => {
+        const { res, urgencyIds } = await run(undefined);
+        expect(urgencyIds).toEqual(['urgency_confirm']);
+        expect(
+          res.clarification.questions.find((q) => q.id === 'urgency_confirm'),
+        ).toMatchObject({ placement: 'with_results' });
       });
 
       it('clarify=never asks for no urgent count', async () => {
