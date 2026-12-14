@@ -13,6 +13,7 @@ import {
   isBoostableUrgency,
   NeedScore,
 } from 'src/search/hybrid-search.service';
+import { MAIN_PARTY, TabBatch } from 'src/search/tab-batch';
 import * as rules from '../rules';
 import { MATCH, Match, matchOf } from '../rules/match';
 import { nameWords } from 'src/search/internal/name-match/name-match';
@@ -36,7 +37,11 @@ import {
 } from '../rules/types';
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
-import { V2SearchResponseDto } from './dto/v2-search-response.dto';
+import {
+  V2NeedTabDto,
+  V2SearchHitDto,
+  V2SearchResponseDto,
+} from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
@@ -117,6 +122,114 @@ const countedTotal = (response: {
   response.totalCounted === false
     ? null
     : (response.serviceTotal ?? hitsTotal(response));
+
+/** The need area of a code: its first two parts (N-LEG-02 is in N-LEG). */
+const topNeedOf = (code: string): string =>
+  code.split('-').slice(0, 2).join('-');
+
+const ALL_RESULTS_TAB = 'all_results';
+const ALL_NEEDS_TAB = 'all_needs';
+
+type NeedTabDef = {
+  key: string;
+  areas: string[];
+  coversAll: boolean;
+  memberNeeds: string[][];
+  picks: string[];
+  scores: NeedScore[];
+};
+
+type NeedTabRead = Pick<NeedTabDef, 'key' | 'areas' | 'coversAll'> & {
+  count: number | null;
+  hits: V2SearchHitDto[];
+};
+
+const needTabDefs = (
+  selectedNeeds: string[],
+  sentNeeds: string[],
+  needScores: NeedScore[],
+): NeedTabDef[] => {
+  const areas = [...new Set(selectedNeeds.map(topNeedOf))];
+  const picksIn = (area: string) =>
+    selectedNeeds.filter((code) => topNeedOf(code) === area);
+  const sentIn = (area: string) =>
+    sentNeeds.filter((code) => topNeedOf(code) === area);
+  return [
+    ...(areas.length > 1
+      ? [
+          {
+            key: ALL_NEEDS_TAB,
+            areas,
+            coversAll: true,
+            memberNeeds: areas.map(sentIn),
+            picks: selectedNeeds,
+            scores: needScores,
+          },
+        ]
+      : []),
+    ...areas.map((area) => ({
+      key: area,
+      areas: [area],
+      coversAll: areas.length === 1,
+      memberNeeds: [sentIn(area)],
+      picks: picksIn(area),
+      scores: needScores.filter((n) => topNeedOf(n.code) === area),
+    })),
+  ];
+};
+
+const needTabsReply = (
+  main: V2SearchHitDto[],
+  tabs: NeedTabRead[],
+  all: { count: number | null } | undefined,
+): { need_tabs: V2NeedTabDto[]; hits: V2SearchHitDto[] } => {
+  const cards = new Map<string, V2SearchHitDto>(
+    main.map((hit) => [hit._id, hit]),
+  );
+  for (const hit of tabs.flatMap((tab) => tab.hits)) {
+    const held = cards.get(hit._id);
+    cards.set(
+      hit._id,
+      held
+        ? {
+            ...held,
+            ...(held.matched_needs && {
+              matched_needs: [
+                ...new Set([
+                  ...held.matched_needs,
+                  ...(hit.matched_needs ?? []),
+                ]),
+              ],
+            }),
+          }
+        : hit,
+    );
+  }
+  const covering = tabs.some((tab) => tab.coversAll);
+  return {
+    hits: [...cards.values()],
+    need_tabs: [
+      ...(all
+        ? [
+            {
+              key: ALL_RESULTS_TAB,
+              areas: [],
+              count: all.count,
+              ids: main.map((hit) => hit._id),
+              default: !covering,
+            },
+          ]
+        : []),
+      ...tabs.map(({ key, areas, count, coversAll, hits }) => ({
+        key,
+        areas,
+        count,
+        ids: hits.map((hit) => hit._id),
+        default: coversAll,
+      })),
+    ],
+  };
+};
 
 /** The page is cut short (timeout, failed shard), or its total or the count read failed. */
 const isPartial = ({
@@ -599,6 +712,65 @@ export class V2SearchService {
   }
 
   /**
+   * Need tabs (`tabs=need`): each tab is the same search again with only that
+   * tab's need list, its members filtered by the area's picked codes. A tab
+   * that fails is dropped and the answer is not stored (never read as empty).
+   */
+  private async runNeedTabs(args: {
+    hybridCall: HybridCall;
+    headers: HeadersDto;
+    defs: NeedTabDef[];
+    batch: TabBatch | undefined;
+  }): Promise<{ tabs: NeedTabRead[]; failed: boolean; partial: boolean }> {
+    const { hybridCall, headers, defs, batch } = args;
+    const { crisisPins: _crisisPins, ...shared } = hybridCall;
+    void _crisisPins;
+    const runs = await Promise.allSettled(
+      defs.map((def, i) =>
+        this.runSearch(
+          {
+            ...shared,
+            needScores: def.scores,
+            selectedNeeds: def.picks,
+            memberNeeds: def.memberNeeds,
+            memberStrong: true,
+            countCodes: undefined,
+            countUrgent: undefined,
+            withPins: false,
+            ...(batch && { batch: { batch, party: i + 1 } }),
+          },
+          headers,
+        ),
+      ),
+    );
+    const tabs: NeedTabRead[] = [];
+    let failed = false;
+    let partial = false;
+    runs.forEach((run, i) => {
+      if (
+        run.status === 'rejected' ||
+        isPartial(run.value) ||
+        run.value.needListFailed
+      ) {
+        failed = true;
+        partial ||= run.status === 'fulfilled';
+        return;
+      }
+      const hits = run.value.search.hits.hits as V2SearchHitDto[];
+      const count = countedTotal(run.value);
+      if (hits.length === 0 && !(count !== null && count > 0)) return;
+      tabs.push({
+        key: defs[i].key,
+        areas: defs[i].areas,
+        coversAll: defs[i].coversAll,
+        count,
+        hits,
+      });
+    });
+    return { tabs, failed, partial };
+  }
+
+  /**
    * Map pins for a v2 search: the same membership as `search` (child taxonomy
    * codes, region, and for a text query the same kept set), the v1 pins
    * shape. A text query classifies, so the need list matches `search`; an
@@ -670,6 +842,8 @@ export class V2SearchService {
       followers_per_service,
       autocorrect,
       include_pins,
+      tabs,
+      need_tab,
       ...v1Fields
     } = withTown(this.withCutoffDefault(dto, searchConfig), resolution);
     /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -964,6 +1138,8 @@ export class V2SearchService {
         followers_per_service,
         autocorrect,
         include_pins,
+        tabs,
+        need_tab,
         ...v1Fields
       } = query;
       /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -1167,9 +1343,33 @@ export class V2SearchService {
     void _nameWords;
     void _eligibility;
     void _fusionPlanFor;
-    const first = await withSpan('v2.retrieval', () =>
-      this.runSearch(hybridCall, headers),
+    const tabsWanted =
+      (dto.tabs === 'need' || dto.need_tab !== undefined) &&
+      selectedNeeds.length > 0;
+    const tabDefs = tabsWanted
+      ? needTabDefs(selectedNeeds, callerNeeds, needScores).filter(
+          (def) => dto.need_tab === undefined || def.key === dto.need_tab,
+        )
+      : [];
+    const batch =
+      tabDefs.length > 0
+        ? this.hybridSearch.createTabBatch(tabDefs.length + 1)
+        : undefined;
+    const firstPending = withSpan('v2.retrieval', () =>
+      this.runSearch(
+        batch
+          ? { ...hybridCall, batch: { batch, party: MAIN_PARTY } }
+          : hybridCall,
+        headers,
+      ),
     );
+    const tabRunPending = tabsWanted
+      ? withSpan('v2.retrieval.need_tabs', () =>
+          this.runNeedTabs({ hybridCall, headers, defs: tabDefs, batch }),
+        )
+      : undefined;
+    tabRunPending?.catch(() => undefined);
+    const first = await firstPending;
     const {
       judges,
       needCounts: firstCounts,
@@ -1251,6 +1451,18 @@ export class V2SearchService {
       }
     }
 
+    const tabRun = tabRunPending ? await tabRunPending : undefined;
+    if (tabRun?.partial) partial = true;
+    const tabReply =
+      tabRun &&
+      needTabsReply(
+        response.search.hits.hits as V2SearchHitDto[],
+        tabRun.tabs,
+        dto.need_tab === undefined || dto.need_tab === ALL_RESULTS_TAB
+          ? { count: counts.total }
+          : undefined,
+      );
+
     // Question rule v1: what the returned hits say about the query. Only the
     // first relevance page is the top of the kept set; on any other page or
     // sort the words held say nothing (only a name counts). A limited locale
@@ -1324,6 +1536,15 @@ export class V2SearchService {
       ...response,
       grouped_by: groupedBy ?? 'location',
       ...(pins && { pins: weak && callerNeeds.length === 0 ? [] : pins }),
+      ...(tabReply &&
+        tabReply.need_tabs.length > 0 && {
+          need_tabs: tabReply.need_tabs,
+          search: {
+            ...response.search,
+            hits: { ...response.search.hits, hits: tabReply.hits },
+          },
+        }),
+      ...(tabRun?.failed && { need_tabs_failed: true as const }),
       weak_match: weak,
       ...(crisisMore &&
         !(weak && callerNeeds.length === 0) &&
@@ -1370,6 +1591,7 @@ export class V2SearchService {
       partial ||
       crisisPinsFailed === true ||
       pinsFailed === true ||
+      tabRun?.failed === true ||
       resolution?.failed === true;
     return decision.cacheable && !degraded ? result : markNotStorable(result);
   }
