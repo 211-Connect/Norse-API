@@ -13,19 +13,21 @@ const isProbability = (value: unknown): value is number =>
   value >= 0 &&
   value <= 1;
 
+const MISSING_CRISIS_P = 1;
+
+const crisisPOf = (value: unknown): number | undefined => {
+  if (value === undefined || value === null) return MISSING_CRISIS_P;
+  return isProbability(value) ? value : undefined;
+};
+
 export function gradePool(hits: PoolHit[], grade: number): string[] {
   return hits
-    .flatMap((hit, position) =>
-      isProbability(hit.crisisP)
-        ? [
-            {
-              id: hit.id,
-              position,
-              score: hit.fused * hit.crisisP ** grade,
-            },
-          ]
-        : [],
-    )
+    .flatMap((hit, position) => {
+      const crisisP = crisisPOf(hit.crisisP);
+      return crisisP === undefined
+        ? []
+        : [{ id: hit.id, position, score: hit.fused * crisisP ** grade }];
+    })
     .sort((a, b) =>
       Math.abs(a.score - b.score) > TIE_EPSILON
         ? b.score - a.score

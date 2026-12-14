@@ -1,0 +1,566 @@
+{
+  "capturedAt": "2026-12-11T22:30:00Z/2026-12-11T23:00:00Z",
+  "contract": "ADR 0039 decision 12 (ISS-2993)",
+  "snowflake": {
+    "tables": {
+      "SERVICENET.SERVICENET_AUTH.RESOURCE_WRITERS": {
+        "kind": "resource_writers",
+        "columns": {
+          "RESOURCE_WRITER_ID": "TEXT",
+          "SOURCE_SCHEMA": "TEXT"
+        },
+        "rows": [
+          {
+            "RESOURCE_WRITER_ID": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+            "SOURCE_SCHEMA": "DUPAGEC211"
+          },
+          {
+            "RESOURCE_WRITER_ID": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+            "SOURCE_SCHEMA": "WHATCOMCOU_V2"
+          },
+          {
+            "RESOURCE_WRITER_ID": "bad518d2-c4f3-4e41-9692-17b48f2f384e",
+            "SOURCE_SCHEMA": "WA211_V2"
+          },
+          {
+            "RESOURCE_WRITER_ID": "72829fc6-154c-4cdd-b235-e10111871f97",
+            "SOURCE_SCHEMA": "NILTRAINING"
+          }
+        ],
+        "note": "Real rows for these writers. VT211_V2's writer (f1d6cc9c-…, UWGI in staging) has no row today; the one case that needs it inserts it."
+      },
+      "NORSE_ELT.DUPAGEC211.PROV_RECORD_LINEAGE": {
+        "kind": "row_lineage",
+        "columns": {
+          "RECORD_LINEAGE_ID": "TEXT",
+          "HSDS_RECORD_ID": "TEXT",
+          "SOURCE_TABLE_ID": "TEXT",
+          "SOURCE_RECORD_ID": "TEXT",
+          "DAGSTER_RUN_ID": "TEXT",
+          "CREATED_AT": "TIMESTAMP_NTZ"
+        },
+        "rows": [
+          {
+            "RECORD_LINEAGE_ID": "ca8ef2c43c4135d1838c567924bb2af3",
+            "HSDS_RECORD_ID": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "SOURCE_TABLE_ID": "wellsky_source.dupagec211.wellsky_service",
+            "SOURCE_RECORD_ID": "21640",
+            "DAGSTER_RUN_ID": "4386c922-ba9b-4101-95b8-a72b3b7ec24b",
+            "CREATED_AT": "2026-12-11 11:12:58.934"
+          },
+          {
+            "RECORD_LINEAGE_ID": "31ac6230eb5f4f532225a07f90263add",
+            "HSDS_RECORD_ID": "004bb711-2916-539f-ac54-69f0d1f3eee7",
+            "SOURCE_TABLE_ID": "wellsky_source.dupagec211.wellsky_location",
+            "SOURCE_RECORD_ID": "4573",
+            "DAGSTER_RUN_ID": "4386c922-ba9b-4101-95b8-a72b3b7ec24b",
+            "CREATED_AT": "2026-12-11 11:12:15.339"
+          },
+          {
+            "RECORD_LINEAGE_ID": "736a1f771dbee1f5165acb0e74b332f4",
+            "HSDS_RECORD_ID": "8a9cf0a9-b8cf-58e7-9f8b-8792bc8d1c61",
+            "SOURCE_TABLE_ID": "wellsky_source.dupagec211.wellsky_organization",
+            "SOURCE_RECORD_ID": "5095",
+            "DAGSTER_RUN_ID": "4386c922-ba9b-4101-95b8-a72b3b7ec24b",
+            "CREATED_AT": "2026-12-11 11:12:17.786"
+          },
+          {
+            "RECORD_LINEAGE_ID": "04211facaaec3fa055bbe7fa8753448b",
+            "HSDS_RECORD_ID": "93ce68f0-f53d-50e3-8a72-d8de855c7d8a",
+            "SOURCE_TABLE_ID": "wellsky_source.dupagec211.wellsky_service",
+            "SOURCE_RECORD_ID": "19872",
+            "DAGSTER_RUN_ID": "2c7273b4-2601-4926-b764-c7d24503d9eb",
+            "CREATED_AT": "2026-12-07 06:44:32.474"
+          },
+          {
+            "RECORD_LINEAGE_ID": "d9ccf3d30b18696f44963ca7cb883cd3",
+            "HSDS_RECORD_ID": "00b39aad-2cbf-5f7d-98e5-2deaf105725f",
+            "SOURCE_TABLE_ID": "wellsky_source.dupagec211.wellsky_location",
+            "SOURCE_RECORD_ID": "7956",
+            "DAGSTER_RUN_ID": "d7d1cb57-86c4-4817-8ee6-417df7ada21c",
+            "CREATED_AT": "2026-12-11 14:58:07.977"
+          }
+        ]
+      },
+      "NORSE_ELT.NILTRAINING.PROV_RECORD_LINEAGE": {
+        "kind": "row_lineage",
+        "columns": {
+          "RECORD_LINEAGE_ID": "TEXT",
+          "HSDS_RECORD_ID": "TEXT",
+          "SOURCE_TABLE_ID": "TEXT",
+          "SOURCE_RECORD_ID": "TEXT",
+          "DAGSTER_RUN_ID": "TEXT",
+          "CREATED_AT": "TIMESTAMP_NTZ"
+        },
+        "rows": [
+          {
+            "RECORD_LINEAGE_ID": "1e181a624bc4e4e7e45310aa5d38a29b",
+            "HSDS_RECORD_ID": "0fae1ba8-ff02-58f9-9e56-ff90080f61cf",
+            "SOURCE_TABLE_ID": "wellsky_source.niltraining.wellsky_service",
+            "SOURCE_RECORD_ID": "15131",
+            "DAGSTER_RUN_ID": "dc4eaa23-e77f-4a6c-80a0-437ef47e4277",
+            "CREATED_AT": "2026-12-11 11:16:18.364"
+          }
+        ]
+      },
+      "NORSE_ELT.VT211_V2.PROV_RECORD_LINEAGE": {
+        "kind": "row_lineage",
+        "columns": {
+          "RECORD_LINEAGE_ID": "TEXT",
+          "HSDS_RECORD_ID": "TEXT",
+          "SOURCE_TABLE_ID": "TEXT",
+          "SOURCE_RECORD_ID": "TEXT",
+          "DAGSTER_RUN_ID": "TEXT",
+          "CREATED_AT": "TIMESTAMP_NTZ"
+        },
+        "rows": [
+          {
+            "RECORD_LINEAGE_ID": "9bb45f17cf7aa53163510a8dafdbf8b5",
+            "HSDS_RECORD_ID": "032fbb8e-cf0c-5691-ae72-cacb0c16299c",
+            "SOURCE_TABLE_ID": "rtm_source.vt211_v2.rtm_site",
+            "SOURCE_RECORD_ID": "2849",
+            "DAGSTER_RUN_ID": "9bbad1de-6bd5-4d6b-b0a8-c49aa3918bcc",
+            "CREATED_AT": "2026-12-11 12:23:18.533"
+          }
+        ]
+      },
+      "NORSE_ELT.WHATCOMCOU_V2.PROV_RECORD_LINEAGE": {
+        "kind": "row_lineage",
+        "columns": {
+          "RECORD_LINEAGE_ID": "TEXT",
+          "HSDS_RECORD_ID": "TEXT",
+          "SOURCE_TABLE_ID": "TEXT",
+          "SOURCE_RECORD_ID": "TEXT",
+          "DAGSTER_RUN_ID": "TEXT",
+          "CREATED_AT": "TIMESTAMP_NTZ"
+        },
+        "rows": [
+          {
+            "RECORD_LINEAGE_ID": "043999dee738b916e9627d208efff125",
+            "HSDS_RECORD_ID": "cdd28706-aba5-5376-a440-3a0a4e19fe35",
+            "SOURCE_TABLE_ID": "airtable_source.whatcomcou_v2.airtable_service",
+            "SOURCE_RECORD_ID": "reckoNC9HmM7Yjt1l",
+            "DAGSTER_RUN_ID": "8e169418-f35c-4c26-954c-669c80f72d0e",
+            "CREATED_AT": "2026-11-30 08:50:56.159"
+          },
+          {
+            "RECORD_LINEAGE_ID": "14b7d73442ea0982476b4e16ae0a2fc3",
+            "HSDS_RECORD_ID": "d3ae1c8d-4213-5d70-a5b5-19f01bfac36d",
+            "SOURCE_TABLE_ID": "airtable_source.whatcomcou_v2.airtable_organization",
+            "SOURCE_RECORD_ID": "recrZAGIUtx6TOmom",
+            "DAGSTER_RUN_ID": "8e169418-f35c-4c26-954c-669c80f72d0e",
+            "CREATED_AT": "2026-11-30 08:50:31.200"
+          },
+          {
+            "RECORD_LINEAGE_ID": "3e61b75b4023aec0e9ba376044b90cce",
+            "HSDS_RECORD_ID": "0bb08bca-1484-5f09-b94a-3911fa21e833",
+            "SOURCE_TABLE_ID": "airtable_source.whatcomcou_v2.airtable_resource",
+            "SOURCE_RECORD_ID": "recno5TRgvd3Iy6Zj",
+            "DAGSTER_RUN_ID": "8e169418-f35c-4c26-954c-669c80f72d0e",
+            "CREATED_AT": "2026-11-30 08:50:34.884"
+          }
+        ]
+      },
+      "NORSE_STAGING.DUPAGEC211.SERVICE": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "ORGANIZATION_ID": "TEXT",
+          "STATUS": "TEXT",
+          "ASSURED_DATE": "TEXT",
+          "MINIMUM_AGE": "NUMBER",
+          "LAST_MODIFIED": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "RESOURCE_WRITER_ID": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+            "ORGANIZATION_ID": "8a9cf0a9-b8cf-58e7-9f8b-8792bc8d1c61",
+            "STATUS": "active",
+            "ASSURED_DATE": "2026-02-18T23:08:39",
+            "MINIMUM_AGE": null,
+            "LAST_MODIFIED": "2026-02-18T23:08:29"
+          }
+        ]
+      },
+      "NORSE_STAGING.DUPAGEC211.SERVICE_TRANSLATIONS": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "SERVICE_ID": "TEXT",
+          "LOCALE": "TEXT",
+          "APPLICATION_PROCESS": "TEXT",
+          "NAME": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "81de8a7e-0f5b-5451-b07f-85548360444a",
+            "SERVICE_ID": "003ca7e6-7780-5125-8e1a-c96e9e7f417f",
+            "LOCALE": "en",
+            "APPLICATION_PROCESS": "Call during listed hours for availability.",
+            "NAME": "Mother and Infant Care"
+          }
+        ]
+      },
+      "NORSE_STAGING.DUPAGEC211.LOCATION": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "NAME": "TEXT",
+          "LATITUDE": "NUMBER"
+        },
+        "rows": [
+          {
+            "ID": "004bb711-2916-539f-ac54-69f0d1f3eee7",
+            "RESOURCE_WRITER_ID": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+            "NAME": "The Outreach House",
+            "LATITUDE": "41.851674"
+          },
+          {
+            "ID": "00b39aad-2cbf-5f7d-98e5-2deaf105725f",
+            "RESOURCE_WRITER_ID": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+            "NAME": "Darien, City of - Community Development",
+            "LATITUDE": "41.743483"
+          }
+        ]
+      },
+      "NORSE_STAGING.DUPAGEC211.ORGANIZATION": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "NAME": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "8a9cf0a9-b8cf-58e7-9f8b-8792bc8d1c61",
+            "RESOURCE_WRITER_ID": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+            "NAME": "DuPage County Health Department"
+          }
+        ]
+      },
+      "NORSE_STAGING.DUPAGEC211.APP_SERVICE_AT_LOCATION_FULL": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "ORGANIZATION": "OBJECT"
+        },
+        "rows": [
+          {
+            "ID": "f38303c3-56ab-5191-b81d-518a725e8075",
+            "RESOURCE_WRITER_ID": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+            "ORGANIZATION": {
+              "ID": "8a9cf0a9-b8cf-58e7-9f8b-8792bc8d1c61",
+              "NAME": "DuPage County Health Department"
+            }
+          }
+        ],
+        "note": "ORGANIZATION holds only the keys the cases read; the real object carries the whole organization row."
+      },
+      "NORSE_STAGING.NILTRAINING.SERVICE": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "0fae1ba8-ff02-58f9-9e56-ff90080f61cf",
+            "RESOURCE_WRITER_ID": "72829fc6-154c-4cdd-b235-e10111871f97"
+          }
+        ]
+      },
+      "NORSE_STAGING.NILTRAINING.SERVICE_TRANSLATIONS": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "SERVICE_ID": "TEXT",
+          "LOCALE": "TEXT",
+          "APPLICATION_PROCESS": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "d2dd14eb-f5ae-5597-b61b-ad9c82d2aa82",
+            "SERVICE_ID": "0fae1ba8-ff02-58f9-9e56-ff90080f61cf",
+            "LOCALE": "en",
+            "APPLICATION_PROCESS": "Call to verify availability"
+          }
+        ]
+      },
+      "NORSE_STAGING.VT211_V2.LOCATION": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "LATITUDE": "NUMBER"
+        },
+        "rows": [
+          {
+            "ID": "032fbb8e-cf0c-5691-ae72-cacb0c16299c",
+            "RESOURCE_WRITER_ID": "f1d6cc9c-bff5-47e2-9de0-496c4d1e84eb",
+            "LATITUDE": "44.391173"
+          }
+        ]
+      },
+      "NORSE_STAGING.WHATCOMCOU_V2.SERVICE": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "ORGANIZATION_ID": "TEXT",
+          "MINIMUM_AGE": "NUMBER",
+          "MAXIMUM_AGE": "NUMBER"
+        },
+        "rows": [
+          {
+            "ID": "cdd28706-aba5-5376-a440-3a0a4e19fe35",
+            "RESOURCE_WRITER_ID": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+            "ORGANIZATION_ID": "d3ae1c8d-4213-5d70-a5b5-19f01bfac36d",
+            "MINIMUM_AGE": "8",
+            "MAXIMUM_AGE": "10"
+          }
+        ]
+      },
+      "NORSE_STAGING.WHATCOMCOU_V2.SERVICE_TRANSLATIONS": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "SERVICE_ID": "TEXT",
+          "LOCALE": "TEXT",
+          "APPLICATION_PROCESS": "TEXT",
+          "NAME": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "2c4572f1-5376-592d-b36f-6976f921ca30",
+            "SERVICE_ID": "cdd28706-aba5-5376-a440-3a0a4e19fe35",
+            "LOCALE": "en",
+            "APPLICATION_PROCESS": "Submit interest form online.",
+            "NAME": "Outdoor School - Otters Den Nature School"
+          }
+        ]
+      },
+      "NORSE_STAGING.WHATCOMCOU_V2.ORGANIZATION": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "NAME": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "d3ae1c8d-4213-5d70-a5b5-19f01bfac36d",
+            "RESOURCE_WRITER_ID": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+            "NAME": "Otters Den Nature School"
+          }
+        ]
+      },
+      "NORSE_STAGING.WHATCOMCOU_V2.LOCATION": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT",
+          "LOCATION_TYPE": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "0bb08bca-1484-5f09-b94a-3911fa21e833",
+            "RESOURCE_WRITER_ID": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+            "LOCATION_TYPE": "physical"
+          }
+        ]
+      },
+      "NORSE_STAGING.WHATCOMCOU_V2.LOCATION_TRANSLATIONS": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "LOCATION_ID": "TEXT",
+          "LOCALE": "TEXT",
+          "TRANSPORTATION": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "a575808b-4d13-5106-8b99-3a1dee53bfcb",
+            "LOCATION_ID": "0bb08bca-1484-5f09-b94a-3911fa21e833",
+            "LOCALE": "en",
+            "TRANSPORTATION": "Located near Winco Foods and Value Village"
+          }
+        ]
+      },
+      "NORSE_STAGING.WA211_V2.SERVICE": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "RESOURCE_WRITER_ID": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "a070e897-fd03-53d1-ae72-90fd9f4dbc0d",
+            "RESOURCE_WRITER_ID": "bad518d2-c4f3-4e41-9692-17b48f2f384e"
+          }
+        ]
+      },
+      "NORSE_STAGING.WA211_V2.SERVICE_TRANSLATIONS": {
+        "kind": "hsds",
+        "columns": {
+          "ID": "TEXT",
+          "SERVICE_ID": "TEXT",
+          "LOCALE": "TEXT",
+          "APPLICATION_PROCESS": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "576ea4a1-ec56-5524-9729-ddf3a6c784da",
+            "SERVICE_ID": "a070e897-fd03-53d1-ae72-90fd9f4dbc0d",
+            "LOCALE": "en",
+            "APPLICATION_PROCESS": "Call or visit in person."
+          }
+        ]
+      },
+      "WELLSKY_SOURCE.DUPAGEC211.WELLSKY_SERVICE": {
+        "kind": "source",
+        "columns": {
+          "PROVIDER_SERVICE_CODE_ID": "TEXT",
+          "APPLICATION_PROCESS": "TEXT",
+          "STATUS": "TEXT",
+          "DATE_UPDATED": "TEXT"
+        },
+        "rows": [
+          {
+            "PROVIDER_SERVICE_CODE_ID": "21640",
+            "APPLICATION_PROCESS": "Call during listed hours for availability.",
+            "STATUS": "Available",
+            "DATE_UPDATED": "2026-02-18T23:08:29"
+          },
+          {
+            "PROVIDER_SERVICE_CODE_ID": "19872",
+            "APPLICATION_PROCESS": "(1) Call the main number, email, or fill out the online application on the website: https://www.adoptpetshelter.org/clinic/crisis-assistance/ (2) Additional documents may be required, including pet's veterinary records (3) Indicate during application submission if help is needed in getting pet spayed/neutered or up-to-date on vaccinations",
+            "STATUS": "Not Available",
+            "DATE_UPDATED": "2026-12-07T18:14:54"
+          }
+        ],
+        "keyColumn": "PROVIDER_SERVICE_CODE_ID"
+      },
+      "WELLSKY_SOURCE.DUPAGEC211.WELLSKY_LOCATION": {
+        "kind": "source",
+        "columns": {
+          "ID": "TEXT",
+          "NAME": "TEXT",
+          "LATITUDE": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "4573",
+            "NAME": "The Outreach House",
+            "LATITUDE": "41.877628"
+          },
+          {
+            "ID": "7956",
+            "NAME": "Darien, City of - Community Development",
+            "LATITUDE": "41.743546"
+          }
+        ],
+        "keyColumn": "ID"
+      },
+      "WELLSKY_SOURCE.NILTRAINING.WELLSKY_SERVICE": {
+        "kind": "source",
+        "columns": {
+          "PROVIDER_SERVICE_CODE_ID": "TEXT",
+          "APPLICATION_PROCESS": "TEXT"
+        },
+        "rows": [
+          {
+            "PROVIDER_SERVICE_CODE_ID": "15131",
+            "APPLICATION_PROCESS": "Call to verify availability"
+          }
+        ],
+        "keyColumn": "PROVIDER_SERVICE_CODE_ID"
+      },
+      "RTM_SOURCE.VT211_V2.RTM_SITE": {
+        "kind": "source",
+        "columns": {
+          "SITEID": "TEXT",
+          "PHYSICALADDRESS": "TEXT",
+          "LATITUDE": "TEXT"
+        },
+        "rows": [
+          {
+            "SITEID": "2849",
+            "PHYSICALADDRESS": "[scrubbed:8fbc75fb92e9]",
+            "LATITUDE": "44.391173"
+          }
+        ],
+        "keyColumn": "SITEID",
+        "note": "PHYSICALADDRESS is scrubbed (an address); it differs from LATITUDE, which is all the case needs."
+      },
+      "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_SERVICE": {
+        "kind": "source",
+        "columns": {
+          "ID": "TEXT",
+          "APPLICATION_PROCESS": "TEXT"
+        },
+        "rows": [],
+        "keyColumn": "ID",
+        "note": "Holds 1,169 rows, none with the ids Whatcom's service row lineage names: all 1,341 of those are AIRTABLE_RESOURCE ids. No row is copied because the cases only need the absence."
+      },
+      "AIRTABLE_SOURCE.WHATCOMCOU_V2.AIRTABLE_RESOURCE": {
+        "kind": "source",
+        "columns": {
+          "ID": "TEXT",
+          "TRANSPORTATION": "TEXT",
+          "SERVICE_DELIVERY_TYPE": "TEXT"
+        },
+        "rows": [
+          {
+            "ID": "recno5TRgvd3Iy6Zj",
+            "TRANSPORTATION": "Located near Winco Foods and Value Village",
+            "SERVICE_DELIVERY_TYPE": "Physical"
+          }
+        ],
+        "keyColumn": "ID"
+      }
+    },
+    "absentTables": [
+      "NORSE_ELT.WA211_V2.PROV_RECORD_LINEAGE"
+    ]
+  },
+  "searchEngine": {
+    "services": [
+      {
+        "_id": "e9114f4d-a6fd-4d3b-be6a-700325c9f352:24091779-b9ab-59ca-87b5-dfae54950f95",
+        "organization": {
+          "ID": "d3ae1c8d-4213-5d70-a5b5-19f01bfac36d"
+        },
+        "organizationId": "aa22b063-6a54-572a-bdbd-c8345d8d5253",
+        "resourceWriterId": "b49bfa54-feb4-461d-8db5-de5740fc1c71",
+        "serviceId": "24091779-b9ab-59ca-87b5-dfae54950f95",
+        "tenant_id": "e9114f4d-a6fd-4d3b-be6a-700325c9f352",
+        "sourceSchema": "WHATCOMCOU_V2",
+        "stagingServiceId": "cdd28706-aba5-5376-a440-3a0a4e19fe35"
+      },
+      {
+        "_id": "bad518d2-c4f3-4e41-9692-17b48f2f384e:827e3620-ef27-5727-a4f9-241a7dd0cf57",
+        "organization": {
+          "ID": "4fcc62e3-717d-5758-a4c5-b0308de5e67e"
+        },
+        "organizationId": "fe12219d-7937-5e28-8362-43f042b86731",
+        "resourceWriterId": "bad518d2-c4f3-4e41-9692-17b48f2f384e",
+        "serviceId": "827e3620-ef27-5727-a4f9-241a7dd0cf57",
+        "tenant_id": "bad518d2-c4f3-4e41-9692-17b48f2f384e",
+        "sourceSchema": "WA211_V2",
+        "stagingServiceId": "a070e897-fd03-53d1-ae72-90fd9f4dbc0d"
+      }
+    ],
+    "organizations": [
+      {
+        "_id": "53fe1d2f-7366-4535-be92-400f701f0ab9:e2ee3025-1389-52a7-861d-ac8b42eb3f04",
+        "organizationId": "e2ee3025-1389-52a7-861d-ac8b42eb3f04",
+        "resourceWriterId": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+        "tenant_id": "53fe1d2f-7366-4535-be92-400f701f0ab9"
+      }
+    ]
+  }
+}

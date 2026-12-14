@@ -75,6 +75,10 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let service: HybridSearchService;
   let requests: any[];
   let mode: Mode;
+  let fusedCutoffFlag = false;
+  let narrowKeeps: string[] = [];
+  let narrowFails = false;
+  let facetFails = false;
   let enabled: string | undefined;
   let proximityMeters: Record<string, number> | undefined;
   let taxonomyGate: Promise<void> | undefined;
@@ -101,6 +105,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
   const isEligibilityRead = (r: any) =>
     Array.isArray(r._source) && r._source.includes('elig_restrictions');
+  const isNarrow = (r: any) =>
+    r._source === false &&
+    r.track_total_hits === false &&
+    r.size !== 100 &&
+    r.query?.bool?.filter?.some?.((f: any) => f.ids);
   const isProximity = (r: any) =>
     r._source === false &&
     Array.isArray(r.sort) &&
@@ -163,6 +172,15 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
             })),
           },
         });
+      }
+      if (isNarrow(req)) {
+        if (narrowFails) return Promise.reject(new Error('es down'));
+        return Promise.resolve({
+          hits: { hits: narrowKeeps.map((id) => ({ _id: id })) },
+        });
+      }
+      if (facetFails && req.size === 0 && req.aggs?.scope_focus_population) {
+        return Promise.reject(new Error('es down'));
       }
       if (isList(req)) {
         const kind = kindOf(req);
@@ -330,7 +348,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
       .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
+        stage({ ...o, fusedCutoff: fusedCutoffFlag }, r),
       );
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
@@ -360,6 +378,10 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
   beforeEach(async () => {
     mode = 'ok';
+    fusedCutoffFlag = false;
+    narrowKeeps = [];
+    narrowFails = false;
+    facetFails = false;
     overrides = {};
     eligibilityDocs = {};
     eligibilityFails = false;
@@ -1210,6 +1232,137 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       ).toHaveLength(1);
       expect(filter.find((f: any) => f.ids).ids.values).not.toEqual(FUSED);
     }
+  });
+
+  it('9. v2 fused cut with a facet filter: lists run without it, the fused ids are narrowed after', async () => {
+    fusedCutoffFlag = true;
+    narrowKeeps = ['a', 'c'];
+    const facet = { focus_population: 'Single Women' };
+
+    const res = await run({ relevance_cutoff: 'on', filters: facet });
+
+    const facetOf = (r: any) => JSON.stringify(r).includes('Single Women');
+    expect(lists().length).toBeGreaterThan(0);
+    expect(lists().some(facetOf)).toBe(false);
+    const narrow = requests.filter(isNarrow);
+    expect(narrow).toHaveLength(1);
+    expect(facetOf(narrow[0])).toBe(true);
+    expect(res.search.hits.hits.length).toBeGreaterThanOrEqual(0);
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(mainIds.ids.values).toEqual(['a', 'c']);
+  });
+
+  it('9c. v2 fused cut with a facet filter: the facet counts run over the cut ids, not narrowed by the facet', async () => {
+    fusedCutoffFlag = true;
+    narrowKeeps = ['a'];
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    const res = await run({
+      relevance_cutoff: 'on',
+      filters: { focus_population: 'Single Women' },
+    });
+
+    const facetRequest = requests.find(
+      (r) => r.size === 0 && r.aggs?.scope_focus_population,
+    );
+    const ids = facetRequest.query.bool.filter.find((f: any) => f.ids);
+    expect(ids.ids.values).toEqual(['b', 'a', 'c', 'd']);
+    expect(JSON.stringify(facetRequest.query)).not.toContain('Single Women');
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(mainIds.ids.values).toEqual(['a']);
+    expect(res.facets).toEqual([]);
+  });
+
+  it('9d. v2 fused search with no cut and a facet filter: the facet counts run over the page ids', async () => {
+    fusedCutoffFlag = false;
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    await run({
+      relevance_cutoff: 'off',
+      filters: { focus_population: 'Single Women' },
+    });
+
+    const facetRequest = requests.find(
+      (r) => r.size === 0 && r.aggs?.scope_focus_population,
+    );
+    const ids = facetRequest.query.bool.filter.find((f: any) => f.ids);
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(ids.ids.values).toEqual(mainIds.ids.values);
+    expect(requests.filter(isNarrow)).toHaveLength(0);
+  });
+
+  it('9e. v2 fused cut: a failed narrowing call marks the response degraded and keeps the facet filter', async () => {
+    fusedCutoffFlag = true;
+    narrowFails = true;
+
+    const { result, degraded } = await degradedScope.runTrackingDegraded(() =>
+      run({
+        relevance_cutoff: 'on',
+        filters: { focus_population: 'Single Women' },
+      }),
+    );
+
+    expect(degraded).toBe(true);
+    expect(result.search.hits).toBeDefined();
+    expect(JSON.stringify(mainRequest().query)).toContain('Single Women');
+    expect(mainRequest().query.pinned).toBeUndefined();
+  });
+
+  it('9f. v2 fused search: a failed facet call marks the response degraded, the page still returns', async () => {
+    facetFails = true;
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    const { result, degraded } = await degradedScope.runTrackingDegraded(() =>
+      run({
+        relevance_cutoff: 'off',
+        filters: { focus_population: 'Single Women' },
+      }),
+    );
+
+    expect(degraded).toBe(true);
+    expect(result.search.hits.hits.length).toBeGreaterThan(0);
+  });
+
+  it('9g. the narrowing call never asks for 10000 hits or more', async () => {
+    const ids = Array.from({ length: 12000 }, (_, i) => `id-${i}`);
+    const esSearch = (service as any).elasticsearchService.search as jest.Mock;
+    esSearch.mockClear();
+    esSearch.mockImplementation((req: any) =>
+      Promise.resolve({
+        hits: {
+          hits: req.query.bool.filter
+            .find((f: any) => f.ids)
+            .ids.values.slice(0, 2)
+            .map((id: string) => ({ _id: id })),
+        },
+      }),
+    );
+
+    const kept: Set<string> = await (service as any).matchingIds({
+      index: 'i',
+      preference: 'p',
+      ids,
+      filters: [],
+    });
+
+    const sizes = esSearch.mock.calls.map(([r]: any[]) => r.size);
+    expect(Math.max(...sizes)).toBeLessThan(10000);
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(kept.size).toBe(sizes.length * 2);
+  });
+
+  it('9b. v2 fused cut without a facet filter: no narrowing call', async () => {
+    fusedCutoffFlag = true;
+
+    await run({ relevance_cutoff: 'on' });
+
+    expect(requests.filter(isNarrow)).toHaveLength(0);
   });
 
   it('10. empty query, v2: no fusion and no ids filter; distance with coords, name without', async () => {

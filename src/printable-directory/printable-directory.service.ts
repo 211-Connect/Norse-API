@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { randomUUID } from 'crypto';
@@ -37,12 +38,16 @@ import {
   PrintableDirectoryPreviewSectionResourceDto,
   PrintableDirectoryResponseDto,
 } from './dto';
-import { plainToInstance } from 'class-transformer';
+import { ClassConstructor, plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import { SearchService } from 'src/search/search.service';
+import { TenantConfigService } from 'src/cms-config/tenant-config.service';
+import { V2SearchQueryDto } from 'src/v2/search/dto/v2-search-query.dto';
+import { isV2SearchEnabled } from 'src/v2/search/v2-search-enabled.guard';
+import { V2SearchService } from 'src/v2/search/v2-search.service';
 import { QUERY_TOO_LONG_MESSAGE } from 'src/search/internal/query-log';
 import { FavoriteList } from 'src/common/schemas/favorite-list.schema';
 import { MAX_AREA_DISTANCE_MI } from 'src/search/internal/area/area-match';
@@ -79,6 +84,9 @@ export class PrintableDirectoryService {
     @InjectModel(PrintableDirectoryDelivery.name)
     private readonly deliveryModel: Model<PrintableDirectoryDeliveryDocument>,
     private readonly searchService: SearchService,
+    private readonly v2SearchService: V2SearchService,
+    private readonly tenantConfigService: TenantConfigService,
+    private readonly configService: ConfigService,
     private readonly resourceService: ResourceService,
     private readonly favoriteListService: FavoriteListService,
   ) {}
@@ -739,18 +747,7 @@ export class PrintableDirectoryService {
       );
     }
 
-    const parsedQuery = this.parseSearchQueryOrThrow(
-      this.withDefaultQueryParams(source.query.params, directory),
-    );
-    const parsedBody = source.query.body
-      ? this.parseSearchBodyOrThrow(source.query.body)
-      : undefined;
-
-    const response = await this.searchService.searchResources({
-      headers,
-      query: parsedQuery,
-      body: parsedBody,
-    });
+    const response = await this.searchSource(directory, source.query, headers);
 
     const orderedIds = response.search.hits.hits
       .map(
@@ -760,6 +757,52 @@ export class PrintableDirectoryService {
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
     return this.resolveResourcesByIds(orderedIds, headers);
+  }
+
+  private async searchSource(
+    directory: PrintableDirectoryDocument,
+    saved: NonNullable<PrintableDirectorySectionSource['query']>,
+    headers: HeadersDto,
+  ) {
+    const params = this.withDefaultQueryParams(saved.params, directory);
+    const body = saved.body
+      ? this.parseSearchBodyOrThrow(saved.body)
+      : undefined;
+
+    if (!(await this.usesV2Search(directory.tenantId))) {
+      const query = this.parseSearchQueryOrThrow(
+        SearchResourcesQueryDto,
+        params,
+      );
+      return this.searchService.searchResources({ headers, query, body });
+    }
+
+    const query = this.parseSearchQueryOrThrow(
+      V2SearchQueryDto,
+      this.toV2Params(params),
+    );
+    return this.v2SearchService.search({ headers, query, body });
+  }
+
+  private async usesV2Search(tenantId: string): Promise<boolean> {
+    return (
+      isV2SearchEnabled(this.configService) &&
+      (await this.tenantConfigService.isV2Tenant(tenantId))
+    );
+  }
+
+  private toV2Params(params: Record<string, unknown>): Record<string, unknown> {
+    const taxonomyScope =
+      params.query_type === 'taxonomy'
+        ? { query: '', taxonomy: params.query }
+        : {};
+
+    return {
+      ...params,
+      ...taxonomyScope,
+      clarify: 'never',
+      group_by: 'location',
+    };
   }
 
   private async resolveResourcesByIds(
@@ -922,8 +965,11 @@ export class PrintableDirectoryService {
     };
   }
 
-  private parseSearchQueryOrThrow(raw: unknown): SearchResourcesQueryDto {
-    const parsed = plainToInstance(SearchResourcesQueryDto, raw);
+  private parseSearchQueryOrThrow<T extends object>(
+    dto: ClassConstructor<T>,
+    raw: unknown,
+  ): T {
+    const parsed = plainToInstance(dto, raw);
     const errors = validateSync(parsed, {
       whitelist: true,
       forbidNonWhitelisted: false,
