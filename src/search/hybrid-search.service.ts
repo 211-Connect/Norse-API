@@ -1164,6 +1164,34 @@ export class HybridSearchService {
   }
 
   /**
+   * The ids, out of `ids`, that pass `filters`. Narrows a ranked list that was
+   * cut without the facet filters.
+   */
+  private async matchingIds(args: {
+    index: string;
+    preference: string;
+    ids: string[];
+    filters: QueryDslQueryContainer[];
+  }): Promise<Set<string>> {
+    const { index, preference, ids, filters } = args;
+    if (ids.length === 0) return new Set();
+    const res = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_facet_narrow',
+      () =>
+        this.elasticsearchService.search({
+          index,
+          preference,
+          size: ids.length,
+          _source: false,
+          track_total_hits: false,
+          query: { bool: { filter: [...filters, { ids: { values: ids } }] } },
+        }),
+    );
+    return new Set(res.hits.hits.map((hit) => hit._id as string));
+  }
+
+  /**
    * Stage 1 of prepareHybridSearch: everything that depends only on the
    * request and the query vector, never on classify or the rules. The keyword
    * list starts when word rarity resolves, the vector list and the taxonomy
@@ -1225,26 +1253,37 @@ export class HybridSearchService {
     // its service_area to contain the search point instead (ISS-2755). A true
     // "service_area OR location-close" would require combining those into a
     // `should` with minimum_should_match: 1 — intentionally NOT changed here.
-    const baseFilters = SearchUtilsService.buildFilters(
-      filters,
-      coords,
-      distance,
-      age,
-      geo_type,
-      geometry,
-      organization_id,
-      options.area,
-      v2 ? 'or-within-facet' : 'and',
-    );
-    baseFilters.unshift({ term: { tenant_id: tenantId } });
-    if (hardScopeCodes.length > 0) {
-      baseFilters.push(
-        this.buildHardTaxonomyScopeFilter(hardScopeCodes, {
-          includeChildren: v2,
-          anyCase: v2,
-        }),
+    const buildScopeFilters = (facets: typeof filters) => {
+      const scope = SearchUtilsService.buildFilters(
+        facets,
+        coords,
+        distance,
+        age,
+        geo_type,
+        geometry,
+        organization_id,
+        options.area,
+        v2 ? 'or-within-facet' : 'and',
       );
-    }
+      scope.unshift({ term: { tenant_id: tenantId } });
+      if (hardScopeCodes.length > 0) {
+        scope.push(
+          this.buildHardTaxonomyScopeFilter(hardScopeCodes, {
+            includeChildren: v2,
+            anyCase: v2,
+          }),
+        );
+      }
+      return scope;
+    };
+    // The relevance cut runs on the search without its facet filters, then the
+    // facet filters narrow the kept set, so a facet count equals the results
+    // after a click.
+    const cutFilters = buildScopeFilters(v2 ? {} : filters);
+    const baseFilters = buildScopeFilters(filters);
+    const facetFilters = v2
+      ? SearchUtilsService.buildFacetFilters(filters, 'or-within-facet')
+      : [];
 
     // Known before any await. With the probe cut (cut on, no fusion) the lists
     // wait for the cut's `ids` filter, so nothing starts early.
@@ -1268,6 +1307,7 @@ export class HybridSearchService {
       cutoffRequested && options.fusedCutoff !== false && fuseEligible;
     const probeCut = cutoffRequested && !fusedCut;
     const startLists = fuseEligible && !probeCut;
+    const listFilters = fusedCut ? cutFilters : baseFilters;
     const dedupe =
       fuseEligible &&
       hasQuery &&
@@ -1306,7 +1346,7 @@ export class HybridSearchService {
             this.fetchKeywordList({
               index,
               preference,
-              filters: [...baseFilters],
+              filters: [...listFilters],
               queryStr,
               wordRarity,
               keyword: true,
@@ -1323,7 +1363,7 @@ export class HybridSearchService {
               ? this.fetchVectorList({
                   index,
                   preference,
-                  filters: [...baseFilters],
+                  filters: [...listFilters],
                   queryVector,
                   dedupe,
                 })
@@ -1346,7 +1386,7 @@ export class HybridSearchService {
               ? this.fetchTaxonomyList({
                   index,
                   preference,
-                  filters: [...baseFilters],
+                  filters: [...listFilters],
                   queryStr,
                   queryVector,
                   predicted,
@@ -1436,6 +1476,8 @@ export class HybridSearchService {
       fuseEligible,
       dedupe,
       baseFilters,
+      cutFilters,
+      facetFilters,
       earlyLists,
       aggs,
       predictedTaxonomies,
@@ -1479,6 +1521,9 @@ export class HybridSearchService {
       predictedTaxonomies,
     } = stage1;
     const baseFilters = [...stage1.baseFilters];
+    const { cutFilters, facetFilters } = stage1;
+    const listFilters = fusedCut ? cutFilters : baseFilters;
+    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -1544,6 +1589,7 @@ export class HybridSearchService {
     const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
+        ...(v2 && { filters: {} }),
         pinnedMode,
         rankingVersion: v2 ? 'v2' : 'v1',
         needs,
@@ -1557,7 +1603,7 @@ export class HybridSearchService {
             queryStr,
             queryVector,
             predicted: predictedTaxonomies,
-            filters: baseFilters,
+            filters: cutFilters,
             pinnedMode,
             wordRarity,
             keyword,
@@ -1710,6 +1756,7 @@ export class HybridSearchService {
     }
 
     let fusedIds: string[] | undefined;
+    let keptSetEmpty = false;
     let judges: Judges | undefined;
     let nearby: 'some' | 'none' | undefined;
     let probeFallback = false;
@@ -1724,7 +1771,7 @@ export class HybridSearchService {
         this.fetchFusedOrder({
           index,
           preference,
-          filters: baseFilters,
+          filters: listFilters,
           queryStr,
           queryVector,
           predicted: predictedTaxonomies,
@@ -1748,7 +1795,7 @@ export class HybridSearchService {
                 queryStr,
                 queryVector,
                 predicted: predictedTaxonomies,
-                filters: baseFilters,
+                filters: listFilters,
                 coords,
                 distance: distance ?? 0,
                 pinnedMode: rankingPinnedMode,
@@ -1787,6 +1834,17 @@ export class HybridSearchService {
             claimOrder = claimOrder?.filter((id) => keep.has(id));
           }
         }
+      }
+      if (fusedCut && facetFilters.length > 0 && fusedIds !== undefined) {
+        const matching = await this.matchingIds({
+          index,
+          preference,
+          ids: fusedIds,
+          filters: baseFilters,
+        });
+        fusedIds = fusedIds.filter((id) => matching.has(id));
+        claimOrder = claimOrder?.filter((id) => matching.has(id));
+        keptSetEmpty = fusedIds.length === 0;
       }
       // The weak-match test needs the keyword judge; without it no weak match.
       judges = keyword ? fusedOrder.judges : undefined;
@@ -1887,6 +1945,9 @@ export class HybridSearchService {
           radiusMiles: distance ?? 0,
         });
       }
+    }
+    if (keptSetEmpty && fusedIds?.length === 0) {
+      baseFilters.push({ ids: { values: [] } });
     }
     let pinsAtDocumentGrain = false;
     let groupKeyOfDoc: Map<string, string> | undefined;
