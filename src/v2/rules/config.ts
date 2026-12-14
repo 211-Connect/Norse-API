@@ -40,8 +40,8 @@ export const DEFAULT_TOP_AREAS = ['N-HOU', 'N-FOD', 'N-MON'];
 
 export const STEMS = {
   emergency: 'Are you in danger right now?',
-  today: 'Do you need this today?',
-  time: 'When do you need this?',
+  urgencyAsk: 'How soon do you need help?',
+  urgencyConfirm: 'Does this look right?',
   start: 'What do you need most?',
   noMatch: 'What do you need help with?',
   area: 'What kind of help with {area}?',
@@ -60,9 +60,9 @@ export const PHONE_LINE: Hotline = { label: STEMS.phoneLine, number: '211' };
 export const LABELS = {
   urgency: {
     'U-1': 'Today',
-    'U-2': 'A deadline is coming',
-    'U-3': 'Not urgent',
-    'U-4': "I'm planning ahead",
+    'U-2': 'This week',
+    'U-3': 'Later',
+    'U-4': 'Planning ahead',
   } as Record<string, string>,
   // Answers to STEMS.emergency, for the red popup and the orange soft card
   // alike (Lucas 2026-11-13, question 24, option B2). Same urgency codes.

@@ -117,11 +117,12 @@ describe('emergency question', () => {
       urgency: { level: 'U-1', score: 0.85 },
       emergency: { status: 'ok', score: 0.001 },
     });
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
+    const q = d.candidates.find((c) => c.id === 'urgency_ask');
     expect(q.options.map((o) => o.label)).toEqual([
       'Today',
-      'A deadline is coming',
-      'Not urgent',
+      'This week',
+      'Later',
+      'Planning ahead',
     ]);
   });
   it('only the emergency question offers U-0 (Lucas 2026-11-13: "in danger -> u0")', () => {
@@ -383,11 +384,12 @@ describe('option shape (Decision 55)', () => {
       urgency: { level: 'U-1', score: 0.85 },
       emergency: { status: 'ok', score: 0.001 },
     });
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
+    const q = d.candidates.find((c) => c.id === 'urgency_ask');
     expect(q.options[0]).toEqual({
       label: 'Today',
       parameter: 'urgency',
       value: 'U-1',
+      preselected: true,
     });
   });
 });
@@ -401,18 +403,15 @@ describe('time questions', () => {
     urgency: { level, score: 0.85 },
     emergency: { status: 'ok' as const, score: 0.001 },
   });
-  it('today question for level U-1', () => {
-    const d = decide(req(), askU('U-1'));
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
-    expect(q.step).toBe(1);
-    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-3']);
-  });
-  it('time question for other level', () => {
+  it('unsure model: a before-results ask with the guess ticked and four options', () => {
     const q = decide(req(), askU('U-2')).candidates.find(
-      (c) => c.id === 'urgency_time',
+      (c) => c.id === 'urgency_ask',
     );
-    expect(q.step).toBe(5);
-    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-4', 'U-3']);
+    expect(q.importance).toBe('high');
+    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-3', 'U-4']);
+    expect(q.options.filter((o) => o.preselected).map((o) => o.value)).toEqual([
+      'U-2',
+    ]);
   });
   it('caller urgency=U-X means time not known: the time question still shows (ISS-2499)', () => {
     const d = decide(req({ urgency: 'U-X' }), askU('U-1'));
@@ -421,7 +420,7 @@ describe('time questions', () => {
       source: 'default',
       state: 'ask',
     });
-    expect(ids(d)).toContain('urgency_today');
+    expect(ids(d)).toContain('urgency_ask');
   });
   it('caller urgency=U-X: the model urgency guess is still used (ISS-2499)', () => {
     const s = askU('U-2');
@@ -695,8 +694,8 @@ describe('importance per question type', () => {
     );
     expect(imp(d, 'emergency')).toBe('critical');
   });
-  it('urgency_today and start are high', () => {
-    expect(imp(decide(req(), askU('U-1')), 'urgency_today')).toBe('high');
+  it('urgency_ask and start are high', () => {
+    expect(imp(decide(req(), askU('U-1')), 'urgency_ask')).toBe('high');
     expect(imp(decide(req(), sig({})), 'start')).toBe('high');
   });
   it('area questions are high, both reasons', () => {
@@ -708,8 +707,10 @@ describe('importance per question type', () => {
     const rule = decide(req(), sig({ 'N-MHS': 0.98, 'N-MHS-01': 0.38 }));
     expect(imp(rule, 'area:N-MHS')).toBe('high');
   });
-  it('urgency_time is low', () => {
-    expect(imp(decide(req(), askU('U-2')), 'urgency_time')).toBe('low');
+  it('urgency_confirm (a sure guess) is medium, beside the results', () => {
+    const sure = askU('U-2');
+    sure.urgency.score = 0.95;
+    expect(imp(decide(req(), sure), 'urgency_confirm')).toBe('medium');
   });
 });
 
