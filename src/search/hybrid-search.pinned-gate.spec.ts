@@ -82,6 +82,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   let keywordSources: Record<string, any>;
   let gatePinned: { _id: string; _score: number; _source?: unknown }[];
   let pinPoint: { lat: number; lon: number } | 'reject' | undefined;
+  let needHits: { _id: string; _source: unknown }[] | undefined;
   let docPoints: Record<string, { lat: number; lon: number }> | 'reject';
 
   const hitsOf = (ids: string[]) => ({
@@ -180,6 +181,10 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
             other: { top: { hits: { hits: [{ _id: 'o1', _score: 10 }] } } },
           },
         });
+      }
+
+      if (needHits && req._source?.includes?.[0] === 'sune_need_weights') {
+        return Promise.resolve({ hits: { hits: needHits } });
       }
 
       if (isList(req)) {
@@ -381,6 +386,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     keywordMode = 'ok';
     pinMeters = undefined;
     pinPoint = undefined;
+    needHits = undefined;
     docPoints = undefined as never;
     pinLocality = 'true';
     gatePinned = [
@@ -475,6 +481,32 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       expect(ids.slice(0, 2)).toEqual(['p1', 'p2']);
       expect(ids).not.toContain('p1b');
       expect(ids).not.toContain('p1c');
+    });
+
+    it('D1b. a need tab keeps the copy of a pinned service that carries the label weight', async () => {
+      const same = rent('Rent Assistance', 'St Vincent de Paul District');
+      gatePinned = [
+        { _id: 'p1', _score: 9.9, _source: same },
+        { _id: 'p1b', _score: 9.8, _source: same },
+      ];
+      const copy = (_id: string, weight: number) => ({
+        _id,
+        _source: { ...same, sune_need_weights: { 'N-01': weight } },
+      });
+      needHits = [copy('p1', 0.5), copy('p1b', 0.95)];
+      await run(
+        {},
+        {
+          groupBy: 'service',
+          needScores: [{ code: 'N-01', tier: 'tier1', score: 1 }],
+          selectedNeeds: ['N-01'],
+          memberNeeds: [['N-01']],
+          memberStrong: true,
+        },
+      );
+      const ids = mainRequest().query.pinned.ids as string[];
+      expect(ids).toContain('p1b');
+      expect(ids).not.toContain('p1');
     });
 
     it('D2. two services with different service ids keep their own slots', async () => {
