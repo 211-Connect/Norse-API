@@ -695,6 +695,7 @@ export class V2SearchService {
       needs: callerNeeds,
       passed_needs: dto.passed_needs ?? [],
       urgency: dto.urgency,
+      crisis_declined: dto.crisis === 'declined',
       clarify: dto.clarify ?? 'auto',
       query: hasText ? modelText(text) : undefined,
       content_words: contentWords(text, lang),
@@ -903,12 +904,7 @@ export class V2SearchService {
     });
 
     const urgencyBoost = urgencyBoostOf(decision, signals);
-    const crisisPins = crisisPinsFor(
-      decision,
-      rulesRequest,
-      signals,
-      CRISIS_POOL,
-    );
+    const crisisPins = crisisPinsFor(decision, rulesRequest, CRISIS_POOL);
 
     // clarify=never removes the counting cost (ADR 0039 decision 26).
     const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
@@ -1037,6 +1033,7 @@ export class V2SearchService {
       needCountsFailed: _cf1,
       nameClaim,
       crisisPinned,
+      crisisMore,
       crisisPinsFailed,
       groupedBy: firstGroupedBy,
       ...firstResponse
@@ -1175,6 +1172,11 @@ export class V2SearchService {
       ...response,
       grouped_by: groupedBy ?? 'location',
       weak_match: weak,
+      ...(crisisMore &&
+        !(weak && callerNeeds.length === 0) &&
+        (dto.page ?? 1) === 1 && {
+          crisis_more: crisisMore as V2SearchResponseDto['crisis_more'],
+        }),
       ...(resolved && { resolved_location: resolved }),
       ...locationFields(dto, resolution),
       intent: {
