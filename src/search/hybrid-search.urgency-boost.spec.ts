@@ -262,13 +262,13 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     });
   });
 
-  it('b. switch on, U-1 score 1, no needs: one linear need-list clause sized score x 1', async () => {
+  it('b. switch on, U-1 score 1, no needs: one linear need-list clause sized score x 0.1', async () => {
     await run({ urgencyBoost: u1 });
     const clauses = needListFeatures();
     expect(clauses).toHaveLength(1);
     expect(clauses[0].rank_feature.field).toBe('sune_urgency_weights.U-1');
     expect(clauses[0].rank_feature.linear).toEqual({});
-    expect(clauses[0].rank_feature.boost).toBeCloseTo(1, 6);
+    expect(clauses[0].rank_feature.boost).toBeCloseTo(0.1, 6);
   });
 
   it('c. need and urgency: two clauses, the need clause as in the need-only request', async () => {
@@ -348,7 +348,7 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     ).toBe(0.7);
   });
 
-  it('f. fused path: the need list holds the urgency clause with boost score x 1', async () => {
+  it('f. fused path: the need list holds the urgency clause with boost score x 0.1', async () => {
     await run({
       urgencyBoost: { code: 'U-2', score: 0.95 },
       query: fusedQuery,
@@ -358,7 +358,7 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     const clauses = list.query.bool.should;
     expect(clauses).toHaveLength(1);
     expect(clauses[0].rank_feature.field).toBe('sune_urgency_weights.U-2');
-    expect(clauses[0].rank_feature.boost).toBeCloseTo(0.95, 6);
+    expect(clauses[0].rank_feature.boost).toBeCloseTo(0.095, 6);
   });
 
   it('g. v1 (no urgencyBoost): the requests are identical with the switch on or off', async () => {
@@ -383,9 +383,9 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     const services = (withUrgency: boolean): Svc[] =>
       [
         { id: 'A', base: 10.0, needW: 1, urgency: { 'U-3': 0.8 } },
-        { id: 'B', base: 9.6, needW: 1, urgency: { 'U-1': 0.9 } },
-        { id: 'C', base: 9.3, needW: 1 },
-        { id: 'D', base: 9.0, needW: 1, urgency: { 'U-1': 0.4 } },
+        { id: 'B', base: 9.96, needW: 1, urgency: { 'U-1': 0.9 } },
+        { id: 'C', base: 9.93, needW: 1 },
+        { id: 'D', base: 9.9, needW: 1, urgency: { 'U-1': 0.4 } },
       ].map((s) => (withUrgency ? s : { ...s, urgency: undefined }));
 
     // ES scores a linear rank_feature as boost x feature value.

@@ -60,8 +60,11 @@ import { CdnCacheControlInterceptor } from './common/interceptors/cdn-cache-cont
 import { MetricsModule } from './metrics/metrics.module';
 import { MetricsInterceptor } from './metrics/metrics.interceptor';
 import { AnalyticsModule } from './analytics/analytics.module';
+import { AnalyticsIngestModule } from './analytics/v2/ingest/analytics-ingest.module';
+import { AnalyticsIngestController } from './analytics/v2/ingest/analytics-ingest.controller';
 import { BlockedTrafficInternalController } from './analytics/blocked-traffic-internal.controller';
 import { CrawlerTrafficInternalController } from './analytics/crawler-traffic-internal.controller';
+import { ResourceIdsInternalController } from './resource/resource-ids-internal.controller';
 import { TaxonomyScorecardModule } from './taxonomy-scorecard/taxonomy-scorecard.module';
 import { PrintableDirectoryController } from './printable-directory/printable-directory.controller';
 import { PrintableDirectoryPublicController } from './printable-directory/printable-directory-public.controller';
@@ -72,6 +75,7 @@ import { OrganizationModule } from './organization/organization.module';
 import { ServiceModule } from './service/service.module';
 import { ServiceController } from './service/service.controller';
 import { ServiceSearchInternalModule } from './service/internal/service-search.module';
+import { LineageInternalModule } from './lineage/internal/lineage.module';
 import { OrganizationController } from './organization/organization.controller';
 
 const arcjetKey = configuration().ARCJET_KEY;
@@ -129,11 +133,13 @@ const arcjetKey = configuration().ARCJET_KEY;
     RegionInternalModule,
     RegionPublicModule,
     AnalyticsModule,
+    AnalyticsIngestModule,
     TaxonomyScorecardModule,
     PrintableDirectoryModule,
     OrganizationModule,
     ServiceModule,
     ServiceSearchInternalModule,
+    LineageInternalModule,
   ],
   controllers: [AppController],
   providers: [
@@ -176,6 +182,7 @@ export class AppModule implements NestModule {
       SearchController,
       V2SearchController,
       ResourceController,
+      ResourceIdsInternalController,
       FavoriteController,
       FavoriteListController,
       SuggestionController,
@@ -185,6 +192,7 @@ export class AppModule implements NestModule {
       PrintableDirectoryDeliveryInternalController,
       BlockedTrafficInternalController,
       CrawlerTrafficInternalController,
+      AnalyticsIngestController,
       OrganizationController,
       RegionPublicController,
       // Also enforces ?tenant_id= vs x-tenant-id consistency on a

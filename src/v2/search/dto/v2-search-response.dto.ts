@@ -469,7 +469,7 @@ export class V2QuestionOptionDto {
 
   @ApiPropertyOptional({
     description:
-      'Broaden questions only: true when the option is a need the search already uses. Show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs.',
+      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option.',
   })
   preselected?: boolean;
 
@@ -541,7 +541,7 @@ export class V2ClarificationDto {
   @ApiProperty({
     type: [V2QuestionDto],
     description:
-      'At most 3 per answer, ranked. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
+      'Ranked. At most 3 with placement `before_results` per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
   })
   questions: V2QuestionDto[];
 
@@ -658,6 +658,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   })
   model_version: string | null;
   @ApiProperty() rules_version: string;
+
+  @ApiPropertyOptional({
+    type: [V2SearchHitDto],
+    description:
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+  })
+  crisis_more?: V2SearchHitDto[];
 
   @ApiPropertyOptional({
     type: V2LocationUsedDto,

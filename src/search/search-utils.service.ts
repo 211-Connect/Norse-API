@@ -71,6 +71,49 @@ export class SearchUtilsService {
     'organization.summary',
   ];
 
+  static buildFacetFilters(
+    facets: Record<string, string | string[]>,
+    facetMode: FacetFilterMode = 'and',
+  ): QueryDslQueryContainer[] {
+    const filters: QueryDslQueryContainer[] = [];
+
+    for (const [key, value] of Object.entries(facets || {})) {
+      const localeField = `${SearchUtilsService.FACETS_FIELD_PREFIX}${key}.keyword`;
+      const enField = `${SearchUtilsService.FACETS_EN_FIELD_PREFIX}${key}.keyword`;
+
+      const values = Array.isArray(value) ? value : [value];
+
+      // Each value matches the locale field or the English field.
+      const valueTerms = (item: string): QueryDslQueryContainer[] => [
+        { term: { [localeField]: item } },
+        { term: { [enField]: item } },
+      ];
+
+      if (facetMode === 'or-within-facet') {
+        // One clause per facet: any ticked value matches (OR inside a facet).
+        // Clauses of different facets are still all required (AND across facets).
+        if (values.length > 0) {
+          filters.push({
+            bool: {
+              should: values.flatMap(valueTerms),
+              minimum_should_match: 1,
+            },
+          });
+        }
+        continue;
+      }
+
+      // One clause per value: every ticked value must match (AND).
+      for (const item of values) {
+        filters.push({
+          bool: { should: valueTerms(item), minimum_should_match: 1 },
+        });
+      }
+    }
+
+    return filters;
+  }
+
   /**
    * organization.name is handled exclusively via the name tier (phrase/exact/
    * prefix on .clean/.lc). organization.description is mission-statement prose
@@ -113,39 +156,7 @@ export class SearchUtilsService {
       filters.push({ term: { 'organization.id': organizationId } });
     }
 
-    for (const [key, value] of Object.entries(facets || {})) {
-      const localeField = `${SearchUtilsService.FACETS_FIELD_PREFIX}${key}.keyword`;
-      const enField = `${SearchUtilsService.FACETS_EN_FIELD_PREFIX}${key}.keyword`;
-
-      const values = Array.isArray(value) ? value : [value];
-
-      // Each value matches the locale field or the English field.
-      const valueTerms = (item: string): QueryDslQueryContainer[] => [
-        { term: { [localeField]: item } },
-        { term: { [enField]: item } },
-      ];
-
-      if (facetMode === 'or-within-facet') {
-        // One clause per facet: any ticked value matches (OR inside a facet).
-        // Clauses of different facets are still all required (AND across facets).
-        if (values.length > 0) {
-          filters.push({
-            bool: {
-              should: values.flatMap(valueTerms),
-              minimum_should_match: 1,
-            },
-          });
-        }
-        continue;
-      }
-
-      // One clause per value: every ticked value must match (AND).
-      for (const item of values) {
-        filters.push({
-          bool: { should: valueTerms(item), minimum_should_match: 1 },
-        });
-      }
-    }
+    filters.push(...SearchUtilsService.buildFacetFilters(facets, facetMode));
 
     if (age !== undefined) {
       filters.push({
