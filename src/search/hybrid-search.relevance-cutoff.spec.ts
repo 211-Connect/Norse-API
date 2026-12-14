@@ -866,6 +866,16 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
       expect(withFacet).not.toEqual(withoutFacet);
     });
 
+    it('v1: the shard preference follows the facet filter, as before', async () => {
+      await run({ filters: facets });
+      const withFacet = requests.map((r) => r.preference);
+      await run({ filters: {} });
+      const withoutFacet = requests.map((r) => r.preference);
+
+      expect(withFacet.length).toBeGreaterThan(0);
+      expect(withFacet[0]).not.toEqual(withoutFacet[0]);
+    });
+
     it('v2: runs the probe without the facet filter', async () => {
       await runV2(facets);
 
