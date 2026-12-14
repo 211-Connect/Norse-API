@@ -267,7 +267,7 @@ function sortAreaQuestions(qs: Question[], decision: Decision): Question[] {
 function orderAreaQuestions(kept: Question[], decision: Decision): Question[] {
   const slots = kept.flatMap((q, i) => (q.id.startsWith('area:') ? [i] : []));
   if (slots.length < 2) return kept;
-  // The one 'high' area question (D2) goes first, then the entropy order.
+  // A 'high' area question goes first, then the entropy order.
   const ordered = sortAreaQuestions(
     slots.map((i) => kept[i]),
     decision,
