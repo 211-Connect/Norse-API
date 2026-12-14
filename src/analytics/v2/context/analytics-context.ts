@@ -5,9 +5,12 @@ import {
   AnalyticsSurface,
   BOT_VERDICTS,
   BotVerdict,
+  HOST_MAX_LENGTH,
   ID_MAX_LENGTH,
+  NORSE_SURFACES,
   REFINEMENT_TYPES,
   RefinementType,
+  UTM_SOURCE_MAX_LENGTH,
 } from '../../contract/analytics-event.constants';
 
 /**
@@ -30,6 +33,7 @@ export const NORSE_CONTEXT_HEADERS = {
   utmSource: 'x-utm-source',
   referrerHost: 'x-referrer-host',
   botVerdict: 'x-bot-verdict',
+  userCoords: 'x-user-coords',
 } as const;
 
 /** Sent by Norse (from the nav-from cookie) or by a partner app; read from any caller. */
@@ -40,13 +44,6 @@ export const NAVIGATION_HEADERS = {
   refinementType: 'x-refinement-type',
 } as const;
 
-/** Surfaces Norse may send; `api` is never sent, Norse-API sets it. */
-export const NORSE_SURFACES = ['website', 'widget'] as const;
-
-/** Norse cuts utm_source to 100 characters before encoding it. */
-export const UTM_SOURCE_MAX_LENGTH = 100;
-/** Longest DNS name. */
-const HOST_MAX_LENGTH = 253;
 /** Only digits and dots: an IPv4 address (or a malformed one), not a site name. */
 const IPV4 = /^[\d.]+$/;
 /** NUL: a Postgres text column refuses it. Other control characters are kept. */
@@ -75,6 +72,11 @@ export interface AnalyticsRequestContext {
   utmSource: string | null;
   referrerHost: string | null;
   botVerdict: BotVerdict | null;
+  /**
+   * Where the visitor is, `[longitude, latitude]` rounded to 2 decimals (about
+   * 1 km): only for the userPlace lookup, never stored as such.
+   */
+  userCoords: [number, number] | null;
   searchId: string | null;
   rank: number | null;
   parentRequestId: string | null;
@@ -139,6 +141,7 @@ export function readAnalyticsContext(
       NORSE_CONTEXT_HEADERS.botVerdict,
       parseOneOf(BOT_VERDICTS),
     ),
+    userCoords: fromNorse(NORSE_CONTEXT_HEADERS.userCoords, parseUserCoords),
     searchId: read(NAVIGATION_HEADERS.searchId, parseUuidV7),
     rank: read(NAVIGATION_HEADERS.rank, parseRank),
     parentRequestId: read(NAVIGATION_HEADERS.parentRequestId, parseUuidV7),
@@ -158,6 +161,22 @@ function header(req: Pick<Request, 'get'>, name: string): string | null {
   }
   const trimmed = raw.trim();
   return trimmed ? trimmed : null;
+}
+
+/** `"longitude,latitude"` as plain decimals in range, rounded to 2 decimals. */
+const COORDS = /^(-?\d{1,3}(?:\.\d+)?),(-?\d{1,2}(?:\.\d+)?)$/;
+
+function parseUserCoords(raw: string): [number, number] | null {
+  const match = COORDS.exec(raw);
+  if (!match) {
+    return null;
+  }
+  const [lng, lat] = [Number(match[1]), Number(match[2])];
+  if (Math.abs(lng) > 180 || Math.abs(lat) > 90) {
+    return null;
+  }
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return [round(lng), round(lat)];
 }
 
 function parseOpaqueId(raw: string): string | null {
