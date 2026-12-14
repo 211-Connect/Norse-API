@@ -5611,8 +5611,8 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     });
     expect(searchHybrid).toHaveBeenCalledTimes(2);
     expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
-      ['all_results', false],
-      ['N-FOD', true],
+      ['all_results', true],
+      ['N-FOD', false],
     ]);
   });
 
@@ -5758,5 +5758,107 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     ]);
     expect(response.need_tabs_failed).toBe(true);
     expect(isMarkedNotStorable(response)).toBe(true);
+  });
+});
+
+describe('V2SearchService need tabs: which tab opens', () => {
+  const page = (total: number) =>
+    ({
+      ...hybridResponse({ value: total }),
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: {
+          total: { value: total },
+          hits: total > 0 ? [{ _id: 'a', _source: { name: 'A' } }] : [],
+        },
+      },
+    }) as unknown as SearchResponse;
+
+  const opened = async (
+    guesses: Record<string, number>,
+    answers: Record<string, string[]>,
+    search = jest.fn().mockResolvedValue(page(4)),
+  ) => {
+    const { service } = build({
+      classify: jest.fn().mockResolvedValue(okResult(guesses)),
+      search,
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food and rent', tabs: 'need', ...answers } as never),
+    });
+    return response.need_tabs?.filter((t) => t.default).map((t) => t.key);
+  };
+
+  const foodAndRent = { 'N-FOD': 0.93, 'N-HOU': 0.99 };
+
+  it.each([
+    ['a pick in one of two likely areas', foodAndRent, ['N-FOD-01']],
+    [
+      'a pick in one of rent and depression',
+      { 'N-HOU': 0.99, 'N-MHS': 0.9 },
+      ['N-MHS-01'],
+    ],
+  ])('stays on All results for %s', async (_, guesses, needs) => {
+    expect(await opened(guesses, { needs })).toEqual(['all_results']);
+  });
+
+  it('stays on All results while the other area is only skipped', async () => {
+    expect(
+      await opened(foodAndRent, {
+        needs: ['N-FOD-01'],
+        unanswered: ['N-HOU-02'],
+      }),
+    ).toEqual(['all_results']);
+  });
+
+  it.each([
+    ['area', 'not_needed', 'N-HOU'],
+    ['kind inside the area', 'not_needed', 'N-HOU-02'],
+    ['kind passed over', 'passed_needs', 'N-HOU-02'],
+  ])(
+    'opens the picked area once the other %s is denied (%s %s)',
+    async (_, parameter, code) => {
+      expect(
+        await opened(foodAndRent, {
+          needs: ['N-FOD-01'],
+          [parameter]: [code],
+        }),
+      ).toEqual(['N-FOD']);
+    },
+  );
+
+  it('opens the only likely area after one pick', async () => {
+    expect(await opened({ 'N-FOD': 0.93 }, { needs: ['N-FOD-01'] })).toEqual([
+      'N-FOD',
+    ]);
+  });
+
+  it('opens Matches all needs when both areas are picked and share a service', async () => {
+    expect(
+      await opened(foodAndRent, { needs: ['N-FOD-01', 'N-HOU-02'] }),
+    ).toEqual(['all_needs']);
+  });
+
+  it('stays on All results when both areas are picked but share no service', async () => {
+    const search = jest
+      .fn()
+      .mockImplementation((call) =>
+        Promise.resolve(page(call.memberNeeds?.length === 2 ? 0 : 4)),
+      );
+    expect(
+      await opened(foodAndRent, { needs: ['N-FOD-01', 'N-HOU-02'] }, search),
+    ).toEqual(['all_results']);
+  });
+
+  it('waits for a third likely area before Matches all needs', async () => {
+    expect(
+      await opened(
+        { ...foodAndRent, 'N-MHS': 0.9 },
+        { needs: ['N-FOD-01', 'N-HOU-02'] },
+      ),
+    ).toEqual(['all_results']);
   });
 });

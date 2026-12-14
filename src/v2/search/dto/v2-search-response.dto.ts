@@ -691,7 +691,7 @@ export class V2NeedTabDto {
 
   @ApiProperty({
     description:
-      'The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`.',
+      'The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`. `all_results` also opens while a likely need area is neither picked nor denied (`not_needed`, `passed_needs`, or a kind inside it).',
   })
   default: boolean;
 }
