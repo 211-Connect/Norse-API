@@ -513,7 +513,6 @@ export class V2SearchService {
     );
   }
 
-<<<<<<< origin/development
   /** The word counts that tell a typed town from a common word, for a request with no early retrieval. */
   private townSignals(
     dto: V2SearchQueryDto,
@@ -526,7 +525,8 @@ export class V2SearchService {
       headers,
       query: { query: modelText(dto.query) },
     });
-=======
+  }
+
   /** A search with no place: a crisis pin must serve the tenant's state (Lucas 12-11). A failed or empty state read keeps today's pins and marks the response degraded. */
   private async withTenantState(
     crisisPins: CrisisPins,
@@ -552,7 +552,6 @@ export class V2SearchService {
       totalLogger.warn(`crisis state read failed: ${(error as Error).message}`);
       return crisisPins;
     }
->>>>>>> 5cbfd729
   }
 
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
