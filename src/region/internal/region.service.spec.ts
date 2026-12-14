@@ -532,6 +532,87 @@ describe('RegionService area search', () => {
     });
   });
 
+  describe('parentOf', () => {
+    const WA = {
+      id: 'state:WA',
+      type: 'state',
+      name: 'Washington',
+      state: 'WA',
+    };
+    const summary = (source: typeof SEATTLE | typeof KING) => ({
+      id: source.id,
+      type: source.type as any,
+      name: source.name,
+      state: source.state,
+      ...('centroid' in source
+        ? { centroid: { lng: source.centroid[0], lat: source.centroid[1] } }
+        : {}),
+    });
+
+    it('gives a place the county containing its centroid', async () => {
+      search.mockResolvedValue(
+        containing({ ...KING, state: 'OR', id: 'county:41001' }, KING),
+      );
+
+      expect(await service.parentOf(summary(SEATTLE))).toEqual({
+        id: 'county:53033',
+        type: 'county',
+        name: 'King County, WA',
+      });
+      const req = search.mock.calls[0][0];
+      expect(JSON.stringify(req.query)).toContain('{"term":{"type":"county"}}');
+      expect(JSON.stringify(req.query)).toContain('[-122.33,47.62]');
+      expect(mget).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the state when no county contains a place', async () => {
+      search.mockResolvedValue(containing());
+      mget.mockResolvedValue(found(WA));
+
+      expect(await service.parentOf(summary(SEATTLE))).toEqual({
+        id: 'state:WA',
+        type: 'state',
+        name: 'Washington',
+      });
+    });
+
+    it('gives a county and a ZIP their state, without a containing search', async () => {
+      mget.mockResolvedValue(found(WA));
+
+      expect((await service.parentOf(summary(KING)))?.id).toBe('state:WA');
+      expect(
+        (
+          await service.parentOf({
+            id: 'zip:98101',
+            type: 'zip',
+            name: '98101',
+            state: 'WA',
+          })
+        )?.id,
+      ).toBe('state:WA');
+      expect(search).not.toHaveBeenCalled();
+      expect(mget.mock.calls[0][0].ids).toEqual(['state:WA']);
+    });
+
+    it('is null for a state', async () => {
+      expect(
+        await service.parentOf({
+          id: 'state:WA',
+          type: 'state',
+          name: 'Washington',
+          state: 'WA',
+        }),
+      ).toBeNull();
+      expect(search).not.toHaveBeenCalled();
+      expect(mget).not.toHaveBeenCalled();
+    });
+
+    it('is null, not an error, when the lookup fails', async () => {
+      mget.mockRejectedValue(new Error('boom'));
+      expect(await service.parentOf(summary(KING))).toBeNull();
+    });
+  });
+
   describe('regionOf', () => {
     it('names a state by its code', async () => {
       mget.mockResolvedValue(found({ id: 'state:WA', type: 'state' } as any));

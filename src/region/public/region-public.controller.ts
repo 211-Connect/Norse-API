@@ -71,17 +71,22 @@ export class RegionPublicController {
       '`resolved_location`, e.g. `county:53077`. With `distance`, also the ' +
       'outline grown by that many miles (`reach_geometry`), the shape a ' +
       'search with the same `region` and `distance` reaches: draw it next to ' +
-      'the outline.',
+      'the outline. `parent` is the next larger Region, to widen a search ' +
+      'to.',
   })
   @ApiResponse({ status: 200, type: RegionDetailDto })
   @ApiResponse({ status: 400, description: 'Malformed Region id or distance' })
   @ApiResponse({ status: 404, description: 'No such Region' })
   @ApiResponse({ status: 502, description: 'Elasticsearch request failed' })
   @ApiResponse({ status: 503, description: 'Elasticsearch timed out' })
-  get(
+  async get(
     @Param() params: RegionIdParamDto,
     @Query() query: RegionReachQueryDto,
   ): Promise<RegionDetailDto> {
-    return this.regionReach.getWithReach(params.id, query.distance ?? 0);
+    const region = await this.regionReach.getWithReach(
+      params.id,
+      query.distance ?? 0,
+    );
+    return { ...region, parent: await this.regionService.parentOf(region) };
   }
 }

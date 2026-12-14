@@ -175,6 +175,21 @@ returns `{ id, type, name, state, centroid, geometry, fips?, zip?, attribution? 
 plus `distance` and `reach_geometry` with `?distance=`. Compute the bounding
 box from `reach_geometry` (else `geometry`) to fit the map.
 
+It also returns `parent: { id, type, name }`, the next larger Region, which
+Norse links to as "Search all of {parent}" under area results (Norse
+`docs/area-search.md`):
+
+| Region      | `parent`                                                                                                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| place       | the county containing its centroid (the same rule as `county_id` below: one `geo_shape` search on the point), else its state |
+| county, ZIP | its state (a ZIP can cross county lines)                                                                                     |
+| state       | `null`                                                                                                                       |
+
+A failed lookup gives `null` and a warning, never an error: the outline still
+answers. `RegionService.parentOf` computes it; only this route sets it, so
+area searches with a radius (which load the Region through
+`RegionReachService`) pay nothing for it.
+
 ## A state's counties and places
 
 `GET /regions?state=WA&types=county,place` (`x-tenant-id` required) lists every

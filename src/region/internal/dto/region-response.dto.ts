@@ -43,6 +43,18 @@ export class RegionAttributionDto {
   url?: string;
 }
 
+/** The next larger Region a search can widen to. */
+export class RegionParentDto {
+  @ApiProperty({ example: 'county:53033' })
+  id: string;
+
+  @ApiProperty({ enum: ['state', 'county'] })
+  type: 'state' | 'county';
+
+  @ApiProperty({ example: 'King County, WA' })
+  name: string;
+}
+
 export class RegionDetailDto extends RegionSummaryDto {
   @ApiProperty({ required: false, description: 'Counties only.' })
   fips?: string;
@@ -86,4 +98,17 @@ export class RegionDetailDto extends RegionSummaryDto {
     description: 'Present when the source licence requires it; show it.',
   })
   attribution?: RegionAttributionDto;
+
+  @ApiProperty({
+    type: RegionParentDto,
+    required: false,
+    nullable: true,
+    description:
+      "The next larger Region, to widen a search to: a place's county (the " +
+      'one containing its centroid, as `GET /regions` gives `county_id`) or ' +
+      "its state when no county contains it; a county's or ZIP's state. " +
+      '`null` for a state, or when it could not be found. Only ' +
+      '`GET /regions/:id` sets it.',
+  })
+  parent?: RegionParentDto | null;
 }

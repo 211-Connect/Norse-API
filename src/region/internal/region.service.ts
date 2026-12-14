@@ -5,6 +5,7 @@ import { callElasticsearch } from 'src/common/elasticsearch/es-call';
 import {
   REGION_SEARCH_DEFAULT_LIMIT,
   RegionDetailDto,
+  RegionParentDto,
   RegionSearchQueryDto,
   RegionSearchResponseDto,
   RegionSummaryDto,
@@ -259,6 +260,37 @@ export class RegionService {
   }
 
   /**
+   * The next larger Region to widen a search of `region` to (see
+   * `RegionDetailDto.parent`): a place's county, else its state; a county's
+   * or ZIP's state; null for a state. A ZIP goes to its state because ZIPs
+   * cross county lines. Never throws: a failed lookup is null.
+   */
+  async parentOf(region: RegionSummaryDto): Promise<RegionParentDto | null> {
+    if (region.type === 'state' || !region.state) return null;
+    try {
+      if (region.type === 'place' && region.centroid) {
+        const { lat, lng } = region.centroid;
+        const result = await this.call('containing', () =>
+          this.elasticsearch.search<RegionSource>(
+            buildRegionsContaining([lng, lat], 'county'),
+          ),
+        );
+        const county = result.hits.hits
+          .map((hit) => hit._source ?? {})
+          .find((source) => source.state === region.state && source.id);
+        if (county) return toParent(county);
+      }
+      const state = await this.find(`state:${region.state}`);
+      return state ? toParent(state) : null;
+    } catch (error) {
+      this.logger.warn(
+        `No parent for Region ${region.id}: ${(error as Error)?.message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
    * The Regions in the order asked, or a 400 naming every id with no Region
    * (the same answer `assertExist` gives).
    */
@@ -401,6 +433,18 @@ function sameName(source: RegionSource, name: string | undefined): boolean {
     (candidate) =>
       typeof candidate === 'string' && normalizeName(candidate) === wanted,
   );
+}
+
+function toParent(source: {
+  id?: string;
+  type?: RegionType;
+  name?: string;
+}): RegionParentDto {
+  return {
+    id: source.id ?? '',
+    type: source.type === 'county' ? 'county' : 'state',
+    name: source.name ?? '',
+  };
 }
 
 function toSummary(source: RegionSource): RegionSummaryDto {
