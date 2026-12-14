@@ -2,6 +2,7 @@ import { Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NextFunction, Request, Response } from 'express';
 
+import { trustContextHeadersWithoutGateway } from '../analytics.config';
 import { readAnalyticsContext } from './analytics-context';
 
 /**
@@ -15,12 +16,8 @@ export class AnalyticsContextMiddleware implements NestMiddleware {
   private readonly trustWithoutGateway: boolean;
 
   constructor(config: ConfigService) {
-    const requested =
-      config.get<boolean>('analytics.trustContextHeaders') ?? false;
-    // Deployed images run with NODE_ENV=production and always sit behind the
-    // gateway, so the switch only works in local development.
-    const development = process.env.NODE_ENV === 'development';
-    this.trustWithoutGateway = requested && development;
+    const { requested, trusted } = trustContextHeadersWithoutGateway(config);
+    this.trustWithoutGateway = trusted;
     if (this.trustWithoutGateway) {
       this.logger.warn(
         'ANALYTICS_TRUST_CONTEXT_HEADERS is on: Norse context headers are trusted from any caller. Development only.',

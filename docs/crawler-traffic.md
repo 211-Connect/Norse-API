@@ -19,14 +19,14 @@ MongoDB collection `crawler_traffic_hourly`
 ([src/common/schemas/crawler-traffic-hourly.schema.ts](../src/common/schemas/crawler-traffic-hourly.schema.ts)),
 one document per bucket:
 
-| Field | Meaning |
-| --- | --- |
-| `tenantId` | Norse tenant (from `x-tenant-id` of the push) |
-| `hour` | start of the UTC hour |
-| `crawler` | Arcjet bot name, e.g. `GOOGLE_CRAWLER`; `''` when none is known. For `busy` and `rate_limited` it is the bot the User-Agent names (Norse's catalog, unverified) |
-| `outcome` | see below |
-| `classification` | `seo` \| `nefarious` \| `unknown` (rules live in Norse `src/lib/arcjet-classification.ts`) |
-| `count` | requests in the bucket |
+| Field            | Meaning                                                                                                                                                         |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tenantId`       | Norse tenant (from `x-tenant-id` of the push)                                                                                                                   |
+| `hour`           | start of the UTC hour                                                                                                                                           |
+| `crawler`        | Arcjet bot name, e.g. `GOOGLE_CRAWLER`; `''` when none is known. For `busy` and `rate_limited` it is the bot the User-Agent names (Norse's catalog, unverified) |
+| `outcome`        | see below                                                                                                                                                       |
+| `classification` | `seo` \| `nefarious` \| `unknown` (rules live in Norse `src/lib/arcjet-classification.ts`)                                                                      |
+| `count`          | requests in the bucket                                                                                                                                          |
 
 - **Index:** a unique index on
   `{ tenantId, hour, crawler, outcome, classification }`. Its
@@ -39,15 +39,14 @@ one document per bucket:
 
 Outcomes:
 
-| Outcome | Meaning |
-| --- | --- |
-| `blocked` | Arcjet denied it on an enforced host (403) |
-| `ip_rate_limited` | Arcjet's per-IP rate limit denied it on an enforced host (403) |
-| `rate_limited` | Norse's per-minute limit answered 429 before Arcjet ran: the tenant's bucket, or a named bot's bucket (Redis, across instances) |
-| `busy` | Norse's per-instance concurrency limit answered 429 before Arcjet ran (in memory) |
-| `logged` | Arcjet denied it on an observe-only host; served |
-| `allowed` | an allowed crawler; served |
-| `shed` | either load limit (429), written before `busy` and `rate_limited` were split (2026-12); no longer written |
+| Outcome           | Meaning                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `blocked`         | Arcjet denied it on an enforced host (403)                                                                                      |
+| `ip_rate_limited` | Arcjet's per-IP rate limit denied it on an enforced host (403)                                                                  |
+| `rate_limited`    | Norse's per-minute limit answered 429 before Arcjet ran: the tenant's bucket, or a named bot's bucket (Redis, across instances) |
+| `busy`            | Norse's per-instance concurrency limit answered 429 before Arcjet ran (in memory)                                               |
+| `logged`          | Arcjet denied it on an observe-only host; served                                                                                |
+| `allowed`         | an allowed crawler; served                                                                                                      |
 
 "Enforced" (what the Blocked Bots card counts) means `blocked` or
 `ip_rate_limited`. "Not enforced" means `logged`.
@@ -58,16 +57,16 @@ Norse-API has those pushes rejected (`400`) and the counts are lost.
 
 ## Endpoints
 
-| Route | Guard | Purpose |
-| --- | --- | --- |
-| `POST /internal/crawler-traffic` | `InternalApiGuard` + `TenantMiddleware` | Norse pushes `{ buckets: [{ hour, crawler, outcome, classification, count }] }` (at most 1,000). See the push rules below. Returns `{ recorded }`. |
-| `GET /analytics/crawler-traffic?start&end[&granularity=hour\|day]` | `AnalyticsApiKeyGuard` (like every `/analytics/*` route) | One tenant's data, described below. |
+| Route                                                              | Guard                                                    | Purpose                                                                                                                                            |
+| ------------------------------------------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /internal/crawler-traffic`                                   | `InternalApiGuard` + `TenantMiddleware`                  | Norse pushes `{ buckets: [{ hour, crawler, outcome, classification, count }] }` (at most 1,000). See the push rules below. Returns `{ recorded }`. |
+| `GET /analytics/crawler-traffic?start&end[&granularity=hour\|day]` | `AnalyticsApiKeyGuard` (like every `/analytics/*` route) | One tenant's data, described below.                                                                                                                |
 
 Push rules for `POST /internal/crawler-traffic`:
 
 - each bucket must start on a UTC hour;
 - at most 7 days old, and not in the future (5 min clock skew allowed);
-- `crawler` matches `^[A-Z0-9_]*$` (at most 64 characters);
+- `crawler` is printable ASCII with no spaces, `^[!-~]*$` (at most 64 characters). Norse sends upper-case identifiers; the wider pattern keeps one unexpected Arcjet label from getting the whole push rejected;
 - one bad bucket rejects the whole push with `400`.
 
 `GET /analytics/crawler-traffic` returns:

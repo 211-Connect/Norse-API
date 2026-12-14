@@ -226,11 +226,19 @@ export class GeocodeResponseDto {
   name?: string;
 
   @ApiProperty({
-    description: 'Postal code of the US state (Mapbox only), e.g. `WA`.',
+    description: 'Postal code of the US state, e.g. `WA`.',
     example: 'WA',
     required: false,
   })
   state_code?: string;
+
+  @ApiProperty({
+    description:
+      'County name only, never a suburb or neighbourhood (OpenCage only), e.g. `King County`.',
+    example: 'King County',
+    required: false,
+  })
+  county?: string;
 
   @ApiProperty({
     description: 'Country name',

@@ -164,7 +164,7 @@ export const VIRTUAL_DISTANCE_IN_SCALES = 1;
 const NEED_BOOST_FRACTION = 0.1;
 const NEED_BOOST_TIER1_FACTOR = 0.5;
 // Urgency boost (ISS-2867): a used urgency lifts like one tier 2 need.
-const URGENCY_BOOST_FACTOR = 1;
+const URGENCY_BOOST_FACTOR = 0.1;
 
 /**
  * The one check for a boostable urgency (David, PR #364): code U-1..U-4 and a
