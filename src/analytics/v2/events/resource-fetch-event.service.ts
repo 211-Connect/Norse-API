@@ -7,6 +7,7 @@ import {
   type ResourceFetchOutcome,
 } from '../../contract/analytics-event.constants';
 import { afterResponse } from '../../../common/http/after-response';
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { logAnalyticsEvent } from './analytics-event-log';
 import { isNorseJob } from './norse-job';
 
@@ -25,6 +26,8 @@ export type SettledResourceFetchOutcome = Exclude<
 export class ResourceFetchEventService {
   private readonly logger = new Logger(ResourceFetchEventService.name);
 
+  constructor(private readonly queue: AnalyticsEventQueue) {}
+
   record(
     req: Request,
     serviceAtLocationId: string,
@@ -40,9 +43,10 @@ export class ResourceFetchEventService {
         return;
       }
       const event = this.build(req, serviceAtLocationId, outcome);
-      afterResponse(req, () =>
-        logAnalyticsEvent(this.logger, ResourceFetchEventDto, event),
-      );
+      afterResponse(req, () => {
+        logAnalyticsEvent(this.logger, ResourceFetchEventDto, event);
+        this.queue.enqueue(event);
+      });
     } catch (error) {
       this.logger.warn(
         `[analytics-event] resource_fetch event failed: ${String(error)}`,
