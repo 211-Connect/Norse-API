@@ -47,6 +47,7 @@ import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { crisisPinsFor, type CrisisPins } from './crisis-pins';
 import { CRISIS_POOL } from './crisis-pool';
+import { envFlag } from 'src/common/config/configuration';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
@@ -977,7 +978,13 @@ export class V2SearchService {
       this.regionService,
       this.regionReach,
       async () => searchConfig,
-      { rankingVersion: 'v2' },
+      {
+        rankingVersion: 'v2',
+        regionDistance: envFlag(
+          this.configService.get<string>('V2_REGION_DISTANCE'),
+          true,
+        ),
+      },
     );
 
     const crisisPinsInState =
