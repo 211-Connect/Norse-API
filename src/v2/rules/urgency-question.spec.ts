@@ -1,4 +1,4 @@
-import { toContractClarification } from './contract';
+import { placementOf, toContractClarification } from './contract';
 import { STEMS } from './config';
 import {
   capBeforeResults,
@@ -7,7 +7,7 @@ import {
   wantsUrgencyCount,
 } from './engine';
 import { localizeClarification } from './localize';
-import { Decision } from './types';
+import { Decision, Question } from './types';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 
 const foodBank = { 'N-FOD': 0.99, 'N-FOD-02': 1 };
@@ -119,7 +119,7 @@ describe('urgency question: spread gate', () => {
     const c = shown(d, { counts: counted(d, 100, urgent) });
     const last = c.questions[c.questions.length - 1];
     expect(last.id).toBe('urgency_confirm');
-    expect(last.importance).toBe('low');
+    expect(placementOf(last)).toBe('with_results');
   });
   it('goes beside the results, last, when the total is not counted', () => {
     const c = { ...counted(d), total: null };
@@ -162,39 +162,55 @@ describe('urgency question: order and placement', () => {
   });
 });
 
-describe('cap: three before the results, any number beside', () => {
-  const q = (id: string, importance: 'high' | 'medium') => ({
+describe('cap: one need question before the results, any number beside', () => {
+  const q = (
+    id: string,
+    type: Question['type'] = 'find_need',
+    more: Partial<Question> = {},
+  ): Question => ({
     id,
-    type: 'find_need' as const,
-    importance,
-    reason: 'area_only' as const,
+    type,
+    importance: 'high',
+    reason: 'area_only',
     step: 1,
     stem: 's',
-    options: ['N-HOU-01', 'N-HOU-02'].map((v) => ({
-      label: v,
-      parameter: 'needs' as const,
-      value: v,
-      score: 0.5,
-    })),
+    options: [],
     multi_select: true,
     allow_other: true,
     none_of_these: true,
     value: 0,
     priority: 0,
     uncertainty: 0.5,
+    ...more,
   });
-  it('keeps every beside-results question and the first three before', () => {
-    const r = capBeforeResults([
-      q('area:N-A', 'high'),
-      q('area:N-B', 'high'),
-      q('area:N-C', 'high'),
-      q('area:N-D', 'high'),
-      q('area:N-E', 'medium'),
-      q('area:N-F', 'medium'),
+  const placed = (qs: Question[]) =>
+    capBeforeResults(qs).map((x) => `${placementOf(x)}:${x.id}`);
+  it('the second need question moves beside, first in the beside order, not dropped', () => {
+    expect(
+      placed([
+        q('emergency', 'emergency'),
+        q('urgency_ask', 'confirm_urgency'),
+        q('area:N-A'),
+        q('area:N-B'),
+        q('area:N-C'),
+        q('broaden:N-D-01', 'find_need', { guess_used: true }),
+      ]),
+    ).toEqual([
+      'before_results:emergency',
+      'before_results:urgency_ask',
+      'before_results:area:N-A',
+      'with_results:area:N-B',
+      'with_results:area:N-C',
+      'with_results:broaden:N-D-01',
     ]);
-    const places = r.map((x) => x.importance);
-    expect(places.filter((p) => p === 'high')).toHaveLength(3);
-    expect(places.filter((p) => p === 'medium')).toHaveLength(3);
+  });
+  it('a need question already beside does not use the slot', () => {
+    expect(
+      placed([
+        q('area:N-A', 'find_need', { results_first: true }),
+        q('area:N-B'),
+      ]),
+    ).toEqual(['with_results:area:N-A', 'before_results:area:N-B']);
   });
 });
 
@@ -233,7 +249,7 @@ describe('urgency question: asked on every search, the gate picks placement', ()
     const c = shown(vague, { counts: counted(vague, 100, urgent) });
     const last = c.questions[c.questions.length - 1];
     expect(last.id).toBe('urgency_ask');
-    expect(last.importance).toBe('low');
+    expect(placementOf(last)).toBe('with_results');
   });
   it('a sure guess with no spread: confirm, beside, last', () => {
     const c = shown(decide(req(), sure), { counts: counted(vague, 100, 0) });
@@ -257,40 +273,5 @@ describe('urgency question: asked on every search, the gate picks placement', ()
     expect(
       urgencyOf(decide(req({ urgency: 'U-2' }), sig(foodBank))),
     ).toBeUndefined();
-  });
-});
-
-describe('cap: a fourth before-results question moves beside, not dropped', () => {
-  const mk = (id: string, importance: 'high' | 'medium') => ({
-    id,
-    type: 'find_need' as const,
-    importance,
-    reason: 'area_only' as const,
-    step: 1,
-    stem: 's',
-    options: [],
-    multi_select: true,
-    allow_other: true,
-    none_of_these: true,
-    value: 0,
-    priority: 0,
-    uncertainty: 0.5,
-  });
-  it('keeps all five, the fourth is medium and first beside', () => {
-    const r = capBeforeResults([
-      mk('a', 'high'),
-      mk('b', 'high'),
-      mk('c', 'high'),
-      mk('d', 'high'),
-      mk('e', 'medium'),
-    ]);
-    expect(r.map((q) => q.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
-    expect(r.map((q) => q.importance)).toEqual([
-      'high',
-      'high',
-      'high',
-      'medium',
-      'medium',
-    ]);
   });
 });

@@ -1105,10 +1105,29 @@ describe('placement follows the need bands (D1 = C + D)', () => {
       .map((q) => [q.id, placementOf(q)]);
   };
 
-  it('a likely kind asks which kind beside the results', () => {
+  it('a likely kind with no pre-tick asks which kind before the results (C3)', () => {
     expect(asked({ 'N-FOD': 0.9, 'N-FOD-01': 0.8 })).toEqual([
-      ['area:N-FOD', 'with_results'],
+      ['area:N-FOD', 'before_results'],
     ]);
+  });
+
+  it("B5 'food and rent': the food question has no pre-tick and comes before the results", () => {
+    const d = decide(
+      req({ query: 'food and rent', content_words: ['food', 'rent'] }),
+      sig({
+        'N-HOU': 0.995,
+        'N-HOU-02': 0.995,
+        'N-FOD': 0.93,
+        'N-FOD-01': 0.588,
+      }),
+    );
+    const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
+    const c = finalize(d, { counts: { total: 100, by_code } });
+    const food = c.questions.find((q) => q.id === 'area:N-FOD');
+    expect(food?.options.some((o) => o.preselected)).toBe(false);
+    expect(placementOf(food!)).toBe('before_results');
+    for (const q of c.questions.filter((q) => q.id.startsWith('broaden:')))
+      expect(placementOf(q)).toBe('with_results');
   });
 
   it('no kind score asks which kind before the results', () => {
