@@ -158,6 +158,24 @@ describe('question contract v2: the rest of the clarification', () => {
     expect(JSON.stringify(out)).not.toContain('engine_only');
     expect(Object.keys(out)).toEqual(['rules_version', 'questions']);
   });
+  it('the danger flag of the engine never reaches the response', () => {
+    const d = decide(
+      req(),
+      sig({}, { emergency: { status: 'ok', score: 0.9, floor_hit: false } }),
+    );
+    expect(d.danger_on).toBe(true);
+    const out = toContractClarification(
+      finalize(d, { counts: { total: 10, by_code: null } }),
+    );
+    expect(JSON.stringify(out)).not.toContain('danger_on');
+    expect(Object.keys(out).sort()).toEqual(
+      ['questions', 'rules_version']
+        .concat(
+          Object.keys(out).filter((k) => ['notice', 'phone_line'].includes(k)),
+        )
+        .sort(),
+    );
+  });
   it('does not change its input', () => {
     const c = clar(emergencyQ('critical'), q({ id: 'a', type: 'find_need' }));
     const before = JSON.stringify(c);

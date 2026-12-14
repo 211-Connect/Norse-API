@@ -9,9 +9,8 @@ import {
   COUNT_BONUS_WEIGHT,
   buildCandidates,
   countCodesOf,
-  mentalHealthPlacement,
+  dangerOn,
   noMatchQuestion,
-  placeMentalHealth,
 } from './questions';
 import { Match } from './match';
 import { crisisRank } from './related-needs';
@@ -85,14 +84,14 @@ export function decide(
     : noneCandidates;
   const allCandidates = [...candidates, ...noneFinal];
   const countCodes = countCodesOf(allCandidates);
-  const placement = mentalHealthPlacement(band, req);
+  const danger = dangerOn(band, req);
   return {
     rules_version: RULES_VERSION,
     option_scores: Object.fromEntries(
       countCodes.map((c) => [c, scoreOf(scores, c)]),
     ),
     emergency_band: band,
-    ...(placement && { mental_health_placement: placement }),
+    ...(danger && { danger_on: true as const }),
     cacheable:
       band === 'none' && !hasEmergencyQuestion && used.needs.status === 'ok',
     needs: states.needs,
@@ -376,12 +375,9 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       o.score = round3((o.score ?? 0) + bonus);
     }
     options.sort((a, b) => b.score - a.score); // stable: ties keep build order
-    if (broaden && decision.mental_health_placement)
+    if (decision.danger_on)
       options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
-    q.options =
-      decision.mental_health_placement && !broaden
-        ? placeMentalHealth(options, decision.mental_health_placement)
-        : options;
+    q.options = options;
     const needOpts = needOptions(options);
     if (!hasEnoughOptions(needOpts)) continue;
     const counted = needOpts.filter((o) => typeof o.results_count === 'number');
