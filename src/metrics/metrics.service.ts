@@ -53,7 +53,9 @@ export type CacheName =
   | 'analytics-redis' // AnalyticsCacheService L2, app Redis
   | 'tenant-config-lru' // TenantConfigService in-process LRUs
   | 'tenant-config-redis' // TenantConfigService CMS Redis (DB 2, written by PayloadCMS)
-  | 'tenant-config-app-redis'; // TenantConfigService app-Redis fallback (Keycloak realm id only)
+  | 'tenant-config-app-redis' // TenantConfigService app-Redis fallback (Keycloak realm id only)
+  | 'lineage-epoch' // LineageCache: writer lineage epochs, in process
+  | 'lineage-redis'; // LineageCache: Value Provenance and Field Lineage answers, app Redis
 
 export type EligibilitySignalStatus = 'ok' | 'error' | 'skipped';
 
@@ -90,6 +92,7 @@ export class MetricsService {
   private readonly eligibilitySignalCounter: Counter<string>;
 
   private readonly crisisPoolCounter: Counter<string>;
+  private readonly analyticsEventsCounter: Counter<string>;
 
   constructor() {
     collectDefaultMetrics({ register });
@@ -146,6 +149,17 @@ export class MetricsService {
       labelNames: ['path'],
       registers: [register],
     });
+
+    this.analyticsEventsCounter = this.createOrGetCounter({
+      name: 'norse_analytics_events_total',
+      help: 'Analytics V2 events queued on analytics-events, or dropped (Redis not configured, down or failing)',
+      labelNames: ['outcome'],
+      registers: [register],
+    });
+  }
+
+  recordAnalyticsEvents(outcome: 'queued' | 'dropped', count: number): void {
+    this.analyticsEventsCounter.inc({ outcome }, count);
   }
 
   /**

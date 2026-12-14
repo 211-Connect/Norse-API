@@ -9,6 +9,7 @@ import { FilterQuery, Model } from 'mongoose';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { Organization } from 'src/common/schemas/organization.schema';
 import { Redirect } from 'src/common/schemas/redirect.schema';
+import { EXCLUDE_WRITER_SYNC_STAGE } from 'src/common/schemas/writer-sync';
 import { OrganizationDetail } from './types/organization-response.types';
 import { filterTranslationsByLocale } from './organization-detail.transform';
 
@@ -61,6 +62,7 @@ export class OrganizationDetailService {
           },
         },
         { $limit: 2 },
+        EXCLUDE_WRITER_SYNC_STAGE,
       ])
       .exec();
 
@@ -131,7 +133,9 @@ export class OrganizationDetailService {
   private async aggregateOrganizations(
     matchQuery: FilterQuery<Organization>,
   ): Promise<AggregatedOrganization[]> {
-    return this.organizationModel.aggregate([{ $match: matchQuery }]).exec();
+    return this.organizationModel
+      .aggregate([{ $match: matchQuery }, EXCLUDE_WRITER_SYNC_STAGE])
+      .exec();
   }
 
   // Drop internal `_id`/`logo`, then locale-filter translations. Denylist, not

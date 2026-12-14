@@ -258,6 +258,13 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
+      'Miles from the hit\'s map point to the searched area\'s outline (0 inside it), one decimal. Present only on an area search (`region`) and only when the hit has a map point.',
+  })
+  distance_miles?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
       'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
   })
   group_size?: number;
@@ -466,6 +473,19 @@ export class V2QuestionOptionDto {
   })
   // Optional in TS only: the rules engine's finalize always sets it (null when not counted).
   results_count?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option.',
+  })
+  preselected?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['U-1'],
+    description:
+      'Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it.',
+  })
+  urgency?: 'U-1';
 }
 
 export class V2HotlineDto {
@@ -528,7 +548,7 @@ export class V2ClarificationDto {
   @ApiProperty({
     type: [V2QuestionDto],
     description:
-      'At most 3 per answer, ranked. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
+      'Ranked. At most 3 with placement `before_results` per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
   })
   questions: V2QuestionDto[];
 
@@ -650,6 +670,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   })
   model_version: string | null;
   @ApiProperty() rules_version: string;
+
+  @ApiPropertyOptional({
+    type: [V2SearchHitDto],
+    description:
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+  })
+  crisis_more?: V2SearchHitDto[];
 
   @ApiPropertyOptional({
     type: V2LocationUsedDto,
