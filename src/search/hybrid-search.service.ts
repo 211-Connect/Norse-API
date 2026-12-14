@@ -3365,7 +3365,13 @@ export class HybridSearchService {
         scores: new Map(keptScored.map((e) => [e.id, e.score])),
         relevanceScores: new Map(
           (lift.length > 0
-            ? reciprocalRankFusionScored(lists, RRF_K, weights, itemWeights)
+            ? reciprocalRankFusionScored(
+                lists,
+                RRF_K,
+                weights,
+                itemWeights,
+                tieScores,
+              )
             : keptScored
           ).map((e) => [e.id, e.score]),
         ),

@@ -1210,6 +1210,49 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(ids.slice(0, 2)).toEqual(['n2', 'n1']);
     });
 
+    it('a name lift keeps tied need ranks in the Nearest first floor', async () => {
+      (service as any).runClassifyIndependentStage.mockRestore();
+      const tied = Array.from({ length: 80 }, (_, i) => ({
+        ...taggedHit,
+        id: `n${i + 1}`,
+        score: 3,
+      }));
+      overrides = {
+        need: tied,
+        keyword: ['e'],
+        vector: [],
+        taxonomy: [],
+        keywordSource: {
+          e: {
+            name: 'HIV Housing',
+            organization: { id: 'o1', name: 'Bailey Boushay House' },
+          },
+        },
+      };
+      await run(
+        {
+          coords: [-93.1, 44.9],
+          distance: 25,
+          sort: 'distance',
+          relevance_cutoff: 'on',
+        },
+        {
+          needScores: PICK,
+          nameWords: ['bailey', 'boushay', 'house'],
+          fusionPlanFor: jest.fn().mockReturnValue({
+            textWeight: 1,
+            needWeight: 10,
+            tieAwareNeeds: true,
+            cut: 'always',
+          }),
+        },
+      );
+      expect(
+        (mainRequest().query.bool.filter as any[]).find((f) => f.ids).ids
+          .values,
+      ).toContain('n80');
+    });
+
     it('the plan reads the judges and whether crisis pins lead', async () => {
       const fusionPlanFor = planOf(1, 'always');
       await run({}, { fusionPlanFor });
