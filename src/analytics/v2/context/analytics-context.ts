@@ -5,9 +5,12 @@ import {
   AnalyticsSurface,
   BOT_VERDICTS,
   BotVerdict,
+  HOST_MAX_LENGTH,
   ID_MAX_LENGTH,
+  NORSE_SURFACES,
   REFINEMENT_TYPES,
   RefinementType,
+  UTM_SOURCE_MAX_LENGTH,
 } from '../../contract/analytics-event.constants';
 
 /**
@@ -41,13 +44,6 @@ export const NAVIGATION_HEADERS = {
   refinementType: 'x-refinement-type',
 } as const;
 
-/** Surfaces Norse may send; `api` is never sent, Norse-API sets it. */
-export const NORSE_SURFACES = ['website', 'widget'] as const;
-
-/** Norse cuts utm_source to 100 characters before encoding it. */
-export const UTM_SOURCE_MAX_LENGTH = 100;
-/** Longest DNS name. */
-const HOST_MAX_LENGTH = 253;
 /** Only digits and dots: an IPv4 address (or a malformed one), not a site name. */
 const IPV4 = /^[\d.]+$/;
 /** NUL: a Postgres text column refuses it. Other control characters are kept. */

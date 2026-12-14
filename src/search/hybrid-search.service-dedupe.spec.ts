@@ -35,7 +35,13 @@ const taxonomyResponse = {
   },
 };
 
-type Doc = { service?: string; meters?: number; content?: string };
+type Doc = {
+  service?: string;
+  meters?: number;
+  content?: string;
+  lang?: string;
+  point?: { lat: number; lon: number };
+};
 
 const BASE_DOCS: Record<string, Doc> = {
   a: { service: 'S', meters: 9000 },
@@ -50,6 +56,7 @@ const BASE_DOCS: Record<string, Doc> = {
   w3: { content: 'rent', meters: 100 },
 };
 let DOCS: Record<string, Doc> = BASE_DOCS;
+let configuredFacets: Array<{ facet: string; name: string }> = [];
 const DEFAULT_UNIVERSE = ['a', 'b', 'c', 'x', 'solo'];
 
 const COORDS = [-87.6, 41.9];
@@ -77,6 +84,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       : withKey && DOCS[id]?.service
         ? { service_id: DOCS[id].service }
         : {};
+  const pointOf = (id: string) =>
+    DOCS[id]?.point ? { location: { point: DOCS[id].point } } : {};
   const isCopies = (r: any) => r.size === 1000;
   const isProximity = (r: any) =>
     r._source === false &&
@@ -89,6 +98,10 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     r.track_total_hits === false &&
     r.query?.bool?.filter?.length === 1 &&
     r.query.bool.filter[0].ids !== undefined;
+  const isNarrow = (r: any) =>
+    r._source === false &&
+    !('sort' in r) &&
+    JSON.stringify(r.query).includes('facets.languages.keyword');
   const isCount = (r: any) => r.size === 0 && r.aggs?.need_counts;
   const isCrisis = (r: any) =>
     r.size === 100 && JSON.stringify(r.query).includes('"RP-1500"');
@@ -153,9 +166,29 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
             },
             hits: ids.map((id) => ({
               _id: id,
-              _source: sourceOf(id, true),
+              _source: {
+                ...sourceOf(id, true),
+                ...(DOCS[id].point &&
+                  req._source.includes('location.point') && {
+                    location: { point: DOCS[id].point },
+                  }),
+              },
               ...(geo && { sort: [distanceOf(id)] }),
             })),
+          },
+        });
+      }
+      if (isNarrow(req)) {
+        const wanted: string[] = req.query.bool.filter.find((f: any) => f.ids)
+          .ids.values;
+        const picked = JSON.stringify(req.query.bool.filter).match(
+          /"facets\.languages\.keyword":"([^"]+)"/,
+        )?.[1];
+        return Promise.resolve({
+          hits: {
+            hits: wanted
+              .filter((id) => DOCS[id]?.lang === picked)
+              .map((id) => ({ _id: id })),
           },
         });
       }
@@ -178,7 +211,12 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
               _index: 'hybrid_search_resources_en',
               _id: id,
               _score: 1,
-              _source: { name: id, ...sourceOf(id, true), facets: {} },
+              _source: {
+                name: id,
+                ...sourceOf(id, true),
+                ...pointOf(id),
+                facets: {},
+              },
             })),
           },
         });
@@ -203,6 +241,9 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
             })),
           },
         });
+      }
+      if (isList(req) && JSON.stringify(req.query).includes('crisis_p')) {
+        return Promise.resolve({ hits: { hits: [] } });
       }
       if (isList(req)) {
         const kind = kindOf(req);
@@ -247,7 +288,12 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
               _id: id,
               _score: 1,
               sort: [1.7e38],
-              _source: { name: id, ...sourceOf(id, true), facets: {} },
+              _source: {
+                name: id,
+                ...sourceOf(id, true),
+                ...pointOf(id),
+                facets: {},
+              },
             })),
           },
           aggregations: {},
@@ -288,7 +334,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         {
           provide: TenantConfigService,
           useValue: {
-            getFacets: jest.fn().mockResolvedValue([]),
+            getFacets: jest.fn(() => Promise.resolve(configuredFacets)),
             getSearchConfig: jest.fn().mockResolvedValue({}),
           },
         },
@@ -366,6 +412,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     mockServiceLift.mockReset();
     mockServiceLift.mockReturnValue([]);
     followersMode = 'ok';
+    configuredFacets = [];
     keyword = ['a', 'b', 'c'];
     vector = ['a', 'b'];
     crisis = [];
@@ -404,6 +451,101 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       far(40);
       copiesMode = 'reject';
       expect((await run({ coords: COORDS })).nearby).toBeUndefined();
+    });
+  });
+
+  describe('area outlines', () => {
+    const outline = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-122.5, 47.2],
+          [-122.4, 47.2],
+          [-122.4, 47.3],
+          [-122.5, 47.3],
+          [-122.5, 47.2],
+        ],
+      ],
+    };
+    const area = (distance = 0) => ({
+      regionIds: ['city:tacoma'],
+      distance,
+      radiusMatch: 'located',
+      unlocated: 'virtual',
+      outlines: [outline],
+    });
+    const inTown = { lat: 47.25, lon: -122.45 };
+    const farAway = { lat: 47.6, lon: -122.45 };
+    const setup = () => {
+      universe = ['far', 'in'];
+      keyword = ['far', 'in'];
+      vector = ['far', 'in'];
+      DOCS.far = { service: 'F', point: farAway };
+      DOCS.in = { service: 'I', point: inTown };
+    };
+
+    it('ranks an in-town service above a far one of equal relevance', async () => {
+      setup();
+      const plain = await run({}, {});
+      const withOutline = await run({}, { area: area() });
+      expect(leaders(plain).map((h: any) => h._id)).toEqual(['far', 'in']);
+      expect(leaders(withOutline).map((h: any) => h._id)).toEqual([
+        'in',
+        'far',
+      ]);
+    });
+
+    it('shows the copy nearest the outline', async () => {
+      universe = ['a', 'b'];
+      keyword = ['a', 'b'];
+      vector = ['a', 'b'];
+      DOCS.a = { service: 'S', point: farAway };
+      DOCS.b = { service: 'S', point: inTown };
+      expect(ids(await run({}, {}))[0]).toBe('a');
+      expect(ids(await run({}, { area: area() }))[0]).toBe('b');
+    });
+
+    it('makes no extra Elasticsearch call', async () => {
+      setup();
+      await run({}, {});
+      const before = requests.length;
+      requests = [];
+      await run({}, { area: area() });
+      expect(requests.length).toBe(before);
+      expect(requests.filter(isCopies)[0]._source).toContain('location.point');
+    });
+
+    it('gives each hit its miles from the outline: 0 inside, miles outside', async () => {
+      setup();
+      const response = await run({}, { area: area() });
+      const miles = Object.fromEntries(
+        leaders(response).map((h: any) => [h._id, h.distance_miles]),
+      );
+      expect(miles.in).toBe(0);
+      expect(miles.far).toBeGreaterThan(20);
+      expect(miles.far).toBeLessThan(24);
+    });
+
+    it('sends no miles field without an area outline or without a map point', async () => {
+      setup();
+      DOCS.in = { service: 'I' };
+      const plain = await run({}, {});
+      expect(leaders(plain).some((h: any) => 'distance_miles' in h)).toBe(
+        false,
+      );
+      const withOutline = await run({}, { area: area() });
+      const byId = Object.fromEntries(
+        leaders(withOutline).map((h: any) => [h._id, h]),
+      );
+      expect('distance_miles' in byId.in).toBe(false);
+      expect(typeof byId.far.distance_miles).toBe('number');
+    });
+
+    it('keeps relevance order when the copies read fails', async () => {
+      setup();
+      copiesMode = 'reject';
+      const response = await run({}, { area: area() });
+      expect(ids(response)).toEqual(['far', 'in']);
     });
   });
 
@@ -564,7 +706,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
+        { crisisPins: { count: 1, pool: CRISIS_POOL } },
       );
 
       expect(pinnedIds()).toEqual(['c1', 'x']);
@@ -881,7 +1023,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
+        { crisisPins: { count: 2, pool: CRISIS_POOL } },
       );
 
       const all = ids(response);
@@ -896,7 +1038,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
+        { crisisPins: { count: 1, pool: CRISIS_POOL } },
       );
 
       expect(ids(response)[0]).toBe('c1');
@@ -941,6 +1083,81 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         }
         expect(groupKeyOfDoc!.has('Gfar')).toBe(false);
       });
+    });
+  });
+
+  describe('facet filters on followers', () => {
+    const facetRequestOf = () =>
+      requests.find((r) =>
+        Object.keys(r.aggs ?? {}).some((k) => k.startsWith('scope_')),
+      );
+    const filtered = (extra: Record<string, unknown> = {}) =>
+      run({
+        relevance_cutoff: 'on',
+        filters: { languages: 'Spanish' },
+        ...extra,
+      });
+
+    beforeEach(() => {
+      configuredFacets = [{ facet: 'languages', name: 'Languages' }];
+      DOCS = {
+        ...BASE_DOCS,
+        a: { service: 'S', meters: 9000, lang: 'Spanish' },
+        b: { service: 'S', meters: 100 },
+        c: { service: 'T', meters: 5000, lang: 'Spanish' },
+      };
+    });
+
+    it('drops a follower that fails the facet filter from the page and the total', async () => {
+      const response = await filtered();
+
+      expect(ids(response)).toEqual(['a', 'c']);
+      expect(response.search.hits.total.value).toBe(2);
+    });
+
+    it('promotes the best matching follower when the leader fails the filter', async () => {
+      DOCS.a = { service: 'S', meters: 9000 };
+      DOCS.b = { service: 'S', meters: 100, lang: 'Spanish' };
+      const response = await filtered();
+
+      expect(ids(response)).toEqual(['b', 'c']);
+      expect(response.search.hits.total.value).toBe(2);
+    });
+
+    it('drops the group when no member matches the filter', async () => {
+      DOCS.a = { service: 'S', meters: 9000 };
+      const response = await filtered();
+
+      expect(ids(response)).toEqual(['c']);
+      expect(response.search.hits.total.value).toBe(1);
+    });
+
+    it('counts the followers of the kept services in the facet scope', async () => {
+      await filtered();
+
+      const scope = facetRequestOf().query.bool.filter.find((f: any) => f.ids);
+      expect([...scope.ids.values].sort()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('keeps a follower that passes the facet filter', async () => {
+      DOCS.b.lang = 'Spanish';
+      const response = await filtered();
+
+      expect(ids(response)).toEqual(['a', 'b', 'c']);
+      expect(response.search.hits.total.value).toBe(3);
+    });
+
+    it('counts followers in the facet scope without a facet filter', async () => {
+      await run({ relevance_cutoff: 'on' });
+
+      const scope = facetRequestOf().query.bool.filter.find((f: any) => f.ids);
+      expect([...scope.ids.values].sort()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('makes no follower narrowing request without a facet filter', async () => {
+      await run({ relevance_cutoff: 'on' });
+
+      expect(requests.filter(isNarrow)).toHaveLength(0);
     });
   });
 

@@ -4,6 +4,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ResourceService } from './resource.service';
 import { Resource } from 'src/common/schemas/resource.schema';
 import { Redirect } from 'src/common/schemas/redirect.schema';
+import { EXCLUDE_WRITER_SYNC_STAGE } from 'src/common/schemas/writer-sync';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { Types } from 'mongoose';
 
@@ -84,6 +85,7 @@ describe('ResourceService', () => {
       expect(mockAggregate).toHaveBeenCalledWith([
         { $match: { tenant_id: tenantId, serviceAtLocationId: salId } },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
       expect(service['logger'].warn).not.toHaveBeenCalled();
       expect(result.displayName).toBe('Test Resource');
@@ -101,6 +103,7 @@ describe('ResourceService', () => {
       expect(mockAggregate).toHaveBeenNthCalledWith(2, [
         { $match: { tenant_id: tenantId, _id: { $in: [salId] } } },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
       expect(service['logger'].warn).toHaveBeenCalledWith(
         expect.stringContaining('"lookupPath":"fallback"'),
@@ -125,6 +128,7 @@ describe('ResourceService', () => {
           },
         },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
       expect(result.displayName).toBe('Test Resource');
     });
@@ -155,6 +159,7 @@ describe('ResourceService', () => {
       expect(mockAggregate).toHaveBeenNthCalledWith(3, [
         { $match: { serviceAtLocationId: salId } },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
       expect(service['logger'].warn).toHaveBeenCalledWith(
         expect.stringContaining('"lookupPath":"fallback_no_tenant"'),
@@ -196,6 +201,7 @@ describe('ResourceService', () => {
           },
         },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
     });
   });
@@ -211,6 +217,7 @@ describe('ResourceService', () => {
       expect(mockAggregate).toHaveBeenCalledWith([
         { $match: { tenant_id: tenantId, originalId: 'orig-1' } },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
     });
   });
@@ -270,6 +277,7 @@ describe('ResourceService', () => {
           },
         },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
       expect(result.data[objectIdHex]).toBeDefined();
       expect(result.errors).toHaveLength(0);
@@ -288,6 +296,7 @@ describe('ResourceService', () => {
       expect(mockAggregate).toHaveBeenNthCalledWith(3, [
         { $match: { serviceAtLocationId: { $in: [salId] } } },
         expect.any(Object),
+        EXCLUDE_WRITER_SYNC_STAGE,
       ]);
       expect(service['logger'].warn).toHaveBeenCalledWith(
         expect.stringContaining('"lookupPath":"fallback_no_tenant"'),

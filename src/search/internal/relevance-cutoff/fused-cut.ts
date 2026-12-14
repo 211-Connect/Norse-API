@@ -111,3 +111,32 @@ export const cutFused = (args: {
     },
   };
 };
+
+export const keptCutShare = (args: {
+  ids: string[];
+  shares: ReadonlyMap<string, number>;
+  keyword?: ListScores;
+  vector?: ListScores;
+  vectorWeight: number;
+  fraction?: number;
+  floor?: number;
+}): number => {
+  const { shares, ...cut } = args;
+  const { kept, cutoff } = cutFused(cut);
+  if (!cutoff.applied) return 0;
+  return Math.min(...kept.map((id) => shares.get(id) ?? 0));
+};
+
+export const NEAREST_SCORE_FLOOR_FRACTION = 0.5;
+
+export const floorByTopScore = (args: {
+  ids: string[];
+  scores: ReadonlyMap<string, number>;
+  fraction: number;
+}): string[] => {
+  const { ids, scores, fraction } = args;
+  const top = Math.max(0, ...ids.map((id) => scores.get(id) ?? 0));
+  if (top <= 0) return ids;
+  const threshold = fraction * top;
+  return ids.filter((id) => (scores.get(id) ?? 0) >= threshold);
+};

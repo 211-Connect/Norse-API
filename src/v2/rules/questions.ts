@@ -1,5 +1,5 @@
-import { confirmedCodes, passedCodes } from './bands';
-import { likelyAreas, needLevel, openAreas } from './need-level';
+import { confirmedCodes, needStates, passedCodes } from './bands';
+import { clearAreas, likelyAreas, needLevel, openAreas } from './need-level';
 import {
   CUTOFFS,
   DEFAULT_HOTLINES,
@@ -10,11 +10,13 @@ import {
 import { coverageTokens, topicText } from './match';
 import { effort, priorityOf, uncertainty, valueOf } from './importance';
 import { needDescription, needText } from './need-text';
+import { NEED_URGENCY } from './related-needs';
 import { scoreOf } from './scores';
 import {
   childrenOf,
   isTier2,
   isKnownCode,
+  isTier1,
   needOptions,
   NX,
   TIER1_CODES,
@@ -22,7 +24,6 @@ import {
 } from './sune';
 import {
   EmergencyBand,
-  MentalHealthPlacement,
   Question,
   QuestionOption,
   RulesRequest,
@@ -109,59 +110,14 @@ const needOption = (
     parameter: 'needs',
     value: code,
     score,
+    ...(NEED_URGENCY[code] && { urgency: NEED_URGENCY[code] }),
   };
 };
 
-const MENTAL_HEALTH = 'N-MHS-01';
-
-export const mentalHealthPlacement = (
+export const dangerOn = (
   band: EmergencyBand | undefined,
   req: Pick<RulesRequest, 'urgency'>,
-): MentalHealthPlacement | null => {
-  if (band === 'popup' || req.urgency === 'U-0') return 'first';
-  return band === 'soft' ? 'visible' : null;
-};
-
-const mentalHealthEligible = (req: RulesRequest): boolean => {
-  const confirmed = confirmedCodes(req);
-  if (confirmed.includes(NX) || confirmed.includes(MENTAL_HEALTH)) return false;
-  if (passedCodes(req).has(MENTAL_HEALTH)) return false;
-  return !confirmed.some(
-    (c) => isTier2(c) && tier1Of(c) === tier1Of(MENTAL_HEALTH),
-  );
-};
-
-export function placeMentalHealth(
-  options: QuestionOption[],
-  placement: MentalHealthPlacement,
-): QuestionOption[] {
-  const from = options.findIndex((o) => o.value === MENTAL_HEALTH);
-  const lastVisible = CUTOFFS.optionsPerQuestion - 1;
-  if (from < 0 || (placement === 'visible' && from <= lastVisible)) {
-    return options;
-  }
-  const rest = options.filter((_, i) => i !== from);
-  const to = placement === 'first' ? 0 : lastVisible;
-  return [...rest.slice(0, to), options[from], ...rest.slice(to)];
-}
-
-export function withMentalHealthOption(
-  q: Question,
-  placement: MentalHealthPlacement,
-  option: QuestionOption | null,
-): Question {
-  if (!option) return q;
-  const has = q.options.some((o) => o.value === MENTAL_HEALTH);
-  const modelRanked = q.options.some((o) => (o.score ?? 0) > 0);
-  const options = has
-    ? q.options
-    : [
-        ...q.options.slice(0, CUTOFFS.optionsPerQuestion - 1),
-        modelRanked ? { ...option } : { ...option, score: 0 },
-        ...q.options.slice(CUTOFFS.optionsPerQuestion - 1),
-      ];
-  return { ...q, options: placeMentalHealth(options, placement) };
-}
+): boolean => band === 'popup' || band === 'soft' || req.urgency === 'U-0';
 
 /** A question that offers need codes (start, area, no_match). */
 export const asksNeeds = (q: Question): boolean => q.type === 'find_need';
@@ -271,18 +227,40 @@ export function noMatchQuestion(
     options: picks.map((c) => needOption(c, 0, tenant)),
     ...needsFlags,
   });
-  const placement = mentalHealthPlacement(band, req);
-  const placed = placement
-    ? withMentalHealthOption(
-        q,
-        placement,
-        mentalHealthEligible(req) ? needOption(MENTAL_HEALTH, 0, tenant) : null,
-      )
-    : q;
+  const placed = q;
   placed.uncertainty = 1;
   placed.value = valueOf(1, effort(placed), 1);
   placed.priority = priorityOf('high', placed.value);
   return placed;
+}
+
+const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
+
+/**
+ * The urgency question, built on every search (Lucas 2026-12-11). `ask`: the
+ * model is unsure or has no guess, so it asks "How soon"; the guess is ticked
+ * when the model has one. `confirm`: the model is sure, the guess is already
+ * used, so it asks "Does this look right?". Each option sends its own code.
+ * Finalize picks the placement from the spread gate.
+ */
+function urgencyQuestion(
+  level: string | undefined,
+  mode: 'ask' | 'confirm',
+): Question {
+  const ask = mode === 'ask';
+  return question({
+    id: ask ? 'urgency_ask' : 'urgency_confirm',
+    type: 'confirm_urgency',
+    importance: ask ? 'high' : 'medium',
+    reason: ask ? 'urgency_unsure' : 'urgency_inferred',
+    step: ask ? 1 : 5,
+    stem: ask ? STEMS.urgencyAsk : STEMS.urgencyConfirm,
+    options: URGENCY_CHOICES.map((v) => ({
+      ...urgencyOption(v),
+      ...(v === level && { preselected: true }),
+    })),
+    ...urgencyFlags,
+  });
 }
 
 export function buildCandidates(
@@ -317,36 +295,16 @@ export function buildCandidates(
     out.push(bandEmergencyQuestion(tenant, band));
   }
 
-  // 2. time questions
-  if (urgency.state === 'ask' && !hasEmergency) {
-    const level = signals.urgency?.level;
-    if (level === 'U-1') {
-      out.push(
-        question({
-          id: 'urgency_today',
-          type: 'confirm_urgency',
-          importance: 'high',
-          reason: 'urgency_unsure',
-          step: 1,
-          stem: STEMS.today,
-          options: ['U-1', 'U-2', 'U-3'].map(urgencyOption),
-          ...urgencyFlags,
-        }),
-      );
-    } else {
-      out.push(
-        question({
-          id: 'urgency_time',
-          type: 'confirm_urgency',
-          importance: 'low',
-          reason: 'urgency_unsure',
-          step: 5,
-          stem: STEMS.time,
-          options: ['U-1', 'U-2', 'U-4', 'U-3'].map(urgencyOption),
-          ...urgencyFlags,
-        }),
-      );
-    }
+  // 2. The urgency question (Lucas 2026-12-11): built on every search. Never
+  // next to danger or a caller urgency. Finalize picks its placement.
+  const model = signals.urgency;
+  if (band === 'none' && !hasEmergency && !req.urgency) {
+    out.push(
+      urgencyQuestion(
+        urgency.state === 'drop' ? undefined : model?.level,
+        urgency.state === 'use' ? 'confirm' : 'ask',
+      ),
+    );
   }
 
   // needs questions
@@ -460,15 +418,8 @@ export function buildCandidates(
         );
     }
 
-    const placement = mentalHealthPlacement(band, req);
-    if (placement) {
-      const option = mentalHealthEligible(req)
-        ? needOption(MENTAL_HEALTH, sc(MENTAL_HEALTH), tenant)
-        : null;
-      out.forEach((q, i) => {
-        if (asksNeeds(q)) out[i] = withMentalHealthOption(q, placement, option);
-      });
-    }
+    // 6. broaden: a guessed area offers its kinds; settled areas offer every area.
+    out.push(...broadenQuestions(req, signals, tenant, matchNone));
   }
 
   for (const q of out) {
@@ -479,6 +430,104 @@ export function buildCandidates(
 
   // 7. clarify never
   if (req.clarify === 'never') return out.filter((q) => q.id === 'emergency');
+  return out;
+}
+
+export const isBroadenId = (id: string): boolean => id.startsWith('broaden:');
+
+/**
+ * Broaden questions under the tier rule (Lucas 2026-12-10): the person sees
+ * every tier 1 need and every tier 2 need of the tier 1 needs they have.
+ * A guessed area gets its tier 2 broaden (every kind, the guess ticked); once
+ * every area has a caller kind, one tier 1 broaden lists every area (the
+ * areas in use ticked) until the caller picks a tier 1 code or a kind in an
+ * area the model did not guess.
+ */
+function broadenQuestions(
+  req: RulesRequest,
+  signals: RulesSignals,
+  tenant: TenantContext,
+  matchNone: boolean,
+): Question[] {
+  const areas = clearAreas(req, signals, matchNone);
+  if (areas.length === 0) return [];
+  const confirmed = confirmedCodes(req);
+  const passed = passedCodes(req);
+  const scores = signals.needs.scores ?? {};
+  const used = needStates(req, signals).needs.filter(
+    (n) => n.state === 'use' && n.code !== NX,
+  );
+  const ticked = new Set(used.map((n) => n.code));
+  const option = (c: string, tick = ticked.has(c)): QuestionOption => ({
+    ...needOption(c, scoreOf(scores, c), tenant),
+    ...(tick && { preselected: true }),
+  });
+  const hasCallerKind = (t1: string) =>
+    confirmed.some((c) => isTier2(c) && tier1Of(c) === t1);
+  const out: Question[] = [];
+
+  const guessed = areas
+    .filter((a) => a.kind_clear && !hasCallerKind(a.code))
+    .map((a) => ({
+      area: a.code,
+      kinds: used
+        .filter((n) => isTier2(n.code) && tier1Of(n.code) === a.code)
+        .map((n) => n.code),
+    }))
+    .filter((g) => g.kinds.length > 0);
+  for (const g of guessed) {
+    const options = childrenOf(g.area)
+      .filter((c) => !passed.has(c))
+      .map((c) => option(c));
+    if (options.length < MIN_OPTIONS) continue;
+    out.push(
+      question({
+        id: `broaden:${g.kinds[0]}`,
+        type: 'find_need',
+        importance: 'low',
+        reason: 'broaden_same',
+        step: 4,
+        stem: STEMS.broaden.replace(
+          '{area}',
+          () => needText(g.area, { locale: tenant.locale }).display,
+        ),
+        options,
+        ...needsFlags,
+      }),
+    );
+  }
+
+  const tier1Seen = confirmed.some((c) => isTier1(c) && c !== NX);
+  const guessedAreas = new Set(
+    clearAreas({ ...req, needs: [] }, signals, matchNone).map((a) => a.code),
+  );
+  const alreadyBroadened =
+    guessedAreas.size > 0 &&
+    confirmed.some((c) => c !== NX && !guessedAreas.has(tier1Of(c) ?? c));
+  if (
+    !tier1Seen &&
+    !alreadyBroadened &&
+    areas.every((a) => hasCallerKind(a.code))
+  ) {
+    const inUse = new Set(areas.map((a) => a.code));
+    const options = TIER1_CODES.filter((c) => !passed.has(c)).map((c) =>
+      option(c, inUse.has(c)),
+    );
+    if (options.length >= MIN_OPTIONS) {
+      out.push(
+        question({
+          id: `broaden:${areas[0].code}`,
+          type: 'find_need',
+          importance: 'low',
+          reason: 'broaden_areas',
+          step: 4,
+          stem: STEMS.broadenAreas,
+          options,
+          ...needsFlags,
+        }),
+      );
+    }
+  }
   return out;
 }
 

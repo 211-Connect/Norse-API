@@ -11,6 +11,7 @@ import { HttpExceptionFilter } from './common/filters/global-exception.filter';
 import { setupSwagger } from './common/swagger/setup-swagger';
 import { configureHttp } from './common/http/configure-http';
 import { useInternalServicesBodyLimit } from './service/internal/internal-services-body';
+import { useInternalLineageBodyLimit } from './lineage/internal/lineage-body';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -31,6 +32,7 @@ async function bootstrap() {
   );
 
   useInternalServicesBodyLimit(app);
+  useInternalLineageBodyLimit(app);
   app.use(helmet());
   configureHttp(app);
 
