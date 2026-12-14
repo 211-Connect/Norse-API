@@ -399,11 +399,10 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     kept.push(q);
   }
 
-  // R1: a name match never blocks the named org; the need questions only
-  // show the way to every need, beside the results.
+  // R1: a name match never blocks the named org; every question but the
+  // emergency one sits beside the results.
   if (rule === 'R1') {
-    for (const q of kept)
-      if (asksNeeds(q) && !isBroadenId(q.id)) q.results_first = true;
+    for (const q of kept) if (q.type !== 'emergency') q.results_first = true;
   }
 
   for (const q of kept) {

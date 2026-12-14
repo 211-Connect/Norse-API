@@ -142,6 +142,22 @@ describe('R1: the hits are concentrated', () => {
     expect(q).toBeDefined();
     expect(placementOf(q!)).toBe('with_results');
   });
+  it('a named search keeps every question beside the results, urgency included (cocoon house)', () => {
+    const scores = { 'N-DLC': 0.96, 'N-DLC-03': 0.96 };
+    const decision = decide(
+      req({ query: 'cocoon house', content_words: words('cocoon house') }),
+      sig(scores),
+      {},
+    );
+    const by_code: Record<string, number> = {};
+    for (const c of decision.count_codes) by_code[c] = 10;
+    const qs = finalize(decision, {
+      counts: { total: 100, by_code, urgent: 30 },
+      match: 'concentrated',
+    }).questions;
+    expect(qs.map((q) => q.id)).toContain('urgency_ask');
+    for (const q of qs) expect(placementOf(q)).toBe('with_results');
+  });
   it('no phone line, no notice', () => {
     const r = run('ymca', {}, { match: 'concentrated' });
     expect('phone_line' in r.clar).toBe(false);
