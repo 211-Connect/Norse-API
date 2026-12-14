@@ -196,7 +196,7 @@ describe('cap: one need question before the results, any number beside', () => {
         q('broaden:N-D-01', 'find_need', { guess_used: true }),
       ]),
     ).toEqual([
-      'before_results:emergency',
+      'with_results:emergency',
       'before_results:urgency_ask',
       'before_results:area:N-A',
       'with_results:area:N-B',

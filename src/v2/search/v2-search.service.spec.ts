@@ -1223,7 +1223,7 @@ describe('V2SearchService', () => {
       });
       expect(strip(emergencyQ(pop))).toEqual(strip(emergencyQ(soft)));
       expect(emergencyQ(pop).placement).toBe('popup');
-      expect(emergencyQ(soft).placement).toBe('before_results');
+      expect(emergencyQ(soft).placement).toBe('with_results');
       expect(emergencyQ(pop)).not.toHaveProperty('importance');
       expect(soft.clarification.questions[0].id).toBe('emergency');
       expect(emergencyQ(pop)).not.toHaveProperty('level');
@@ -1240,7 +1240,7 @@ describe('V2SearchService', () => {
         query: dto({ query: 'help' }),
       });
       expect(res.clarification.questions[0].id).toBe('emergency');
-      expect(emergencyQ(res).placement).toBe('before_results');
+      expect(emergencyQ(res).placement).toBe('with_results');
     });
     it('caller U-0 with no text -> popup with hotlines, no options; results stay', async () => {
       const { service, searchHybrid } = build({});
@@ -2557,7 +2557,7 @@ describe('question contract v2 in the service', () => {
     });
     expect(
       res.clarification.questions.map((q: any) => [q.id, q.placement]),
-    ).toEqual([['emergency', 'before_results']]);
+    ).toEqual([['emergency', 'with_results']]);
   });
 });
 

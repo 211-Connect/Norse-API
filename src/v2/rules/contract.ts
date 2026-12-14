@@ -47,19 +47,20 @@ const TYPE_OF: Record<QuestionType, ContractType> = {
 
 /**
  * Placement (C3, Lucas 2026-12-14). Importance only ranks questions.
- * - emergency, strong danger: popup
- * - emergency, soft danger: before_results
+ * - emergency, strong danger: popup (rendered as the inline crisis card)
+ * - a crisis signal is on (the list holds an emergency question): with_results
  * - the results never wait for it: with_results
  * - the search already uses its ticked guess: with_results
  * - any other question: before_results
  */
 export function placementOf(
   q: Pick<Question, 'type' | 'importance' | 'results_first' | 'guess_used'>,
+  crisisSignal = q.type === 'emergency',
 ): Placement {
-  if (q.type === 'emergency') {
-    return q.importance === 'critical' ? 'popup' : 'before_results';
-  }
-  return q.results_first || q.guess_used ? 'with_results' : 'before_results';
+  if (q.type === 'emergency' && q.importance === 'critical') return 'popup';
+  return crisisSignal || q.results_first || q.guess_used
+    ? 'with_results'
+    : 'before_results';
 }
 
 const toContractOption = (o: QuestionOption): ContractOption => ({
@@ -72,10 +73,13 @@ const toContractOption = (o: QuestionOption): ContractOption => ({
   ...(o.urgency && { urgency: o.urgency }),
 });
 
-const toContractQuestion = (q: Question): ContractQuestion => ({
+const toContractQuestion = (
+  q: Question,
+  crisisSignal: boolean,
+): ContractQuestion => ({
   id: q.id,
   type: TYPE_OF[q.type],
-  placement: placementOf(q),
+  placement: placementOf(q, crisisSignal),
   stem: q.stem,
   options: q.options.map(toContractOption),
   multi_select: q.multi_select,
@@ -88,9 +92,10 @@ const toContractQuestion = (q: Question): ContractQuestion => ({
 export function toContractClarification(
   c: Clarification,
 ): ContractClarification {
+  const crisisSignal = c.questions.some((q) => q.type === 'emergency');
   return {
     rules_version: c.rules_version,
-    questions: c.questions.map(toContractQuestion),
+    questions: c.questions.map((q) => toContractQuestion(q, crisisSignal)),
     ...(c.notice && { notice: c.notice }),
     ...(c.phone_line && { phone_line: c.phone_line }),
   };
