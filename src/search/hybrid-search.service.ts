@@ -140,7 +140,9 @@ import {
 } from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
+  foldPinsByService,
   PINNED_GATE_TIER_BOOST,
+  CRISIS_PINNED_GATE_FRACTION,
   demoteFarPins,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
@@ -1861,8 +1863,10 @@ export class HybridSearchService {
 
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
     // parallel with the need-boost top score and the fused order.
+    const gateKeys = new Map<string, string>();
     const gatePromise: Promise<PinnedGate> = gateActive
       ? this.fetchPinnedGate({
+          keysOut: gateKeys,
           index,
           preference,
           queryStr,
@@ -1871,6 +1875,9 @@ export class HybridSearchService {
           filters: [...baseFilters],
           wordRarity,
           keyword,
+          coords,
+          distance: distance ?? 0,
+          v2,
           outlines,
         })
       : Promise.resolve({ ids: [] });
@@ -2167,11 +2174,19 @@ export class HybridSearchService {
     );
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
-    const gatedPinnedIds = [
-      ...crisisIds,
-      ...namedIds.filter((id) => !crisisSet.has(id)),
-      ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
-    ].slice(0, RRF_LIST_SIZE);
+    const gatedPinnedIds = foldPinsByService(
+      [
+        ...crisisIds,
+        ...namedIds.filter((id) => !crisisSet.has(id)),
+        ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+      ],
+      (id) =>
+        dedupeInfo?.keyOfDoc.get(id) ??
+        crisisKeys.get(id) ??
+        gateKeys.get(id) ??
+        nameHits?.keys?.get(id),
+      crisisSet,
+    ).slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);
       const pinnedKeys = new Set<string>();
@@ -2762,6 +2777,11 @@ export class HybridSearchService {
           filters,
           wordRarity: args.wordRarity,
           keyword: args.keyword,
+          keysOut: args.keysOut ?? new Map(),
+          coords: undefined,
+          distance: 0,
+          v2: true,
+          fraction: CRISIS_PINNED_GATE_FRACTION,
         })
       : Promise.resolve({ ids: [] as string[] });
     const fused = await this.fetchFusedOrder({
@@ -2987,7 +3007,8 @@ export class HybridSearchService {
     sort?: Sort,
   ): Promise<RankedList> {
     const dedupe = args.dedupe === true;
-    const source = dedupe
+    const keyed = dedupe || names;
+    const source = keyed
       ? needTerms
         ? { includes: [...NEED_LIST_SOURCE.includes, ...SERVICE_KEY_SOURCE] }
         : names
@@ -3034,7 +3055,7 @@ export class HybridSearchService {
         const partial = isPartialElasticsearchResult(response);
         if (partial) noteDegraded();
         const keys = new Map<string, string>();
-        if (dedupe) {
+        if (keyed) {
           for (const h of hits) {
             if (h._id !== undefined)
               keys.set(h._id, serviceKeyOf(h._id, h._source));
@@ -3042,7 +3063,7 @@ export class HybridSearchService {
         }
         return {
           ...(needTerms && { itemWeights }),
-          ...(dedupe && { keys }),
+          ...(keyed && { keys }),
           ids: hits
             .map((h) => h._id)
             .filter((id): id is string => id !== undefined),
@@ -3060,6 +3081,7 @@ export class HybridSearchService {
               hits: response.hits.hits.flatMap((h) =>
                 h._id === undefined ? [] : [nameHit(h._id, h._source)],
               ),
+              keys,
             },
           }),
         };
@@ -5535,9 +5557,9 @@ export class HybridSearchService {
   }
 
   /**
-   * v2 pinned gate (Lucas 2026-11-18). One request, size 0: relevance only
-   * (lexical, taxonomy, vector; no geography, no pinned bonus), the same query
-   * the cutoff probe uses minus its pinned clause. Returns pinned ids whose
+   * v2 pinned gate (Lucas 2026-11-18; 2026-12-09 option B). One request,
+   * size 0: the main summed query's score (lexical, taxonomy, vector and the
+   * distance functions; no pinned bonus). Returns pinned ids whose
    * relevance reaches PINNED_GATE_FRACTION x the best non-pinned relevance.
    * Never rejects: on error [] (no pinned bonus).
    */
@@ -5550,7 +5572,12 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     wordRarity: WordRarity;
     keyword: boolean;
+    keysOut: Map<string, string>;
+    coords: number[] | undefined;
+    distance: number;
+    v2: boolean;
     outlines?: ReachGeometry[];
+    fraction?: number;
   }): Promise<PinnedGate> {
     const {
       index,
@@ -5561,7 +5588,12 @@ export class HybridSearchService {
       filters,
       wordRarity,
       keyword,
+      keysOut,
+      coords,
+      distance,
+      v2,
       outlines,
+      fraction,
     } = args;
     try {
       const innerBool: QueryDslQueryContainer = {
@@ -5578,8 +5610,9 @@ export class HybridSearchService {
       };
       const scoreFunctions = this.buildScoreFunctions(
         queryVector,
-        undefined,
-        0,
+        coords,
+        distance,
+        v2,
       );
       const query: QueryDslQueryContainer =
         scoreFunctions.length > 0
@@ -5610,7 +5643,9 @@ export class HybridSearchService {
                   top: {
                     top_hits: {
                       size: PINNED_GATE_MAX_HITS,
-                      _source: outlines ? ['location.point'] : false,
+                      _source: outlines
+                        ? ['location.point', ...SERVICE_KEY_SOURCE]
+                        : SERVICE_KEY_SOURCE,
                     },
                   },
                 },
@@ -5636,11 +5671,18 @@ export class HybridSearchService {
       };
       const aggregations = response.aggregations as
         { pinned?: GateAgg; other?: GateAgg } | undefined;
-      const pinnedHits = (aggregations?.pinned?.top?.hits?.hits ?? [])
-        .filter((h) => typeof h._id === 'string')
-        .map((h) => ({ id: h._id as string, score: h._score ?? 0 }));
+      const pinnedRaw = (aggregations?.pinned?.top?.hits?.hits ?? []).filter(
+        (h) => typeof h._id === 'string',
+      );
+      for (const h of pinnedRaw) {
+        keysOut.set(h._id as string, serviceKeyOf(h._id as string, h._source));
+      }
+      const pinnedHits = pinnedRaw.map((h) => ({
+        id: h._id as string,
+        score: h._score ?? 0,
+      }));
       const topOther = aggregations?.other?.top?.hits?.hits?.[0]?._score ?? 0;
-      const gated = selectGatedPinnedIds(pinnedHits, topOther);
+      const gated = selectGatedPinnedIds(pinnedHits, topOther, fraction);
       this.logger.debug(
         `Pinned gate: pinned hits=${pinnedHits.length}, top other=${topOther}, gated=${gated.length}`,
       );
