@@ -84,7 +84,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     const features: any[] = [];
     const walk = (n: any) => {
       if (!n || typeof n !== 'object') return;
-      if (n.rank_feature) features.push(n.rank_feature);
+      if (n.rank_feature?.boost !== undefined) features.push(n.rank_feature);
       Object.values(n).forEach(walk);
     };
     walk(req.query);
@@ -110,7 +110,8 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     requests.find(
       (r) => !isTopCall(r) && !isProbeCall(r) && r.size !== undefined,
     );
-  const hasRankFeature = (r: any) => JSON.stringify(r).includes('rank_feature');
+  const hasRankFeature = (r: any) =>
+    JSON.stringify(r).includes('"linear":{},"boost"');
   const withoutPreference = (r: any) => {
     return { ...r, preference: undefined };
   };
@@ -470,6 +471,9 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
       tagged.query.function_score.query.bool.filter,
     );
     expect(filters).toContain(
+      '"rank_feature":{"field":"sune_need_weights.N-FOD-01","linear":{}}',
+    );
+    expect(filters).not.toContain(
       '"exists":{"field":"sune_need_weights.N-FOD-01"}',
     );
     // the base head has no such filter

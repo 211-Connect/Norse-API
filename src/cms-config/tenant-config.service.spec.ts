@@ -90,6 +90,37 @@ describe('TenantConfigService cache metrics', () => {
     },
   );
 
+  it('getFacets: a key that goes missing after this process read facets marks the request degraded', async () => {
+    cmsRedisService.get.mockResolvedValue(
+      JSON.stringify({ tenantId: 'tenant-1', facets: [{ facet: 'language' }] }),
+    );
+    await service.getFacets('tenant-1');
+
+    cmsRedisService.get.mockResolvedValue(null);
+    service['facetsCache'].clear();
+
+    await expect(
+      runTrackingDegraded(() => service.getFacets('tenant-1')),
+    ).resolves.toEqual({ result: [], degraded: true });
+    await expect(
+      runTrackingDegraded(() => service.getFacets('tenant-2')),
+    ).resolves.toEqual({ result: [], degraded: false });
+  });
+
+  it('getFacets: a missing key stays normal for a tenant last read with no facets', async () => {
+    cmsRedisService.get.mockResolvedValue(
+      JSON.stringify({ tenantId: 'tenant-1', facets: [] }),
+    );
+    await service.getFacets('tenant-1');
+
+    cmsRedisService.get.mockResolvedValue(null);
+    service['facetsCache'].clear();
+
+    await expect(
+      runTrackingDegraded(() => service.getFacets('tenant-1')),
+    ).resolves.toEqual({ result: [], degraded: false });
+  });
+
   it('getTenantLocales: redis throw records get-error then miss and returns []', async () => {
     cmsRedisService.get.mockRejectedValue(new Error('redis down'));
 

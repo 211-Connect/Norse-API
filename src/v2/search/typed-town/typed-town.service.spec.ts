@@ -129,6 +129,33 @@ describe('TypedTownService', () => {
       ]);
     });
 
+    it('trims a state stored with a trailing space and sums its variants', async () => {
+      const { service, search } = build();
+      search.mockResolvedValue(
+        statesResponse(1000, [
+          { key: 'AZ ', doc_count: 600 },
+          { key: 'AZ', doc_count: 395 },
+          { key: 'NM ', doc_count: 5 },
+        ]),
+      );
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
+        'AZ',
+      ]);
+    });
+
+    it('drops a state key that is empty after the trim', async () => {
+      const { service, search } = build();
+      search.mockResolvedValue(
+        statesResponse(1000, [
+          { key: ' ', doc_count: 50 },
+          { key: 'AZ ', doc_count: 900 },
+        ]),
+      );
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
+        'AZ',
+      ]);
+    });
+
     it('answers from the cache for an hour', async () => {
       const { service, search } = build();
       search.mockResolvedValue(
@@ -366,6 +393,70 @@ describe('TypedTownService', () => {
         expect(namedIn).toHaveBeenCalledTimes(2);
         expect(namedKeys(memory)).toHaveLength(1);
       });
+    });
+  });
+
+  describe('begin: quick', () => {
+    const withSpokane = (cities = [{ key: 'Spokane', doc_count: 9 }]) => {
+      const built = build();
+      built.search.mockResolvedValue(
+        statesResponse(10, [{ key: 'WA', doc_count: 10 }], cities),
+      );
+      built.namedIn.mockResolvedValue([SPOKANE]);
+      return built;
+    };
+
+    it('names the town before the early retrieval counts arrive, with one Region lookup', async () => {
+      const { service, namedIn } = withSpokane();
+      const run = service.begin(
+        'food in spokane',
+        TENANT,
+        'en',
+        new Promise<EarlyTownSignals>(() => undefined),
+      );
+      expect(await run.quick).toEqual({ matched_text: 'spokane', state: 'WA' });
+      expect(namedIn).toHaveBeenCalledTimes(1);
+    });
+
+    it('shares the lookup with the outcome', async () => {
+      const { service, namedIn } = withSpokane();
+      const run = service.begin(
+        'food in spokane',
+        TENANT,
+        'en',
+        signalsOf({ spokane: 10 }),
+      );
+      await run.quick;
+      expect(await run.outcome).toMatchObject({ kind: 'apply' });
+      expect(namedIn).toHaveBeenCalledTimes(1);
+    });
+
+    it('names no town when the tenant has no service in it', async () => {
+      const { service } = withSpokane([]);
+      const run = service.begin('food in spokane', TENANT, 'en', signalsOf());
+      expect(await run.quick).toBeUndefined();
+    });
+
+    it('names no town when no Region matches', async () => {
+      const { service, namedIn } = withSpokane();
+      namedIn.mockResolvedValue([]);
+      const run = service.begin('food pantry', TENANT, 'en', signalsOf());
+      expect(await run.quick).toBeUndefined();
+    });
+
+    it('answers undefined on a failed lookup, and the outcome says failed', async () => {
+      const { service, search } = build();
+      search.mockRejectedValue(new Error('down'));
+      const run = service.begin('food in spokane', TENANT, 'en', signalsOf());
+      expect(await run.quick).toBeUndefined();
+      expect(await run.outcome).toEqual({ kind: 'none', failed: true });
+    });
+
+    it('answers none for a text with no words', async () => {
+      const { service } = build();
+      const run = service.begin('  ?! ', TENANT, 'en', signalsOf());
+      expect(await run.quick).toBeUndefined();
+      expect(await run.outcome).toEqual({ kind: 'none' });
     });
   });
 });

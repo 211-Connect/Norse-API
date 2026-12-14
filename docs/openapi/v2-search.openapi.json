@@ -247,6 +247,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -297,6 +309,20 @@
               "minimum": 0,
               "maximum": 10,
               "type": "number"
+            }
+          },
+          {
+            "name": "include_pins",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400. Ignored by `/v2/search/pins`, which always returns pins.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
             }
           },
           {
@@ -631,6 +657,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -681,6 +719,20 @@
               "minimum": 0,
               "maximum": 10,
               "type": "number"
+            }
+          },
+          {
+            "name": "include_pins",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400. Ignored by `/v2/search/pins`, which always returns pins.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
             }
           },
           {
@@ -1008,6 +1060,18 @@
             }
           },
           {
+            "name": "crisis",
+            "required": false,
+            "in": "query",
+            "description": "`declined` means the person answered \"not in a crisis\". The crisis pins are dropped. An explicit `urgency=U-0` still pins.",
+            "schema": {
+              "enum": [
+                "declined"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "clarify",
             "required": false,
             "in": "query",
@@ -1058,6 +1122,20 @@
               "minimum": 0,
               "maximum": 10,
               "type": "number"
+            }
+          },
+          {
+            "name": "include_pins",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400. Ignored by `/v2/search/pins`, which always returns pins.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
             }
           },
           {
@@ -1701,6 +1779,10 @@
             "type": "boolean",
             "description": "Always true when present: the hit is one of the crisis pins, pinned to the top because the search shows the crisis popup or the caller sent urgency U-0. Absent on every other hit and on every search without crisis pins."
           },
+          "distance_miles": {
+            "type": "number",
+            "description": "Miles from the hit's map point to the searched area's outline (0 inside it), one decimal. Present only on an area search (`region`) and only when the hit has a map point."
+          },
           "group_size": {
             "type": "number",
             "description": "Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1."
@@ -1821,6 +1903,52 @@
           "key",
           "name",
           "values"
+        ]
+      },
+      "V2PinDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Document id, the same `_id` as a hit."
+          },
+          "lat": {
+            "type": "number",
+            "description": "Latitude."
+          },
+          "lng": {
+            "type": "number",
+            "description": "Longitude."
+          },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "description": "Service name of the location, so a group-pin popup lists names for locations whose card is not loaded yet."
+          },
+          "service_at_location_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The location id a result page and a pin click use (`service_at_location_id` of the hit). `null` when the document has none."
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Pins and hits with the same `group_key` are locations of one service. Present on a folded search."
+          },
+          "needs": {
+            "description": "The need codes (Tier 1 and Tier 2) the location is tagged with. A caller shows the pins of one need tab by keeping the entries that hold its code.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "lat",
+          "lng",
+          "name",
+          "service_at_location_id",
+          "needs"
         ]
       },
       "V2IntentTaxonomyDto": {
@@ -1990,6 +2118,17 @@
             "type": "number",
             "nullable": true,
             "description": "Services that match this option; null when the server did not count (all urgency options, and need options when no count ran). A counted option keeps its number, 0 included."
+          },
+          "preselected": {
+            "type": "boolean",
+            "description": "Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option."
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "U-1"
+            ],
+            "description": "Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it."
           }
         },
         "required": [
@@ -2103,7 +2242,7 @@
             "type": "string"
           },
           "questions": {
-            "description": "At most 3 per answer, ranked. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
+            "description": "Ranked. At most 3 with placement `before_results` per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2QuestionDto"
@@ -2297,6 +2436,13 @@
             ],
             "description": "Sort relevance or distance with a search point. \"none\": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show \"We didn't find good matches nearby.\" Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed)."
           },
+          "pins": {
+            "description": "Only with `include_pins=true`. One entry for every located location of the kept results, after the relevance cut and the filters and before paging: the page `hits` are among them. With `group_by=service` a service holds up to 11 locations. Up to 10000 entries. Absent when the pin read failed (the page is still valid; use `/v2/search/pins`). Empty for a weak match with no `needs`.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2PinDto"
+            }
+          },
           "intent": {
             "$ref": "#/components/schemas/V2IntentDto"
           },
@@ -2310,6 +2456,13 @@
           },
           "rules_version": {
             "type": "string"
+          },
+          "crisis_more": {
+            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2SearchHitDto"
+            }
           },
           "location_used": {
             "description": "Where the search was placed.",

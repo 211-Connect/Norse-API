@@ -108,6 +108,14 @@ describe('V2SearchQueryDto', () => {
     expect(JSON.stringify(r.errors[0].constraints)).toContain('N-X');
   });
 
+  it('accepts crisis=declined and rejects other crisis values', () => {
+    const ok = parse({ crisis: 'declined' });
+    expect(ok.errors).toEqual([]);
+    expect(ok.dto.crisis).toBe('declined');
+    expect(parse({ crisis: 'yes' }).props).toContain('crisis');
+    expect(parse({}).dto.crisis).toBeUndefined();
+  });
+
   it('still accepts urgency=U-X (counts as absent in the engine)', () => {
     expect(parse({ urgency: 'U-X' }).errors).toEqual([]);
   });
@@ -147,6 +155,12 @@ describe('V2SearchQueryDto', () => {
         'followers_per_service',
       );
     }
+  });
+
+  it('include_pins takes true or false and rejects 1', () => {
+    expect(parse({ include_pins: 'true' }).errors).toEqual([]);
+    expect(parse({ include_pins: 'false' }).errors).toEqual([]);
+    expect(parse({ include_pins: '1' }).props).toContain('include_pins');
   });
 
   it('rejects an unknown group_by value', () => {

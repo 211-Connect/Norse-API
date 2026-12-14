@@ -258,6 +258,13 @@ export class V2SearchHitDto {
   @ApiPropertyOptional({
     type: Number,
     description:
+      'Miles from the hit\'s map point to the searched area\'s outline (0 inside it), one decimal. Present only on an area search (`region`) and only when the hit has a map point.',
+  })
+  distance_miles?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    description:
       'Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1.',
   })
   group_size?: number;
@@ -466,6 +473,19 @@ export class V2QuestionOptionDto {
   })
   // Optional in TS only: the rules engine's finalize always sets it (null when not counted).
   results_count?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option.',
+  })
+  preselected?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['U-1'],
+    description:
+      'Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it.',
+  })
+  urgency?: 'U-1';
 }
 
 export class V2HotlineDto {
@@ -528,7 +548,7 @@ export class V2ClarificationDto {
   @ApiProperty({
     type: [V2QuestionDto],
     description:
-      'At most 3 per answer, ranked. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
+      'Ranked. At most 3 with placement `before_results` per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
   })
   questions: V2QuestionDto[];
 
@@ -599,6 +619,47 @@ export class V2LocationNoteDto {
  * emergency is only the emergency question in `clarification` (ADR 0039
  * Decision 54).
  */
+export class V2PinDto {
+  @ApiProperty({ description: 'Document id, the same `_id` as a hit.' })
+  id: string;
+
+  @ApiProperty({ description: 'Latitude.' })
+  lat: number;
+
+  @ApiProperty({ description: 'Longitude.' })
+  lng: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Service name of the location, so a group-pin popup lists names for locations whose card is not loaded yet.',
+  })
+  name: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The location id a result page and a pin click use (`service_at_location_id` of the hit). `null` when the document has none.',
+  })
+  service_at_location_id: string | null;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Pins and hits with the same `group_key` are locations of one service. Present on a folded search.',
+  })
+  group_key?: string;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'The need codes (Tier 1 and Tier 2) the location is tagged with. A caller shows the pins of one need tab by keeping the entries that hold its code.',
+  })
+  needs: string[];
+}
+
 export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   'search',
   'facets',
@@ -636,6 +697,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
       'Sort relevance or distance with a search point. "none": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show "We didn\'t find good matches nearby." Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed).',
   })
   nearby?: 'some' | 'none';
+  @ApiProperty({
+    required: false,
+    type: [V2PinDto],
+    description:
+      'Only with `include_pins=true`. One entry for every located location of the kept results, after the relevance cut and the filters and before paging: the page `hits` are among them. With `group_by=service` a service holds up to 11 locations. Up to 10000 entries. Absent when the pin read failed (the page is still valid; use `/v2/search/pins`). Empty for a weak match with no `needs`.',
+  })
+  pins?: V2PinDto[];
   @ApiProperty({ type: V2IntentDto }) intent: V2IntentDto;
   @ApiProperty({ type: V2ClarificationDto }) clarification: V2ClarificationDto;
   @ApiProperty({
@@ -645,6 +713,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   })
   model_version: string | null;
   @ApiProperty() rules_version: string;
+
+  @ApiPropertyOptional({
+    type: [V2SearchHitDto],
+    description:
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+  })
+  crisis_more?: V2SearchHitDto[];
 
   @ApiPropertyOptional({
     type: V2LocationUsedDto,

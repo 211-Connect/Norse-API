@@ -14,6 +14,7 @@ import {
   contractErrors,
   logAnalyticsEvent,
 } from '../events/analytics-event-log';
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 
 /** Events Norse may send. The others are produced by Norse-API itself. */
 const ACCEPTED_CLASSES: readonly AnalyticsEventClass[] = [
@@ -33,6 +34,8 @@ interface CheckedEvent {
 @Injectable()
 export class AnalyticsIngestService {
   private readonly logger = new Logger(AnalyticsIngestService.name);
+
+  constructor(private readonly queue: AnalyticsEventQueue) {}
 
   ingest(
     tenantId: string,
@@ -80,9 +83,9 @@ export class AnalyticsIngestService {
       throw new BadRequestException(errors);
     }
 
-    // Until the queue (ISS-2920) exists, valid events end in the log.
     for (const { cls, payload } of checked) {
       logAnalyticsEvent(this.logger, cls, payload);
+      this.queue.enqueue(payload);
     }
   }
 }
