@@ -57,20 +57,21 @@ const mainResponse = {
   aggregations: {},
 };
 
-const ABUSE_CODE = 'RP-1500.1400-150';
-
 describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let service: HybridSearchService;
   let requests: any[];
   let fusedList: string[];
   let plainCrisisIds: string[];
-  let selfHarmCrisisIds: string[];
   let crisisFails: boolean;
   let restrictAll: boolean;
   let metricsMock: ReturnType<typeof createMetricsServiceMock>;
   let poolList: string[];
   let poolFails: boolean;
   let poolCrisisP: Record<string, unknown>;
+  let lineContacts: Record<string, { phone?: string; url?: string }>;
+  let poolEmptyWith: string | null;
+  let gateHits: { id: string; score: number }[];
+  let pinnedMode: string;
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -88,10 +89,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   const isCrisis = (r: any) =>
     isList(r) && JSON.stringify(r.query).includes('"RP-1500"');
   const reads988 = (r: any) => JSON.stringify(r.query ?? {}).includes('988');
-  const hasAbuseMustNot = (r: any) => {
-    const bool = r.query.script_score?.query.bool ?? r.query.bool;
-    return JSON.stringify(bool.must_not ?? []).includes(ABUSE_CODE);
-  };
 
   const build = async () => {
     requests = [];
@@ -128,6 +125,22 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           },
         });
       }
+      if (
+        Array.isArray(req._source) &&
+        req._source.includes('phone') &&
+        req._source.includes('url')
+      ) {
+        return Promise.resolve({
+          hits: {
+            hits: req.query.bool.filter
+              .find((f: any) => f.ids)
+              .ids.values.map((id: string) => ({
+                _id: id,
+                _source: lineContacts[id] ?? {},
+              })),
+          },
+        });
+      }
       if (isPoolRead(req)) {
         return Promise.resolve({
           hits: {
@@ -140,15 +153,30 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           },
         });
       }
+      if (req.aggs?.pinned && req.size === 0) {
+        return Promise.resolve({
+          hits: { hits: [] },
+          aggregations: {
+            pinned: {
+              top: {
+                hits: {
+                  hits: gateHits.map((h) => ({ _id: h.id, _score: h.score })),
+                },
+              },
+            },
+            other: { top: { hits: { hits: [{ _id: 'o', _score: 1 }] } } },
+          },
+        });
+      }
       if (isPoolList(req)) {
+        if (poolEmptyWith && JSON.stringify(req.query).includes(poolEmptyWith))
+          return Promise.resolve(hitsOf([]));
         if (poolFails) return Promise.reject(new Error('pool down'));
         return Promise.resolve(hitsOf(poolList));
       }
       if (isCrisis(req)) {
         if (crisisFails) return Promise.reject(new Error('crisis down'));
-        return Promise.resolve(
-          hitsOf(hasAbuseMustNot(req) ? selfHarmCrisisIds : plainCrisisIds),
-        );
+        return Promise.resolve(hitsOf(plainCrisisIds));
       }
       if (isList(req)) {
         return Promise.resolve(hitsOf(fusedList));
@@ -231,7 +259,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
           useValue: {
             getFacets: jest.fn().mockResolvedValue([]),
             getSearchConfig: jest.fn(() =>
-              Promise.resolve({ pinned_resources_mode: 'ignore' }),
+              Promise.resolve({ pinned_resources_mode: pinnedMode }),
             ),
           },
         },
@@ -282,19 +310,21 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     metricsMock = createMetricsServiceMock();
     fusedList = ['a', 'b', 'c', 'd'];
     plainCrisisIds = ['x1', 'x2', 'x3', 'x4'];
-    selfHarmCrisisIds = ['x1', 'x2', 'x3'];
     crisisFails = false;
     restrictAll = false;
     poolList = [];
     poolFails = false;
     poolCrisisP = {};
+    lineContacts = {};
+    poolEmptyWith = null;
+    gateHits = [];
+    pinnedMode = 'ignore';
     await build();
   });
 
   const pool = { cutoff: 0.2, grade: 1 };
   const pins = (extra: Record<string, unknown> = {}) => ({
     count: 3,
-    preferSelfHarm: false,
     pool,
     ...extra,
   });
@@ -355,20 +385,13 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(mainRequest().query.pinned.ids).toEqual(['a', 'b', 'c', 'd']);
     });
 
-    it('with preferSelfHarm the first query excludes abuse hotlines and the plain query fills the rest', async () => {
-      selfHarmCrisisIds = ['x2'];
-      plainCrisisIds = ['x1', 'x2', 'x3', 'x4'];
-      const result = await run({ crisisPins: pins({ preferSelfHarm: true }) });
-      const sent = crisisRequests();
-      expect(sent).toHaveLength(2);
-      expect(hasAbuseMustNot(sent[0])).toBe(true);
-      expect(hasAbuseMustNot(sent[1])).toBe(false);
-      expect(result.crisisPinned).toEqual(['x2', 'x1', 'x3']);
-    });
-
-    it('without preferSelfHarm no query has the abuse must_not', async () => {
-      await run({ crisisPins: pins() });
-      expect(crisisRequests().some(hasAbuseMustNot)).toBe(false);
+    it('sends one crisis query with no abuse-hotline exclusion (no DV switch)', async () => {
+      const result = await run({ crisisPins: pins() });
+      expect(crisisRequests()).toHaveLength(1);
+      expect(JSON.stringify(crisisRequests()[0].query)).not.toContain(
+        'must_not',
+      );
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
 
     it('on the unfused path the crisis ids lead the gated pinned ids', async () => {
@@ -382,6 +405,149 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         'x3',
       ]);
       expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+    });
+  });
+
+  describe('show more crisis lines', () => {
+    beforeEach(() => {
+      plainCrisisIds = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'];
+    });
+
+    it('returns the lines after the pins as crisisMore hits, in rank order, and does not pin them', async () => {
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+      expect(result.crisisMore.map((h: any) => h._id)).toEqual(['x4', 'x5']);
+      expect(mainRequest().query.pinned.ids.slice(0, 4)).toEqual([
+        'x1',
+        'x2',
+        'x3',
+        'a',
+      ]);
+    });
+
+    it('returns no crisisMore when the request asks for none', async () => {
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisMore).toBeUndefined();
+    });
+
+    it('returns no crisisMore when the crisis search finds no extra line', async () => {
+      plainCrisisIds = ['x1', 'x2', 'x3'];
+      const result = await run({ crisisPins: pins({ more: 7 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+      expect(result.crisisMore).toBeUndefined();
+    });
+
+    it('returns no crisisMore and keeps the search when the crisis query rejects', async () => {
+      crisisFails = true;
+      const result = await run({ crisisPins: pins({ more: 7 }) });
+      expect(result.crisisMore).toBeUndefined();
+      expect(result.crisisPinsFailed).toBe(true);
+    });
+
+    it('lists a crisis line once: a record that shares a phone or website with a kept line leaves the pins and the more list', async () => {
+      plainCrisisIds = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'];
+      lineContacts = {
+        x1: { phone: '1-800-273-8255', url: 'https://one.org/line' },
+        x2: { phone: '(800) 273-8255' },
+        x3: { phone: '555-000-1111', url: 'https://www.one.org/line/' },
+        x4: { phone: '555-000-2222' },
+        x5: { phone: '555-000-2222' },
+        x6: { phone: '555-000-3333' },
+      };
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x4', 'x6']);
+      expect(result.crisisMore).toBeUndefined();
+    });
+
+    it('keeps every line when the records carry no phone or website', async () => {
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+    });
+
+    it('takes the graded pool order for the extra lines too', async () => {
+      poolList = ['a', 'b', 'c', 'd'];
+      poolCrisisP = { a: 0.5, b: 0.9, c: 0.1, d: 0.8 };
+      const result = await run({ crisisPins: pins({ more: 2 }) });
+      expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
+      expect(result.crisisMore.map((h: any) => h._id)).toEqual(['c']);
+    });
+  });
+
+  describe('crisis search judges (plan section 8 item 2-3)', () => {
+    const point = { coords: [-122.3, 47.6], distance: 5 };
+    const served = '"relation":"contains"';
+    beforeEach(() => {
+      poolList = ['a', 'b', 'c', 'd'];
+      poolCrisisP = { a: 0.5, b: 0.9, c: 0.1, d: 0.8 };
+    });
+
+    it('serves by area, not radius: the pool lists carry the served clause (area contains the point, or no area) and no radius filter', async () => {
+      await run({ crisisPins: pins() }, point);
+      expect(poolLists().length).toBeGreaterThan(0);
+      for (const r of poolLists()) {
+        const q = JSON.stringify(r.query);
+        expect(q).toContain(served);
+        expect(q).toContain('"must_not":{"exists":{"field":"service_area"}}');
+        expect(q).not.toContain('geo_distance');
+        expect(q).not.toContain('"location.point"');
+      }
+    });
+
+    it('sends no served clause when the person gives no point', async () => {
+      await run({ crisisPins: pins() });
+      for (const r of poolLists()) {
+        expect(JSON.stringify(r.query)).not.toContain(served);
+      }
+    });
+
+    it('runs the pool once more without the served clause when it leaves nothing', async () => {
+      poolEmptyWith = served;
+      const result = await run({ crisisPins: pins() }, point);
+      expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
+      expect(
+        poolLists().some((r) => !JSON.stringify(r.query).includes(served)),
+      ).toBe(true);
+    });
+
+    it('applies the eligibility demote to the crisis pool lists', async () => {
+      poolList = ['p1', 'p2'];
+      poolCrisisP = { p1: 0.9, p2: 0.8 };
+      await run({
+        crisisPins: pins(),
+        needScores: [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }],
+        eligibility: { values: [] },
+      });
+      const reads = requests.filter(
+        (r) =>
+          Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+      );
+      expect(reads.some((r) => r.query.ids.values.includes('p1'))).toBe(true);
+    });
+
+    it('lifts a tenant-pinned crisis service that passes the gate on the crisis search', async () => {
+      pinnedMode = 'top';
+      gateHits = [{ id: 'g1', score: 5 }];
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+      const gateReads = requests.filter((r) => r.aggs?.pinned);
+      expect(
+        gateReads.some((r) => JSON.stringify(r.query).includes('crisis_p')),
+      ).toBe(true);
+    });
+
+    it('sets the main fusion flag from the crisis request, not from its result', async () => {
+      poolList = [];
+      plainCrisisIds = [];
+      const fusionPlanFor = jest.fn();
+      const result = await run({ crisisPins: pins(), fusionPlanFor });
+      expect(result.crisisPinned).toBeUndefined();
+      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), true);
+    });
+
+    it('sets the flag false when no crisis search is requested', async () => {
+      const fusionPlanFor = jest.fn();
+      await run({ fusionPlanFor });
+      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), false);
     });
   });
 
@@ -404,13 +570,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       poolCrisisP = { a: 0.5, b: 0.9, c: 0.1, d: 0.8 };
     });
 
-    it('pins the top 3 graded ids and reads no 988 record, whatever the self-harm preference', async () => {
-      for (const preferSelfHarm of [true, false]) {
-        requests.length = 0;
-        const result = await run({ crisisPins: pins({ preferSelfHarm }) });
-        expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
-        expect(requests.some(reads988)).toBe(false);
-      }
+    it('pins the top 3 graded ids and reads no 988 record', async () => {
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisPinned).toEqual(['b', 'd', 'a']);
+      expect(requests.some(reads988)).toBe(false);
       expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
         'b',
         'd',
@@ -582,10 +745,32 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(tracked.degraded).toBe(true);
     });
 
-    it('a document with no crisis_p is never pinned', async () => {
+    it('a document the crisis_p read did not return is not pinned, not ranked as 1', async () => {
+      const normal = await run({ crisisPins: pins() });
+      const unread = normal.crisisPinned![0];
+      const searchSpy = jest.spyOn(
+        (service as any).elasticsearchService,
+        'search',
+      );
+      const original = searchSpy.getMockImplementation();
+      searchSpy.mockImplementation(async (req: any) => {
+        const res = await (original as any)?.(req);
+        if (isPoolRead(req)) {
+          return {
+            hits: { hits: res.hits.hits.filter((h: any) => h._id !== unread) },
+          };
+        }
+        return res;
+      });
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisPinned).not.toContain(unread);
+      expect(result.crisisPinned?.length).toBeGreaterThan(0);
+    });
+
+    it('a document with no crisis_p counts as 1 and keeps its fused place', async () => {
       poolCrisisP = { n1: 0.9, a: 0.5, b: undefined, c: 0.1, d: 0.8 };
       const result = await run({ crisisPins: pins() });
-      expect(result.crisisPinned).not.toContain('b');
+      expect(result.crisisPinned).toContain('b');
     });
 
     it('tags each pinned hit crisis_pin: true and leaves every other hit without the key', async () => {
@@ -602,7 +787,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
 
     it('all-invalid crisis_p counts as error, falls back to the development pins and is not degraded', async () => {
-      poolCrisisP = { a: 'high', b: null, c: 7, d: Number.NaN };
+      poolCrisisP = { a: 'high', b: -1, c: 7, d: Number.NaN };
       plainCrisisIds = ['x1', 'x2', 'x3'];
       const tracked = await runTrackingDegraded(() =>
         run({ crisisPins: pins() }),
@@ -654,7 +839,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   });
 
   it('a v2 answer carries no crisis_*, elig_* or sune_* key on any hit', async () => {
-    const result = await run({ crisisPins: pins({ preferSelfHarm: true }) });
+    const result = await run({ crisisPins: pins() });
     const text = JSON.stringify(result);
     expect(text).toContain('"name"');
     for (const name of Object.keys(privateLabels)) {
