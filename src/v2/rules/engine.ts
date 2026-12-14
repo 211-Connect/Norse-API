@@ -374,7 +374,8 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     // no_match questions with no model score on any option keep build order, a 0
     // count last (Lucas 12-14).
     const keepsBuildOrder =
-      !isBroadenId(q.id) && !options.some((o) => (o.score ?? 0) > 0);
+      (q.id === 'start' || q.id === 'no_match') &&
+      !options.some((o) => (o.score ?? 0) > 0);
     const maxCount = Math.max(0, ...options.map((o) => o.results_count ?? 0));
     for (const o of options) {
       const bonus =

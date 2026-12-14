@@ -180,6 +180,17 @@ describe('finalize', () => {
       'N-MON',
     ]);
   });
+  it('an area question the model cannot rank stays sorted by result count', () => {
+    const d = dec([mk('area:N-HOU', 2, ['N-HOU-01', 'N-HOU-02', 'N-HOU-03'])]);
+    const [q] = finalize(d, {
+      counts: counts(100, { 'N-HOU-01': 0, 'N-HOU-02': 1, 'N-HOU-03': 50 }),
+    }).questions;
+    expect(q.options.map((o) => o.value)).toEqual([
+      'N-HOU-03',
+      'N-HOU-02',
+      'N-HOU-01',
+    ]);
+  });
   it('keeps the decide-time uncertainty when an option has 0 results', () => {
     const d = dec([mk('start', 2, ['N-HOU', 'N-FOD', 'N-MON'], 'needs', 0.8)], {
       'N-HOU': 0.4,
