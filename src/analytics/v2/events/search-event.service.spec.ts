@@ -1,3 +1,4 @@
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { EventEmitter } from 'events';
 import { Logger } from '@nestjs/common';
 import type { Request } from 'express';
@@ -99,9 +100,13 @@ function loggedEvents(debug: jest.SpyInstance): Record<string, any>[] {
     .map((message) => JSON.parse(message.slice('[analytics-event] '.length)));
 }
 
+const queued = (queue: { enqueue: jest.Mock }) =>
+  queue.enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
+
 describe('SearchEventService', () => {
   let places: { place: jest.Mock; userPlace: jest.Mock };
   let service: SearchEventService;
+  let queue: { enqueue: jest.Mock };
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
@@ -110,7 +115,11 @@ describe('SearchEventService', () => {
       place: jest.fn().mockResolvedValue(null),
       userPlace: jest.fn().mockResolvedValue(null),
     };
-    service = new SearchEventService(places as unknown as SearchPlaceService);
+    queue = { enqueue: jest.fn() };
+    service = new SearchEventService(
+      places as unknown as SearchPlaceService,
+      queue as unknown as AnalyticsEventQueue,
+    );
     debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });
@@ -297,6 +306,44 @@ describe('SearchEventService', () => {
       clarification: { questions: [{ type: 'urgency' }, { type: 'need' }] },
     };
 
+    it('records the urgency the engine used: crisis=yes is U-0, not_needed joins passedNeeds', async () => {
+      const event = await logged((req) =>
+        service.recordV2(req, {
+          acceptLanguage: 'en',
+          query: {
+            ...V2_QUERY,
+            not_needed: ['N-FOD'],
+            passed_needs: ['N-MON-01'],
+            crisis: 'yes',
+          },
+          response,
+          startedAt: Date.now(),
+        }),
+      );
+      expect(event.request).toEqual({
+        needs: [],
+        passedNeeds: ['N-FOD', 'N-MON-01'],
+        urgency: 'U-0',
+      });
+    });
+
+    it.each([
+      [{ crisis: 'yes', urgency: 'U-2' }, 'U-0'],
+      [{ crisis: 'no', urgency: 'U-2' }, 'U-2'],
+      [{ crisis: 'declined', urgency: 'U-2' }, 'U-2'],
+      [{ crisis: 'unanswered' }, null],
+    ] as const)('crisis %j records urgency %s', async (answer, urgency) => {
+      const event = await logged((req) =>
+        service.recordV2(req, {
+          acceptLanguage: 'en',
+          query: { ...V2_QUERY, ...answer },
+          response,
+          startedAt: Date.now(),
+        }),
+      );
+      expect(event.request.urgency).toBe(urgency);
+    });
+
     it('stores what v2 returned unchanged, and passes the contract', async () => {
       const event = await logged((req) =>
         service.recordV2(req, {
@@ -377,12 +424,14 @@ describe('SearchEventService', () => {
     service.recordV1(req, v1());
     await flush();
     expect(loggedEvents(debug)).toHaveLength(0);
+    expect(queue.enqueue).not.toHaveBeenCalled();
 
     finish();
     await flush();
 
     const events = loggedEvents(debug);
     expect(events).toHaveLength(1);
+    expect(queued(queue)).toEqual(events);
     expect(events[0]).toMatchObject({
       event: 'search',
       eventId: REQUEST_ID,
@@ -415,6 +464,7 @@ describe('SearchEventService', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('search breaks the contract: tenantId'),
     );
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
   });
 
   it('without x-user-coords no userPlace is looked up', async () => {

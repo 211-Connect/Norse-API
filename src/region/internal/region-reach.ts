@@ -36,6 +36,23 @@ const isOutline = (geometry: unknown): geometry is OutlineGeometry => {
   return type === 'Polygon' || type === 'MultiPolygon';
 };
 
+const GEOJSON_MIN_RING_POINTS = 4;
+
+export const isUsableOutline = (
+  geometry: unknown,
+): geometry is OutlineGeometry =>
+  isOutline(geometry) &&
+  Array.isArray(geometry.coordinates) &&
+  (geometry.type === 'Polygon'
+    ? [geometry.coordinates]
+    : geometry.coordinates
+  ).some(
+    (polygon) =>
+      Array.isArray(polygon) &&
+      Array.isArray(polygon[0]) &&
+      polygon[0].length >= GEOJSON_MIN_RING_POINTS,
+  );
+
 export const countPoints = (geometry: OutlineGeometry): number =>
   geometry.type === 'Polygon'
     ? geometry.coordinates.reduce((n, ring) => n + ring.length, 0)

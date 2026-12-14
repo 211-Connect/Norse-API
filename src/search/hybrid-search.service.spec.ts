@@ -13,6 +13,7 @@ import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { HYBRID_ALIAS_CHECK_LIMIT_MS } from 'src/common/services/cache/request-cache-limit';
 import { MetricsService } from 'src/metrics/metrics.service';
+import { spellAnswer } from './testing/spell-answer';
 
 const headers = {
   'x-tenant-id': 'tenant-a',
@@ -94,6 +95,7 @@ describe('HybridSearchService', () => {
       if (req.index === 'hybrid_taxonomies') {
         return Promise.resolve(taxonomyResponse);
       }
+      if (req.suggest || req.aggs?.i) return Promise.resolve(spellAnswer(req));
       if (req.size === 0 && req.aggs?.df) {
         rarityRequests.push(req);
         return rarityImpl(req);
@@ -218,6 +220,29 @@ describe('HybridSearchService', () => {
 
   // ISS-2755 on every hybrid path: query text (semantic function present),
   // browse and lexical fallback (distance is the only function), and pins.
+  it('a tab whose own copies read fails leaves the other searches their copies', async () => {
+    esSearch.mockImplementation((req: any) =>
+      req.index === 'broken'
+        ? Promise.reject(new Error('shard down'))
+        : Promise.resolve({
+            timed_out: false,
+            _shards: { failed: 0 },
+            hits: { total: { value: 1 }, hits: [{ _id: 'a' }] },
+          }),
+    );
+    const batch = service.createTabBatch(2);
+    const request = {
+      preference: 'p',
+      filters: [],
+      ids: ['a'],
+      coords: undefined,
+    };
+    const main = batch.copies.join(0, { ...request, index: 'docs' })!;
+    const tab = batch.copies.join(1, { ...request, index: 'broken' })!;
+    await expect(tab).rejects.toThrow('shard down');
+    await expect(main).resolves.toMatchObject({ hits: [{ _id: 'a' }] });
+  });
+
   describe('results with no map point, every hybrid path (ISS-2755)', () => {
     const COORDS = [-74.89, 44.93];
     const proximity = {
@@ -472,6 +497,8 @@ describe('HybridSearchService', () => {
           if (req.index === 'hybrid_taxonomies') {
             return Promise.resolve(taxonomyResponse);
           }
+          if (req.suggest || req.aggs?.i)
+            return Promise.resolve(spellAnswer(req));
           if (req.size === 0 && req.aggs?.df) {
             rarityRequests.push(req);
             return rarityImpl(req);
@@ -569,6 +596,8 @@ describe('HybridSearchService', () => {
             if (req.index === 'hybrid_taxonomies') {
               return Promise.resolve(taxonomyResponse);
             }
+            if (req.suggest || req.aggs?.i)
+              return Promise.resolve(spellAnswer(req));
             if (req.size === 0 && req.aggs?.df) {
               rarityRequests.push(req);
               return rarityImpl(req);
@@ -1097,8 +1126,8 @@ describe('HybridSearchService', () => {
     it('pins the taxonomy lookup, the rarity lookup and the main search to one preference', async () => {
       const preferences = await preferencesOf(baseQuery);
 
-      // taxonomy, rarity, three rank-fusion lists, pinned gate, main search
-      expect(preferences).toHaveLength(7);
+      // taxonomy, rarity, two spelling, three rank-fusion lists, pinned gate, main
+      expect(preferences).toHaveLength(9);
       expect(preferences[0]).toEqual(expect.any(String));
       // A leading underscore is Elasticsearch's reserved preference syntax.
       expect(preferences[0]).not.toMatch(/^_/);
@@ -1118,8 +1147,8 @@ describe('HybridSearchService', () => {
 
       // Every search of all three requests, not just the first of each. Every
       // sort adds three rank-fusion lists; the relevance sorts add a pinned
-      // gate request each (7 + 7 + 6).
-      expect(preferences).toHaveLength(20);
+      // gate request each (9 + 9 + 8).
+      expect(preferences).toHaveLength(26);
       expect(preferences[0]).toEqual(expect.any(String));
       expect(new Set(preferences).size).toBe(1);
     });

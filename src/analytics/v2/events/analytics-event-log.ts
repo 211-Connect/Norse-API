@@ -28,8 +28,7 @@ export function contractErrors(
 
 /**
  * Logs `event` on one line at debug level, plus a warning with the failing
- * fields when it breaks its contract class. Until the queue (ISS-2920) exists,
- * this is where events end. Never throws.
+ * fields when it breaks its contract class. Never throws.
  */
 export function logAnalyticsEvent(
   logger: LoggerService,

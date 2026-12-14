@@ -1,3 +1,4 @@
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { EventEmitter } from 'events';
 import { Logger } from '@nestjs/common';
 import type { Request } from 'express';
@@ -64,13 +65,20 @@ function loggedEvents(debug: jest.SpyInstance): Record<string, any>[] {
     .map((message) => JSON.parse(message.slice('[analytics-event] '.length)));
 }
 
+const queued = (queue: { enqueue: jest.Mock }) =>
+  queue.enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
+
 describe('ResourceFetchEventService', () => {
   let service: ResourceFetchEventService;
+  let queue: { enqueue: jest.Mock };
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
   beforeEach(() => {
-    service = new ResourceFetchEventService();
+    queue = { enqueue: jest.fn() };
+    service = new ResourceFetchEventService(
+      queue as unknown as AnalyticsEventQueue,
+    );
     debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });
@@ -170,10 +178,12 @@ describe('ResourceFetchEventService', () => {
     service.record(req, SAL_ID, 'found');
     await flush();
     expect(loggedEvents(debug)).toHaveLength(0);
+    expect(queue.enqueue).not.toHaveBeenCalled();
 
     finish();
     await flush();
     expect(loggedEvents(debug)).toHaveLength(1);
+    expect(queued(queue)).toEqual(loggedEvents(debug));
   });
 
   it("Norse's own jobs (norse-web without x-surface) give no event", async () => {
@@ -184,6 +194,7 @@ describe('ResourceFetchEventService', () => {
     await flush();
 
     expect(loggedEvents(debug)).toHaveLength(0);
+    expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
   it('a legacy Mongo _id passes the contract', async () => {

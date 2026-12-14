@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { SearchFromApiEventDto } from '../../contract/dto/search-event.dto';
 import { isFullV2Locale } from '../../../v2/rules/localize';
 import { afterResponse } from '../../../common/http/after-response';
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { logAnalyticsEvent } from './analytics-event-log';
 import { isNorseJob } from './norse-job';
 import type {
@@ -16,6 +17,7 @@ import type {
   V2SearchEventResponse,
 } from './search-event.types';
 import { SearchPlaceService } from './search-place.service';
+import { marksOf } from '../../../v2/search/needs-marks';
 
 export interface RecordSearchArgs<Q, R> {
   acceptLanguage: string | undefined;
@@ -35,7 +37,10 @@ export interface RecordSearchArgs<Q, R> {
 export class SearchEventService {
   private readonly logger = new Logger(SearchEventService.name);
 
-  constructor(private readonly places: SearchPlaceService) {}
+  constructor(
+    private readonly places: SearchPlaceService,
+    private readonly queue: AnalyticsEventQueue,
+  ) {}
 
   recordV1(
     req: Request,
@@ -89,11 +94,9 @@ export class SearchEventService {
             this.places.place(args.query),
             userCoords ? this.places.userPlace(userCoords) : null,
           ]);
-          logAnalyticsEvent(
-            this.logger,
-            SearchFromApiEventDto,
-            build({ ...base, place, userPlace }),
-          );
+          const event = build({ ...base, place, userPlace });
+          logAnalyticsEvent(this.logger, SearchFromApiEventDto, event);
+          this.queue.enqueue(event);
         } catch (error) {
           this.failed(error);
         }
@@ -144,6 +147,7 @@ export class SearchEventService {
     const hits = response.search.hits.hits;
     const { intent } = response;
     const urgency = intent.urgency;
+    const marks = marksOf(query);
     return {
       ...commonSearchFields(request),
       apiVersion: 'v2',
@@ -155,8 +159,8 @@ export class SearchEventService {
       limitedLocale,
       request: {
         needs: query.needs ?? [],
-        passedNeeds: query.passed_needs ?? [],
-        urgency: query.urgency ?? null,
+        passedNeeds: marks.notNeeded,
+        urgency: marks.urgency ?? null,
       },
       needs: intent.needs.map((need) => ({
         code: need.value,

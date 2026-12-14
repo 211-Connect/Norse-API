@@ -3,6 +3,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import { NotFoundException } from '@nestjs/common';
 import { ServiceDetailService } from './service-detail.service';
 import { Service } from 'src/common/schemas/service.schema';
+import { EXCLUDE_WRITER_SYNC_STAGE } from 'src/common/schemas/writer-sync';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 
 describe('ServiceDetailService', () => {
@@ -44,6 +45,12 @@ describe('ServiceDetailService', () => {
     expect(stageNamed('$match')).toEqual({
       $match: { tenant_id: tenantId, serviceId },
     });
+  });
+
+  it('drops _sync in the pipeline', async () => {
+    aggregateExec.mockResolvedValue([{ serviceId, tenant_id: tenantId }]);
+    await service.findById(serviceId, { headers: headers() });
+    expect(seenPipeline).toContainEqual(EXCLUDE_WRITER_SYNC_STAGE);
   });
 
   it('has no no-tenant fallback', async () => {

@@ -8,7 +8,7 @@ export interface AnalyticsConfig {
 
 export function analyticsConfig(config: ConfigService): AnalyticsConfig {
   return {
-    v2Enabled: config.get<boolean>('analytics.v2Enabled') ?? false,
+    v2Enabled: config.get<boolean>('analytics.v2Enabled') ?? true,
     redisUrl: config.get<string>('analytics.redisUrl') ?? '',
   };
 }
