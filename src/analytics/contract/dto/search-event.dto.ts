@@ -16,10 +16,17 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  BOT_VERDICTS,
+  BotVerdict,
+  HOST_MAX_LENGTH,
   ID_MAX_LENGTH,
+  NORSE_SURFACES,
+  REFINEMENT_TYPES,
+  RefinementType,
   SEARCH_API_VERSIONS,
   SEARCH_LIMIT_MAX,
   SearchApiVersion,
+  UTM_SOURCE_MAX_LENGTH,
 } from '../analytics-event.constants';
 import { AnalyticsEventPayloadDto } from './analytics-event-payload.dto';
 import {
@@ -60,66 +67,66 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
   parentRequestId?: string | null;
 
   @ApiPropertyOptional({
-    type: String,
+    enum: REFINEMENT_TYPES,
     nullable: true,
     description:
-      "Why this search follows parentRequestId, e.g. next_page, answered_questions, widened_distance. Open string: values come from Norse's nav-from cookie.",
+      "Why this search follows parentRequestId (x-refinement-type, from Norse's nav-from cookie). Closed: a new type is added here and in Norse together.",
   })
   @IsOptional()
-  @IsString()
-  refinementType?: string | null;
+  @IsIn(REFINEMENT_TYPES)
+  refinementType?: RefinementType | null;
 
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    maxLength: ID_MAX_LENGTH,
     description: 'Widget id when surface is widget.',
   })
   @IsOptional()
   @IsString()
+  @Length(1, ID_MAX_LENGTH)
   widgetId?: string | null;
 
   @ApiPropertyOptional({
     type: String,
+    format: 'uuid',
     nullable: true,
     description: "Tenant's Umami website id (x-website-id).",
   })
   @IsOptional()
-  @IsString()
+  @IsUUID()
   websiteId?: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: UTM_SOURCE_MAX_LENGTH,
+  })
   @IsOptional()
   @IsString()
+  @Length(1, UTM_SOURCE_MAX_LENGTH)
   utmSource?: string | null;
 
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    maxLength: HOST_MAX_LENGTH,
     description: 'Host of the referring site, never a full URL.',
   })
   @IsOptional()
   @IsString()
+  @Length(1, HOST_MAX_LENGTH)
   referrerHost?: string | null;
 
   @ApiPropertyOptional({
-    type: String,
+    enum: BOT_VERDICTS,
     nullable: true,
     description:
-      'Separates people searching (list) from map and export loads. Open string.',
+      "Norse's Arcjet verdict from x-bot-verdict; null for partners and when Norse had no decision. Closed: a new verdict is added here and in Norse together.",
   })
   @IsOptional()
-  @IsString()
-  purpose?: string | null;
-
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    description:
-      "Norse's Arcjet verdict from x-bot-verdict, e.g. allow; null for partners. Open string.",
-  })
-  @IsOptional()
-  @IsString()
-  botVerdict?: string | null;
+  @IsIn(BOT_VERDICTS)
+  botVerdict?: BotVerdict | null;
 
   @ApiProperty({ minimum: 1 })
   @IsInt()
@@ -140,7 +147,7 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
     type: UserPlaceDto,
     nullable: true,
     description:
-      'Where the person is, at zip and county level only. null in M1 (comes from browser events in M2).',
+      'Where the person is, at zip and county level only, never coordinates: Norse-API reverse-geocodes x-user-coords (the browser location the visitor shared, rounded to about 1 km). null when unknown.',
   })
   @IsOptional()
   @ValidateNested()
@@ -200,35 +207,12 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
-    description: 'e.g. free_text. Open string.',
-  })
-  @IsOptional()
-  @IsString()
-  queryShape?: string | null;
-
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
     description:
       'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept.',
   })
   @IsOptional()
   @IsString()
   query?: string | null;
-
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    description: 'e.g. enhanced. Open string.',
-  })
-  @IsOptional()
-  @IsString()
-  queryPolicy?: string | null;
-
-  @ApiPropertyOptional({ type: Boolean, nullable: true })
-  @IsOptional()
-  @IsBoolean()
-  queryScrubbed?: boolean | null;
 
   @ApiProperty({
     minLength: 1,
@@ -329,15 +313,6 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @Length(1, ID_MAX_LENGTH, { each: true })
   results: string[];
 
-  @ApiProperty({
-    type: [String],
-    description: 'The pinned ones among results.',
-  })
-  @IsArray()
-  @IsString({ each: true })
-  @Length(1, ID_MAX_LENGTH, { each: true })
-  pinned: string[];
-
   @ApiPropertyOptional({
     type: CacheHitsDto,
     nullable: true,
@@ -361,6 +336,11 @@ export class SearchFromApiEventDto extends SearchEventDto {
  * fields): they come from the search resultsFromSearchId points to.
  */
 export class SearchFromCacheEventDto extends SearchEventDto {
+  // Adds to the parent's check: only Norse serves from its cache.
+  @ApiProperty({ enum: NORSE_SURFACES })
+  @IsIn(NORSE_SURFACES)
+  surface: (typeof NORSE_SURFACES)[number];
+
   @ApiProperty({ enum: ['norse_cache'] })
   @Equals('norse_cache')
   servedFrom: 'norse_cache';

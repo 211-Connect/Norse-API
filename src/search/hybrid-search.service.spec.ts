@@ -632,12 +632,12 @@ describe('HybridSearchService', () => {
               .sort((a, b) => miles(a) - miles(b))
               .map((p) => p.id);
             expect(ids).toEqual(expected);
-            // Returned sort values are the distance first, not the block number.
+            // Returned sort values are the distance first.
             expect(res.hits.hits[0].sort[0]).toBeCloseTo(miles(points[1]), 6);
           },
         );
 
-        it('selectedNeeds with sort=relevance still lead as a block tier', async () => {
+        it('selectedNeeds with sort=relevance add no sort tier', async () => {
           useSortingEs(['N-A']);
           await service.searchHybrid({
             headers,
@@ -650,7 +650,9 @@ describe('HybridSearchService', () => {
             selectedNeeds: ['N-A'],
           } as any);
 
-          expect(capturedMainRequest.sort[0]._script).toBeDefined();
+          expect(JSON.stringify(capturedMainRequest.sort)).not.toContain(
+            '_script',
+          );
         });
       });
 
@@ -846,10 +848,10 @@ describe('HybridSearchService', () => {
         '"prefix":{"taxonomies.code"',
       );
       expect(JSON.stringify(v2.query)).toContain(
-        '"prefix":{"taxonomies.code":"BH-1800."}',
+        '"prefix":{"taxonomies.code":{"value":"BH-1800.","case_insensitive":true}}',
       );
       expect(JSON.stringify(v2.query)).toContain(
-        '"prefix":{"taxonomies.code":"BH-1800-"}',
+        '"prefix":{"taxonomies.code":{"value":"BH-1800-","case_insensitive":true}}',
       );
     });
 

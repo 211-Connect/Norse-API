@@ -165,6 +165,16 @@ describe('MetricsService', () => {
     });
   });
 
+  it('records the eligibility signal counter by status', async () => {
+    service.recordEligibilitySignal('skipped');
+
+    const values = (await getMetric('norse_eligibility_signal_total').get())
+      .values;
+    expect(values).toHaveLength(1);
+    expect(values[0].value).toBe(1);
+    expect(values[0].labels).toEqual({ status: 'skipped' });
+  });
+
   it('observeDownstream returns the result and records outcome ok', async () => {
     const result = await service.observeDownstream(
       'ml_broker',

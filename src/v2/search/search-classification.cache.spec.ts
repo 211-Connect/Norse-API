@@ -22,6 +22,7 @@ const brokerBody = (over: Record<string, unknown> = {}) => ({
     calm_context: null,
     dv_shelter: true,
   },
+  eligibility: { status: 'ok', scores: [] },
   ...over,
 });
 
@@ -200,6 +201,87 @@ describe('SearchClassificationClient cache', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(sets).toHaveLength(0);
     });
+  });
+
+  it('does not store an eligibility error and fetches again', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(
+        brokerBody({ eligibility: { status: 'error', scores: [] } }),
+      ),
+    );
+    const client = build();
+    const a = await client.classify('rent help', 't1');
+    expect(a.eligibility).toEqual({ status: 'unknown', cause: 'error' });
+    await client.classify('rent help', 't1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sets).toHaveLength(0);
+  });
+
+  it('stores a result whose eligibility status is skipped (AI off)', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        brokerBody({ eligibility: { status: 'skipped', scores: [] } }),
+      ),
+    );
+    const result = await build().classify('rent help', 't1');
+    expect(result.eligibility).toEqual({ status: 'unknown', cause: 'ai_off' });
+    expect(sets.length).toBeGreaterThan(0);
+  });
+
+  it('does not store a malformed eligibility field', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        brokerBody({ eligibility: { status: 'ok', scores: 'E-VET' } }),
+      ),
+    );
+    await build().classify('rent help', 't1');
+    expect(sets).toHaveLength(0);
+  });
+
+  it('does not store a result with the eligibility field missing and fetches again', async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(brokerBody({ eligibility: undefined })),
+    );
+    const client = build();
+    const r = await client.classify('rent help', 't1');
+    expect(r.eligibility).toEqual({ status: 'unknown', cause: 'missing' });
+    await client.classify('rent help', 't1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sets).toHaveLength(0);
+  });
+
+  it('stores an ok eligibility and returns it from the cache', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        brokerBody({
+          eligibility: {
+            status: 'ok',
+            scores: [{ code: 'E-VET', tier: 'tier1', score: 0.9 }],
+          },
+        }),
+      ),
+    );
+    const client = build();
+    await client.classify('rent help', 't1');
+    const b = await client.classify('rent help', 't1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(b.eligibility).toEqual({ status: 'ok', codes: ['E-VET'] });
+    expect(sets.every(([key]) => key.startsWith('classify:v4:'))).toBe(true);
+  });
+
+  it('reads a cached value without eligibility as unknown missing', async () => {
+    const cached = {
+      signals: {
+        needs: { status: 'ok', scores: {} },
+        emergency: { status: 'ok', score: 0.1 },
+      },
+      scores: {},
+      modelVersion: 'mv-1',
+    };
+    store.set(classifyCacheKey('t1', 'on', 'rent help'), cached);
+    const r = await build().classify('rent help', 't1');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(r.eligibility).toEqual({ status: 'unknown', cause: 'missing' });
   });
 
   it('concurrent calls with an error body fetch once and store nothing', async () => {

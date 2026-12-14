@@ -5,7 +5,8 @@ uses a caller's location: which results it filters out, how it ranks the rest,
 and how it sorts. ServiceNet's internal services search has its own rules, in
 [geography-filter.md](geography-filter.md). Searching an area (state, county,
 city, ZIP) with `region` instead of a point is in [area-search.md](area-search.md);
-with `region` set, nothing on this page applies except the sort origin.
+with `region` set, nothing on this page applies except the sort origin, and
+`distance` means miles past the Region's outline instead.
 
 The code is `SearchUtilsService.buildFilters` and `buildSortClause`
 (`src/search/search-utils.service.ts`), shared by keyword and hybrid search, and
@@ -139,8 +140,9 @@ the text and semantic scores (`boost_mode: sum`):
 
 Everything here is v2 with a text query. v1 and an empty query do not change.
 
-- **Filter:** a region filters by its shape, `coords` with `distance` above 0
-  filter by radius, and with neither the tenant is the only scope.
+- **Filter:** a region filters by its shape (grown by `distance` miles when
+  above 0), `coords` with `distance` above 0 filter by radius, and with
+  neither the tenant is the only scope.
 - **Fusion always:** every text query fuses the keyword, vector, taxonomy and
   need lists, under every sort, with or without `coords`. A failed list is
   logged and the other lists fuse. The weak-match judges need the keyword and

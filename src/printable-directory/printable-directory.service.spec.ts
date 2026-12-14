@@ -823,7 +823,7 @@ describe('PrintableDirectoryService', () => {
     );
   });
 
-  it('searches the directory default Region without a radius (area search)', async () => {
+  it('searches the directory default Region with its radius past the outline (area search)', async () => {
     const directory = createDirectoryDoc({
       defaultQueryConfig: {
         locationName: 'King County, WA',
@@ -878,10 +878,11 @@ describe('PrintableDirectoryService', () => {
 
     const { query } = mockSearchService.searchResources.mock.calls[0][0];
     expect(query.region).toEqual(['county:53033']);
-    expect(query.area_match).toBe('located');
-    // coords stay only as the distance-sort origin; no radius with a Region.
+    // areaMatch is deprecated and ignored.
+    expect(query.area_match).toBeUndefined();
+    // coords stay only as the distance-sort origin; the radius is miles past the Region.
     expect(query.coords).toEqual([-121.83, 47.49]);
-    expect(query.distance).toBe(0);
+    expect(query.distance).toBe(15);
   });
 
   it('prefers query source coords and distance over directory defaults', async () => {

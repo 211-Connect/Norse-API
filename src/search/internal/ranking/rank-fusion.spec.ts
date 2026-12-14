@@ -1,4 +1,7 @@
-import { reciprocalRankFusion } from './rank-fusion';
+import {
+  reciprocalRankFusion,
+  reciprocalRankFusionScored,
+} from './rank-fusion';
 
 describe('reciprocalRankFusion', () => {
   it('returns [] for no lists and for all-empty lists', () => {
@@ -175,5 +178,23 @@ describe('reciprocalRankFusion', () => {
       ]);
       expect(order).toEqual(['b', 'a']);
     }
+  });
+});
+
+describe('reciprocalRankFusionScored', () => {
+  const lists = [['a', 'b', 'c'], ['b', 'a'], ['c']];
+
+  it('gives the same order as reciprocalRankFusion', () => {
+    expect(reciprocalRankFusionScored(lists, 60).map((e) => e.id)).toEqual(
+      reciprocalRankFusion(lists, 60),
+    );
+  });
+
+  it('scores each id as the sum of weight / (k + rank)', () => {
+    const scored = reciprocalRankFusionScored(lists, 60, [1, 2, 1]);
+    const byId = new Map(scored.map((e) => [e.id, e.score]));
+    expect(byId.get('a')).toBeCloseTo(1 / 61 + 2 / 62);
+    expect(byId.get('b')).toBeCloseTo(1 / 62 + 2 / 61);
+    expect(byId.get('c')).toBeCloseTo(1 / 63 + 1 / 61);
   });
 });

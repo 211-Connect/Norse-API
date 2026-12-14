@@ -6,6 +6,8 @@ import { V1_AND_LEGACY } from '../../common/versioning/api-version';
 import {
   RegionDetailDto,
   RegionIdParamDto,
+  RegionReachQueryDto,
+  RegionReachService,
   RegionService,
   StateRegionsQueryDto,
   StateRegionsResponseDto,
@@ -26,7 +28,10 @@ import {
   schema: { default: '1' },
 })
 export class RegionPublicController {
-  constructor(private readonly regionService: RegionService) {}
+  constructor(
+    private readonly regionService: RegionService,
+    private readonly regionReach: RegionReachService,
+  ) {}
 
   @Get()
   @Version(V1_AND_LEGACY)
@@ -63,14 +68,20 @@ export class RegionPublicController {
     summary: 'One Region (state, county, place or ZIP) with its boundary.',
     description:
       'The id is what `GET /search` takes as `region` and returns in ' +
-      '`resolved_location`, e.g. `county:53077`.',
+      '`resolved_location`, e.g. `county:53077`. With `distance`, also the ' +
+      'outline grown by that many miles (`reach_geometry`), the shape a ' +
+      'search with the same `region` and `distance` reaches: draw it next to ' +
+      'the outline.',
   })
   @ApiResponse({ status: 200, type: RegionDetailDto })
-  @ApiResponse({ status: 400, description: 'Malformed Region id' })
+  @ApiResponse({ status: 400, description: 'Malformed Region id or distance' })
   @ApiResponse({ status: 404, description: 'No such Region' })
   @ApiResponse({ status: 502, description: 'Elasticsearch request failed' })
   @ApiResponse({ status: 503, description: 'Elasticsearch timed out' })
-  get(@Param() params: RegionIdParamDto): Promise<RegionDetailDto> {
-    return this.regionService.get(params.id);
+  get(
+    @Param() params: RegionIdParamDto,
+    @Query() query: RegionReachQueryDto,
+  ): Promise<RegionDetailDto> {
+    return this.regionReach.getWithReach(params.id, query.distance ?? 0);
   }
 }

@@ -53,7 +53,11 @@ export type CacheName =
   | 'analytics-redis' // AnalyticsCacheService L2, app Redis
   | 'tenant-config-lru' // TenantConfigService in-process LRUs
   | 'tenant-config-redis' // TenantConfigService CMS Redis (DB 2, written by PayloadCMS)
-  | 'tenant-config-app-redis'; // TenantConfigService app-Redis fallback (Keycloak realm id only)
+  | 'tenant-config-app-redis' // TenantConfigService app-Redis fallback (Keycloak realm id only)
+  | 'lineage-epoch' // LineageCache: writer lineage epochs, in process
+  | 'lineage-redis'; // LineageCache: Value Provenance and Field Lineage answers, app Redis
+
+export type EligibilitySignalStatus = 'ok' | 'error' | 'skipped';
 
 export type CacheResult = 'hit' | 'miss' | 'coalesced' | 'get-error';
 
@@ -85,6 +89,10 @@ export class MetricsService {
   private readonly downstreamRequestsCounter: Counter<string>;
   private readonly downstreamDurationHistogram: Histogram<string>;
   private readonly cacheRequestsCounter: Counter<string>;
+  private readonly eligibilitySignalCounter: Counter<string>;
+
+  private readonly crisisPoolCounter: Counter<string>;
+  private readonly analyticsEventsCounter: Counter<string>;
 
   constructor() {
     collectDefaultMetrics({ register });
@@ -127,6 +135,31 @@ export class MetricsService {
       labelNames: ['cache', 'result'],
       registers: [register],
     });
+
+    this.eligibilitySignalCounter = this.createOrGetCounter({
+      name: 'norse_eligibility_signal_total',
+      help: 'v2 search eligibility signal outcomes: ok, error (failed or malformed), skipped (no text or AI off)',
+      labelNames: ['status'],
+      registers: [register],
+    });
+
+    this.crisisPoolCounter = this.createOrGetCounter({
+      name: 'norse_crisis_pool_total',
+      help: 'Crisis pin reads by path: graded pool or fallback to taxonomy pins',
+      labelNames: ['path'],
+      registers: [register],
+    });
+
+    this.analyticsEventsCounter = this.createOrGetCounter({
+      name: 'norse_analytics_events_total',
+      help: 'Analytics V2 events queued on analytics-events, or dropped (Redis not configured, down or failing)',
+      labelNames: ['outcome'],
+      registers: [register],
+    });
+  }
+
+  recordAnalyticsEvents(outcome: 'queued' | 'dropped', count: number): void {
+    this.analyticsEventsCounter.inc({ outcome }, count);
   }
 
   /**
@@ -228,6 +261,14 @@ export class MetricsService {
    */
   recordCacheAccess(cache: CacheName, result: CacheResult): void {
     this.cacheRequestsCounter.inc({ cache, result });
+  }
+
+  recordCrisisPool(path: 'graded' | 'empty_pool' | 'error'): void {
+    this.crisisPoolCounter.inc({ path });
+  }
+
+  recordEligibilitySignal(status: EligibilitySignalStatus): void {
+    this.eligibilitySignalCounter.inc({ status });
   }
 
   private recordDownstream(

@@ -16,11 +16,13 @@ import {
 import {
   RegionDetailDto,
   RegionIdParamDto,
+  RegionReachQueryDto,
   RegionSearchQueryDto,
   RegionSearchResponseDto,
 } from './dto';
 import { NotTenantScoped } from 'src/auth/gateway/gateway-principal';
 import { GatewayOrInternalKeyGuard } from 'src/common/guards/gateway-or-internal-key.guard';
+import { RegionReachService } from './region-reach.service';
 import { RegionService } from './region.service';
 import {
   PlaceDetailDto,
@@ -49,7 +51,10 @@ import { V1_AND_LEGACY } from '../../common/versioning/api-version';
 @UseGuards(GatewayOrInternalKeyGuard)
 @Controller('internal/regions')
 export class RegionController {
-  constructor(private readonly regionService: RegionService) {}
+  constructor(
+    private readonly regionService: RegionService,
+    private readonly regionReach: RegionReachService,
+  ) {}
 
   @Get()
   @Version(V1_AND_LEGACY)
@@ -113,8 +118,11 @@ export class RegionController {
   @ApiResponse({ status: 404, description: 'No such Region' })
   @ApiResponse({ status: 502, description: 'Elasticsearch request failed' })
   @ApiResponse({ status: 503, description: 'Elasticsearch timed out' })
-  get(@Param() params: RegionIdParamDto): Promise<RegionDetailDto> {
-    return this.regionService.get(params.id);
+  get(
+    @Param() params: RegionIdParamDto,
+    @Query() query: RegionReachQueryDto,
+  ): Promise<RegionDetailDto> {
+    return this.regionReach.getWithReach(params.id, query.distance ?? 0);
   }
 }
 

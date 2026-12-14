@@ -29,12 +29,17 @@ export const relevanceCutoffCacheKey = (
      * code, tier and score size the boost, so they move the cut. Absent or
      * empty leaves the key exactly as it was.
      */
-    needs?: { code: string; tier: string; score: number }[];
+    needs?: { code: string; tier: string; score: number; picked?: boolean }[];
   },
 ): string => {
   const needs = [...(args.needs ?? [])]
     .sort((a, b) => a.code.localeCompare(b.code))
-    .map(({ code, tier, score }) => ({ code, tier, score }));
+    .map(({ code, tier, score, picked }) => ({
+      code,
+      tier,
+      score,
+      ...(picked && { picked }),
+    }));
 
   const fingerprint = hashCacheKey({
     search: searchFingerprint(args),

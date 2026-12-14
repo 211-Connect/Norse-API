@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -98,4 +98,25 @@ export class RegionIdParamDto {
   @IsString()
   @Matches(REGION_ID_PATTERN, { message: regionIdMessage })
   id: string;
+}
+
+/** The largest radius a Region can be grown by, in miles (area searches too). */
+export const MAX_REACH_MILES = 100;
+
+export class RegionReachQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Also return the outline grown by this many miles (`reach_geometry`), ' +
+      'the shape `GET /search?region=…&distance=…` reaches. 0–100; 0 or ' +
+      'absent: the outline only.',
+    minimum: 0,
+    maximum: MAX_REACH_MILES,
+    type: 'integer',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(MAX_REACH_MILES)
+  distance?: number;
 }

@@ -1,5 +1,6 @@
 import {
   PINNED_GATE_FRACTION,
+  demoteFarPins,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
   v2PinnedState,
@@ -129,5 +130,102 @@ describe('v2RankingPinnedMode', () => {
     expect(
       v2RankingPinnedMode({ mode: 'top', queryStr: '', sort: 'name' }),
     ).toBe('ignore');
+  });
+});
+
+describe('demoteFarPins', () => {
+  const mi = (n: number) => n * 1609.344;
+  const base = {
+    crisisIds: [] as string[],
+    radiusMiles: 0,
+  };
+
+  it('moves a far pinned service from rank 1 to rank 3', () => {
+    const out = demoteFarPins({
+      ...base,
+      ordered: ['farpin', 'a', 'b', 'c'],
+      pinIds: ['farpin'],
+      meters: new Map([['farpin', mi(120)]]),
+    });
+    expect(out).toEqual(['a', 'b', 'farpin', 'c']);
+  });
+
+  it('keeps a near pinned service first', () => {
+    const ordered = ['nearpin', 'a', 'b'];
+    expect(
+      demoteFarPins({
+        ...base,
+        ordered,
+        pinIds: ['nearpin'],
+        meters: new Map([['nearpin', mi(3)]]),
+      }),
+    ).toBe(ordered);
+  });
+
+  it('uses the request radius when it is set', () => {
+    const args = {
+      ...base,
+      ordered: ['pin', 'a', 'b'],
+      pinIds: ['pin'],
+      meters: new Map([['pin', mi(12)]]),
+    };
+    expect(demoteFarPins({ ...args, radiusMiles: 10 })).toEqual([
+      'a',
+      'b',
+      'pin',
+    ]);
+    expect(demoteFarPins({ ...args, radiusMiles: 0 })).toBe(args.ordered);
+  });
+
+  it('never moves a crisis pin, even a far one', () => {
+    const ordered = ['crisis', 'a', 'b'];
+    expect(
+      demoteFarPins({
+        ...base,
+        ordered,
+        crisisIds: ['crisis'],
+        pinIds: ['crisis'],
+        meters: new Map([['crisis', mi(500)]]),
+      }),
+    ).toBe(ordered);
+  });
+
+  it('keeps crisis pins ahead of a demoted far pin', () => {
+    expect(
+      demoteFarPins({
+        ...base,
+        ordered: ['crisis', 'farpin', 'a', 'b'],
+        crisisIds: ['crisis'],
+        pinIds: ['farpin'],
+        meters: new Map([['farpin', mi(90)]]),
+      }),
+    ).toEqual(['crisis', 'a', 'b', 'farpin']);
+  });
+
+  it('does not treat a pin with no map point as far', () => {
+    const ordered = ['virtual', 'a', 'b'];
+    expect(
+      demoteFarPins({
+        ...base,
+        ordered,
+        pinIds: ['virtual'],
+        meters: new Map(),
+      }),
+    ).toBe(ordered);
+  });
+
+  it('puts several far pins after two near results, in their order', () => {
+    expect(
+      demoteFarPins({
+        ...base,
+        ordered: ['f1', 'near', 'f2', 'a', 'b'],
+        pinIds: ['f1', 'near', 'f2'],
+        meters: new Map([
+          ['f1', mi(80)],
+          ['near', mi(2)],
+          ['f2', mi(60)],
+        ]),
+      }),
+    ).toEqual(['near', 'a', 'f1', 'f2', 'b']);
   });
 });

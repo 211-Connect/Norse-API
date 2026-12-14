@@ -20,7 +20,6 @@ export type CrawlerTrafficHourlyDocument =
  * - `busy`: Norse's per-instance concurrency limit (in memory) answered 429
  *   before Arcjet ran.
  * - `allowed`: an allowed crawler (e.g. Googlebot), served.
- * - `shed`: before 2026-12, either load limit (429); no longer written.
  */
 export const CRAWLER_TRAFFIC_OUTCOMES = [
   'blocked',
@@ -29,7 +28,6 @@ export const CRAWLER_TRAFFIC_OUTCOMES = [
   'rate_limited',
   'busy',
   'allowed',
-  'shed',
 ] as const;
 export type CrawlerTrafficOutcome = (typeof CRAWLER_TRAFFIC_OUTCOMES)[number];
 

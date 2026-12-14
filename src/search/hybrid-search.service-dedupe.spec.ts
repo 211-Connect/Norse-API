@@ -1,3 +1,4 @@
+import { CRISIS_POOL } from 'src/v2/search/crisis-pool';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -54,6 +55,7 @@ const DEFAULT_UNIVERSE = ['a', 'b', 'c', 'x', 'solo'];
 const COORDS = [-87.6, 41.9];
 
 describe('HybridSearchService - service dedupe (service fold)', () => {
+  let keywordScores: Record<string, number> = {};
   let service: HybridSearchService;
   let requests: any[];
   let followersMode: 'ok' | 'reject' | 'missing';
@@ -211,6 +213,10 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
             hits: ids.map((id, i) => ({
               _id: id,
               ...(i === 0 && { _score: 5 }),
+              ...(kind === 'keyword' &&
+                keywordScores[id] !== undefined && {
+                  _score: keywordScores[id],
+                }),
               ...(withKey && { _source: sourceOf(id, true) }),
             })),
           },
@@ -356,6 +362,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
   beforeEach(async () => {
     DOCS = { ...BASE_DOCS };
+    keywordScores = {};
     mockServiceLift.mockReset();
     mockServiceLift.mockReturnValue([]);
     followersMode = 'ok';
@@ -365,6 +372,39 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     universe = DEFAULT_UNIVERSE;
     copiesMode = 'ok';
     await build();
+  });
+
+  describe('nearby over grouped results', () => {
+    const MILE = 1609.344;
+    const far = (miles: number) => {
+      universe = ['x', 'y'];
+      keyword = ['x', 'y'];
+      vector = ['x'];
+      DOCS.x = { service: 'X', meters: miles * MILE };
+      DOCS.y = { service: 'Y', meters: 60 * MILE };
+    };
+
+    it('says none when every service is far', async () => {
+      far(40);
+      expect((await run({ coords: COORDS })).nearby).toBe('none');
+    });
+
+    it('says some when one service is near', async () => {
+      far(3);
+      expect((await run({ coords: COORDS })).nearby).toBe('some');
+    });
+
+    it('still says none when the cut runs as a separate probe', async () => {
+      far(40);
+      const response = await run({ coords: COORDS, relevance_cutoff: 'on' });
+      expect(response.nearby).toBe('none');
+    });
+
+    it('sends nothing when the copies read fails', async () => {
+      far(40);
+      copiesMode = 'reject';
+      expect((await run({ coords: COORDS })).nearby).toBeUndefined();
+    });
   });
 
   describe('gate on', () => {
@@ -524,7 +564,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false } },
+        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
       );
 
       expect(pinnedIds()).toEqual(['c1', 'x']);
@@ -841,7 +881,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 2, preferSelfHarm: false } },
+        { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
       );
 
       const all = ids(response);
@@ -856,7 +896,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       vector = ['c2'];
       const response = await run(
         { coords: COORDS },
-        { crisisPins: { count: 1, preferSelfHarm: false } },
+        { crisisPins: { count: 1, preferSelfHarm: false, pool: CRISIS_POOL } },
       );
 
       expect(ids(response)[0]).toBe('c1');
@@ -901,6 +941,51 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         }
         expect(groupKeyOfDoc!.has('Gfar')).toBe(false);
       });
+    });
+  });
+
+  describe('relevance cut on the grouped fused search', () => {
+    const manyServices = (count: number, score: number, prefix: string) =>
+      Array.from({ length: count }, (_, i) => {
+        const [id] = addGroup(`${prefix}${i}x`, 1, 100);
+        keywordScores[id] = score;
+        return id;
+      });
+
+    it('drops the weak services the cut reports as dropped', async () => {
+      universe = [];
+      const strong = manyServices(21, 100, 's');
+      const weak = manyServices(4, 1, 'w');
+      keyword = [...strong, ...weak];
+      vector = [];
+
+      const response = await run({ relevance_cutoff: 'on' });
+
+      expect(ids(response).sort()).toEqual([...strong].sort());
+      expect(response.relevance_cutoff).toMatchObject({
+        applied: true,
+        kept: 21,
+        matched_before_cutoff: 25,
+      });
+    });
+
+    it('scores a service by its best location, not the shown one', async () => {
+      universe = [];
+      const strong = manyServices(21, 100, 's');
+      const [near, far] = addGroup('G', 2, 10);
+      keywordScores[near] = 1;
+      keywordScores[far] = 100;
+      const weak = manyServices(4, 1, 'w');
+      keyword = [...strong, far, near, ...weak];
+      vector = [];
+
+      const response = await run({
+        relevance_cutoff: 'on',
+        coords: COORDS,
+      });
+
+      expect(leaders(response).map((h) => h._id)).toContain(near);
+      expect(response.relevance_cutoff).toMatchObject({ applied: true });
     });
   });
 });

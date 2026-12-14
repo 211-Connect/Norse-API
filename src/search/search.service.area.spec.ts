@@ -3,7 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { MetricsService } from 'src/metrics/metrics.service';
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
 import { SearchService } from './search.service';
@@ -40,6 +40,8 @@ describe('SearchService area search (region)', () => {
   const getSummaries = jest.fn();
   const searchHybrid = jest.fn();
   const buildPinsRequest = jest.fn();
+  const grown = { type: 'Polygon', coordinates: [[[0, 0]]] };
+  const reach = jest.fn(async () => grown);
   const sentFilters = () => search.mock.calls[0][0].query.bool.filter;
 
   beforeEach(async () => {
@@ -76,12 +78,13 @@ describe('SearchService area search (region)', () => {
         },
         { provide: MetricsService, useValue: createMetricsServiceMock() },
         { provide: RegionService, useValue: { getSummaries } },
+        { provide: RegionReachService, useValue: { reach } },
       ],
     }).compile();
     service = module.get(SearchService);
   });
 
-  it('filters by the Region with the default match and reports it', async () => {
+  it('filters by the Region with the defaults and reports them', async () => {
     const response = await service.searchResources({
       headers,
       query: query({ region: ['county:53033'], coords: [-122, 47.5] }),
@@ -90,20 +93,46 @@ describe('SearchService area search (region)', () => {
     expect(sentFilters()).toContainEqual(
       SearchUtilsService.buildRegionFilter({
         regionIds: ['county:53033'],
-        match: 'located_or_serving',
+        distance: 0,
+        radiusMatch: 'located',
         unlocated: 'virtual',
       }),
     );
     expect(response.resolved_location).toEqual({
       regions: [KING],
-      area_match: 'located_or_serving',
+      distance: 0,
+      radius_match: 'located',
       unlocated: 'virtual',
     });
+    expect(reach).not.toHaveBeenCalled();
+  });
+
+  it('reaches distance miles past the Region with its grown outline', async () => {
+    const response = await service.searchResources({
+      headers,
+      query: query({
+        region: ['county:53033'],
+        coords: [-122, 47.5],
+        distance: 10,
+      }),
+    });
+
+    expect(reach).toHaveBeenCalledWith('county:53033', 10);
+    expect(sentFilters()).toContainEqual(
+      SearchUtilsService.buildRegionFilter({
+        regionIds: ['county:53033'],
+        distance: 10,
+        radiusMatch: 'located',
+        unlocated: 'virtual',
+        reach: [grown],
+      }),
+    );
+    expect(response.resolved_location?.distance).toBe(10);
   });
 
   it('takes the tenant CMS defaults when the caller sends none', async () => {
     getSearchConfig.mockResolvedValue({
-      area_match: 'serving',
+      radius_match: 'serving',
       unlocated_in_area_search: 'none',
     });
 
@@ -113,7 +142,7 @@ describe('SearchService area search (region)', () => {
     });
 
     expect(response.resolved_location).toMatchObject({
-      area_match: 'serving',
+      radius_match: 'serving',
       unlocated: 'none',
     });
   });
@@ -144,7 +173,7 @@ describe('SearchService area search (region)', () => {
 
   it('prefers the params the caller sends over the tenant defaults', async () => {
     getSearchConfig.mockResolvedValue({
-      area_match: 'serving',
+      radius_match: 'serving',
       unlocated_in_area_search: 'all',
     });
 
@@ -152,26 +181,26 @@ describe('SearchService area search (region)', () => {
       headers,
       query: query({
         region: ['county:53033'],
-        area_match: 'located',
+        radius_match: 'located',
         unlocated: 'none',
       }),
     });
 
     expect(response.resolved_location).toMatchObject({
-      area_match: 'located',
+      radius_match: 'located',
       unlocated: 'none',
     });
   });
 
-  it('falls back to located_or_serving for an invalid tenant value', async () => {
-    getSearchConfig.mockResolvedValue({ area_match: 'everywhere' });
+  it('falls back to located for an invalid tenant value', async () => {
+    getSearchConfig.mockResolvedValue({ radius_match: 'everywhere' });
 
     const response = await service.searchResources({
       headers,
       query: query({ region: ['county:53033'] }),
     });
 
-    expect(response.resolved_location?.area_match).toBe('located_or_serving');
+    expect(response.resolved_location?.radius_match).toBe('located');
   });
 
   it('rejects unknown Regions before searching', async () => {
@@ -186,23 +215,35 @@ describe('SearchService area search (region)', () => {
     expect(search).not.toHaveBeenCalled();
   });
 
-  it('hands the area to hybrid search', async () => {
+  it('hands the area to hybrid search, ranking with no radius', async () => {
     await service.searchResources({
       headers,
-      query: query({ region: ['county:53033'], query_type: 'hybrid' }),
+      query: query({
+        region: ['county:53033'],
+        query_type: 'hybrid',
+        distance: 25,
+      }),
     });
 
-    expect(searchHybrid.mock.calls[0][0].area).toEqual({
+    const call = searchHybrid.mock.calls[0][0];
+    expect(call.area).toEqual({
       regionIds: ['county:53033'],
-      match: 'located_or_serving',
+      distance: 25,
+      radiusMatch: 'located',
       unlocated: 'virtual',
+      reach: [grown],
     });
+    expect(call.query.distance).toBe(0);
   });
 
-  it('applies the area to map pins', async () => {
+  it('applies the area to map pins, ignoring area_match', async () => {
     await service.searchPins({
       headers,
-      query: query({ region: ['county:53033'], area_match: 'located' }),
+      query: query({
+        region: ['county:53033'],
+        area_match: 'located',
+        distance: 5,
+      }),
     });
 
     const sent = JSON.stringify(search.mock.calls[0][0]);
@@ -210,8 +251,10 @@ describe('SearchService area search (region)', () => {
       JSON.stringify(
         SearchUtilsService.buildRegionFilter({
           regionIds: ['county:53033'],
-          match: 'located',
+          distance: 5,
+          radiusMatch: 'located',
           unlocated: 'virtual',
+          reach: [grown],
         }),
       ),
     );
@@ -266,10 +309,16 @@ describe('SearchService area search (region)', () => {
     });
     await service.searchResources({
       headers,
+      query: query({ region: ['county:53033'], distance: 10 }),
+    });
+    await service.searchResources({
+      headers,
       query: query({ region: ['county:53033'], area_match: 'serving' }),
     });
 
+    // area_match is ignored, so the last search shares the second's preference.
     const preferences = search.mock.calls.map(([r]) => r.preference);
     expect(new Set(preferences).size).toBe(3);
+    expect(preferences[3]).toBe(preferences[1]);
   });
 });

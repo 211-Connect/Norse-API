@@ -79,6 +79,14 @@ describe('relevanceCutoffCacheKey', () => {
 
   // Option A (ISS-2499): the probe applies the need boost, so the needs and
   // their scores move the cut. With no needs the key is the old string.
+  it('separates a picked need from a guess with the same score', () => {
+    const need = { code: 'N-FOD', tier: 'tier2', score: 1 };
+
+    expect(
+      relevanceCutoffCacheKey({ ...base, needs: [{ ...need, picked: true }] }),
+    ).not.toBe(relevanceCutoffCacheKey({ ...base, needs: [need] }));
+  });
+
   it('separates the active needs and their scores, and ignores their order', () => {
     const fod = { code: 'N-FOD-01', tier: 'tier2', score: 0.98 };
     const hou = { code: 'N-HOU-01', tier: 'tier2', score: 0.98 };

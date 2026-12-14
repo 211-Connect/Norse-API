@@ -1,3 +1,4 @@
+import { CRISIS_POOL } from 'src/v2/search/crisis-pool';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -247,7 +248,7 @@ describe('HybridSearchService, fused-window relevance cut', () => {
   it('b) crisis pins outside the kept set stay in the page ids', async () => {
     await run(
       { relevance_cutoff: 'on' },
-      { crisisPins: { count: 2, preferSelfHarm: false } },
+      { crisisPins: { count: 2, preferSelfHarm: false, pool: CRISIS_POOL } },
     );
 
     expect(probeRequests()).toHaveLength(0);

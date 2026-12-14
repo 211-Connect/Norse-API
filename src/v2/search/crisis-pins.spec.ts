@@ -1,4 +1,5 @@
 import { crisisPinsFor, dvContext } from './crisis-pins';
+import { CRISIS_POOL } from './crisis-pool';
 import type { Decision, RulesRequest, RulesSignals } from '../rules/types';
 
 const decisionWith = (band: Decision['emergency_band']) =>
@@ -62,61 +63,63 @@ describe('dvContext', () => {
   });
 });
 
+const pinsFor = (decision: Decision, req: RulesRequest, sig: RulesSignals) =>
+  crisisPinsFor(decision, req, sig, CRISIS_POOL);
+
 describe('crisisPinsFor', () => {
-  it('pins 3 services for the popup band and prefers self-harm services', () => {
-    expect(crisisPinsFor(decisionWith('popup'), request(), signals())).toEqual({
+  it('pins 3 services for the popup band, prefers self-harm and carries the pool settings', () => {
+    expect(pinsFor(decisionWith('popup'), request(), signals())).toEqual({
       count: 3,
       preferSelfHarm: true,
+      pool: CRISIS_POOL,
     });
   });
 
   it('pins nothing for the soft band', () => {
-    expect(
-      crisisPinsFor(decisionWith('soft'), request(), signals()),
-    ).toBeUndefined();
+    expect(pinsFor(decisionWith('soft'), request(), signals())).toBeUndefined();
   });
 
   it('pins nothing for the none band', () => {
-    expect(
-      crisisPinsFor(decisionWith('none'), request(), signals()),
-    ).toBeUndefined();
+    expect(pinsFor(decisionWith('none'), request(), signals())).toBeUndefined();
   });
 
   it('pins when the caller sent urgency U-0, even with band none', () => {
-    expect(
-      crisisPinsFor(decisionWith('none'), request('U-0'), signals()),
-    ).toEqual({ count: 3, preferSelfHarm: true });
+    expect(pinsFor(decisionWith('none'), request('U-0'), signals())).toEqual({
+      count: 3,
+      preferSelfHarm: true,
+      pool: CRISIS_POOL,
+    });
   });
 
   it('does not prefer self-harm in a dv shelter context', () => {
     expect(
-      crisisPinsFor(
+      pinsFor(
         decisionWith('popup'),
         request(),
         signals({ emergency: { status: 'ok', score: 0.9, dv_shelter: true } }),
       ),
-    ).toEqual({ count: 3, preferSelfHarm: false });
+    ).toEqual({ count: 3, preferSelfHarm: false, pool: CRISIS_POOL });
   });
 
   it('does not prefer self-harm when N-SAF 0.9 beats N-MHS 0.2', () => {
     expect(
-      crisisPinsFor(
+      pinsFor(
         decisionWith('popup'),
         request(),
         signals({
           needs: { status: 'ok', scores: { 'N-SAF': 0.9, 'N-MHS': 0.2 } },
         }),
       ),
-    ).toEqual({ count: 3, preferSelfHarm: false });
+    ).toEqual({ count: 3, preferSelfHarm: false, pool: CRISIS_POOL });
   });
 
   it('prefers self-harm when the needs call failed', () => {
     expect(
-      crisisPinsFor(
+      pinsFor(
         decisionWith('popup'),
         request(),
         signals({ needs: { status: 'error' } }),
       ),
-    ).toEqual({ count: 3, preferSelfHarm: true });
+    ).toEqual({ count: 3, preferSelfHarm: true, pool: CRISIS_POOL });
   });
 });

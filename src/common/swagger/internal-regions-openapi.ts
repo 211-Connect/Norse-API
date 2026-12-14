@@ -5,6 +5,7 @@ import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { RegionController } from 'src/region/internal/region.controller';
 import { RegionService } from 'src/region/internal/region.service';
+import { RegionReachService } from 'src/region/internal/region-reach.service';
 import { apiVersioningOptions } from 'src/common/versioning/api-version';
 import { withoutV1Duplicates } from './setup-swagger';
 
@@ -18,6 +19,7 @@ class DocumentedRegionController extends RegionController {}
   controllers: [DocumentedRegionController],
   providers: [
     RegionService,
+    RegionReachService,
     {
       provide: ElasticsearchService,
       // Swagger scans metadata only; the client does not connect to this node.

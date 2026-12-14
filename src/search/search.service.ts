@@ -19,7 +19,7 @@ import {
   SearchResponse,
   SearchSource,
 } from './dto/search-response.dto';
-import { RegionService } from 'src/region/internal';
+import { RegionReachService, RegionService } from 'src/region/internal';
 import { AreaFilter } from './internal/area/area-match';
 import { resolveArea } from './internal/area/resolve-area';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
@@ -89,6 +89,7 @@ export class SearchService {
     private readonly hybridSearchService: HybridSearchService,
     private readonly metrics: MetricsService,
     private readonly regionService: RegionService,
+    private readonly regionReach: RegionReachService,
   ) {
     this.logger = new Logger(SearchService.name);
   }
@@ -142,9 +143,11 @@ export class SearchService {
 
   /**
    * Settles an area search (`region`) once for every search path: checks the
-   * Regions exist (400 otherwise) and fills `area_match`/`unlocated`
-   * from the tenant's CMS search settings when the caller left them out — see
-   * docs/area-search.md.
+   * Regions exist (400 otherwise), fills `radius_match`/`unlocated` from the
+   * tenant's CMS search settings when the caller left them out, and loads the
+   * Regions grown by `distance` miles — see docs/area-search.md. The area
+   * carries `distance` from here on; the query's own `distance` becomes 0, so
+   * ranking (the hybrid distance decay) is the same at every radius.
    */
   private async withArea(
     options: SearchOptions,
@@ -152,13 +155,23 @@ export class SearchService {
     const { area, resolved } = await resolveArea(
       options.query,
       this.regionService,
+      this.regionReach,
       () =>
         this.tenantConfigService
           .getSearchConfig(options.headers['x-tenant-id'])
           .catch((): SearchConfigCache => ({})),
       { rankingVersion: options.rankingVersion },
     );
-    return area ? { options: { ...options, area }, resolved } : { options };
+    return area
+      ? {
+          options: {
+            ...options,
+            query: { ...options.query, distance: 0 },
+            area,
+          },
+          resolved,
+        }
+      : { options };
   }
 
   private async searchWithin(options: SearchOptions): Promise<SearchResponse> {

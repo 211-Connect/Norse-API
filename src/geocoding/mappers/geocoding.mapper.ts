@@ -69,6 +69,8 @@ export function mapOpenCageResultToGeocodeResponse(
     district:
       components.county || components.suburb || components.neighbourhood,
     region: components.state,
+    county: components.county,
+    state_code: components.state_code,
     country: components.country,
     place_type: components._type ? [components._type] : undefined,
     bbox: bounds
