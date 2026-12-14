@@ -5,10 +5,15 @@ import {
   Post,
   Version,
   Body,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import { Request } from 'express';
+import {
+  UsageMetricsService,
+  resourceOutcomeFromError,
+} from 'src/metrics/usage-metrics.service';
 import { ResourceService } from './resource.service';
-import { MetricsService } from 'src/metrics/metrics.service';
 import {
   ApiBody,
   ApiExtraModels,
@@ -22,7 +27,10 @@ import { CustomHeaders } from 'src/common/decorators/CustomHeaders';
 import { ZodValidationPipe } from 'src/common/pipes/zod-validation-pipe';
 import { HeadersDto, headersSchema } from 'src/common/dto/headers.dto';
 import { ApiTenantIdQuery, ApiLocaleQuery } from 'src/common/decorators';
-import { SetCdnCacheTTL } from 'src/common/decorators/cdn-cache-ttl.decorator';
+import {
+  RequireCdnUrlMirrors,
+  SetCdnCacheTTL,
+} from 'src/common/decorators/cdn-cache-ttl.decorator';
 import { FIFTEEN_MINUTES } from 'src/common/const';
 import { ResourceTitlesDto } from './dto/resource-titles.dto';
 import {
@@ -36,6 +44,10 @@ import {
 } from './types/resource-response.types';
 import { TransformedResourceOpenApiDto } from './dto/transformed-resource.openapi.dto';
 import { ArcjetGuard } from 'src/common/guards/arcjet.guard';
+import { X_TENANT_ID_HEADER_DESCRIPTION } from 'src/common/swagger/header-descriptions';
+import { V1_AND_LEGACY } from '../common/versioning/api-version';
+import { ApiResourceNavigationHeaders } from '../analytics/v2/context/analytics-context.swagger';
+import { ResourceFetchEventService } from '../analytics/v2/events/resource-fetch-event.service';
 
 @ApiTags('Resource')
 @ApiExtraModels(TransformedResourceOpenApiDto)
@@ -45,16 +57,23 @@ import { ArcjetGuard } from 'src/common/guards/arcjet.guard';
 export class ResourceController {
   constructor(
     private readonly resourceService: ResourceService,
-    private readonly metricsService: MetricsService,
+    private readonly usageMetrics: UsageMetricsService,
+    private readonly resourceFetchEvents: ResourceFetchEventService,
   ) {}
 
   @Get(':id')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @UseGuards(ArcjetGuard)
   @SetCdnCacheTTL(FIFTEEN_MINUTES)
+  @RequireCdnUrlMirrors()
   @ApiHeader({ name: 'accept-language', required: true })
-  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @ApiHeader({
+    name: 'x-tenant-id',
+    required: true,
+    description: X_TENANT_ID_HEADER_DESCRIPTION,
+  })
   @ApiParam({ name: 'id' })
+  @ApiResourceNavigationHeaders()
   @ApiResponse({
     status: 200,
     type: TransformedResourceOpenApiDto,
@@ -63,25 +82,36 @@ export class ResourceController {
   async getResourceById(
     @Param('id') id: string,
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
+    @Req() req: Request,
   ): Promise<TransformedResource> {
-    this.metricsService.incrementResourceHit(
-      'GET',
-      'getResourceById',
-      headers['x-tenant-id'],
-    );
-
-    return this.resourceService.findById(id, {
-      headers,
-    });
+    try {
+      const resource = await this.trackResource(
+        req,
+        this.resourceService.findById(id, { headers }),
+      );
+      this.resourceFetchEvents.record(req, id, 'found');
+      return resource;
+    } catch (error) {
+      if (resourceOutcomeFromError(error) === 'not_found') {
+        this.resourceFetchEvents.record(req, id, 'not_found');
+      }
+      throw error;
+    }
   }
 
   @Get('original/:id')
   @SetCdnCacheTTL(FIFTEEN_MINUTES)
-  @Version('1')
+  @RequireCdnUrlMirrors()
+  @Version(V1_AND_LEGACY)
   @UseGuards(ArcjetGuard)
   @ApiHeader({ name: 'accept-language', required: true })
-  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @ApiHeader({
+    name: 'x-tenant-id',
+    required: true,
+    description: X_TENANT_ID_HEADER_DESCRIPTION,
+  })
   @ApiParam({ name: 'id', description: 'Original Resource ID' }) // Updated description
+  @ApiResourceNavigationHeaders()
   @ApiResponse({
     status: 200,
     type: TransformedResourceOpenApiDto,
@@ -90,21 +120,23 @@ export class ResourceController {
   getResourceByOriginalId(
     @Param('id') id: string, // The path parameter named id, but it is original ID
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
+    @Req() req: Request,
   ): Promise<TransformedResource> {
-    this.metricsService.incrementResourceHit(
-      'GET',
-      'getResourceByOriginalId',
-      headers['x-tenant-id'],
+    return this.trackResource(
+      req,
+      this.resourceService.findByOriginalId(id, {
+        headers,
+      }),
     );
-
-    return this.resourceService.findByOriginalId(id, {
-      headers,
-    });
   }
 
   @Post('titles')
-  @Version('1')
-  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @Version(V1_AND_LEGACY)
+  @ApiHeader({
+    name: 'x-tenant-id',
+    required: true,
+    description: X_TENANT_ID_HEADER_DESCRIPTION,
+  })
   @ApiOperation({
     summary: 'Get resource titles by IDs',
     description:
@@ -130,10 +162,15 @@ export class ResourceController {
   }
 
   @Post('batch')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @SetCdnCacheTTL(FIFTEEN_MINUTES)
+  @RequireCdnUrlMirrors()
   @ApiHeader({ name: 'accept-language', required: true })
-  @ApiHeader({ name: 'x-tenant-id', required: true })
+  @ApiHeader({
+    name: 'x-tenant-id',
+    required: true,
+    description: X_TENANT_ID_HEADER_DESCRIPTION,
+  })
   @ApiOperation({
     summary: 'Batch fetch resources by IDs',
     description:
@@ -153,12 +190,31 @@ export class ResourceController {
     @Body() dto: ResourceBatchDto,
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
   ): Promise<ResourceBatchResponse> {
-    this.metricsService.incrementResourceHit(
-      'POST',
-      'getResourcesBatch',
-      headers['x-tenant-id'],
-    );
-
     return this.resourceService.findManyByIds(dto.ids, { headers });
+  }
+
+  /**
+   * Records the usage counter once the lookup settles: `found` on a document,
+   * `not_found` for a 404, `error` for anything else.
+   */
+  private async trackResource<T>(
+    req: Request | undefined,
+    pending: Promise<T>,
+  ): Promise<T> {
+    const context = {
+      tenantId: req?.tenantId,
+      acceptLanguage: req?.headers?.['accept-language'],
+    };
+    try {
+      const resource = await pending;
+      this.usageMetrics.recordResourceRequest(context, 'found');
+      return resource;
+    } catch (error) {
+      this.usageMetrics.recordResourceRequest(
+        context,
+        resourceOutcomeFromError(error),
+      );
+      throw error;
+    }
   }
 }

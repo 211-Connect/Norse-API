@@ -10,6 +10,12 @@ import {
 import { getIndexName } from 'src/common/lib/utils';
 import { TaxonomyResponseDto } from './dto/taxonomy-response.dto';
 import { SearchHit } from '@elastic/elasticsearch/lib/api/types';
+import { MetricsService } from 'src/metrics/metrics.service';
+import { hashCacheKey } from 'src/common/lib/hash-cache-key';
+import {
+  scoreThenUnique,
+  shardPreference,
+} from 'src/common/elasticsearch/shard-preference';
 
 const isTaxonomyCode = new RegExp(
   /^[a-zA-Z]{1,2}(-\d{1,4}(\.\d{1,4}){0,3})?$/i,
@@ -19,11 +25,14 @@ const isTaxonomyCode = new RegExp(
 export class TaxonomyService {
   private readonly logger: Logger;
 
-  constructor(private readonly elasticsearchService: ElasticsearchService) {
+  constructor(
+    private readonly elasticsearchService: ElasticsearchService,
+    private readonly metrics: MetricsService,
+  ) {
     this.logger = new Logger(TaxonomyService.name);
   }
 
-  async searchTaxonomies(options: {
+  private async searchTaxonomiesInElastic(options: {
     headers: HeadersDto;
     query: TaxonomySearchQueryDto;
   }): Promise<TaxonomySearchResponse> {
@@ -83,13 +92,24 @@ export class TaxonomyService {
           minimum_should_match: 1,
         },
       };
+      queryBuilder.preference = shardPreference(
+        'taxonomies',
+        hashCacheKey({ index: queryBuilder.index, searchQuery, isCode }),
+      );
+      // `id` is mapped unindexed text, so `code.raw` is the only sortable key.
+      // Dagster dedupes codes across ingest chunks but not within one, so a
+      // tie on both is possible; the preference keeps even that one stable.
+      queryBuilder.sort = scoreThenUnique('code.raw');
 
       this.logger.verbose(
         `queryBuilder = ${JSON.stringify(queryBuilder, null, 2)}`,
       );
 
-      const data =
-        await this.elasticsearchService.search<TaxonomyDocument>(queryBuilder);
+      const data = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'taxonomy_search',
+        () => this.elasticsearchService.search<TaxonomyDocument>(queryBuilder),
+      );
 
       return data;
     } catch (err) {
@@ -97,11 +117,11 @@ export class TaxonomyService {
     }
   }
 
-  async searchTaxonomiesV2(options: {
+  async searchTaxonomies(options: {
     headers: HeadersDto;
     query: TaxonomySearchQueryDto;
   }): Promise<TaxonomyResponseDto> {
-    const data = await this.searchTaxonomies(options);
+    const data = await this.searchTaxonomiesInElastic(options);
 
     const response: TaxonomyResponseDto = {
       total:
@@ -143,8 +163,11 @@ export class TaxonomyService {
 
     let data;
     try {
-      data =
-        await this.elasticsearchService.search<TaxonomyDocument>(queryBuilder);
+      data = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'taxonomy_terms_by_codes',
+        () => this.elasticsearchService.search<TaxonomyDocument>(queryBuilder),
+      );
       this.logger.debug(
         `Data for code=${q?.terms}, data=${JSON.stringify(data, null, 2)}`,
       );

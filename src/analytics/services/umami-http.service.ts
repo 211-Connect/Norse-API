@@ -11,7 +11,7 @@ import {
   UmamiSendResponse,
   UmamiWebsite,
 } from '../types/umami';
-import { UmamiAuthService } from './umami-auth.service';
+import { MetricsService } from 'src/metrics/metrics.service';
 
 export interface UmamiFanOutOptions {
   timeoutMs?: number;
@@ -20,12 +20,22 @@ export interface UmamiFanOutOptions {
 @Injectable()
 export class UmamiHttpService {
   private readonly logger = new Logger(UmamiHttpService.name);
+  private readonly apiKey: string;
   constructor(
     private readonly configService: ConfigService,
-    private readonly umamiAuth: UmamiAuthService,
-  ) {}
+    private readonly metrics: MetricsService,
+  ) {
+    const apiKey = this.configService.get<string>('umami.apiKey');
+    if (!apiKey) {
+      throw new HttpException(
+        'Umami is not configured',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    this.apiKey = apiKey;
+  }
 
-  getApiUrl(): string {
+  private getApiUrl(): string {
     const apiUrl = this.configService.get<string>('umami.apiUrl');
     if (!apiUrl) {
       throw new HttpException(
@@ -34,19 +44,6 @@ export class UmamiHttpService {
       );
     }
     return apiUrl;
-  }
-
-  async getToken(): Promise<string> {
-    try {
-      return this.umamiAuth.getToken();
-    } catch (err) {
-      if (err instanceof HttpException) throw err;
-      const detail = err instanceof Error ? err.message : 'Unknown error';
-      throw new HttpException(
-        `Umami authentication failed: ${detail}`,
-        HttpStatus.BAD_GATEWAY,
-      );
-    }
   }
 
   private getUserAgent(): string {
@@ -66,14 +63,21 @@ export class UmamiHttpService {
 
     let res: Response;
     try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'user-Agent': this.getUserAgent(),
-        },
-        body: JSON.stringify(body),
-      });
+      res = await this.metrics.observeDownstream(
+        'umami',
+        context === 'batch' ? 'sendBatch' : 'sendEvent',
+        () =>
+          fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'user-Agent': this.getUserAgent(),
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(ANALYTICS_FETCH_TIMEOUT_MS),
+          }),
+        (res) => (res.ok ? 'ok' : 'error'),
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Network error';
       throw new HttpException(
@@ -120,19 +124,25 @@ export class UmamiHttpService {
     );
   }
 
-  async fetchWebsite(websiteId: string, token: string): Promise<UmamiWebsite> {
+  async fetchWebsite(websiteId: string): Promise<UmamiWebsite> {
     const apiUrl = this.getApiUrl();
     const url = `${apiUrl}/api/websites/${encodeURIComponent(websiteId)}`;
 
     let res: Response;
     try {
-      res = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-        },
-        signal: AbortSignal.timeout(ANALYTICS_FETCH_TIMEOUT_MS),
-      });
+      res = await this.metrics.observeDownstream(
+        'umami',
+        'fetchWebsite',
+        () =>
+          fetch(url, {
+            headers: {
+              Authorization: `Bearer ${this.apiKey}`,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(ANALYTICS_FETCH_TIMEOUT_MS),
+          }),
+        (res) => (res.ok ? 'ok' : 'error'),
+      );
     } catch (err) {
       if (err instanceof Error && err.name === 'TimeoutError') {
         throw new Error(
@@ -156,11 +166,10 @@ export class UmamiHttpService {
     return { id: data?.id ?? websiteId, name: data?.name ?? websiteId };
   }
 
-  async umamiFetch<T = unknown>(
+  private async umamiFetch<T = unknown>(
     websiteId: string,
     endpoint: ALLOWED_ENDPOINT,
     params: Record<string, string | number | undefined>,
-    token: string,
     options: UmamiFanOutOptions = {},
   ): Promise<T> {
     const apiUrl = this.getApiUrl();
@@ -171,13 +180,19 @@ export class UmamiHttpService {
 
     let res: Response;
     try {
-      res = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      res = await this.metrics.observeDownstream(
+        'umami',
+        'fetch',
+        () =>
+          fetch(url, {
+            headers: {
+              Authorization: `Bearer ${this.apiKey}`,
+              Accept: 'application/json',
+            },
+            signal: AbortSignal.timeout(timeoutMs),
+          }),
+        (res) => (res.ok ? 'ok' : 'error'),
+      );
     } catch (err) {
       if (err instanceof Error && err.name === 'TimeoutError') {
         throw new Error(
@@ -201,28 +216,16 @@ export class UmamiHttpService {
     return response as T;
   }
 
-  /**
-   * Issues the same call against N websites in parallel and returns the
-   * raw array of responses, ready to feed to `aggregateByEndpoint`.
-   *
-   * Any single failure rejects the whole call with `502 Bad Gateway` so the
-   * caller surfaces a single deterministic error to Norse. We deliberately
-   * do **not** soft-fail individual websites here — analytics responses
-   * are merged numerically and partial data would silently understate the
-   * totals.
-   */
   async fanOut<T = unknown>(
     websiteIds: string[],
     endpoint: ALLOWED_ENDPOINT,
     params: Record<string, string | number | undefined>,
     options: UmamiFanOutOptions = {},
   ): Promise<T[]> {
-    const token = await this.getToken();
-
     try {
       return await Promise.all(
         websiteIds.map((websiteId) =>
-          this.umamiFetch<T>(websiteId, endpoint, params, token, options),
+          this.umamiFetch<T>(websiteId, endpoint, params, options),
         ),
       );
     } catch (err) {

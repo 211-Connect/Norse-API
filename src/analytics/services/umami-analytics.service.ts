@@ -5,17 +5,11 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 
 import { aggregateByEndpoint } from '../internal/aggregators';
-import {
-  parseMetrics,
-  sumEventTotals,
-  toMetricEntries,
-} from '../internal/parsers';
+import { sumEventTotals, toMetricEntries } from '../internal/parsers';
 import { timeWindow } from '../internal/period';
 import { UmamiEvent } from '../internal/umami-events';
-import { isSearchQueryType } from '../internal/search-query-type';
 import { UmamiHttpService } from './umami-http.service';
 import { AnalyticsCacheService } from './analytics-cache.service';
 import { ResourceService } from '../../resource/resource.service';
@@ -35,7 +29,6 @@ import type {
   EventValuesResponse,
   HeatmapPoint,
   LanguageSwitch,
-  MetricsExpandedEntry,
   PageviewEntry,
   PaginatedSessions,
   ResourceByEntry,
@@ -48,27 +41,26 @@ import type {
   UmamiEventDataValue,
   UmamiEventDataPivotResponse,
   UmamiEventDataPivotRow,
+  UmamiBreakdownRow,
   UmamiEventPayload,
   UmamiSendResponse,
-  UmamiSession,
   UmamiSessionResponse,
   ZeroResultQuery,
   ReverseGeocodeOutput,
 } from '../types';
 
-const SEARCH_RESOURCE_PREFIX = '/search/';
+type SearchEventName = 'search_text' | 'search_taxonomy' | 'search_hybrid';
+
+const SEARCH_EVENT_NAMES: readonly SearchEventName[] = [
+  'search_text',
+  'search_taxonomy',
+  'search_hybrid',
+];
 
 function toSortedEntries(map: Map<string, number>): SearchHits[] {
   return Array.from(map, ([x, y]) => ({ query: x, hits: y })).sort(
     (a, b) => b.hits - a.hits,
   );
-}
-
-function extractResourceId(path: string): string | null {
-  const idx = path.indexOf(SEARCH_RESOURCE_PREFIX);
-  if (idx === -1) return null;
-  const id = path.slice(idx + SEARCH_RESOURCE_PREFIX.length);
-  return id.length > 0 ? id : null;
 }
 
 function resolveTimeWindow(start: string, end: string): TimeWindow {
@@ -116,16 +108,7 @@ export class UmamiAnalyticsService {
     private readonly resourceService: ResourceService,
     private readonly analyticsCacheService: AnalyticsCacheService,
     private readonly geocodingService: GeocodingService,
-    private readonly configService: ConfigService,
   ) {}
-
-  private hasTrailingSlashConvention(tenantId: string): boolean {
-    const trailingSlashTenants = this.configService.get<string[]>(
-      'analytics.trailingSlashTenants',
-      [],
-    );
-    return trailingSlashTenants.includes(tenantId);
-  }
 
   async getStats(input: AnalyticsInput): Promise<Stats> {
     const { startMs, endMs } = resolveTimeWindow(input.start, input.end);
@@ -183,57 +166,34 @@ export class UmamiAnalyticsService {
       startMs,
       endMs,
       async () => {
-        const [pathRes, queryRes, eventsRes] = await Promise.all([
-          this.umamiHttpService.fanOut<MetricsExpandedEntry[]>(
-            input.websiteIds,
-            'metrics/expanded',
-            { startAt: startMs, endAt: endMs, type: 'path' },
-          ),
-          this.umamiHttpService.fanOut<MetricsExpandedEntry[]>(
-            input.websiteIds,
-            'metrics/expanded',
-            { startAt: startMs, endAt: endMs, type: 'query' },
-          ),
-          this.umamiHttpService.fanOut<{ x: string; y: number }[]>(
-            input.websiteIds,
-            'events/series',
-            { startAt: startMs, endAt: endMs, timezone: input.timezone },
-          ),
-        ]);
+        const eventsRes = await this.umamiHttpService.fanOut<
+          { x: string; y: number }[]
+        >(input.websiteIds, 'events/series', {
+          startAt: startMs,
+          endAt: endMs,
+          timezone: input.timezone,
+        });
 
-        const pathMetrics = aggregateByEndpoint<MetricsExpandedEntry[]>(
-          'metrics/expanded',
-          pathRes,
-        );
-        const queryMetrics = aggregateByEndpoint<MetricsExpandedEntry[]>(
-          'metrics/expanded',
-          queryRes,
-        );
         const events = aggregateByEndpoint<{ x: string; y: number }[]>(
           'events/series',
           eventsRes,
         );
 
         const eventTotals = sumEventTotals(events);
-        const hasTrailingSlash = this.hasTrailingSlashConvention(
-          input.tenantId,
-        );
-        const { searchCount, resourceMetrics } = parseMetrics(
-          pathMetrics,
-          queryMetrics,
-          hasTrailingSlash,
-        );
 
-        const sumY = (entries: { y: number }[]) =>
-          entries.reduce((sum, e) => sum + (Number(e?.y) || 0), 0);
+        const searches = SEARCH_EVENT_NAMES.reduce(
+          (sum, eventName) => sum + (eventTotals[eventName] ?? 0),
+          0,
+        );
 
         return {
-          searches: searchCount,
-          resourceViews: sumY(resourceMetrics),
+          searches,
+          resourceViews: eventTotals[UmamiEvent.ResourceViewed] ?? 0,
           zeroResults: eventTotals[UmamiEvent.SearchZeroResults] ?? 0,
           directions: eventTotals[UmamiEvent.DirectionClick] ?? 0,
           phoneCalls: eventTotals[UmamiEvent.PhoneClick] ?? 0,
           websiteClicks: eventTotals[UmamiEvent.WebsiteClick] ?? 0,
+          smsClicks: eventTotals[UmamiEvent.SmsClick] ?? 0,
           widgetSearches: eventTotals[UmamiEvent.WidgetSearch] ?? 0,
           calloutClicks: eventTotals[UmamiEvent.CalloutClick] ?? 0,
           languageSwitches: eventTotals[UmamiEvent.LanguageSwitch] ?? 0,
@@ -257,47 +217,57 @@ export class UmamiAnalyticsService {
       startMs,
       endMs,
       async () => {
-        const pathRes = await this.umamiHttpService.fanOut<
-          MetricsExpandedEntry[]
-        >(input.websiteIds, 'metrics/expanded', {
-          startAt: startMs,
-          endAt: endMs,
-          type: 'path',
-        });
-
-        const pathMetrics = aggregateByEndpoint<MetricsExpandedEntry[]>(
-          'metrics/expanded',
-          pathRes,
+        const eventRows = await this.fetchAllPivotRows(
+          input.websiteIds,
+          startMs,
+          endMs,
+          UmamiEvent.ResourceViewed,
         );
+        const metricsByResourceId = new Map<
+          string,
+          { title: string | undefined; views: number }
+        >();
 
-        const hasTrailingSlash = this.hasTrailingSlashConvention(
-          input.tenantId,
-        );
-        const { resourceMetrics } = parseMetrics(
-          pathMetrics,
-          [],
-          hasTrailingSlash,
-        );
-        const resourceIdsViewMap = resourceMetrics
-          .map((row) => ({ id: extractResourceId(row.x), views: row.y }))
-          .filter((id): id is { id: string; views: number } => id.id !== null);
+        for (const row of eventRows) {
+          const resourceId = this.getPivotPropertyValue(
+            row,
+            'resourceId',
+          )?.trim();
+          if (!resourceId) continue;
 
-        if (resourceIdsViewMap.length === 0) {
+          const resourceTitle =
+            this.getPivotPropertyValue(row, 'resourceTitle')?.trim() ||
+            undefined;
+          const metric = metricsByResourceId.get(resourceId);
+          if (metric) {
+            metric.views++;
+            metric.title ??= resourceTitle;
+          } else {
+            metricsByResourceId.set(resourceId, {
+              title: resourceTitle,
+              views: 1,
+            });
+          }
+        }
+
+        if (metricsByResourceId.size === 0) {
           return [];
         }
 
-        const resourceIds = resourceIdsViewMap.map((item) => item.id);
-        const resourceTitles =
-          await this.resourceService.findTitlesByIds(resourceIds);
-
+        const fallbackIds = Array.from(metricsByResourceId)
+          .filter(([, metric]) => !metric.title)
+          .map(([id]) => id);
+        const fallbackTitles = fallbackIds.length
+          ? await this.resourceService.findTitlesByIds(fallbackIds)
+          : [];
         const titleMap = new Map(
-          resourceTitles.map((item) => [item.id, item.displayName]),
+          fallbackTitles.map((item) => [item.id, item.displayName]),
         );
 
-        return resourceIdsViewMap.map((item) => ({
-          title: titleMap.get(item.id) ?? item.id,
-          views: item.views,
-        }));
+        return Array.from(metricsByResourceId, ([id, metric]) => ({
+          title: metric.title ?? titleMap.get(id) ?? id,
+          views: metric.views,
+        })).sort((a, b) => b.views - a.views);
       },
     );
   }
@@ -311,40 +281,43 @@ export class UmamiAnalyticsService {
       startMs,
       endMs,
       async () => {
-        const queryRes = await this.umamiHttpService.fanOut<
-          MetricsExpandedEntry[]
-        >(input.websiteIds, 'metrics/expanded', {
-          startAt: startMs,
-          endAt: endMs,
-          type: 'query',
-        });
+        const eventValues: Array<[SearchEventName, UmamiEventDataValue[][]]> =
+          [];
 
-        const queryMetrics = aggregateByEndpoint<MetricsExpandedEntry[]>(
-          'metrics/expanded',
-          queryRes,
-        );
+        for (const eventName of SEARCH_EVENT_NAMES) {
+          const websiteValues = await this.umamiHttpService.fanOut<
+            UmamiEventDataValue[]
+          >(input.websiteIds, 'event-data/values', {
+            startAt: startMs,
+            endAt: endMs,
+            event: eventName,
+            propertyName: 'queryLabel',
+          });
+          eventValues.push([eventName, websiteValues]);
+        }
 
-        const labelByTypeMaps: Record<SearchQueryType, Map<string, number>> = {
-          text: new Map<string, number>(),
-          taxonomy: new Map<string, number>(),
-          hybrid: new Map<string, number>(),
+        const totalsByEvent: Record<SearchEventName, Map<string, number>> = {
+          search_text: new Map(),
+          search_taxonomy: new Map(),
+          search_hybrid: new Map(),
         };
-
-        for (const queryMetric of queryMetrics) {
-          const params = new URLSearchParams(queryMetric.name);
-          const label = params.get('query_label');
-          if (label === null) continue;
-          const rawType = params.get('query_type');
-          if (!isSearchQueryType(rawType)) continue;
-          const hits = Number(queryMetric.pageviews) || 0;
-          const bucket = labelByTypeMaps[rawType];
-          bucket.set(label, (bucket.get(label) ?? 0) + hits);
+        for (const [eventName, websiteValues] of eventValues) {
+          const totals = totalsByEvent[eventName];
+          for (const values of websiteValues) {
+            for (const { value, total } of values ?? []) {
+              if (!value) continue;
+              totals.set(
+                value,
+                (totals.get(value) ?? 0) + (Number(total) || 0),
+              );
+            }
+          }
         }
 
         return {
-          text: toSortedEntries(labelByTypeMaps.text),
-          taxonomy: toSortedEntries(labelByTypeMaps.taxonomy),
-          hybrid: toSortedEntries(labelByTypeMaps.hybrid),
+          text: toSortedEntries(totalsByEvent.search_text),
+          taxonomy: toSortedEntries(totalsByEvent.search_taxonomy),
+          hybrid: toSortedEntries(totalsByEvent.search_hybrid),
         };
       },
     );
@@ -499,14 +472,15 @@ export class UmamiAnalyticsService {
       startMs,
       endMs,
       async () => {
-        const eventTypeByName: Record<string, 'text' | 'taxonomy'> = {
+        const eventTypeByName: Record<SearchEventName, SearchQueryType> = {
           search_text: 'text',
           search_taxonomy: 'taxonomy',
+          search_hybrid: 'hybrid',
         };
 
         const taggedRows: Array<{
           row: UmamiEventDataPivotRow;
-          queryType: 'text' | 'taxonomy';
+          queryType: SearchQueryType;
         }> = [];
 
         for (const [eventName, queryType] of Object.entries(eventTypeByName)) {
@@ -551,21 +525,32 @@ export class UmamiAnalyticsService {
       startMs,
       endMs,
       async () => {
-        const sessions = await this.fetchAllSessions(
-          input.websiteIds,
-          startMs,
-          endMs,
+        const breakdownRes = await this.umamiHttpService.fanOut<
+          UmamiBreakdownRow[]
+        >(input.websiteIds, 'breakdown', {
+          startAt: startMs,
+          endAt: endMs,
+          fields: JSON.stringify(['city', 'region', 'country']),
+        });
+        const breakdownRows = aggregateByEndpoint<UmamiBreakdownRow[]>(
+          'breakdown',
+          breakdownRes,
         );
 
-        const addressBySession: Array<{
+        const addressByLocation: Array<{
           address: string;
           visits: number;
         }> = [];
 
-        for (const session of sessions) {
-          const city = session.city?.trim();
-          const region = session.region?.trim();
-          const country = session.country?.trim();
+        for (const {
+          city: cityValue,
+          region: regionValue,
+          country: countryValue,
+          visits,
+        } of breakdownRows) {
+          const city = cityValue?.trim();
+          const region = regionValue?.trim();
+          const country = countryValue?.trim();
 
           if (!city && !region) continue;
 
@@ -573,14 +558,14 @@ export class UmamiAnalyticsService {
             ? [city, region, country].filter(Boolean).join(', ')
             : [region, country].filter(Boolean).join(', ');
 
-          addressBySession.push({
+          addressByLocation.push({
             address,
-            visits: Number(session.visits) || 0,
+            visits: Number(visits) || 0,
           });
         }
 
         const uniqueAddresses = [
-          ...new Set(addressBySession.map((s) => s.address)),
+          ...new Set(addressByLocation.map((s) => s.address)),
         ];
 
         const coordsByAddress = new Map<
@@ -601,7 +586,7 @@ export class UmamiAnalyticsService {
 
         const binMap = new Map<string, HeatmapPoint>();
 
-        for (const { address, visits } of addressBySession) {
+        for (const { address, visits } of addressByLocation) {
           const coords = coordsByAddress.get(address);
           if (!coords) continue;
 
@@ -620,6 +605,8 @@ export class UmamiAnalyticsService {
 
         return Array.from(binMap.values()).sort((a, b) => b.weight - a.weight);
       },
+      undefined,
+      'breakdown',
     );
   }
 
@@ -632,10 +619,9 @@ export class UmamiAnalyticsService {
       startMs,
       endMs,
       async () => {
-        const searchEvents = ['search_text', 'search_taxonomy'];
         const allRows: UmamiEventDataPivotRow[] = [];
 
-        for (const eventName of searchEvents) {
+        for (const eventName of SEARCH_EVENT_NAMES) {
           const rows = await this.fetchAllPivotRows(
             input.websiteIds,
             startMs,
@@ -811,45 +797,6 @@ export class UmamiAnalyticsService {
     );
   }
 
-  private async fetchAllSessions(
-    websiteIds: string[],
-    startMs: number,
-    endMs: number,
-  ): Promise<UmamiSession[]> {
-    const pageSize = 1000;
-    const maxPages = 100;
-    const sessions: UmamiSession[] = [];
-    let page = 1;
-
-    while (page <= maxPages) {
-      const responses =
-        await this.umamiHttpService.fanOut<UmamiSessionResponse>(
-          websiteIds,
-          'sessions',
-          { startAt: startMs, endAt: endMs, page, pageSize },
-        );
-
-      const aggregated = aggregateByEndpoint<UmamiSessionResponse>(
-        'sessions',
-        responses,
-      );
-
-      const data = aggregated?.data ?? [];
-      if (data.length === 0) break;
-
-      sessions.push(...data);
-      page++;
-    }
-
-    if (page > maxPages) {
-      this.logger.warn(
-        `Heatmap session pagination hit the ${maxPages}-page safety cap; results may be incomplete`,
-      );
-    }
-
-    return sessions;
-  }
-
   private async forwardGeocodeAddress(
     address: string,
   ): Promise<{ lng: number; lat: number } | null> {
@@ -917,7 +864,6 @@ export class UmamiAnalyticsService {
       if (aggregated?.data) {
         rows.push(...aggregated.data);
       }
-
       if (page === 1) {
         totalPages = Math.max(
           1,
@@ -941,7 +887,7 @@ export class UmamiAnalyticsService {
 
   private async toExportRow(
     row: UmamiEventDataPivotRow,
-    queryType: 'text' | 'taxonomy',
+    queryType: SearchQueryType,
   ): Promise<SearchEventExportRow | null> {
     try {
       const queryLabel = this.getPivotPropertyValue(row, 'queryLabel');
@@ -952,16 +898,31 @@ export class UmamiAnalyticsService {
 
       const userCoords = this.getPivotPropertyValue(row, 'userCoordinates');
       const searchCoords = this.getPivotPropertyValue(row, 'searchCoordinates');
+      const searchCity = this.getPivotPropertyValue(row, 'searchCity');
+      const searchZipCode = this.getPivotPropertyValue(row, 'searchZipCode');
+      const searchCounty = this.getPivotPropertyValue(row, 'searchCounty');
+      const userCity = this.getPivotPropertyValue(row, 'userCity');
+      const userZipCode = this.getPivotPropertyValue(row, 'userZipCode');
+      const userCounty = this.getPivotPropertyValue(row, 'userCounty');
+      const rawSessionId = this.getPivotPropertyValue(row, 'session_id');
+      const rawReferralSource = this.getPivotPropertyValue(row, 'utm_source');
 
-      const rawUserId = this.getPivotPropertyValue(row, 'userId');
-      const rawSessionId = this.getPivotPropertyValue(row, 'sessionId');
+      const needsSearchGeocode =
+        !searchCity?.trim() || !searchZipCode?.trim() || !searchCounty?.trim();
+      const needsUserGeocode =
+        !userCity?.trim() || !userZipCode?.trim() || !userCounty?.trim();
 
-      const searchResult: ReverseGeocodeOutput | null = searchCoords
-        ? await this.reverseGeocode(searchCoords, row.eventId)
-        : null;
-      const userResult: ReverseGeocodeOutput | null = userCoords
-        ? await this.reverseGeocode(userCoords, row.eventId)
-        : null;
+      const searchResult: ReverseGeocodeOutput | null =
+        searchCoords && needsSearchGeocode
+          ? await this.reverseGeocode(searchCoords, row.eventId)
+          : null;
+      const userResult: ReverseGeocodeOutput | null =
+        userCoords && needsUserGeocode
+          ? await this.reverseGeocode(userCoords, row.eventId)
+          : null;
+
+      const searchCoordinateValues = searchCoords?.split(',').map(Number);
+      const userCoordinateValues = userCoords?.split(',').map(Number);
 
       const timestamp = new Date(row.createdAt).toISOString();
 
@@ -969,16 +930,34 @@ export class UmamiAnalyticsService {
         timestamp,
         queryLabel,
         queryType,
-        userId: rawUserId ?? null,
         sessionId: rawSessionId ?? null,
-        searchZipCode: searchResult?.zipCode ?? null,
-        searchCity: searchResult?.city ?? null,
-        searchLatitude: searchResult?.latitude ?? null,
-        searchLongitude: searchResult?.longitude ?? null,
-        userZipCode: userResult?.zipCode ?? null,
-        userCity: userResult?.city ?? null,
-        userLatitude: userResult?.latitude ?? null,
-        userLongitude: userResult?.longitude ?? null,
+        searchZipCode: searchZipCode?.trim() || searchResult?.zipCode || null,
+        searchCity: searchCity?.trim() || searchResult?.city || null,
+        searchCounty: searchCounty?.trim() || searchResult?.county || null,
+        searchLatitude:
+          searchCoordinateValues?.length === 2 &&
+          Number.isFinite(searchCoordinateValues[1])
+            ? searchCoordinateValues[1]
+            : (searchResult?.latitude ?? null),
+        searchLongitude:
+          searchCoordinateValues?.length === 2 &&
+          Number.isFinite(searchCoordinateValues[0])
+            ? searchCoordinateValues[0]
+            : (searchResult?.longitude ?? null),
+        userZipCode: userZipCode?.trim() || userResult?.zipCode || null,
+        userCity: userCity?.trim() || userResult?.city || null,
+        userCounty: userCounty?.trim() || userResult?.county || null,
+        userLatitude:
+          userCoordinateValues?.length === 2 &&
+          Number.isFinite(userCoordinateValues[1])
+            ? userCoordinateValues[1]
+            : (userResult?.latitude ?? null),
+        userLongitude:
+          userCoordinateValues?.length === 2 &&
+          Number.isFinite(userCoordinateValues[0])
+            ? userCoordinateValues[0]
+            : (userResult?.longitude ?? null),
+        referralSource: rawReferralSource ?? null,
       };
     } catch (error) {
       this.logger.error(
@@ -1015,12 +994,15 @@ export class UmamiAnalyticsService {
         provider: GeocodingProvider.OPENCAGE,
       });
 
-      if (results && results.length > 0 && results[0].postcode) {
+      const result = results?.[0];
+
+      if (result) {
         return {
           latitude: lat,
           longitude: lng,
-          zipCode: results[0].postcode,
-          city: results[0].place || '',
+          zipCode: result.postcode ?? '',
+          city: result.place ?? '',
+          county: result.district ?? '',
         };
       }
 

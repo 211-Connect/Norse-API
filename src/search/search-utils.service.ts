@@ -14,9 +14,43 @@ import {
   RawResourceDocument,
   ShardsInfo,
 } from './types';
-import { FacetConfig } from '../cms-config/types';
+import { FacetConfig, PinnedResourcesMode } from '../cms-config/types';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { QueryType } from './search.service';
+import { REGION_GEOMETRY_PATH, REGIONS_INDEX } from 'src/region/internal';
+import { AreaFilter } from './internal/area/area-match';
+
+/**
+ * Sortable field names per index. The two indices are built by separate
+ * pipelines: `.raw` is a plain keyword, `.lc` a lowercase-normalized one, so
+ * hybrid orders names case-insensitively and standard does not.
+ */
+export interface SortFieldNames {
+  id: string;
+  name: string;
+  organizationName: string;
+}
+
+export type RelevanceMeaning = 'score' | 'proximity';
+
+/**
+ * How ticked values of one facet combine. 'and': every value must match (v1,
+ * v1 hybrid). 'or-within-facet': any value matches, different facets still
+ * AND (v2 search, decision 1A).
+ */
+export type FacetFilterMode = 'and' | 'or-within-facet';
+
+export const STANDARD_SORT_FIELDS: SortFieldNames = {
+  id: 'service_at_location_id.raw',
+  name: 'name.raw',
+  organizationName: 'organization.name.raw',
+};
+
+export const HYBRID_SORT_FIELDS: SortFieldNames = {
+  id: 'service_at_location_id',
+  name: 'name.lc',
+  organizationName: 'organization.name.lc',
+};
 
 export class SearchUtilsService {
   static readonly FIELDS_TO_QUERY: string[] = [
@@ -37,6 +71,18 @@ export class SearchUtilsService {
     'organization.summary',
   ];
 
+  /**
+   * organization.name is handled exclusively via the name tier (phrase/exact/
+   * prefix on .clean/.lc). organization.description is mission-statement prose
+   * that matches unrelated need tokens. Both are excluded from the recall
+   * fallback so they don't leak noise at token level. Shared by the v2 recall
+   * clause and the word-rarity document count, so the two cannot drift.
+   */
+  static readonly GENERAL_RECALL_FIELDS: string[] =
+    SearchUtilsService.FIELDS_TO_QUERY.filter(
+      (f) => f !== 'organization.name' && f !== 'organization.description',
+    );
+
   static readonly NESTED_FIELDS_TO_QUERY: string[] = [
     'taxonomies.name',
     'taxonomies.description',
@@ -54,8 +100,18 @@ export class SearchUtilsService {
     age: number | undefined,
     geoType: string | undefined,
     geometry: SearchResourcesBodyDto['geometry'],
+    organizationId?: string,
+    area?: AreaFilter,
+    facetMode: FacetFilterMode = 'and',
   ): QueryDslQueryContainer[] {
     const filters: QueryDslQueryContainer[] = [];
+
+    // Scope to a single organization by its stable id. Composes with every
+    // query_type (standard + hybrid both build their filters here) and with
+    // facet/geo/age filters, unlike an exclusive query_type would.
+    if (organizationId) {
+      filters.push({ term: { 'organization.id': organizationId } });
+    }
 
     for (const [key, value] of Object.entries(facets || {})) {
       const localeField = `${SearchUtilsService.FACETS_FIELD_PREFIX}${key}.keyword`;
@@ -63,15 +119,30 @@ export class SearchUtilsService {
 
       const values = Array.isArray(value) ? value : [value];
 
+      // Each value matches the locale field or the English field.
+      const valueTerms = (item: string): QueryDslQueryContainer[] => [
+        { term: { [localeField]: item } },
+        { term: { [enField]: item } },
+      ];
+
+      if (facetMode === 'or-within-facet') {
+        // One clause per facet: any ticked value matches (OR inside a facet).
+        // Clauses of different facets are still all required (AND across facets).
+        if (values.length > 0) {
+          filters.push({
+            bool: {
+              should: values.flatMap(valueTerms),
+              minimum_should_match: 1,
+            },
+          });
+        }
+        continue;
+      }
+
+      // One clause per value: every ticked value must match (AND).
       for (const item of values) {
         filters.push({
-          bool: {
-            should: [
-              { term: { [localeField]: item } },
-              { term: { [enField]: item } },
-            ],
-            minimum_should_match: 1,
-          },
+          bool: { should: valueTerms(item), minimum_should_match: 1 },
         });
       }
     }
@@ -111,6 +182,12 @@ export class SearchUtilsService {
       });
     }
 
+    // An area search replaces every point/boundary rule below.
+    if (area?.regionIds.length) {
+      filters.push(SearchUtilsService.buildRegionFilter(area));
+      return filters;
+    }
+
     if (geoType === 'boundary') {
       if (!geometry) {
         throw new BadRequestException(
@@ -133,19 +210,44 @@ export class SearchUtilsService {
     if (coords) {
       const [lon, lat] = coords.map(Number);
 
-      filters.push({
-        geo_shape: {
-          service_area: {
-            shape: {
-              type: 'point',
-              coordinates: [lon, lat],
+      // proximity opts out of service_area containment; radius filter only.
+      if (geoType !== 'proximity') {
+        filters.push({
+          geo_shape: {
+            service_area: {
+              shape: {
+                type: 'point',
+                coordinates: [lon, lat],
+              },
+              relation: 'contains',
             },
-            relation: 'contains',
           },
-        },
-      });
+        });
+      }
 
       if (distance > 0) {
+        // A listing with no map point can't be measured against the radius.
+        // Default mode already requires its service area to contain the search
+        // point (above), so it passes here. Proximity mode skips that test, so
+        // the point-less branch carries it itself; otherwise a point-less
+        // listing from anywhere in the tenant matched every proximity search
+        // (ISS-2755).
+        const lackingCoordinates: QueryDslQueryContainer = {
+          bool: {
+            must_not: { exists: { field: 'location.point' } },
+            ...(geoType === 'proximity' && {
+              filter: {
+                geo_shape: {
+                  service_area: {
+                    shape: { type: 'point', coordinates: [lon, lat] },
+                    relation: 'contains',
+                  },
+                },
+              },
+            }),
+          },
+        };
+
         filters.push({
           bool: {
             should: [
@@ -162,11 +264,7 @@ export class SearchUtilsService {
                   ],
                 },
               },
-              {
-                bool: {
-                  must_not: { exists: { field: 'location.point' } },
-                },
-              },
+              lackingCoordinates,
             ],
           },
         });
@@ -176,7 +274,68 @@ export class SearchUtilsService {
     return filters;
   }
 
-  private static getGeoDistanceSort(coords: number[]): SortCombinations {
+  /**
+   * Matches resources in any of the Regions — see docs/area-search.md:
+   *
+   * - its `service_area` overlaps a Region, or its location is inside one;
+   * - with `area.distance` > 0, also its location (`radiusMatch: located`) or
+   *   its `service_area` (`serving`) inside a Region grown by that many miles;
+   * - resources with neither a location nor a service_area, as
+   *   `area.unlocated` says.
+   *
+   * ES reads each outline from the `regions` index by id (`indexed_shape`).
+   * The grown outlines are sent inline: `SearchService` loaded them, cached by
+   * Region and miles. A Region whose grown outline could not be built is
+   * searched as its outline only.
+   */
+  static buildRegionFilter(area: AreaFilter): QueryDslQueryContainer {
+    const inRegions = (field: 'location.point' | 'service_area') =>
+      area.regionIds.map((id): QueryDslQueryContainer => ({
+        geo_shape: {
+          [field]: {
+            indexed_shape: {
+              index: REGIONS_INDEX,
+              id,
+              path: REGION_GEOMETRY_PATH,
+            },
+            relation: 'intersects',
+          },
+        },
+      }));
+    const hasLocation = { exists: { field: 'location.point' } };
+    const hasServiceArea = { exists: { field: 'service_area' } };
+
+    const should: QueryDslQueryContainer[] = [
+      ...inRegions('location.point'),
+      ...inRegions('service_area'),
+    ];
+
+    if (area.distance > 0) {
+      const field =
+        area.radiusMatch === 'serving' ? 'service_area' : 'location.point';
+      for (const shape of area.reach ?? []) {
+        if (!shape) continue;
+        should.push({
+          geo_shape: { [field]: { shape, relation: 'intersects' } },
+        });
+      }
+    }
+
+    if (area.unlocated !== 'none') {
+      should.push({
+        bool: {
+          must_not: [hasLocation, hasServiceArea],
+          ...(area.unlocated === 'virtual' && {
+            filter: [{ term: { 'location.physical_address.type': 'virtual' } }],
+          }),
+        },
+      });
+    }
+
+    return { bool: { should, minimum_should_match: 1 } };
+  }
+
+  static getGeoDistanceSort(coords: number[]): SortCombinations {
     const [lon, lat] = coords;
     return {
       _geo_distance: {
@@ -189,44 +348,82 @@ export class SearchUtilsService {
   }
 
   /**
-   * Build the sort clause for standard (non-hybrid) search.
-   * Priority descending is the primary sort; geo-distance is secondary when
-   * coordinates are provided.
+   * Sort clause: leading tiers, then the requested ordering, then a unique
+   * tiebreaker. Dropping either of the last two leaves ties resolved by Lucene
+   * doc order, which is unstable between identical requests (regression
+   * 6304ee1).
    */
+  static buildSortClause(options: {
+    fields: SortFieldNames;
+    sortOption: SearchResourcesQueryDto['sort'];
+    coords: number[] | undefined;
+    leadingTiers?: SortCombinations[];
+    relevanceMeans?: RelevanceMeaning;
+  }): Sort {
+    const {
+      fields,
+      sortOption,
+      coords,
+      leadingTiers = [],
+      relevanceMeans = 'score',
+    } = options;
+
+    const asc = (field: string): SortCombinations => ({
+      [field]: { order: 'asc' },
+    });
+
+    const relevanceTiers = (): SortCombinations[] => {
+      if (relevanceMeans === 'proximity') {
+        return coords ? [this.getGeoDistanceSort(coords)] : [];
+      }
+
+      return ['_score'];
+    };
+
+    const orderingTiers = (): SortCombinations[] => {
+      switch (sortOption) {
+        case 'distance':
+          // No coords: fall back to relevance, not the name sort below (ISS-1367).
+          return coords ? [this.getGeoDistanceSort(coords)] : ['_score'];
+
+        case 'name':
+          return [asc(fields.name)];
+
+        case 'organization':
+          return [asc(fields.organizationName), asc(fields.name)];
+
+        case 'relevance':
+        default:
+          return relevanceTiers();
+      }
+    };
+
+    return [...leadingTiers, ...orderingTiers(), asc(fields.id)];
+  }
+
+  static resolvePinnedResourcesMode(
+    searchConfig: { pinned_resources_mode?: PinnedResourcesMode } | undefined,
+  ): PinnedResourcesMode {
+    const mode = searchConfig?.pinned_resources_mode;
+    const validModes: PinnedResourcesMode[] = ['ignore', 'boost', 'top'];
+    return validModes.includes(mode) ? mode : 'boost';
+  }
+
   static buildSort(
     coords: number[] | undefined,
     sortOption: SearchResourcesQueryDto['sort'],
     queryType: QueryType,
+    pinnedMode?: PinnedResourcesMode,
   ): Sort {
-    const prioritySort: SortCombinations = { priority: 'desc' };
-
-    switch (sortOption) {
-      case 'distance':
-        if (coords) {
-          return [prioritySort, this.getGeoDistanceSort(coords)];
-        }
-
-      case 'name':
-        return [prioritySort, { 'name.raw': { order: 'asc' } }];
-
-      case 'organization':
-        return [
-          prioritySort,
-          { 'organization.name.raw': { order: 'asc' } },
-          { 'name.raw': { order: 'asc' } },
-        ];
-
-      case 'relevance':
-      default:
-        if (queryType === 'taxonomy') {
-          return [
-            prioritySort,
-            { 'service_at_location_id.raw': { order: 'asc' } },
-          ];
-        }
-
-        return [prioritySort];
-    }
+    return this.buildSortClause({
+      fields: STANDARD_SORT_FIELDS,
+      sortOption,
+      coords,
+      leadingTiers: pinnedMode === 'ignore' ? [] : [{ priority: 'desc' }],
+      // Taxonomy matching is binary, so `_score` carries no signal; nearest
+      // first is what relevance means there.
+      relevanceMeans: queryType === 'taxonomy' ? 'proximity' : 'score',
+    });
   }
 
   static haversineDistanceMiles(
@@ -256,6 +453,10 @@ export class SearchUtilsService {
     point: LocationPointInput,
   ): { lat: number; lon: number } | null {
     if (!point) return null;
+
+    if (typeof point === 'object' && 'coordinates' in point) {
+      return SearchUtilsService.parseLocationPoint(point.coordinates);
+    }
 
     if (typeof point === 'object' && !Array.isArray(point)) {
       const lat = Number(point.lat);

@@ -1,4 +1,6 @@
+import { RegionReachService, RegionService } from 'src/region/internal';
 import { Test, TestingModule } from '@nestjs/testing';
+import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { SearchService } from './search.service';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
@@ -8,6 +10,7 @@ import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
 import { HybridSearchService } from './hybrid-search.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
+import { MetricsService } from 'src/metrics/metrics.service';
 
 describe('SearchService Logic', () => {
   let service: SearchService;
@@ -24,6 +27,7 @@ describe('SearchService Logic', () => {
 
   const mockTenantConfigService = {
     getFacets: jest.fn().mockResolvedValue([]),
+    getSearchConfig: jest.fn().mockResolvedValue({}),
   };
 
   const mockOrchestrationConfigService = {
@@ -65,6 +69,19 @@ describe('SearchService Logic', () => {
             getOrSet: jest.fn((_key, factory) => factory()),
           },
         },
+        {
+          provide: MetricsService,
+          useValue: createMetricsServiceMock(),
+        },
+        {
+          // Area searches (`region`) are covered in search.service.area.spec.ts.
+          provide: RegionService,
+          useValue: { getSummaries: jest.fn(async () => []) },
+        },
+        {
+          provide: RegionReachService,
+          useValue: { reach: jest.fn(async () => null) },
+        },
       ],
     }).compile();
 
@@ -88,6 +105,80 @@ describe('SearchService Logic', () => {
     query_type: 'text',
     sort: 'relevance',
   };
+
+  // ISS-2755: proximity mode must require a result with no map point to have a
+  // service area containing the search point, on every keyword search path.
+  // The branch is found anywhere in the request, so the test doesn't depend on
+  // how each query type nests its filters.
+  describe('proximity rule for results with no map point (ISS-2755)', () => {
+    const COORDS = [-74.89, 44.93];
+
+    const findLackingCoordinatesBranch = (node: unknown): any => {
+      if (node === null || typeof node !== 'object') return undefined;
+      const bool = (node as any).bool;
+      if (bool?.must_not?.exists?.field === 'location.point') return node;
+      for (const child of Object.values(node as object)) {
+        const found = findLackingCoordinatesBranch(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    const expectServiceAreaRequired = (request: unknown) => {
+      expect(findLackingCoordinatesBranch(request)).toEqual({
+        bool: {
+          must_not: { exists: { field: 'location.point' } },
+          filter: {
+            geo_shape: {
+              service_area: {
+                shape: { type: 'point', coordinates: COORDS },
+                relation: 'contains',
+              },
+            },
+          },
+        },
+      });
+    };
+
+    const proximity = (overrides: Partial<SearchResourcesQueryDto>) =>
+      ({
+        ...baseQuery,
+        coords: COORDS,
+        distance: 25,
+        geo_type: 'proximity',
+        ...overrides,
+      }) as SearchResourcesQueryDto;
+
+    it.each<[string, Partial<SearchResourcesQueryDto>]>([
+      ['text (keyword)', { query: 'counseling', query_type: 'text' }],
+      ['text, empty (match_all)', { query: '', query_type: 'text' }],
+      ['taxonomy', { query: 'BM-1400', query_type: 'taxonomy' }],
+      [
+        'taxonomy, complex query',
+        {
+          query: { OR: ['BM-1400', { AND: ['BH-1800', 'BV-8900'] }] } as any,
+          query_type: 'taxonomy',
+        },
+      ],
+      ['more_like_this', { query: 'counseling', query_type: 'more_like_this' }],
+    ])('GET/POST /search, query_type %s', async (_label, overrides) => {
+      await service.searchResources({
+        headers: { 'x-tenant-id': 'test-tenant' } as any,
+        query: proximity(overrides),
+      });
+
+      expectServiceAreaRequired(mockEsService.search.mock.calls[0][0]);
+    });
+
+    it('GET /search/pins', async () => {
+      await service.searchPins({
+        headers: { 'x-tenant-id': 'test-tenant' } as any,
+        query: proximity({ query: 'counseling', query_type: 'text' }),
+      });
+
+      expectServiceAreaRequired(mockEsService.search.mock.calls[0][0]);
+    });
+  });
 
   it('should apply boundary search filter', async () => {
     const query: SearchResourcesQueryDto = {
@@ -301,5 +392,126 @@ describe('SearchService Logic', () => {
     );
 
     expect(hasAgeFilter).toBe(false);
+  });
+
+  it('should apply ONLY geo_distance filter for geo_type=proximity (distance > 0)', async () => {
+    const query: SearchResourcesQueryDto = {
+      ...baseQuery,
+      coords: [-93.2, 44.9],
+      distance: 10,
+      geo_type: 'proximity',
+    };
+
+    await service.searchResources({
+      headers: { 'x-tenant-id': 'test-tenant' } as any,
+      query,
+    });
+
+    const filters = getFiltersFromLastCall();
+
+    const svcAreaFilter = filters.find(
+      (f) => f.geo_shape && f.geo_shape.service_area,
+    );
+    expect(svcAreaFilter).toBeUndefined();
+
+    const boolFilter = filters.find((f) => f.bool && f.bool.should);
+    expect(boolFilter).toBeDefined();
+
+    const shouldClauses = boolFilter.bool.should;
+    const mustClause = shouldClauses.find((c) => c.bool && c.bool.must);
+    const geoDist = mustClause.bool.must.find((m) => m.geo_distance);
+
+    expect(geoDist).toBeDefined();
+    expect(geoDist.geo_distance.distance).toBe('10miles');
+  });
+
+  it('should apply NO geo filters for geo_type=proximity with no distance', async () => {
+    const query: SearchResourcesQueryDto = {
+      ...baseQuery,
+      coords: [-93.2, 44.9],
+      distance: 0,
+      geo_type: 'proximity',
+    };
+
+    await service.searchResources({
+      headers: { 'x-tenant-id': 'test-tenant' } as any,
+      query,
+    });
+
+    const filters = getFiltersFromLastCall();
+    const svcAreaFilter = filters.find((f) => f.geo_shape);
+    const boolFilter = filters.find((f) => f.bool && f.bool.should);
+
+    expect(svcAreaFilter).toBeUndefined();
+    expect(boolFilter).toBeUndefined();
+  });
+
+  it('should sort taxonomy search by distance when coords are provided and sort is unset (relevance default)', async () => {
+    const query: SearchResourcesQueryDto = {
+      ...baseQuery,
+      query_type: 'taxonomy',
+      query: 'BM-1400',
+      coords: [-93.2, 44.9],
+      distance: 10,
+    };
+
+    await service.searchResources({
+      headers: { 'x-tenant-id': 'test-tenant' } as any,
+      query,
+    });
+
+    const callArgs = mockEsService.search.mock.calls[0][0];
+    const geoDistanceSort = callArgs.sort.find((s) => s._geo_distance);
+
+    expect(geoDistanceSort).toBeDefined();
+    expect(geoDistanceSort._geo_distance['location.point']).toEqual({
+      lon: -93.2,
+      lat: 44.9,
+    });
+  });
+
+  it('should fall back to service_at_location_id sort for taxonomy search with no coords', async () => {
+    const query: SearchResourcesQueryDto = {
+      ...baseQuery,
+      query_type: 'taxonomy',
+      query: 'BM-1400',
+    };
+
+    await service.searchResources({
+      headers: { 'x-tenant-id': 'test-tenant' } as any,
+      query,
+    });
+
+    const callArgs = mockEsService.search.mock.calls[0][0];
+    const geoDistanceSort = callArgs.sort.find((s) => s._geo_distance);
+    const idSort = callArgs.sort.find((s) => s['service_at_location_id.raw']);
+
+    expect(geoDistanceSort).toBeUndefined();
+    expect(idSort).toBeDefined();
+  });
+
+  it('should not silently fall through to a name sort for sort=distance with no coords (ISS-1367)', async () => {
+    const query: SearchResourcesQueryDto = {
+      ...baseQuery,
+      query: 'food pantry',
+      sort: 'distance',
+    };
+
+    await service.searchResources({
+      headers: { 'x-tenant-id': 'test-tenant' } as any,
+      query,
+    });
+
+    const callArgs = mockEsService.search.mock.calls[0][0];
+    const geoDistanceSort = callArgs.sort.find((s) => s._geo_distance);
+    const nameSort = callArgs.sort.find((s) => s['name.raw']);
+
+    expect(geoDistanceSort).toBeUndefined();
+    expect(nameSort).toBeUndefined();
+    expect(callArgs.sort).toEqual([
+      { priority: 'desc' },
+      '_score',
+      { 'service_at_location_id.raw': { order: 'asc' } },
+    ]);
   });
 });

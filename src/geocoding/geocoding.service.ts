@@ -15,6 +15,7 @@ import {
   ReverseGeocodeResponseDto,
 } from './dto/geocoding.dto';
 import { IGeocodingProvider } from './providers/geocoding-provider.interface';
+import { RegionService } from 'src/region/internal';
 
 export const GEOCODING_PROVIDERS_TOKEN = 'GEOCODING_PROVIDERS';
 
@@ -27,6 +28,7 @@ export class GeocodingService {
     @Inject(GEOCODING_PROVIDERS_TOKEN)
     private readonly providers: Record<GeocodingProvider, IGeocodingProvider>,
     @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private readonly regionService: RegionService,
   ) {}
 
   private getProvider(
@@ -47,7 +49,19 @@ export class GeocodingService {
   ): Promise<ForwardGeocodeResponseDto[]> {
     const { address, locale = 'en', limit = 5 } = query;
     const providerKey = query.provider ?? GeocodingProvider.MAPBOX;
-    const cacheKey = `geocode:forward:${providerKey}:${address}:${locale}:${limit}`;
+    if (query.types && providerKey !== GeocodingProvider.MAPBOX) {
+      throw new BadRequestException(
+        `types is supported only by the ${GeocodingProvider.MAPBOX} provider`,
+      );
+    }
+    const types = query.types ? [...query.types].sort().join(',') : '';
+    // ~100 m: nearby biases share an entry. OpenCage ignores proximity.
+    const proximity =
+      query.proximity && providerKey === GeocodingProvider.MAPBOX
+        ? query.proximity.map((n) => n.toFixed(3)).join(',')
+        : '';
+    // v2: Mapbox hits carry `region_id` (docs/area-search.md).
+    const cacheKey = `geocode:forward:v2:${providerKey}:${address}:${locale}:${limit}:${types}:${proximity}`;
 
     const cachedResult =
       await this.cacheManager.get<ForwardGeocodeResponseDto[]>(cacheKey);
@@ -59,6 +73,9 @@ export class GeocodingService {
       const results = await this.getProvider(query.provider).forwardGeocode(
         query,
       );
+      if (providerKey === GeocodingProvider.MAPBOX) {
+        await this.attachRegions(results);
+      }
       await this.cacheManager.set(cacheKey, results, this.cacheTTL);
       return results;
     } catch (error) {
@@ -78,6 +95,28 @@ export class GeocodingService {
   }
 
   /**
+   * Adds the id of the Region each hit is an area of (null for points). A
+   * failed lookup leaves the hit a point rather than failing the geocode.
+   */
+  private async attachRegions(
+    results: ForwardGeocodeResponseDto[],
+  ): Promise<void> {
+    await Promise.all(
+      results.map(async (result) => {
+        const region = await this.regionService
+          .regionOf(result)
+          .catch((error) => {
+            this.logger.warn(
+              `Region lookup failed for "${result.address}": ${error?.message}`,
+            );
+            return null;
+          });
+        result.region_id = region?.id ?? null;
+      }),
+    );
+  }
+
+  /**
    * Reverse geocode - convert coordinates to address
    */
   async reverseGeocode(
@@ -92,7 +131,7 @@ export class GeocodingService {
     const roundedLat = parseFloat(lat.toFixed(5));
 
     // Generate cache key
-    const cacheKey = `geocode:reverse:${providerKey}:${roundedLng},${roundedLat}:${locale}`;
+    const cacheKey = `geocode:reverse:v3:${providerKey}:${roundedLng},${roundedLat}:${locale}`;
 
     // Try to get from cache
     const cachedResult =

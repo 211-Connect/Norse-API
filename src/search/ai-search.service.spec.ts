@@ -1,11 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { ConfigService } from '@nestjs/config';
 import {
   BadGatewayException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { AiSearchService } from './ai-search.service';
+import { AiSearchService, ML_BROKER_TOP_K } from './ai-search.service';
 import { HybridSearchService } from './hybrid-search.service';
+import { MetricsService } from 'src/metrics/metrics.service';
 
 const headers = {
   'x-tenant-id': 'default',
@@ -37,6 +39,10 @@ describe('AiSearchService', () => {
             embedQuery: jest.fn().mockResolvedValue([0.1, 0.2, 0.3]),
             getDocumentsCount: jest.fn(),
           },
+        },
+        {
+          provide: MetricsService,
+          useValue: createMetricsServiceMock(),
         },
       ],
     }).compile();
@@ -84,7 +90,7 @@ describe('AiSearchService', () => {
 
     const [, requestOptions] = fetchSpy.mock.calls[0] as [unknown, RequestInit];
     const parsedBody = JSON.parse(String(requestOptions.body));
-    expect(parsedBody.top_k).toBe(150);
+    expect(parsedBody.top_k).toBe(ML_BROKER_TOP_K);
 
     expect(result.scenario).toBe('search');
     expect(result.hsis_taxonomies).toEqual(['L']);
@@ -383,10 +389,138 @@ describe('AiSearchService', () => {
     ];
     expect(String(calledUrl)).toContain('/re-rank');
     const parsedBody = JSON.parse(String(requestOptions.body));
-    expect(parsedBody.top_k).toBe(150);
+    expect(parsedBody.top_k).toBe(ML_BROKER_TOP_K);
     expect(parsedBody.need_weights).toEqual({
       'HO-300': 0.907,
       'IC-330': 0.0817,
     });
+  });
+});
+
+describe('AiSearchService v1 broker URL (ML_BROKER_V1_BASE_URL)', () => {
+  const lowInfoReply = {
+    task: 'needs-classification',
+    query: 'rent help',
+    tenant_id: 'default',
+    low_info: {
+      is_low_info: true,
+      reason: 'x',
+      score: 0,
+      matched_pattern: null,
+    },
+    confidence: {
+      level: 'low',
+      top_score: 0.1,
+      top_labels: [],
+      multiple_high_confidence: false,
+    },
+    needs: [],
+    hsis_taxonomies: [],
+  };
+
+  const build = async (config: Record<string, string>) => {
+    const module = await Test.createTestingModule({
+      providers: [
+        AiSearchService,
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn((key: string) => config[key]) },
+        },
+        {
+          provide: HybridSearchService,
+          useValue: { embedQuery: jest.fn(), getDocumentsCount: jest.fn() },
+        },
+        { provide: MetricsService, useValue: createMetricsServiceMock() },
+      ],
+    }).compile();
+    return module.get(AiSearchService);
+  };
+
+  const run = async (config: Record<string, string>) => {
+    const fetchSpy = jest.spyOn(global, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      json: async () => lowInfoReply,
+    } as Response);
+    const service = await build(config);
+    await service.predict(headers as any, { query: 'rent help' });
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    return { url, key: (init.headers as any)['x-api-key'] };
+  };
+
+  beforeEach(() => jest.restoreAllMocks());
+
+  const shared = {
+    ML_BROKER_BASE_URL: 'https://broker.shared',
+    ML_BROKER_API_KEY: 'shared-key',
+  };
+
+  it('unset: v1 predict uses ML_BROKER_BASE_URL and ML_BROKER_API_KEY', async () => {
+    const { url, key } = await run(shared);
+    expect(url).toBe(
+      'https://broker.shared/api/v1/tasks/needs-classification/predict',
+    );
+    expect(key).toBe('shared-key');
+  });
+
+  it('set: v1 predict goes to the v1 URL; the key falls back to the shared key', async () => {
+    const { url, key } = await run({
+      ...shared,
+      ML_BROKER_V1_BASE_URL: 'https://broker.v1',
+    });
+    expect(url).toBe(
+      'https://broker.v1/api/v1/tasks/needs-classification/predict',
+    );
+    expect(key).toBe('shared-key');
+  });
+
+  it('set with its own key: v1 predict sends the v1 key', async () => {
+    const { url, key } = await run({
+      ...shared,
+      ML_BROKER_V1_BASE_URL: 'https://broker.v1',
+      ML_BROKER_V1_API_KEY: 'v1-key',
+    });
+    expect(url).toContain('https://broker.v1/');
+    expect(key).toBe('v1-key');
+  });
+
+  it('v1 key alone does not change the URL', async () => {
+    const { url, key } = await run({
+      ...shared,
+      ML_BROKER_V1_API_KEY: 'v1-key',
+    });
+    expect(url).toContain('https://broker.shared/');
+    expect(key).toBe('v1-key');
+  });
+
+  it('empty v1 values count as unset', async () => {
+    const { url, key } = await run({
+      ...shared,
+      ML_BROKER_V1_BASE_URL: '',
+      ML_BROKER_V1_API_KEY: '',
+    });
+    expect(url).toContain('https://broker.shared/');
+    expect(key).toBe('shared-key');
+  });
+
+  it('set: v1 re-rank goes to the v1 URL too', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      json: async () => ({ hsis_taxonomies: [] }),
+    } as Response);
+    const service = await build({
+      ...shared,
+      ML_BROKER_V1_BASE_URL: 'https://broker.v1',
+    });
+    await service.reRank(headers as any, { need_weights: { 'HO-300': 1 } });
+    expect(fetchSpy.mock.calls[0][0]).toBe(
+      'https://broker.v1/api/v1/tasks/needs-classification/re-rank',
+    );
+  });
+
+  it('v1 URL set but no key anywhere: still not configured (503)', async () => {
+    const service = await build({ ML_BROKER_V1_BASE_URL: 'https://broker.v1' });
+    await expect(
+      service.predict(headers as any, { query: 'rent help' }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });

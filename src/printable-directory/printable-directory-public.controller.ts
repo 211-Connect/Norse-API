@@ -1,5 +1,10 @@
 import { Controller, Get, Param, Query, Req } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiHeader,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Request } from 'express';
 import { PrintableDirectoryPreviewQueryDto } from './dto';
 import { PrintableDirectoryPreviewResponseDto } from './dto';
@@ -8,6 +13,8 @@ import { CustomHeaders } from 'src/common/decorators/CustomHeaders';
 import { HeadersDto, headersSchema } from 'src/common/dto/headers.dto';
 import { ZodValidationPipe } from 'src/common/pipes/zod-validation-pipe';
 import { ApiTenantIdQuery, ApiLocaleQuery } from 'src/common/decorators';
+import { X_TENANT_ID_HEADER_DESCRIPTION } from 'src/common/swagger/header-descriptions';
+import { V1_AND_LEGACY } from '../common/versioning/api-version';
 
 /**
  * Fully public, unauthenticated preview access for sharing a printable
@@ -18,10 +25,20 @@ import { ApiTenantIdQuery, ApiLocaleQuery } from 'src/common/decorators';
 @ApiTags('Printable Directories (Public)')
 @Controller({
   path: 'printable-directories/public',
-  version: '1',
+  version: V1_AND_LEGACY,
 })
 @ApiTenantIdQuery()
 @ApiLocaleQuery()
+@ApiHeader({
+  name: 'x-tenant-id',
+  required: true,
+  description: X_TENANT_ID_HEADER_DESCRIPTION,
+})
+@ApiHeader({
+  name: 'accept-language',
+  required: false,
+  schema: { default: 'en' },
+})
 export class PrintableDirectoryPublicController {
   constructor(
     private readonly printableDirectoryService: PrintableDirectoryService,

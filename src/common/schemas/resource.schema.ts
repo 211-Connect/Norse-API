@@ -8,7 +8,7 @@ export class Location {
   @Prop()
   type: 'Point';
 
-  @Prop(Number)
+  @Prop({ type: [Number] })
   coordinates: number[];
 }
 
@@ -138,6 +138,9 @@ export class Resource {
   organizationName: string;
 
   @Prop()
+  organizationAlternateName: string;
+
+  @Prop()
   addresses: {
     address_1: string;
     address_2: string;
@@ -159,6 +162,7 @@ export class Resource {
     serviceDescription: string;
     organizationDescription: string;
     alert?: string;
+    alertStartDate?: string;
     accessibility?: string;
     transportation?: string;
     facets?: Facet[];
@@ -168,6 +172,12 @@ export class Resource {
 
   @Prop()
   last_assured_date: string;
+
+  // Written by the loader (ISS-2679): a hash of the record's content and when
+  // that hash last changed. Read by the sitemap id listing as `lastmod`. Its
+  // index is the loader's, not declared here.
+  @Prop({ type: Object })
+  _sync?: { contentHash?: string; contentChangedAt?: Date };
 }
 
 export const ResourceSchema = SchemaFactory.createForClass(Resource);

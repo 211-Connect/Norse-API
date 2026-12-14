@@ -9,7 +9,9 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ShortenedUrl } from 'src/common/schemas/shortened-url.schema';
 import { nanoid } from 'nanoid';
-import { ShortUrlResponse, FindShortUrlOptions } from './short-url.dto';
+import { ShortUrlResponseDto } from './dto/short-url-response.dto';
+import { FindShortUrlOptions } from './types/find-short-url-options.types';
+import { requestPathForLog } from 'src/common/lib/request-path';
 
 @Injectable()
 export class ShortUrlService {
@@ -180,7 +182,7 @@ export class ShortUrlService {
    * @returns The original URL
    * @throws NotFoundException if the short URL doesn't exist
    */
-  async findById(id: string): Promise<ShortUrlResponse> {
+  async findById(id: string): Promise<ShortUrlResponseDto> {
     this.validateInput(id, 'Short ID');
 
     try {
@@ -194,7 +196,7 @@ export class ShortUrlService {
       }
 
       this.logger.debug(
-        `Retrieved short URL: ${id} -> ${shortenedUrl.originalUrl}`,
+        `Retrieved short URL: ${id} -> ${requestPathForLog({ url: shortenedUrl.originalUrl })}`,
       );
 
       return {
@@ -216,7 +218,7 @@ export class ShortUrlService {
    * @returns The shortened URL
    * @throws BadRequestException if the URL is invalid
    */
-  async getOrCreateShortUrl(originalUrl: string): Promise<ShortUrlResponse> {
+  async getOrCreateShortUrl(originalUrl: string): Promise<ShortUrlResponseDto> {
     this.validateInput(originalUrl, 'URL');
     this.validateUrl(originalUrl);
 
@@ -224,7 +226,7 @@ export class ShortUrlService {
       // Check if shortened URL already exists
       const shortenedUrl = await this.getOrCreateWithUpsert(originalUrl);
       this.logger.debug(
-        `${shortenedUrl.isNew ? 'Created new' : 'Found existing'} short URL: ${originalUrl} -> ${shortenedUrl.shortId}`,
+        `${shortenedUrl.isNew ? 'Created new' : 'Found existing'} short URL: ${requestPathForLog({ url: originalUrl })} -> ${shortenedUrl.shortId}`,
       );
 
       return {
@@ -236,7 +238,7 @@ export class ShortUrlService {
       }
 
       this.logger.error(
-        `Error creating/retrieving short URL for: ${originalUrl}`,
+        `Error creating/retrieving short URL for: ${requestPathForLog({ url: originalUrl })}`,
         error.stack,
       );
 

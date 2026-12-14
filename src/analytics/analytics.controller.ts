@@ -5,21 +5,27 @@ import {
   Headers,
   Post,
   Query,
+  Res,
   UseGuards,
-  UseInterceptors,
   Version,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
+  ApiExtraModels,
   ApiHeader,
   ApiOperation,
   ApiResponse,
   ApiSecurity,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 
 import { AnalyticsConfigService } from './services/analytics-config.service';
 import { AnalyticsInfoEnricherService } from './services/analytics-info-enricher.service';
 import { UmamiAnalyticsService } from './services/umami-analytics.service';
+import { BlockedTrafficService } from './services/blocked-traffic.service';
+import { CrawlerTrafficService } from './services/crawler-traffic.service';
+import { buildSearchExportCSV } from './internal/search-export-csv';
 import {
   AnalyticsApiKeyGuard,
   ANALYTICS_API_KEY_HEADER,
@@ -29,7 +35,11 @@ import {
   AnalyticsInfoResponse,
   AnalyticsMetricsResponse,
   AreaSearchesResponse,
+  BlockedTrafficQueryDto,
+  BlockedTrafficResponse,
   CommonAnalyticsQuery,
+  CrawlerTrafficQueryDto,
+  CrawlerTrafficResponse,
   EventCatalogEntryResponse,
   EventValuesQueryDto,
   EventValuesResponse,
@@ -51,25 +61,17 @@ import {
   TimezoneAnalyticsQueryDto,
   ZeroResultQueriesResponse,
 } from './dto';
-import { AnalyticsCdnCacheInterceptor } from './interceptors/analytics-cdn-cache.interceptor';
-import { SetCdnCacheTTL } from '../common/decorators/cdn-cache-ttl.decorator';
-import { ANALYTICS_CDN_TTL_OPEN_RANGE_S } from './internal/constants';
+import { V1_AND_LEGACY } from '../common/versioning/api-version';
 
 @ApiTags('Analytics')
 @Controller('analytics')
 @UseGuards(AnalyticsApiKeyGuard)
-@UseInterceptors(AnalyticsCdnCacheInterceptor)
 @ApiSecurity('x-analytics-api-key')
 @ApiHeader({
   name: 'x-api-version',
   description: 'API version',
   required: true,
   schema: { default: '1' },
-})
-@ApiHeader({
-  name: TENANT_ID_HEADER,
-  description: 'Tenant ID',
-  required: true,
 })
 @ApiHeader({
   name: ANALYTICS_API_KEY_HEADER,
@@ -81,10 +83,12 @@ export class AnalyticsController {
     private readonly umamiAnalyticsService: UmamiAnalyticsService,
     private readonly analyticsConfigService: AnalyticsConfigService,
     private readonly infoEnricher: AnalyticsInfoEnricherService,
+    private readonly blockedTrafficService: BlockedTrafficService,
+    private readonly crawlerTrafficService: CrawlerTrafficService,
   ) {}
 
   @Get('info')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get analytics configuration for the authenticated tenant',
   })
@@ -118,7 +122,7 @@ export class AnalyticsController {
   }
 
   @Get('stats')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get analytics basic stats',
   })
@@ -144,9 +148,10 @@ export class AnalyticsController {
   }
 
   @Get('pageviews')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
-    summary: 'Get pageview metrics per day',
+    summary:
+      'Get pageview metrics per day for date ranges of up to 8 months. For longer date ranges, aggregate the data by month.',
   })
   @ApiResponse({
     status: 200,
@@ -172,7 +177,7 @@ export class AnalyticsController {
   }
 
   @Get('metrics')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get aggregated analytics metrics',
   })
@@ -199,9 +204,9 @@ export class AnalyticsController {
   }
 
   @Get('resource-metrics')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
-    summary: 'Get pageview metrics per resource',
+    summary: 'Get number of views per resource',
   })
   @ApiResponse({
     status: 200,
@@ -225,9 +230,11 @@ export class AnalyticsController {
   }
 
   @Get('searches')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
-    summary: 'Get number of all search queries grouped by query type',
+    summary: 'Get counts of tracked search events grouped by query type',
+    description:
+      'Counts Umami search_text, search_taxonomy, and search_hybrid events.',
   })
   @ApiResponse({
     status: 200,
@@ -250,7 +257,7 @@ export class AnalyticsController {
   }
 
   @Get('zero-result-queries')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get search queries that returned zero results',
   })
@@ -276,7 +283,7 @@ export class AnalyticsController {
   }
 
   @Get('language-switches')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get metrics for language switch destination pages',
   })
@@ -302,7 +309,7 @@ export class AnalyticsController {
   }
 
   @Get('resource-by-entry')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get resource view metrics grouped by entry page',
   })
@@ -328,7 +335,7 @@ export class AnalyticsController {
   }
 
   @Get('sessions')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get visitor sessions',
   })
@@ -356,39 +363,64 @@ export class AnalyticsController {
   }
 
   @Get('export-search-data')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get detailed search event data for CSV export',
     description:
-      'Returns search events with timestamps, coordinates, ZIP codes, and ' +
-      'anonymized unique user/session identifiers.',
+      'Returns search events as JSON by default, or synchronously generated CSV ' +
+      'when Accept is text/csv. Includes search_text, search_taxonomy, and ' +
+      'search_hybrid events.',
+  })
+  @ApiExtraModels(ExportSearchDataResponse)
+  @ApiHeader({
+    name: 'Accept',
+    required: false,
+    description: 'Use text/csv to receive a CSV report instead of JSON.',
   })
   @ApiResponse({
     status: 200,
     description: 'Successfully retrieved export data',
-    type: ExportSearchDataResponse,
+    content: {
+      'application/json': {
+        schema: { $ref: getSchemaPath(ExportSearchDataResponse) },
+      },
+      'text/csv': { schema: { type: 'string' } },
+    },
   })
   async getExportSearchData(
     @Headers(TENANT_ID_HEADER) tenantId: string,
     @Query() query: ExportSearchDataQueryDto,
-  ): Promise<ExportSearchDataResponse> {
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<ExportSearchDataResponse | string> {
+    const isCsv =
+      response.req.accepts(['application/json', 'text/csv']) === 'text/csv';
     const websiteIds = await this.analyticsConfigService.getWebsiteIds(
       tenantId,
       query.websiteIds,
     );
-    return this.umamiAnalyticsService.getExportSearchData({
+    const result = await this.umamiAnalyticsService.getExportSearchData({
       tenantId,
       start: query.start,
       end: query.end,
       websiteIds,
     });
+    response.setHeader('Cache-Control', 'no-store');
+    response.vary('Accept');
+
+    if (!isCsv) {
+      return result;
+    }
+
+    response.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    return buildSearchExportCSV(result.data);
   }
 
   @Get('heatmap')
-  @Version('1')
-  @SetCdnCacheTTL(ANALYTICS_CDN_TTL_OPEN_RANGE_S)
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
-    summary: 'Get search heatmap points',
+    summary: 'Get visitor traffic heatmap points',
+    description:
+      'Weights use Umami visits from pageview events. Each website contributes at most 500 location groups.',
   })
   @ApiResponse({
     status: 200,
@@ -412,8 +444,7 @@ export class AnalyticsController {
   }
 
   @Get('area-searches')
-  @Version('1')
-  @SetCdnCacheTTL(ANALYTICS_CDN_TTL_OPEN_RANGE_S)
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get search metrics grouped by ZIP code and county',
   })
@@ -439,7 +470,7 @@ export class AnalyticsController {
   }
 
   @Get('event-values')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get distinct values for an event property',
   })
@@ -467,7 +498,7 @@ export class AnalyticsController {
   }
 
   @Get('event-catalog')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Get available events and their properties for the tenant',
   })
@@ -487,8 +518,58 @@ export class AnalyticsController {
     });
   }
 
+  @Get('blocked-traffic')
+  @Version(V1_AND_LEGACY)
+  @ApiOperation({
+    summary: 'Get requests blocked as automated traffic for the tenant',
+    description:
+      'Counts of requests Norse bot protection denied, by classification, with 1-hour resolution. Not from Umami: these requests never load the page. Blocked requests are not in pageviews or any other analytics endpoint.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Successfully retrieved blocked traffic',
+    type: BlockedTrafficResponse,
+  })
+  getBlockedTraffic(
+    @Headers(TENANT_ID_HEADER) tenantId: string,
+    @Query() query: BlockedTrafficQueryDto,
+  ): Promise<BlockedTrafficResponse> {
+    return this.blockedTrafficService.getStats(
+      tenantId,
+      query.start,
+      query.end,
+      {
+        hourly: query.hourly ?? false,
+      },
+    );
+  }
+
+  @Get('crawler-traffic')
+  @Version(V1_AND_LEGACY)
+  @ApiOperation({
+    summary: 'Get per-crawler request counts for the tenant',
+    description:
+      'Requests from identified crawlers (blocked, logged on observe-only hosts, rate-limited, allowed) and load-limit 429s, counted by Norse with 1-hour resolution. Totals, top crawlers, and an hour or day series. Not from Umami.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Successfully retrieved crawler traffic',
+    type: CrawlerTrafficResponse,
+  })
+  getCrawlerTraffic(
+    @Headers(TENANT_ID_HEADER) tenantId: string,
+    @Query() query: CrawlerTrafficQueryDto,
+  ): Promise<CrawlerTrafficResponse> {
+    return this.crawlerTrafficService.getStats(
+      tenantId,
+      query.start,
+      query.end,
+      query.granularity ?? 'day',
+    );
+  }
+
   @Post('events')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Send a custom event to Umami',
   })
@@ -509,7 +590,7 @@ export class AnalyticsController {
   }
 
   @Post('events/batch')
-  @Version('1')
+  @Version(V1_AND_LEGACY)
   @ApiOperation({
     summary: 'Send multiple custom events to Umami in a single request',
   })

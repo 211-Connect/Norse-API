@@ -4,8 +4,10 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { describeQueryForLog } from './internal/query-log';
 import { ConfigService } from '@nestjs/config';
 import { HeadersDto } from 'src/common/dto/headers.dto';
+import { MetricsService } from 'src/metrics/metrics.service';
 import {
   AiSearchPredictResponseDto,
   AiSearchScenario,
@@ -17,7 +19,7 @@ import { AiSearchPredictQueryDto } from './dto/ai-search-predict-query.dto';
 import { AiSearchReRankPayload } from './dto/ai-search-re-rank-query.dto';
 
 const ML_BROKER_TIMEOUT_MS = 10_000;
-const ML_BROKER_TOP_K = 250;
+export const ML_BROKER_TOP_K = 250;
 const PRESELECTED_THRESHOLD = 0.6;
 
 enum MlBrokerTask {
@@ -67,6 +69,7 @@ export class AiSearchService {
   constructor(
     private readonly configService: ConfigService,
     private readonly hybridSearchService: HybridSearchService,
+    private readonly metrics: MetricsService,
   ) {}
 
   async predict(
@@ -87,7 +90,7 @@ export class AiSearchService {
     });
 
     this.logger.debug(
-      `[predict] query="${queryParams.query}" tenant=${headers['x-tenant-id']} | ` +
+      `[predict] query: ${describeQueryForLog(String(queryParams.query ?? ''))} tenant=${headers['x-tenant-id']} | ` +
         `needs=[${(brokerResponse.needs || [])
           .map((n) => `${n.code}:${n.score}`)
           .join(', ')}] | ` +
@@ -130,8 +133,14 @@ export class AiSearchService {
     headers: HeadersDto;
     body: Record<string, unknown>;
   }): Promise<MlBrokerResponseByTask[TTask]> {
-    const baseUrl = this.configService.get<string>('ML_BROKER_BASE_URL');
-    const apiKey = this.configService.get<string>('ML_BROKER_API_KEY');
+    // v1 may point at its own broker; unset or empty falls back to the shared
+    // setting, which /v2/search keeps using.
+    const baseUrl =
+      this.configService.get<string>('ML_BROKER_V1_BASE_URL') ||
+      this.configService.get<string>('ML_BROKER_BASE_URL');
+    const apiKey =
+      this.configService.get<string>('ML_BROKER_V1_API_KEY') ||
+      this.configService.get<string>('ML_BROKER_API_KEY');
 
     if (!baseUrl || !apiKey) {
       throw new ServiceUnavailableException(
@@ -146,17 +155,20 @@ export class AiSearchService {
     );
 
     try {
-      const response = await fetch(
-        `${baseUrl}/api/v1/tasks/needs-classification/${task}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': apiKey,
-          },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        },
+      const response = await this.metrics.observeDownstream(
+        'ml_broker',
+        task,
+        () =>
+          fetch(`${baseUrl}/api/v1/tasks/needs-classification/${task}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': apiKey,
+            },
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          }),
+        (res) => (res.ok ? 'ok' : 'error'),
       );
 
       if (!response.ok) {

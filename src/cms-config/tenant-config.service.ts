@@ -11,8 +11,20 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { LRUCache } from 'lru-cache';
 import qs from 'qs';
 import { CmsRedisService } from './cms-redis.service';
-import { FacetConfig, FacetsConfigCache, SearchConfigCache } from './types';
+import { MetricsService } from 'src/metrics/metrics.service';
+import { markNotStorable } from 'src/common/interceptors/cdn-cache-control.interceptor';
+import {
+  FacetConfig,
+  FacetsConfigCache,
+  OrchestrationConfigCache,
+  SearchConfigCache,
+  SuggestionsConfigCache,
+  TopicsConfigCache,
+} from './types';
 import { LRU_CACHE_CONFIG } from './const/lru-cache-config';
+import { noteDegraded } from 'src/common/degraded/degraded-scope';
+
+const CMS_FETCH_TIMEOUT_MS = 10_000;
 
 @Injectable()
 export class TenantConfigService {
@@ -29,11 +41,23 @@ export class TenantConfigService {
   private readonly searchConfigCache = new LRUCache<string, SearchConfigCache>(
     LRU_CACHE_CONFIG,
   );
+  private readonly topicsCache = new LRUCache<string, TopicsConfigCache>(
+    LRU_CACHE_CONFIG,
+  );
+  private readonly suggestionsCache = new LRUCache<
+    string,
+    SuggestionsConfigCache
+  >(LRU_CACHE_CONFIG);
+  private readonly orchestrationConfigCache = new LRUCache<
+    string,
+    OrchestrationConfigCache | null
+  >(LRU_CACHE_CONFIG);
 
   constructor(
     private readonly cmsRedisService: CmsRedisService,
     @Inject(CACHE_MANAGER) private readonly cacheService: Cache,
     private readonly configService: ConfigService,
+    private readonly metrics: MetricsService,
   ) {}
 
   async getKeycloakRealmId(tenantId: string): Promise<string> {
@@ -41,33 +65,40 @@ export class TenantConfigService {
 
     const inMemoryCached = this.keycloakRealmIdCache.get(tenantId);
     if (inMemoryCached) {
+      this.metrics.recordCacheAccess('tenant-config-lru', 'hit');
       this.logger.debug(
         `In-memory cache hit for Keycloak Realm ID: ${tenantId}`,
       );
       return inMemoryCached;
     }
+    this.metrics.recordCacheAccess('tenant-config-lru', 'miss');
 
     const redisKey = `keycloak_realm_id:${tenantId}`;
 
     try {
       const cmsRedisValue = await this.cmsRedisService.get(redisKey);
       if (cmsRedisValue && typeof cmsRedisValue === 'string') {
+        this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
         this.logger.debug(`Redis DB 2 hit for Keycloak Realm ID: ${tenantId}`);
         this.keycloakRealmIdCache.set(tenantId, cmsRedisValue);
         return cmsRedisValue;
       }
     } catch (error) {
+      this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
       this.logger.warn(
         `Error fetching Keycloak Realm ID from Redis DB 2 for ${tenantId}: ${error.message}`,
       );
     }
+    this.metrics.recordCacheAccess('tenant-config-redis', 'miss');
 
     const cachedRealmId = await this.cacheService.get<string>(redisKey);
     if (cachedRealmId) {
+      this.metrics.recordCacheAccess('tenant-config-app-redis', 'hit');
       this.logger.debug(`Cache hit for Keycloak Realm ID: ${tenantId}`);
       this.keycloakRealmIdCache.set(tenantId, cachedRealmId);
       return cachedRealmId;
     }
+    this.metrics.recordCacheAccess('tenant-config-app-redis', 'miss');
 
     this.logger.debug(
       `Falling back to Strapi for Keycloak Realm ID: ${tenantId}`,
@@ -91,15 +122,18 @@ export class TenantConfigService {
 
     const inMemoryCached = this.facetsCache.get(tenantId);
     if (inMemoryCached) {
+      this.metrics.recordCacheAccess('tenant-config-lru', 'hit');
       this.logger.debug(`In-memory cache hit for facets: ${tenantId}`);
       return inMemoryCached;
     }
+    this.metrics.recordCacheAccess('tenant-config-lru', 'miss');
 
     try {
       const redisKey = `facets:${tenantId}`;
       const redisValue = await this.cmsRedisService.get(redisKey);
 
       if (redisValue && typeof redisValue === 'string') {
+        this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
         this.logger.debug(`Redis DB 2 hit for facets: ${tenantId}`);
         const facetsCache = JSON.parse(redisValue) as FacetsConfigCache;
         if (!facetsCache.facets || !Array.isArray(facetsCache.facets)) {
@@ -114,10 +148,13 @@ export class TenantConfigService {
         return facetsCache.facets;
       }
     } catch (error) {
+      noteDegraded();
+      this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
       this.logger.error(
         `Error fetching facets from Redis DB 2 for ${tenantId}: ${error.message}`,
       );
     }
+    this.metrics.recordCacheAccess('tenant-config-redis', 'miss');
 
     return [];
   }
@@ -127,65 +164,277 @@ export class TenantConfigService {
 
     const inMemoryCached = this.localesCache.get(tenantId);
     if (inMemoryCached) {
+      this.metrics.recordCacheAccess('tenant-config-lru', 'hit');
       this.logger.debug(`In-memory cache hit for locales: ${tenantId}`);
       return inMemoryCached;
     }
+    this.metrics.recordCacheAccess('tenant-config-lru', 'miss');
 
     try {
       const redisKey = `enabled_locales:${tenantId}`;
       const redisValue = await this.cmsRedisService.get(redisKey);
 
       if (redisValue && typeof redisValue === 'string') {
+        this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
         this.logger.debug(`Redis DB 2 hit for locales: ${tenantId}`);
         const locales: string[] = JSON.parse(redisValue);
         this.localesCache.set(tenantId, locales);
         return locales;
       }
     } catch (error) {
+      this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
       this.logger.error(
         `Error fetching locales from Redis DB 2 for ${tenantId}: ${error.message}`,
       );
     }
+    this.metrics.recordCacheAccess('tenant-config-redis', 'miss');
 
     this.logger.warn(`No enabled locales found for tenant: ${tenantId}`);
     return [];
   }
 
   /**
+   * Tenant locales from the in-process LRU only, or undefined when this pod has
+   * not populated it yet. Never performs I/O: callers on the request hot path
+   * (usage metrics) must not add Redis or CMS calls.
+   */
+  getCachedTenantLocales(tenantId: string): string[] | undefined {
+    return this.localesCache.get(tenantId);
+  }
+
+  /**
    * Reads tenant search configuration written by PayloadCMS to Redis DB 2 under
    * `search_config:${tenantId}`. Returns an empty object when missing or on
-   * error so callers can safely fall back to default search behavior.
+   * error so callers can safely fall back to default search behavior. The
+   * object for a failed read is marked not storable (`isMarkedNotStorable`):
+   * a caller must not let a shared cache keep an answer built on it.
    */
   async getSearchConfig(tenantId: string): Promise<SearchConfigCache> {
     this.logger.debug(`Fetching search config for tenant: ${tenantId}`);
 
     const inMemoryCached = this.searchConfigCache.get(tenantId);
     if (inMemoryCached) {
+      this.metrics.recordCacheAccess('tenant-config-lru', 'hit');
       this.logger.debug(`In-memory cache hit for search config: ${tenantId}`);
 
       return inMemoryCached;
     }
+    this.metrics.recordCacheAccess('tenant-config-lru', 'miss');
 
+    const { config, redisFailed } =
+      await this.readSearchConfigFromRedis(tenantId);
+    // A failed read is not cached: the next request reads Redis again, so the
+    // defaults do not outlive the outage by the LRU TTL.
+    if (redisFailed) return markNotStorable(config);
+    this.searchConfigCache.set(tenantId, config);
+    return config;
+  }
+
+  /**
+   * One Redis read of `search_config:<tenant>`. `redisFailed` is true only when
+   * the read threw; a missing key is a normal empty config.
+   */
+  private async readSearchConfigFromRedis(
+    tenantId: string,
+  ): Promise<{ config: SearchConfigCache; redisFailed: boolean }> {
     try {
       const redisKey = `search_config:${tenantId}`;
       const redisValue = await this.cmsRedisService.get(redisKey);
 
       if (redisValue) {
+        this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
         this.logger.debug(`Redis DB 2 hit for search config: ${tenantId}`);
-        const searchConfig =
+        const parsed: SearchConfigCache | null =
           typeof redisValue === 'string' ? JSON.parse(redisValue) : redisValue;
-        this.searchConfigCache.set(tenantId, searchConfig);
-        return searchConfig;
+        const searchConfig: SearchConfigCache = parsed ?? {};
+        return { config: searchConfig, redisFailed: false };
       }
     } catch (error) {
+      noteDegraded();
+      this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
       this.logger.error(
         `Error fetching search config from Redis DB 2 for ${tenantId}: ${error.message}`,
       );
+      return { config: {}, redisFailed: true };
     }
+    this.metrics.recordCacheAccess('tenant-config-redis', 'miss');
+    return { config: {}, redisFailed: false };
+  }
 
-    const emptyConfig: SearchConfigCache = {};
-    this.searchConfigCache.set(tenantId, emptyConfig);
+  /**
+   * True when the tenant has the Payload flag `enableV2Api` on (cache field
+   * `enable_v2_api`). Missing, false or a read error means not v2. It picks
+   * the scorecard store only; it does not gate `/v2/search`.
+   */
+  async isV2Tenant(tenantId: string): Promise<boolean> {
+    const config = await this.getSearchConfig(tenantId);
+    return config?.enable_v2_api === true;
+  }
+
+  /**
+   * Reads tenant topics configuration written by PayloadCMS to Redis DB 2 under
+   * `topics:${tenantId}`. Returns a default empty shape when missing or on error.
+   */
+  async getTopics(tenantId: string): Promise<TopicsConfigCache> {
+    this.logger.debug(`Fetching topics config for tenant: ${tenantId}`);
+
+    const inMemoryCached = this.topicsCache.get(tenantId);
+    if (inMemoryCached) {
+      this.metrics.recordCacheAccess('tenant-config-lru', 'hit');
+      this.logger.debug(`In-memory cache hit for topics config: ${tenantId}`);
+      return inMemoryCached;
+    }
+    this.metrics.recordCacheAccess('tenant-config-lru', 'miss');
+
+    try {
+      const redisKey = `topics:${tenantId}`;
+      const redisValue = await this.cmsRedisService.get(redisKey);
+
+      if (redisValue && typeof redisValue === 'string') {
+        this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
+        this.logger.debug(`Redis DB 2 hit for topics config: ${tenantId}`);
+        const topicsConfig = JSON.parse(redisValue) as TopicsConfigCache;
+        if (!topicsConfig.list || !Array.isArray(topicsConfig.list)) {
+          this.logger.error(
+            `Invalid topics format in Redis for tenant ${tenantId}. Expected TopicsConfigCache with list array. Got: ${redisValue}`,
+          );
+          const emptyConfig = this.createEmptyTopicsConfig(tenantId);
+          this.topicsCache.set(tenantId, emptyConfig);
+          return emptyConfig;
+        }
+        this.topicsCache.set(tenantId, topicsConfig);
+        return topicsConfig;
+      }
+    } catch (error) {
+      this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
+      this.logger.error(
+        `Error fetching topics config from Redis DB 2 for ${tenantId}: ${error.message}`,
+      );
+    }
+    this.metrics.recordCacheAccess('tenant-config-redis', 'miss');
+
+    const emptyConfig = this.createEmptyTopicsConfig(tenantId);
+    this.topicsCache.set(tenantId, emptyConfig);
     return emptyConfig;
+  }
+
+  private createEmptyTopicsConfig(tenantId: string): TopicsConfigCache {
+    return {
+      tenantId,
+      iconSize: '',
+      imageBorderRadius: '',
+      backTexts: {},
+      customHeadings: {},
+      list: [],
+    };
+  }
+
+  /**
+   * Reads tenant suggestions configuration written by PayloadCMS to Redis DB 2
+   * under `suggestions:${tenantId}`. Returns a default empty shape when missing
+   * or on error.
+   */
+  async getSuggestions(tenantId: string): Promise<SuggestionsConfigCache> {
+    this.logger.debug(`Fetching suggestions config for tenant: ${tenantId}`);
+
+    const inMemoryCached = this.suggestionsCache.get(tenantId);
+    if (inMemoryCached) {
+      this.metrics.recordCacheAccess('tenant-config-lru', 'hit');
+      this.logger.debug(
+        `In-memory cache hit for suggestions config: ${tenantId}`,
+      );
+      return inMemoryCached;
+    }
+    this.metrics.recordCacheAccess('tenant-config-lru', 'miss');
+
+    try {
+      const redisKey = `suggestions:${tenantId}`;
+      const redisValue = await this.cmsRedisService.get(redisKey);
+
+      if (redisValue && typeof redisValue === 'string') {
+        this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
+        this.logger.debug(`Redis DB 2 hit for suggestions config: ${tenantId}`);
+        const suggestionsConfig = JSON.parse(
+          redisValue,
+        ) as SuggestionsConfigCache;
+        if (
+          !suggestionsConfig.suggestions ||
+          !Array.isArray(suggestionsConfig.suggestions)
+        ) {
+          this.logger.error(
+            `Invalid suggestions format in Redis for tenant ${tenantId}. Expected SuggestionsConfigCache with suggestions array. Got: ${redisValue}`,
+          );
+          const emptyConfig: SuggestionsConfigCache = {
+            tenantId,
+            suggestions: [],
+          };
+          this.suggestionsCache.set(tenantId, emptyConfig);
+          return emptyConfig;
+        }
+        this.suggestionsCache.set(tenantId, suggestionsConfig);
+        return suggestionsConfig;
+      }
+    } catch (error) {
+      this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
+      this.logger.error(
+        `Error fetching suggestions config from Redis DB 2 for ${tenantId}: ${error.message}`,
+      );
+    }
+    this.metrics.recordCacheAccess('tenant-config-redis', 'miss');
+
+    const emptyConfig: SuggestionsConfigCache = {
+      tenantId,
+      suggestions: [],
+    };
+    this.suggestionsCache.set(tenantId, emptyConfig);
+    return emptyConfig;
+  }
+
+  /**
+   * Reads tenant orchestration configuration written by PayloadCMS to Redis DB 2
+   * under `orchestration_config:${tenantId}`. Returns null when missing or on
+   * error so the aggregate endpoint can omit it cleanly.
+   */
+  async getOrchestrationConfig(
+    tenantId: string,
+  ): Promise<OrchestrationConfigCache | null> {
+    this.logger.debug(`Fetching orchestration config for tenant: ${tenantId}`);
+
+    const inMemoryCached = this.orchestrationConfigCache.get(tenantId);
+    if (inMemoryCached !== undefined) {
+      this.metrics.recordCacheAccess('tenant-config-lru', 'hit');
+      this.logger.debug(
+        `In-memory cache hit for orchestration config: ${tenantId}`,
+      );
+      return inMemoryCached;
+    }
+    this.metrics.recordCacheAccess('tenant-config-lru', 'miss');
+
+    try {
+      const redisKey = `orchestration_config:${tenantId}`;
+      const redisValue = await this.cmsRedisService.get(redisKey);
+
+      if (redisValue && typeof redisValue === 'string') {
+        this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
+        this.logger.debug(
+          `Redis DB 2 hit for orchestration config: ${tenantId}`,
+        );
+        const orchestrationConfig = JSON.parse(
+          redisValue,
+        ) as OrchestrationConfigCache;
+        this.orchestrationConfigCache.set(tenantId, orchestrationConfig);
+        return orchestrationConfig;
+      }
+    } catch (error) {
+      this.metrics.recordCacheAccess('tenant-config-redis', 'get-error');
+      this.logger.error(
+        `Error fetching orchestration config from Redis DB 2 for ${tenantId}: ${error.message}`,
+      );
+    }
+    this.metrics.recordCacheAccess('tenant-config-redis', 'miss');
+
+    this.orchestrationConfigCache.set(tenantId, null);
+    return null;
   }
 
   /**
@@ -212,11 +461,18 @@ export class TenantConfigService {
     const url = `${this.configService.get('STRAPI_URL')}/api/tenants?filters[tenantId][$eq]=${tenantId}&${strapiPopulateQuery}`;
 
     try {
-      const response = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${this.configService.get('STRAPI_TOKEN')}`,
-        },
-      });
+      const response = await this.metrics.observeDownstream(
+        'cms',
+        'tenant_config',
+        () =>
+          fetch(url, {
+            headers: {
+              Authorization: `Bearer ${this.configService.get('STRAPI_TOKEN')}`,
+            },
+            signal: AbortSignal.timeout(CMS_FETCH_TIMEOUT_MS),
+          }),
+        (res) => (res.ok ? 'ok' : 'error'),
+      );
 
       if (!response.ok) {
         this.logger.error(
@@ -264,6 +520,9 @@ export class TenantConfigService {
     this.facetsCache.clear();
     this.localesCache.clear();
     this.searchConfigCache.clear();
+    this.topicsCache.clear();
+    this.suggestionsCache.clear();
+    this.orchestrationConfigCache.clear();
     this.logger.log('All in-memory cache cleared');
   }
 
@@ -273,6 +532,9 @@ export class TenantConfigService {
     this.facetsCache.delete(tenantId);
     this.localesCache.delete(tenantId);
     this.searchConfigCache.delete(tenantId);
+    this.topicsCache.delete(tenantId);
+    this.suggestionsCache.delete(tenantId);
+    this.orchestrationConfigCache.delete(tenantId);
     this.logger.log(`In-memory cache cleared for tenant: ${tenantId}`);
   }
 }

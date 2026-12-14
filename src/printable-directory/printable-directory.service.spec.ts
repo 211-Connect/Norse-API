@@ -5,11 +5,9 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  PrintableDirectory,
-  PrintableDirectorySection,
-} from 'src/common/schemas/printable-directory.schema';
+import { PrintableDirectory } from 'src/common/schemas/printable-directory.schema';
 import { FavoriteList } from 'src/common/schemas/favorite-list.schema';
+import { PrintableDirectoryDelivery } from 'src/common/schemas/printable-directory-delivery.schema';
 import { SearchService } from 'src/search/search.service';
 import { ResourceService } from 'src/resource/resource.service';
 import { FavoriteListService } from 'src/favorite-list/favorite-list.service';
@@ -28,6 +26,10 @@ describe('PrintableDirectoryService', () => {
 
   const mockFavoriteListModel = {
     findOne: jest.fn(),
+  };
+
+  const mockDeliveryModel = {
+    deleteMany: jest.fn(),
   };
 
   const mockSearchService = {
@@ -61,6 +63,10 @@ describe('PrintableDirectoryService', () => {
           useValue: mockFavoriteListModel,
         },
         {
+          provide: getModelToken(PrintableDirectoryDelivery.name),
+          useValue: mockDeliveryModel,
+        },
+        {
           provide: SearchService,
           useValue: mockSearchService,
         },
@@ -79,29 +85,58 @@ describe('PrintableDirectoryService', () => {
     jest.clearAllMocks();
   });
 
+  describe('remove', () => {
+    it('deletes the directory and its scheduled deliveries', async () => {
+      mockPrintableDirectoryModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: '6ad0dcb938dccb2e7af9f9d1' }),
+      });
+      mockPrintableDirectoryModel.deleteOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({}),
+      });
+      mockDeliveryModel.deleteMany.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({}),
+      });
+
+      await service.remove('6ad0dcb938dccb2e7af9f9d1', scope);
+
+      expect(mockPrintableDirectoryModel.deleteOne).toHaveBeenCalledWith({
+        _id: '6ad0dcb938dccb2e7af9f9d1',
+      });
+      expect(mockDeliveryModel.deleteMany).toHaveBeenCalledWith({
+        tenantId: 'tenant-1',
+        directoryId: '6ad0dcb938dccb2e7af9f9d1',
+      });
+    });
+  });
+
   const createDirectoryDoc = (
     overrides?: Partial<{
-      sections: PrintableDirectorySection[];
+      sections: any[];
       tenantId: string;
       ownerUserId: string;
       name: string;
+      primaryLanguage: string;
+      cover: Record<string, unknown>;
       defaultQueryConfig: {
         locationName?: string | null;
         coords?: { latitude: number; longitude: number } | null;
         radius?: number | null;
+        regionId?: string | null;
+        areaMatch?: 'located' | 'located_or_serving' | 'serving' | null;
       } | null;
     }>,
   ) => {
     return {
-      _id: 'directory-1',
+      _id: '6ad0dcb938dccb2e7af9f9c1',
       tenantId: overrides?.tenantId ?? scope.tenantId,
       ownerUserId: overrides?.ownerUserId ?? scope.userId,
       name: overrides?.name ?? 'Directory',
+      primaryLanguage: overrides?.primaryLanguage ?? 'en',
       updatedBy: scope.userId,
       accessPolicy: 'private',
-      cover: {
-        titleLocalized: { values: {} },
-        descriptionLocalized: { values: {} },
+      cover: overrides?.cover ?? {
+        titleLocalized: { values: {}, autoTranslatedLocales: [] },
+        descriptionLocalized: { values: {}, autoTranslatedLocales: [] },
         primaryColor: null,
         layoutType: 'default',
         coverImageUrlFront: null,
@@ -109,15 +144,13 @@ describe('PrintableDirectoryService', () => {
       },
       header: {
         layout: [],
-        textLocalized: { values: {} },
-        logoUrl: null,
+        textLocalized: { values: {}, autoTranslatedLocales: [] },
       },
       footer: {
         layout: [],
-        textLocalized: { values: {} },
-        logoUrl: null,
+        textLocalized: { values: {}, autoTranslatedLocales: [] },
       },
-      resourceLayout: 'standard',
+      logoUrl: null,
       defaultQueryConfig: overrides?.defaultQueryConfig ?? null,
       sections: overrides?.sections ?? [],
       createdAt: new Date('2026-07-08T08:00:00.000Z'),
@@ -130,28 +163,261 @@ describe('PrintableDirectoryService', () => {
     const doc = createDirectoryDoc({ name: 'My Directory' });
     mockPrintableDirectoryModel.create.mockResolvedValue(doc);
 
-    const result = await service.create({ name: 'My Directory' }, scope);
+    const result = await service.create(
+      { name: 'My Directory', primaryLanguage: 'en' },
+      scope,
+    );
 
     expect(mockPrintableDirectoryModel.create).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantId: scope.tenantId,
         ownerUserId: scope.userId,
         name: 'My Directory',
+        primaryLanguage: 'en',
       }),
     );
     expect(result.name).toBe('My Directory');
+    expect(result.primaryLanguage).toBe('en');
   });
 
-  it('defaults isBookletLayout to false when creating a directory', async () => {
+  it('throws BadRequestException when trying to update primaryLanguage', async () => {
+    const doc = createDirectoryDoc();
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    await expect(
+      service.update(
+        '6ad0dcb938dccb2e7af9f9c1',
+        { primaryLanguage: 'es' },
+        scope,
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('stores and returns autoTranslatedLocales for localized fields', async () => {
     const doc = createDirectoryDoc({ name: 'My Directory' });
     mockPrintableDirectoryModel.create.mockResolvedValue(doc);
 
-    const result = await service.create({ name: 'My Directory' }, scope);
+    const result = await service.create(
+      { name: 'My Directory', primaryLanguage: 'en' },
+      scope,
+    );
+
+    expect(result.cover.titleLocalized.autoTranslatedLocales).toEqual([]);
+    expect(result.header.textLocalized.autoTranslatedLocales).toEqual([]);
+  });
+
+  it('updates autoTranslatedLocales alongside values', async () => {
+    const doc = createDirectoryDoc();
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    const result = await service.update(
+      '6ad0dcb938dccb2e7af9f9c1',
+      {
+        cover: {
+          titleLocalized: {
+            values: { en: 'Title', es: 'Título' },
+            autoTranslatedLocales: ['es'],
+          },
+        },
+      },
+      scope,
+    );
+
+    expect(doc.cover.titleLocalized.values).toEqual({
+      en: 'Title',
+      es: 'Título',
+    });
+    expect(doc.cover.titleLocalized.autoTranslatedLocales).toEqual(['es']);
+    expect(result.cover.titleLocalized.autoTranslatedLocales).toEqual(['es']);
+  });
+
+  it('preserves existing autoTranslatedLocales when values are updated without the list', async () => {
+    const doc = createDirectoryDoc();
+    doc.cover.titleLocalized = {
+      values: { en: 'Title' },
+      autoTranslatedLocales: ['es'],
+    };
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    const result = await service.update(
+      '6ad0dcb938dccb2e7af9f9c1',
+      {
+        cover: {
+          titleLocalized: { values: { en: 'Updated title' } },
+        },
+      },
+      scope,
+    );
+
+    expect(doc.cover.titleLocalized.values).toEqual({ en: 'Updated title' });
+    expect(doc.cover.titleLocalized.autoTranslatedLocales).toEqual(['es']);
+    expect(result.cover.titleLocalized.autoTranslatedLocales).toEqual(['es']);
+  });
+
+  it('derives locales from all localized fields and includes primaryLanguage', async () => {
+    const doc = createDirectoryDoc({
+      primaryLanguage: 'en',
+      cover: {
+        titleLocalized: {
+          values: { en: 'Title', es: 'Título' },
+          autoTranslatedLocales: ['es'],
+        },
+        descriptionLocalized: { values: {}, autoTranslatedLocales: [] },
+        primaryColor: null,
+        layoutType: 'default',
+        coverImageUrlFront: null,
+        coverImageUrlBack: null,
+      },
+      sections: [
+        {
+          id: 'section-1',
+          order: 0,
+          headingLocalized: {
+            values: { en: '', fr: 'Titre' },
+            autoTranslatedLocales: [],
+          },
+          descriptionLocalized: { values: {}, autoTranslatedLocales: [] },
+          maxResources: 10,
+          sources: [],
+        },
+      ],
+    });
+
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    const result = await service.getById('6ad0dcb938dccb2e7af9f9c1', scope);
+
+    expect(result.cover.titleLocalized.values).toEqual({
+      en: 'Title',
+      es: 'Título',
+    });
+    // Empty-string values are not counted; primaryLanguage is always included.
+    expect(result.locales).toEqual(['en', 'es', 'fr']);
+  });
+
+  it('stores locales at creation, always including primaryLanguage', async () => {
+    const doc = createDirectoryDoc();
+    mockPrintableDirectoryModel.create.mockResolvedValue(doc);
+
+    await service.create(
+      { name: 'My Directory', primaryLanguage: 'es', locales: ['fr', ' en '] },
+      scope,
+    );
 
     expect(mockPrintableDirectoryModel.create).toHaveBeenCalledWith(
-      expect.objectContaining({ isBookletLayout: false }),
+      expect.objectContaining({ locales: ['en', 'es', 'fr'] }),
     );
-    expect(result.isBookletLayout).toBe(false);
+  });
+
+  it('defaults stored locales to the primary language', async () => {
+    const doc = createDirectoryDoc();
+    mockPrintableDirectoryModel.create.mockResolvedValue(doc);
+
+    await service.create(
+      { name: 'My Directory', primaryLanguage: 'en' },
+      scope,
+    );
+
+    expect(mockPrintableDirectoryModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ locales: ['en'] }),
+    );
+  });
+
+  it('updates locales and returns the stored list instead of deriving it', async () => {
+    const doc = createDirectoryDoc({
+      cover: {
+        titleLocalized: {
+          values: { en: 'Title', de: 'Titel' },
+          autoTranslatedLocales: [],
+        },
+        descriptionLocalized: { values: {}, autoTranslatedLocales: [] },
+        primaryColor: null,
+        layoutType: 'default',
+        coverImageUrlFront: null,
+        coverImageUrlBack: null,
+      },
+    });
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    const result = await service.update(
+      '6ad0dcb938dccb2e7af9f9c1',
+      { locales: ['es'] },
+      scope,
+    );
+
+    expect(doc.locales).toEqual(['en', 'es']);
+    // 'de' has content but isn't offered; 'es' is offered without content yet.
+    expect(result.locales).toEqual(['en', 'es']);
+  });
+
+  it('stores one directory-level logo and clears it with an empty string', async () => {
+    const doc = createDirectoryDoc();
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    const withLogo = await service.update(
+      '6ad0dcb938dccb2e7af9f9c1',
+      { logoUrl: 'https://example.com/logo.png' },
+      scope,
+    );
+    expect(withLogo.logoUrl).toBe('https://example.com/logo.png');
+
+    const cleared = await service.update(
+      '6ad0dcb938dccb2e7af9f9c1',
+      { logoUrl: '' },
+      scope,
+    );
+    expect(doc.logoUrl).toBeNull();
+    expect(cleared.logoUrl).toBeNull();
+  });
+
+  it('updates section autoTranslatedLocales alongside values', async () => {
+    const doc = createDirectoryDoc({
+      sections: [
+        {
+          id: 'section-1',
+          order: 0,
+          headingLocalized: { values: { en: 'A' }, autoTranslatedLocales: [] },
+          descriptionLocalized: {
+            values: { en: 'Desc' },
+            autoTranslatedLocales: [],
+          },
+          maxResources: 10,
+          sources: [],
+        },
+      ],
+    });
+
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    const result = await service.updateSection(
+      '6ad0dcb938dccb2e7af9f9c1',
+      'section-1',
+      {
+        headingLocalized: {
+          values: { en: 'A', es: 'A es' },
+          autoTranslatedLocales: ['es'],
+        },
+      },
+      scope,
+    );
+
+    expect(result.sections[0].headingLocalized.autoTranslatedLocales).toEqual([
+      'es',
+    ]);
   });
 
   it('throws ConflictException when creating a directory with a slug already used in the tenant', async () => {
@@ -162,7 +428,14 @@ describe('PrintableDirectoryService', () => {
     mockPrintableDirectoryModel.create.mockRejectedValue(duplicateError);
 
     await expect(
-      service.create({ name: 'My Directory', slug: 'shelter-guide' }, scope),
+      service.create(
+        {
+          name: 'My Directory',
+          primaryLanguage: 'en',
+          slug: 'shelter-guide',
+        },
+        scope,
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -178,37 +451,12 @@ describe('PrintableDirectoryService', () => {
     });
 
     await expect(
-      service.update('directory-1', { slug: 'shelter-guide' }, scope),
+      service.update(
+        '6ad0dcb938dccb2e7af9f9c1',
+        { slug: 'shelter-guide' },
+        scope,
+      ),
     ).rejects.toThrow(ConflictException);
-  });
-
-  it('defaults isBookletLayout to false for existing directories missing the field in MongoDB', async () => {
-    const doc = createDirectoryDoc();
-    delete doc.isBookletLayout;
-    mockPrintableDirectoryModel.findOne.mockReturnValue({
-      exec: jest.fn().mockResolvedValue(doc),
-    });
-
-    const result = await service.getById('directory-1', scope);
-
-    expect(result.isBookletLayout).toBe(false);
-  });
-
-  it('updates isBookletLayout when provided', async () => {
-    const doc = createDirectoryDoc();
-    mockPrintableDirectoryModel.findOne.mockReturnValue({
-      exec: jest.fn().mockResolvedValue(doc),
-    });
-
-    const result = await service.update(
-      'directory-1',
-      { isBookletLayout: true },
-      scope,
-    );
-
-    expect(doc.isBookletLayout).toBe(true);
-    expect(doc.save).toHaveBeenCalled();
-    expect(result.isBookletLayout).toBe(true);
   });
 
   it('lists directories with pagination for owner scope', async () => {
@@ -242,11 +490,11 @@ describe('PrintableDirectoryService', () => {
       exec: jest.fn().mockResolvedValue(null),
     });
 
-    await expect(service.getById('directory-1', scope)).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      service.getById('6ad0dcb938dccb2e7af9f9c1', scope),
+    ).rejects.toThrow(NotFoundException);
     expect(mockPrintableDirectoryModel.findOne).toHaveBeenCalledWith({
-      _id: 'directory-1',
+      _id: '6ad0dcb938dccb2e7af9f9c1',
       tenantId: scope.tenantId,
       $or: [
         { ownerUserId: scope.userId },
@@ -282,7 +530,7 @@ describe('PrintableDirectoryService', () => {
     });
 
     const result = await service.reorderSections(
-      'directory-1',
+      '6ad0dcb938dccb2e7af9f9c1',
       { sectionIds: ['b', 'a'] },
       scope,
     );
@@ -314,7 +562,7 @@ describe('PrintableDirectoryService', () => {
 
     await expect(
       service.reorderSections(
-        'directory-1',
+        '6ad0dcb938dccb2e7af9f9c1',
         { sectionIds: ['missing'] },
         scope,
       ),
@@ -399,7 +647,7 @@ describe('PrintableDirectoryService', () => {
       });
 
     const result = await service.preview(
-      'directory-1',
+      '6ad0dcb938dccb2e7af9f9c1',
       'en',
       { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
       scope,
@@ -410,6 +658,102 @@ describe('PrintableDirectoryService', () => {
       'resource-2',
     ]);
     expect(result.sections[0].maxResources).toBe(2);
+  });
+
+  it.each([
+    ['too long', 'a'.repeat(501), 'at most 500 characters'],
+    [
+      'an unsupported query_type',
+      'food',
+      'Invalid serialized search query params',
+    ],
+  ])(
+    'preview query source with a bad query (%s) names the cause',
+    async (label, query, message) => {
+      const directory = createDirectoryDoc({
+        sections: [
+          {
+            id: 'section-1',
+            order: 0,
+            headingLocalized: { values: { en: 'Heading' } },
+            descriptionLocalized: { values: { en: 'desc' } },
+            maxResources: 2,
+            sources: [
+              {
+                id: 'src-1',
+                order: 0,
+                type: 'query',
+                query: {
+                  title: 'q',
+                  params: {
+                    query,
+                    query_type: label === 'too long' ? 'text' : 'nonsense',
+                    page: 1,
+                    limit: 25,
+                  },
+                },
+                favoritesListId: null,
+                resourceIds: [],
+              },
+            ],
+          },
+        ],
+      });
+      mockPrintableDirectoryModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(directory),
+      });
+
+      const err = await service
+        .preview(
+          '6ad0dcb938dccb2e7af9f9c1',
+          'en',
+          { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
+          scope,
+        )
+        .catch((e) => e);
+      expect(JSON.stringify(err.getResponse())).toContain(message);
+    },
+  );
+
+  it('resolves section text in the requested locale, falling back to the primary language', async () => {
+    const directory = createDirectoryDoc({
+      primaryLanguage: 'es',
+      sections: [
+        {
+          id: 'section-1',
+          order: 0,
+          headingLocalized: {
+            values: { es: 'Encabezado', en: 'Heading', ko: '' },
+          },
+          descriptionLocalized: { values: { es: '', en: 'English only' } },
+          maxResources: 10,
+          sources: [],
+        },
+      ],
+    });
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(directory),
+    });
+
+    const english = await service.preview(
+      '6ad0dcb938dccb2e7af9f9c1',
+      'en',
+      { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
+      scope,
+    );
+    expect(english.sections[0].resolvedHeading).toBe('Heading');
+    expect(english.sections[0].resolvedDescription).toBe('English only');
+
+    // A blank Korean heading falls back to Spanish (primary), not English;
+    // with no primary description, there is none.
+    const korean = await service.preview(
+      '6ad0dcb938dccb2e7af9f9c1',
+      'ko',
+      { 'x-tenant-id': scope.tenantId, 'accept-language': 'ko' },
+      scope,
+    );
+    expect(korean.sections[0].resolvedHeading).toBe('Encabezado');
+    expect(korean.sections[0].resolvedDescription).toBe('');
   });
 
   it('uses directory query defaults when query source params miss coords and distance', async () => {
@@ -463,7 +807,7 @@ describe('PrintableDirectoryService', () => {
     });
 
     await service.preview(
-      'directory-1',
+      '6ad0dcb938dccb2e7af9f9c1',
       'en',
       { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
       scope,
@@ -477,6 +821,68 @@ describe('PrintableDirectoryService', () => {
         }),
       }),
     );
+  });
+
+  it('searches the directory default Region with its radius past the outline (area search)', async () => {
+    const directory = createDirectoryDoc({
+      defaultQueryConfig: {
+        locationName: 'King County, WA',
+        coords: { latitude: 47.49, longitude: -121.83 },
+        radius: 15,
+        regionId: 'county:53033',
+        areaMatch: 'located',
+      },
+      sections: [
+        {
+          id: 'section-1',
+          order: 0,
+          headingLocalized: { values: { en: 'Heading' } },
+          descriptionLocalized: { values: {} },
+          maxResources: 10,
+          sources: [
+            {
+              id: 'src-1',
+              order: 0,
+              type: 'query',
+              query: {
+                title: 'q',
+                params: { query: 'housing', query_type: 'text' },
+              },
+              favoritesListId: null,
+              resourceIds: [],
+            },
+          ],
+        },
+      ],
+    });
+
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(directory),
+    });
+    mockSearchService.searchResources.mockResolvedValue({
+      search: {
+        took: 10,
+        timed_out: false,
+        _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+        hits: { total: { value: 0, relation: 'eq' }, hits: [] },
+      },
+      facets: [],
+    });
+
+    await service.preview(
+      '6ad0dcb938dccb2e7af9f9c1',
+      'en',
+      { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
+      scope,
+    );
+
+    const { query } = mockSearchService.searchResources.mock.calls[0][0];
+    expect(query.region).toEqual(['county:53033']);
+    // areaMatch is deprecated and ignored.
+    expect(query.area_match).toBeUndefined();
+    // coords stay only as the distance-sort origin; the radius is miles past the Region.
+    expect(query.coords).toEqual([-121.83, 47.49]);
+    expect(query.distance).toBe(15);
   });
 
   it('prefers query source coords and distance over directory defaults', async () => {
@@ -532,7 +938,7 @@ describe('PrintableDirectoryService', () => {
     });
 
     await service.preview(
-      'directory-1',
+      '6ad0dcb938dccb2e7af9f9c1',
       'en',
       { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
       scope,
@@ -544,6 +950,60 @@ describe('PrintableDirectoryService', () => {
           coords: [-73.935242, 40.73061],
           distance: 30,
         }),
+      }),
+    );
+  });
+
+  it('scopes a query source to its organization_id', async () => {
+    const directory = createDirectoryDoc({
+      sections: [
+        {
+          id: 'section-1',
+          order: 0,
+          headingLocalized: { values: { en: 'Heading' } },
+          descriptionLocalized: { values: {} },
+          maxResources: 10,
+          sources: [
+            {
+              id: 'src-1',
+              order: 0,
+              type: 'query',
+              query: {
+                title: 'Food Lifeline',
+                params: { query_type: 'text', organization_id: 'org-123' },
+              },
+              favoritesListId: null,
+              resourceIds: [],
+            },
+          ],
+        },
+      ],
+    });
+
+    mockPrintableDirectoryModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(directory),
+    });
+
+    mockSearchService.searchResources.mockResolvedValue({
+      search: {
+        took: 10,
+        timed_out: false,
+        _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+        hits: { total: { value: 0, relation: 'eq' }, hits: [] },
+      },
+      facets: [],
+    });
+
+    await service.preview(
+      '6ad0dcb938dccb2e7af9f9c1',
+      'en',
+      { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
+      scope,
+    );
+
+    expect(mockSearchService.searchResources).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ organization_id: 'org-123' }),
       }),
     );
   });
@@ -590,7 +1050,7 @@ describe('PrintableDirectoryService', () => {
     });
 
     await service.preview(
-      'directory-1',
+      '6ad0dcb938dccb2e7af9f9c1',
       'en',
       { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
       scope,
@@ -603,7 +1063,7 @@ describe('PrintableDirectoryService', () => {
     });
   });
 
-  it('fails preview when resource resolution has errors', async () => {
+  it('continues preview when resource resolution reports errors but keeps the missing resource out of the result', async () => {
     const directory = createDirectoryDoc({
       sections: [
         {
@@ -636,14 +1096,14 @@ describe('PrintableDirectoryService', () => {
       meta: { requested: 1, successful: 0, failed: 1 },
     });
 
-    await expect(
-      service.preview(
-        'directory-1',
-        'en',
-        { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
-        scope,
-      ),
-    ).rejects.toThrow(BadRequestException);
+    const result = await service.preview(
+      '6ad0dcb938dccb2e7af9f9c1',
+      'en',
+      { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
+      scope,
+    );
+
+    expect(result.sections[0].resources).toEqual([]);
   });
 
   describe('previewBySlug', () => {

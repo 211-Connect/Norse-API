@@ -1,27 +1,25 @@
+import './tracing';
+
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
-import { VersioningType, LogLevel, ValidationPipe } from '@nestjs/common';
+import { ValidationPipe } from '@nestjs/common';
+import { Logger } from 'nestjs-pino';
 import { HttpExceptionFilter } from './common/filters/global-exception.filter';
-
-const logLevelMap: Record<string, LogLevel[]> = {
-  error: ['error'],
-  warn: ['error', 'warn'],
-  log: ['error', 'warn', 'log'],
-  debug: ['error', 'warn', 'log', 'debug'],
-  verbose: ['error', 'warn', 'log', 'debug', 'verbose'],
-};
+import { setupSwagger } from './common/swagger/setup-swagger';
+import { configureHttp } from './common/http/configure-http';
+import { useInternalServicesBodyLimit } from './service/internal/internal-services-body';
+import { useInternalLineageBodyLimit } from './lineage/internal/lineage-body';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bufferLogs: true,
+  });
   const config = app.get(ConfigService);
 
-  const logLevel = config.get<string>('logLevel');
-  const loggerLevels: LogLevel[] = logLevelMap[logLevel] || ['error', 'warn'];
-  app.useLogger(loggerLevels);
+  app.useLogger(app.get(Logger));
 
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalPipes(
@@ -33,51 +31,16 @@ async function bootstrap() {
     }),
   );
 
+  useInternalServicesBodyLimit(app);
+  useInternalLineageBodyLimit(app);
   app.use(helmet());
-  app.enableCors();
-  app.enableVersioning({
-    type: VersioningType.HEADER,
-    header: 'x-api-version',
-  });
+  configureHttp(app);
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Norse API')
-    .setDescription('Welcome to Norse')
-    .setVersion('1.0')
-    .addApiKey(
-      {
-        type: 'apiKey',
-        name: 'x-internal-api-key',
-        in: 'header',
-        description: 'Internal API key for protected endpoints',
-      },
-      'x-internal-api-key',
-    )
-    .addApiKey(
-      {
-        type: 'apiKey',
-        name: 'x-analytics-api-key',
-        in: 'header',
-        description: 'Analytics API key identifying the tenant',
-      },
-      'x-analytics-api-key',
-    )
-    .build();
+  setupSwagger(app);
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('swagger', app, document, {
-    jsonDocumentUrl: 'swagger/json',
-    customCss: `
-      .swagger-ui .parameters-col_name {
-        width: 250px;
-        max-width: 250px;
-      }
-      .swagger-ui .parameters-col_description {
-        width: calc(100% - 250px);
-      }
-    `,
-  });
+  app.enableShutdownHooks();
 
   await app.listen(config.get('port'));
 }
+
 bootstrap();
