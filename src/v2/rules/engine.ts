@@ -328,8 +328,11 @@ export function capBeforeResults(questions: Question[]): Question[] {
     if (waits) demoted.push({ ...q, results_first: true });
     else out.push(q);
   }
-  const firstBeside = out.findIndex((q) => placementOf(q) === 'with_results');
-  out.splice(firstBeside < 0 ? out.length : firstBeside, 0, ...demoted);
+  const afterBefore = out.reduce(
+    (at, q, i) => (placementOf(q) === 'with_results' ? at : i + 1),
+    0,
+  );
+  out.splice(afterBefore, 0, ...demoted);
   return out;
 }
 

@@ -65,9 +65,9 @@ describe('question contract v2: mapping rows', () => {
       'popup',
     ],
     [
-      'danger, soft band',
+      'danger, soft band: a crisis signal, so beside the results',
       { type: 'emergency', importance: 'high' },
-      'before_results',
+      'with_results',
     ],
     [
       'need question with no pre-tick (start, spread, area, no_match)',
@@ -100,9 +100,9 @@ describe('question contract v2: mapping rows', () => {
       'with_results',
     ],
     [
-      'danger is never moved beside the results',
-      { type: 'emergency', importance: 'high', results_first: true },
-      'before_results',
+      'strong danger stays the inline crisis card',
+      { type: 'emergency', importance: 'critical', results_first: true },
+      'popup',
     ],
   ];
   it.each(rows)('%s', (_n, input, placement) => {

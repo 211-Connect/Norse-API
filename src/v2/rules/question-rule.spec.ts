@@ -281,7 +281,7 @@ describe('R3: an open area', () => {
     expect(r.decision.open_areas).toHaveLength(2);
     const places = r.clar.questions
       .filter((q) => q.id.startsWith('area:'))
-      .map(placementOf);
+      .map((q) => placementOf(q));
     expect(places).toEqual(['before_results', 'with_results']);
   });
   it('D2: one open area stays high', () => {

@@ -1,4 +1,4 @@
-import { placementOf } from './contract';
+import { placementOf, toContractClarification } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import { isBroadenId, dangerOn, noMatchQuestion } from './questions';
@@ -1132,5 +1132,57 @@ describe('placement follows the need bands (D1 = C + D)', () => {
 
   it('no kind score asks which kind before the results', () => {
     expect(asked({ 'N-FOD': 0.9 })).toEqual([['area:N-FOD', 'before_results']]);
+  });
+});
+
+describe('a crisis signal never lets a question block the results', () => {
+  const needs = {
+    'N-HOU': 0.995,
+    'N-HOU-02': 0.995,
+    'N-FOD': 0.93,
+    'N-FOD-01': 0.588,
+  };
+  const placements = (
+    score: number | undefined,
+    extra: { crisis_declined?: boolean } = {},
+  ) => {
+    const d = decide(
+      req({
+        query: 'food and rent',
+        content_words: ['food', 'rent'],
+        ...extra,
+      }),
+      sig(
+        needs,
+        score === undefined
+          ? {}
+          : { emergency: { status: 'ok', score, floor_hit: false } },
+      ),
+    );
+    const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
+    const c = finalize(d, { counts: { total: 100, by_code } });
+    return Object.fromEntries(
+      toContractClarification(c).questions.map((q) => [q.id, q.placement]),
+    );
+  };
+
+  it('soft band: the soft card and the food question sit beside the results', () => {
+    const p = placements(0.3);
+    expect(p.emergency).toBe('with_results');
+    expect(p['area:N-FOD']).toBe('with_results');
+    expect(Object.values(p)).not.toContain('before_results');
+  });
+
+  it('strong band: only the inline crisis card is above, all else beside', () => {
+    const p = placements(0.9);
+    expect(p.emergency).toBe('popup');
+    expect(p['area:N-FOD']).toBe('with_results');
+    expect(Object.values(p)).not.toContain('before_results');
+  });
+
+  it("after 'I'm okay' the food question blocks again", () => {
+    const p = placements(0.3, { crisis_declined: true });
+    expect(p.emergency).toBeUndefined();
+    expect(p['area:N-FOD']).toBe('before_results');
   });
 });

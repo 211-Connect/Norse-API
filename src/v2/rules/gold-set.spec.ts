@@ -106,13 +106,16 @@ function run(row: Row) {
   const clar = finalize(decision, {
     counts: { total: 100, by_code: byCode },
   });
-  // A question counts as asked only when it blocks (placement popup or
-  // before_results). A question beside the results is quiet, and the draft key
-  // lists blocking questions only; `strict` keeps every question.
-  const blocking = (q: Question) => placementOf(q) !== 'with_results';
+  // A question counts as asked when it blocks (placement popup or
+  // before_results) or is the crisis card. A question beside the results is
+  // quiet, and the draft key lists asked questions only; `strict` keeps every
+  // question.
+  const crisisSignal = clar.questions.some((q) => q.type === 'emergency');
+  const asked = (q: Question) =>
+    q.type === 'emergency' || placementOf(q, crisisSignal) !== 'with_results';
   return {
     decision,
-    questions: clar.questions.filter(blocking),
+    questions: clar.questions.filter(asked),
     strict: clar.questions,
   };
 }
