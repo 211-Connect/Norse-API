@@ -25,7 +25,7 @@ import {
   isFullV2Locale,
   localizeClarification,
 } from '../rules/localize';
-import { isTier1, isTier2 } from '../rules/sune';
+import { isTier1, isTier2, NX } from '../rules/sune';
 import {
   AiClassificationSetting,
   Decision,
@@ -121,51 +121,75 @@ const topNeedOf = (code: string): string =>
 
 const ALL_RESULTS_TAB = 'all_results';
 const ALL_NEEDS_TAB = 'all_needs';
+const NEED_TABS_TIMEOUT_MS = 2500;
 
 type NeedTabDef = {
   key: string;
   areas: string[];
-  coversAll: boolean;
+  opens: boolean;
   memberNeeds: string[][];
   picks: string[];
   scores: NeedScore[];
 };
 
-type NeedTabRead = Pick<NeedTabDef, 'key' | 'areas' | 'coversAll'> & {
+type NeedTabRead = Pick<NeedTabDef, 'key' | 'areas' | 'opens'> & {
   count: number | null;
   hits: V2SearchHitDto[];
 };
 
+/**
+ * Tabs come from the needs in use: the picks and the clear guesses (a Tier 1
+ * area at 0.80, a Tier 2 kind at 0.97), the same set the questions pre-tick.
+ * Two areas or more make tabs. An area's members are its picks, else its
+ * guessed codes. Matches all opens only when every area has a pick or a clear
+ * Tier 2 kind (Lucas 2026-12-14, d2612-325d).
+ */
 const needTabDefs = (
-  selectedNeeds: string[],
+  picks: string[],
+  used: string[],
   needScores: NeedScore[],
 ): NeedTabDef[] => {
-  const areas = [...new Set(selectedNeeds.map(topNeedOf))];
-  const picksIn = (area: string) =>
-    selectedNeeds.filter((code) => topNeedOf(code) === area);
+  const areas = [...new Set(used.map(topNeedOf))];
+  if (areas.length < 2) return [];
+  const inArea = (codes: string[], area: string) =>
+    codes.filter((code) => topNeedOf(code) === area);
+  const membersOf = (area: string) => {
+    const picked = inArea(picks, area);
+    return picked.length > 0 ? picked : inArea(used, area);
+  };
+  const hasClearKind = (area: string) =>
+    inArea(picks, area).length > 0 || inArea(used, area).some(isTier2);
   return [
-    ...(areas.length > 1
-      ? [
-          {
-            key: ALL_NEEDS_TAB,
-            areas,
-            coversAll: true,
-            memberNeeds: areas.map(picksIn),
-            picks: selectedNeeds,
-            scores: needScores,
-          },
-        ]
-      : []),
+    {
+      key: ALL_NEEDS_TAB,
+      areas,
+      opens: areas.every(hasClearKind),
+      memberNeeds: areas.map(membersOf),
+      picks,
+      scores: needScores,
+    },
     ...areas.map((area) => ({
       key: area,
       areas: [area],
-      coversAll: areas.length === 1,
-      memberNeeds: [picksIn(area)],
-      picks: picksIn(area),
+      opens: false,
+      memberNeeds: [membersOf(area)],
+      picks: inArea(picks, area),
       scores: needScores.filter((n) => topNeedOf(n.code) === area),
     })),
   ];
 };
+
+const usedNeedsOf = (
+  picks: string[],
+  decision: { needs: { code: string; state: string }[] },
+): string[] => [
+  ...new Set([
+    ...picks,
+    ...decision.needs
+      .filter((n) => n.state === 'use' && n.code !== NX)
+      .map((n) => n.code),
+  ]),
+];
 
 const needTabsReply = (
   main: V2SearchHitDto[],
@@ -194,7 +218,7 @@ const needTabsReply = (
         : hit,
     );
   }
-  const covering = tabs.some((tab) => tab.coversAll);
+  const opened = tabs.some((tab) => tab.opens);
   return {
     hits: [...cards.values()],
     need_tabs: [
@@ -205,16 +229,16 @@ const needTabsReply = (
               areas: [],
               count: all.count,
               ids: main.map((hit) => hit._id),
-              default: !covering,
+              default: !opened,
             },
           ]
         : []),
-      ...tabs.map(({ key, areas, count, coversAll, hits }) => ({
+      ...tabs.map(({ key, areas, count, opens, hits }) => ({
         key,
         areas,
         count,
         ids: hits.map((hit) => hit._id),
-        default: coversAll,
+        default: opens,
       })),
     ],
   };
@@ -624,8 +648,41 @@ export class V2SearchService {
     headers: HeadersDto;
     defs: NeedTabDef[];
     batch: TabBatch | undefined;
+    fusionPlanFor: (
+      picked: boolean,
+    ) => NonNullable<HybridCall['fusionPlanFor']>;
   }): Promise<{ tabs: NeedTabRead[]; failed: boolean; partial: boolean }> {
-    const { hybridCall, headers, defs, batch } = args;
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), this.needTabsTimeoutMs());
+    });
+    const read = this.readNeedTabs(args);
+    read.catch(() => undefined);
+    const outcome = await Promise.race([read, timedOut]).finally(() =>
+      clearTimeout(timer),
+    );
+    if (outcome !== 'timeout') return outcome;
+    args.defs.forEach((_, i) => args.batch?.done(i + 1));
+    return { tabs: [], failed: true, partial: false };
+  }
+
+  private needTabsTimeoutMs(): number {
+    const ms = Number(
+      this.configService.get<string>('V2_NEED_TABS_TIMEOUT_MS'),
+    );
+    return ms > 0 ? ms : NEED_TABS_TIMEOUT_MS;
+  }
+
+  private async readNeedTabs(args: {
+    hybridCall: HybridCall;
+    headers: HeadersDto;
+    defs: NeedTabDef[];
+    batch: TabBatch | undefined;
+    fusionPlanFor: (
+      picked: boolean,
+    ) => NonNullable<HybridCall['fusionPlanFor']>;
+  }): Promise<{ tabs: NeedTabRead[]; failed: boolean; partial: boolean }> {
+    const { hybridCall, headers, defs, batch, fusionPlanFor } = args;
     const { crisisPins: _crisisPins, ...shared } = hybridCall;
     void _crisisPins;
     const runs = await Promise.allSettled(
@@ -633,6 +690,7 @@ export class V2SearchService {
         this.runSearch(
           {
             ...shared,
+            fusionPlanFor: fusionPlanFor(def.picks.length > 0),
             needScores: def.scores,
             selectedNeeds: def.picks,
             memberNeeds: def.memberNeeds,
@@ -665,7 +723,7 @@ export class V2SearchService {
       tabs.push({
         key: defs[i].key,
         areas: defs[i].areas,
-        coversAll: defs[i].coversAll,
+        opens: defs[i].opens,
         count,
         hits,
       });
@@ -1144,6 +1202,13 @@ export class V2SearchService {
         has_content_word_raw: contentWords(text, lang).length > 0,
       }) && !(crisisPinned && callerNeeds.length === 0);
 
+    const fusionPlanFor =
+      (picked: boolean): NonNullable<HybridCall['fusionPlanFor']> =>
+      (judges, crisisPinned) =>
+        fusionPlanOf(
+          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
+          picked,
+        );
     const hybridCall: HybridCall = {
       ...retrievalOptions,
       ...(early && { early }),
@@ -1167,11 +1232,7 @@ export class V2SearchService {
           eligibility: { values: [], unavailable: true },
         }),
       nullCountsWithoutNeedTags: true,
-      fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(
-          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          selectedNeeds.length > 0,
-        ),
+      fusionPlanFor: fusionPlanFor(selectedNeeds.length > 0),
     };
     // The weak-match count call starts from this call minus the text-only
     // parts and every boost (ISS-2867).
@@ -1190,14 +1251,18 @@ export class V2SearchService {
     void _nameWords;
     void _eligibility;
     void _fusionPlanFor;
-    const tabsWanted =
-      (dto.tabs === 'need' || dto.need_tab !== undefined) &&
-      selectedNeeds.length > 0;
-    const tabDefs = tabsWanted
-      ? needTabDefs(selectedNeeds, needScores).filter(
-          (def) => dto.need_tab === undefined || def.key === dto.need_tab,
-        )
-      : [];
+    const allTabDefs =
+      dto.tabs === 'need' || dto.need_tab !== undefined
+        ? needTabDefs(
+            selectedNeeds,
+            usedNeedsOf(selectedNeeds, decision),
+            needScores,
+          )
+        : [];
+    const tabsWanted = allTabDefs.length > 0;
+    const tabDefs = allTabDefs.filter(
+      (def) => dto.need_tab === undefined || def.key === dto.need_tab,
+    );
     const batch =
       tabDefs.length > 0
         ? this.hybridSearch.createTabBatch(tabDefs.length + 1)
@@ -1212,7 +1277,13 @@ export class V2SearchService {
     );
     const tabRunPending = tabsWanted
       ? withSpan('v2.retrieval.need_tabs', () =>
-          this.runNeedTabs({ hybridCall, headers, defs: tabDefs, batch }),
+          this.runNeedTabs({
+            hybridCall,
+            headers,
+            defs: tabDefs,
+            batch,
+            fusionPlanFor,
+          }),
         )
       : undefined;
     tabRunPending?.catch(() => undefined);
@@ -1297,10 +1368,14 @@ export class V2SearchService {
       }
     }
 
-    const tabRun = tabRunPending ? await tabRunPending : undefined;
+    const tabRun =
+      tabRunPending && !(weak && callerNeeds.length === 0)
+        ? await tabRunPending
+        : undefined;
     if (tabRun?.partial) partial = true;
     const tabReply =
       tabRun &&
+      !(tabRun.failed && tabRun.tabs.length === 0) &&
       needTabsReply(
         response.search.hits.hits as V2SearchHitDto[],
         tabRun.tabs,

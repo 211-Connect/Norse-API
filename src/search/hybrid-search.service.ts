@@ -268,16 +268,19 @@ export const hasLabelWeight = (
   });
 
 const PICK_WEIGHT = 4;
+const GUESS_SHARE = 0.5;
 const termWeight = (term: NeedScore): number =>
   term.picked ? PICK_WEIGHT : term.score;
 const needListWeightOf = (terms: NeedScore[]): number =>
   terms.some((term) => term.picked) ? PICK_WEIGHT : 1;
+const termShare = (term: NeedScore, listHasPick: boolean): number =>
+  term.picked ? 1 : listHasPick ? GUESS_SHARE * term.score : term.score;
 
 export function needTagMultiplier(
   source: NeedTagSource,
   terms: NeedScore[],
 ): number {
-  const listWeight = needListWeightOf(terms);
+  const listHasPick = terms.some((term) => term.picked);
   let best = 0;
   for (const term of terms) {
     const weight = source?.[boostGroupOf(term)]?.[term.code];
@@ -287,7 +290,7 @@ export function needTagMultiplier(
           ? 1
           : 0
         : needTagBandOf(weight);
-    const vote = (value * termWeight(term)) / listWeight;
+    const vote = value * termShare(term, listHasPick);
     if (vote > best) best = vote;
   }
   return best;
@@ -859,7 +862,7 @@ export const needListCacheKey = (
   dedupe: boolean,
   needTerms: NeedScore[],
 ): string =>
-  `needlist:v2:${createHash('sha256')
+  `needlist:v3:${createHash('sha256')
     .update(
       JSON.stringify([
         index,

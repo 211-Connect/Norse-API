@@ -82,6 +82,12 @@ describe('need list key', () => {
     { code: 'N-HOU-01', tier, score: 1, picked },
   ];
 
+  it('the key carries version 3: lists stored before guess = half a pick are not read', () => {
+    expect(needListCacheKey('idx1', q, false, terms(true))).toMatch(
+      /^needlist:v3:/,
+    );
+  });
+
   it('the key changes with the tier and the picked flag of the need terms', () => {
     const base = needListCacheKey('idx1', q, false, terms(true));
     expect(needListCacheKey('idx1', q, false, terms(true))).toBe(base);

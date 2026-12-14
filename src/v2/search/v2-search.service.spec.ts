@@ -15,6 +15,7 @@ import {
   SearchClassificationClient,
 } from './search-classification.client';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { V2SearchResponseDto } from './dto/v2-search-response.dto';
 import {
   hasContentWord,
   V2SearchService,
@@ -4794,7 +4795,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       },
     }) as unknown as SearchResponse;
   const classify = () =>
-    jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.9, 'N-HOU': 0.8 }));
+    jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.5, 'N-HOU': 0.5 }));
   const tabCalls = (searchHybrid: jest.Mock) =>
     searchHybrid.mock.calls.slice(1).map((c) => c[0]);
 
@@ -4970,9 +4971,13 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     });
     const response = await service.search({
       headers,
-      query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
     });
-    expect(response.need_tabs?.[1]).toMatchObject({
+    expect(response.need_tabs?.[2]).toMatchObject({
       key: 'N-FOD',
       count: 1,
       ids: ['lead', 'follower'],
@@ -5035,7 +5040,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(response).not.toHaveProperty('need_tabs');
   });
 
-  it('one picked area: one area tab that covers all picks', async () => {
+  it('one picked area: no tab call and no need_tabs', async () => {
     const { service, searchHybrid } = build({
       classify: classify(),
       search: jest.fn().mockResolvedValue(page('x')),
@@ -5044,11 +5049,8 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       headers,
       query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
     });
-    expect(searchHybrid).toHaveBeenCalledTimes(2);
-    expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
-      ['all_results', false],
-      ['N-FOD', true],
-    ]);
+    expect(searchHybrid).toHaveBeenCalledTimes(1);
+    expect(response).not.toHaveProperty('need_tabs');
   });
 
   it('keeps a tab with a total and an empty page (page 2 past the last hit)', async () => {
@@ -5193,5 +5195,216 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     ]);
     expect(response.need_tabs_failed).toBe(true);
     expect(isMarkedNotStorable(response)).toBe(true);
+  });
+});
+
+describe('V2SearchService need tabs on a confident guess (Lucas 2026-12-14)', () => {
+  const page = (total = 4) =>
+    ({
+      ...hybridResponse({ value: total }),
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: {
+          total: { value: total },
+          hits: [{ _source: { name: 'x', organization: { name: 'An Org' } } }],
+        },
+      },
+    }) as unknown as SearchResponse;
+  const foodAndRent = {
+    'N-HOU': 0.995,
+    'N-HOU-02': 0.995,
+    'N-FOD': 0.93,
+    'N-FOD-01': 0.588,
+  };
+  const rentAndDepression = { 'N-HOU': 1, 'N-HOU-02': 1, 'N-MHS': 0.84 };
+  const foodRentJobChildcare = { 'N-WRK': 0.97, 'N-FOD': 0.85, 'N-HOU': 0.82 };
+  const searchWith = async (
+    scores: Record<string, number>,
+    query: Record<string, unknown>,
+    opts: Partial<Parameters<typeof build>[0]> = {},
+  ) => {
+    const built = build({
+      classify: jest.fn().mockResolvedValue(okResult(scores)),
+      search: jest.fn().mockResolvedValue(page()),
+      ...opts,
+    });
+    const response = await built.service.search({
+      headers,
+      query: dto({ tabs: 'need', ...query } as never),
+    });
+    return { ...built, response };
+  };
+  const tabCalls = (searchHybrid: jest.Mock) =>
+    searchHybrid.mock.calls.slice(1).map((c) => c[0]);
+  const keysAndDefault = (response: V2SearchResponseDto) =>
+    response.need_tabs?.map((t) => [t.key, t.default]);
+
+  it("'food and rent' with no pick: tabs at once, All results opens (Food has no clear kind)", async () => {
+    const { response, searchHybrid } = await searchWith(foodAndRent, {
+      query: 'food and rent',
+    });
+    expect(keysAndDefault(response)).toEqual([
+      ['all_results', true],
+      ['all_needs', false],
+      ['N-HOU', false],
+      ['N-FOD', false],
+    ]);
+    const [every, housing, food] = tabCalls(searchHybrid);
+    expect(every.memberNeeds).toEqual([['N-HOU', 'N-HOU-02'], ['N-FOD']]);
+    expect(housing.memberNeeds).toEqual([['N-HOU', 'N-HOU-02']]);
+    expect(food.memberNeeds).toEqual([['N-FOD']]);
+    expect(food.selectedNeeds).toEqual([]);
+  });
+
+  it("'help with rent and depression': a 0.84 area makes a tab, All results opens", async () => {
+    const { response } = await searchWith(rentAndDepression, {
+      query: 'help with rent and depression',
+    });
+    expect(keysAndDefault(response)).toEqual([
+      ['all_results', true],
+      ['all_needs', false],
+      ['N-HOU', false],
+      ['N-MHS', false],
+    ]);
+  });
+
+  it("'food rent and a job and childcare': three areas make five tabs, All results opens", async () => {
+    const { response } = await searchWith(foodRentJobChildcare, {
+      query: 'food rent and a job and childcare',
+    });
+    expect(keysAndDefault(response)).toEqual([
+      ['all_results', true],
+      ['all_needs', false],
+      ['N-WRK', false],
+      ['N-FOD', false],
+      ['N-HOU', false],
+    ]);
+  });
+
+  it('a weak match with no pick shows no tabs, also on a confident guess', async () => {
+    const { response } = await searchWith(
+      { 'N-FOD': 0.85, 'N-HOU': 0.82 },
+      { query: 'food and rent' },
+      {
+        search: jest.fn().mockResolvedValue({
+          ...page(),
+          judges: { keyword_top: 0.4, vector_top: 0.3 },
+        }),
+      },
+    );
+    expect(response.weak_match).toBe(true);
+    expect(response).not.toHaveProperty('need_tabs');
+    expect(response.need_tabs_failed).toBeUndefined();
+  });
+
+  it('one guessed area: no tab call and no need_tabs', async () => {
+    const { response, searchHybrid } = await searchWith(
+      { 'N-HOU': 0.99, 'N-HOU-02': 0.99 },
+      { query: 'rent' },
+    );
+    expect(searchHybrid).toHaveBeenCalledTimes(1);
+    expect(response).not.toHaveProperty('need_tabs');
+  });
+
+  it('an area under 0.80 makes no tab', async () => {
+    const { response, searchHybrid } = await searchWith(
+      { 'N-HOU': 0.99, 'N-HOU-02': 0.99, 'N-FOD': 0.79 },
+      { query: 'rent and food' },
+    );
+    expect(searchHybrid).toHaveBeenCalledTimes(1);
+    expect(response).not.toHaveProperty('need_tabs');
+  });
+
+  it('Matches all opens when every tabbed area has a clear kind or a pick', async () => {
+    const { response, searchHybrid } = await searchWith(foodAndRent, {
+      query: 'food and rent',
+      needs: ['N-FOD-01'],
+    });
+    expect(keysAndDefault(response)).toEqual([
+      ['all_results', false],
+      ['all_needs', true],
+      ['N-FOD', false],
+      ['N-HOU', false],
+    ]);
+    const [every, food, housing] = tabCalls(searchHybrid);
+    expect(every.memberNeeds).toEqual([['N-FOD-01'], ['N-HOU', 'N-HOU-02']]);
+    expect(food.selectedNeeds).toEqual(['N-FOD-01']);
+    expect(housing.selectedNeeds).toEqual([]);
+  });
+
+  it('a Tier 2 pick in one area keeps the guessed area tab and Matches all', async () => {
+    const { response } = await searchWith(
+      { 'N-FOD': 0.5, 'N-HOU': 0.9 },
+      { query: 'food and rent', needs: ['N-FOD-01'] },
+    );
+    expect(keysAndDefault(response)).toEqual([
+      ['all_results', true],
+      ['all_needs', false],
+      ['N-FOD', false],
+      ['N-HOU', false],
+    ]);
+  });
+
+  it('a not_needed area leaves the tabs', async () => {
+    const { response, searchHybrid } = await searchWith(foodAndRent, {
+      query: 'food and rent',
+      not_needed: ['N-FOD'],
+    });
+    expect(searchHybrid).toHaveBeenCalledTimes(1);
+    expect(response).not.toHaveProperty('need_tabs');
+  });
+
+  it('a guessed area tab ranks as a search with no pick; a picked area tab as a pick', async () => {
+    const { searchHybrid } = await searchWith(foodAndRent, {
+      query: 'food and rent',
+      needs: ['N-FOD-01'],
+    });
+    const [, food, housing] = tabCalls(searchHybrid);
+    expect(food.fusionPlanFor(undefined, false).needWeight).toBe(2);
+    expect(housing.fusionPlanFor(undefined, false).needWeight).toBeUndefined();
+  });
+
+  it('the first page (no tabs=need) of a two-area guess makes no tab call', async () => {
+    const { response, searchHybrid } = await searchWith(foodAndRent, {
+      query: 'food and rent',
+      tabs: undefined,
+    });
+    expect(searchHybrid).toHaveBeenCalledTimes(1);
+    expect(response).not.toHaveProperty('need_tabs');
+  });
+
+  const stalledTabs = () =>
+    jest
+      .fn()
+      .mockResolvedValueOnce(page(9))
+      .mockReturnValue(new Promise<SearchResponse>(() => undefined));
+
+  it('a stalled tab read times out: the main page returns, need_tabs_failed, not stored', async () => {
+    const { response } = await searchWith(
+      foodAndRent,
+      { query: 'food and rent' },
+      { search: stalledTabs(), config: { V2_NEED_TABS_TIMEOUT_MS: '20' } },
+    );
+    expect(response.search.hits.total).toEqual({ value: 9 });
+    expect(response).not.toHaveProperty('need_tabs');
+    expect(response.need_tabs_failed).toBe(true);
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+
+  it('a timed-out tab leaves the shared batch, so the main search is not held', async () => {
+    const done = jest.fn();
+    const built = build({
+      classify: jest.fn().mockResolvedValue(okResult(foodAndRent)),
+      search: stalledTabs(),
+      config: { V2_NEED_TABS_TIMEOUT_MS: '20' },
+    });
+    built.createTabBatch.mockReturnValue({ done });
+    await built.service.search({
+      headers,
+      query: dto({ query: 'food and rent', tabs: 'need' } as never),
+    });
+    expect(done.mock.calls.map((c) => c[0]).sort()).toEqual([1, 2, 3]);
   });
 });

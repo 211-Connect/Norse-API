@@ -435,7 +435,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
     });
     const src = (w: Record<string, unknown>) => ({ sune_need_weights: w });
 
-    it('a pick counts 4 and a guess counts its score, relative to the need list weight', () => {
+    it('a pick counts 1; next to a pick a guess counts half its score; alone a guess counts its score (Lucas 2026-12-14)', () => {
       const source = src({ A: 0.95 });
       const guess = { code: 'A', tier: 'tier2' as const, score: 0.5 };
       const pick = {
@@ -445,7 +445,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
         picked: true,
       };
       expect(needTagMultiplier(source, [guess])).toBe(0.5);
-      expect(needTagMultiplier(source, [guess, pick])).toBe(0.125);
+      expect(needTagMultiplier(source, [guess, pick])).toBe(0.25);
       expect(needTagMultiplier(src({ B: 0.95 }), [guess, pick])).toBe(1);
     });
 
