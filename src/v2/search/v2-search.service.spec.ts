@@ -306,9 +306,12 @@ describe('V2SearchService', () => {
         expect(res).not.toHaveProperty('urgentCount');
       });
 
-      it('a missing urgent count (failed read) shows no urgency question', async () => {
-        const { urgencyIds } = await run(undefined);
-        expect(urgencyIds).toEqual([]);
+      it('a missing urgent count (failed read) keeps the urgency question beside the results', async () => {
+        const { res, urgencyIds } = await run(undefined);
+        expect(urgencyIds).toEqual(['urgency_confirm']);
+        expect(
+          res.clarification.questions.find((q) => q.id === 'urgency_confirm'),
+        ).toMatchObject({ placement: 'with_results' });
       });
 
       it('clarify=never asks for no urgent count', async () => {
@@ -4874,6 +4877,7 @@ describe('V2SearchService group_by', () => {
       query: dto({ query: 'food', group_by: 'service' }),
     });
     const counts = res.clarification.questions
+      .filter((q) => q.type !== 'urgency')
       .flatMap((q) => q.options)
       .filter((o) => o.results_count !== undefined)
       .map((o) => [o.value, o.results_count]);
@@ -4881,6 +4885,22 @@ describe('V2SearchService group_by', () => {
     for (const [value, count] of counts) {
       expect(count).toBe({ 'N-FOD': 2, 'N-HOU': 1 }[value as string] ?? 0);
     }
+  });
+
+  it('the urgency question options are not counted (null, never 0) on a grouped search', async () => {
+    const { service } = build({
+      classify: foodClassify(),
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    const urgency = res.clarification.questions.find(
+      (q) => q.type === 'urgency',
+    );
+    expect(urgency).toBeDefined();
+    for (const o of urgency!.options) expect(o.results_count).toBeNull();
   });
 
   it('a weak match with no pick returns location: no hits, counts count locations', async () => {

@@ -58,9 +58,25 @@ describe('urgency question: build', () => {
     ]);
     expect(q.multi_select).toBe(false);
   });
-  it('no question when the model is below the drop score', () => {
+  it('a model below the drop score builds an ask with nothing ticked', () => {
+    const q = urgencyOf(decide(req(), sig(foodBank, withUrgency('U-1', 0.5))));
+    expect(q.id).toBe('urgency_ask');
+    expect(q.importance).toBe('high');
+    expect(q.options.some((o) => o.preselected)).toBe(false);
+    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-3', 'U-4']);
+  });
+  it('no model urgency signal builds an ask with nothing ticked', () => {
+    const q = urgencyOf(decide(req(), sig(foodBank)));
+    expect(q.id).toBe('urgency_ask');
+    expect(q.options.some((o) => o.preselected)).toBe(false);
+  });
+  it('caller urgency U-X still gets the question', () => {
+    const d = decide(req({ urgency: 'U-X' }), sig(foodBank));
+    expect(urgencyOf(d).id).toBe('urgency_ask');
+  });
+  it('clarify=never builds none', () => {
     expect(
-      urgencyOf(decide(req(), sig(foodBank, withUrgency('U-1', 0.5)))),
+      urgencyOf(decide(req({ clarify: 'never' }), sig(foodBank))),
     ).toBeUndefined();
   });
   it('no question next to a danger question', () => {
@@ -99,14 +115,16 @@ describe('urgency question: spread gate', () => {
     ['no service is tagged', 0],
     ['every service is tagged', 100],
     ['the count is missing', null],
-  ])('is dropped when %s', (_name, urgent) => {
-    expect(
-      shown(d, { counts: counted(d, 100, urgent) }).questions.map((q) => q.id),
-    ).not.toContain('urgency_confirm');
+  ])('goes beside the results, last, low, when %s', (_name, urgent) => {
+    const c = shown(d, { counts: counted(d, 100, urgent) });
+    const last = c.questions[c.questions.length - 1];
+    expect(last.id).toBe('urgency_confirm');
+    expect(last.importance).toBe('low');
   });
-  it('is dropped when the total is not counted', () => {
+  it('goes beside the results, last, when the total is not counted', () => {
     const c = { ...counted(d), total: null };
-    expect(idsOf(d, { counts: c })).not.toContain('urgency_confirm');
+    const order = idsOf(d, { counts: c });
+    expect(order[order.length - 1]).toBe('urgency_confirm');
   });
   it('is dropped on a rule that shows no results', () => {
     expect(idsOf(d, { weak: true })).not.toContain('urgency_confirm');
@@ -176,6 +194,103 @@ describe('cap: three before the results, any number beside', () => {
     ]);
     const places = r.map((x) => x.importance);
     expect(places.filter((p) => p === 'high')).toHaveLength(3);
-    expect(places.filter((p) => p === 'medium')).toHaveLength(2);
+    expect(places.filter((p) => p === 'medium')).toHaveLength(3);
+  });
+});
+
+describe('urgency question: asked on every search, the gate picks placement', () => {
+  const vague = decide(req(), sig(foodBank));
+  const placeOf = (d: Decision, o = {}) =>
+    toContractClarification(shown(d, o)).questions.map(
+      (q) => `${q.placement}:${q.id}`,
+    );
+  it('drop + spread: before the results, after the area question, nothing ticked', () => {
+    const d = decide(req(), sig({ 'N-FOD': 0.99, 'N-HOU': 0.99 }));
+    const order = idsOf(d);
+    expect(order).toContain('urgency_ask');
+    const q = shown(d).questions.find((x) => x.id === 'urgency_ask');
+    expect(q.importance).toBe('high');
+    expect(q.options.some((o) => o.preselected)).toBe(false);
+  });
+  it('drop + spread: placed before the results', () => {
+    expect(placeOf(vague)).toContain('before_results:urgency_ask');
+  });
+  it('counts null: kept beside the results, last, after every broaden question', () => {
+    const d = decide(req({ needs: ['N-FOD-02'] }), {
+      ...sig({ 'N-FOD': 0.99, 'N-HOU': 0.99, 'N-HOU-01': 0.984 }),
+    });
+    const order = shown(d, { counts: counted(d, 100, null) }).questions.map(
+      (q) => q.id,
+    );
+    expect(order[order.length - 1]).toBe('urgency_ask');
+    expect(order).toContain('broaden:N-HOU-01');
+    const place = toContractClarification(
+      shown(d, { counts: counted(d, 100, null) }),
+    ).questions.find((q) => q.id === 'urgency_ask').placement;
+    expect(place).toBe('with_results');
+  });
+  it.each([0, 100])('urgent=%s: beside the results, last', (urgent) => {
+    const c = shown(vague, { counts: counted(vague, 100, urgent) });
+    const last = c.questions[c.questions.length - 1];
+    expect(last.id).toBe('urgency_ask');
+    expect(last.importance).toBe('low');
+  });
+  it('a sure guess with no spread: confirm, beside, last', () => {
+    const c = shown(decide(req(), sure), { counts: counted(vague, 100, 0) });
+    const last = c.questions[c.questions.length - 1];
+    expect(last.id).toBe('urgency_confirm');
+    expect(
+      placeOf(decide(req(), sure), { counts: counted(vague, 100, 0) }),
+    ).toContain('with_results:urgency_confirm');
+  });
+  it('a rule that shows no results drops it', () => {
+    expect(idsOf(vague, { weak: true })).not.toContain('urgency_ask');
+  });
+  it('no need in use drops it', () => {
+    expect(idsOf(decide(req(), sig({})))).not.toContain('urgency_ask');
+  });
+  it('a danger band builds none', () => {
+    const d = decide(req(), sig(foodBank, { emergency: soft }));
+    expect(urgencyOf(d)).toBeUndefined();
+  });
+  it('a caller urgency U-2 builds none', () => {
+    expect(
+      urgencyOf(decide(req({ urgency: 'U-2' }), sig(foodBank))),
+    ).toBeUndefined();
+  });
+});
+
+describe('cap: a fourth before-results question moves beside, not dropped', () => {
+  const mk = (id: string, importance: 'high' | 'medium') => ({
+    id,
+    type: 'find_need' as const,
+    importance,
+    reason: 'area_only' as const,
+    step: 1,
+    stem: 's',
+    options: [],
+    multi_select: true,
+    allow_other: true,
+    none_of_these: true,
+    value: 0,
+    priority: 0,
+    uncertainty: 0.5,
+  });
+  it('keeps all five, the fourth is medium and first beside', () => {
+    const r = capBeforeResults([
+      mk('a', 'high'),
+      mk('b', 'high'),
+      mk('c', 'high'),
+      mk('d', 'high'),
+      mk('e', 'medium'),
+    ]);
+    expect(r.map((q) => q.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(r.map((q) => q.importance)).toEqual([
+      'high',
+      'high',
+      'high',
+      'medium',
+      'medium',
+    ]);
   });
 });

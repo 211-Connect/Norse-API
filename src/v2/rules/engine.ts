@@ -271,19 +271,20 @@ function orderAreaQuestions(kept: Question[], decision: Decision): Question[] {
   return out;
 }
 
+/** The urgency question needs a need in use and a rule that shows results. */
+function urgencyApplies(decision: Decision, rule: GridRule): boolean {
+  return (
+    (rule === 'R1' || rule === 'R2' || rule === 'R3') &&
+    decision.needs.some((n) => n.state === 'use')
+  );
+}
+
 /**
- * The urgency question shows only when its answer can change the list: a need
- * is in use, the rule shows results, and some but not all services of the cut
- * population carry U-1 or U-2. A count that is missing is no spread (a failure
- * is never read as one).
+ * The spread gate: the urgency answer can change the list when some but not
+ * all services of the cut population carry U-1 or U-2. A count that is missing
+ * is no spread (a failure is never read as one).
  */
-function urgencyCanMove(
-  decision: Decision,
-  rule: GridRule,
-  counts: SearchCounts,
-): boolean {
-  if (rule !== 'R1' && rule !== 'R2' && rule !== 'R3') return false;
-  if (!decision.needs.some((n) => n.state === 'use')) return false;
+function urgencyCanMove(counts: SearchCounts): boolean {
   const { total, urgent } = counts;
   return (
     typeof total === 'number' &&
@@ -301,13 +302,25 @@ export function wantsUrgencyCount(decision: Decision): boolean {
   ].some((q) => q.type === 'confirm_urgency');
 }
 
-/** At most `maxQuestions` questions before the results; any number beside them (Lucas 2026-12-10). */
+/**
+ * At most `maxQuestions` questions before the results; any number beside them.
+ * A question past the cap moves beside the results, first in the beside order,
+ * and is not dropped (Lucas 2026-12-10, 2026-12-11).
+ */
 export function capBeforeResults(questions: Question[]): Question[] {
   let before = 0;
-  return questions.filter(
-    (q) =>
-      placementOf(q) === 'with_results' || ++before <= CUTOFFS.maxQuestions,
-  );
+  const demoted: Question[] = [];
+  const out: Question[] = [];
+  for (const q of questions) {
+    if (placementOf(q) === 'with_results' || ++before <= CUTOFFS.maxQuestions) {
+      out.push(q);
+    } else {
+      demoted.push({ ...q, importance: 'medium' });
+    }
+  }
+  const firstBeside = out.findIndex((q) => placementOf(q) === 'with_results');
+  out.splice(firstBeside < 0 ? out.length : firstBeside, 0, ...demoted);
+  return out;
 }
 
 export function finalize(base: Decision, input: FinalizeInput): Clarification {
@@ -329,7 +342,10 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   let kept: Question[] = [];
   for (const q of questions) {
     if (q.type === 'confirm_urgency') {
-      if (urgencyCanMove(decision, rule, counts)) kept.push(q);
+      if (!urgencyApplies(decision, rule)) continue;
+      q.changes_results = urgencyCanMove(counts);
+      if (!q.changes_results) q.importance = 'low';
+      kept.push(q);
       continue;
     }
     if (!asksNeeds(q)) {
@@ -418,9 +434,11 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     broaden_areas: 3,
   };
   const broadenLast = (q: Question) => BESIDE_ORDER[q.reason] ?? 0;
+  const noChange = (q: Question) => Number(q.changes_results === false);
   kept.sort(
     (a, b) =>
       emergencyFirst(a) - emergencyFirst(b) ||
+      noChange(a) - noChange(b) ||
       broadenLast(a) - broadenLast(b) ||
       b.priority - a.priority ||
       cmp(a.id, b.id),

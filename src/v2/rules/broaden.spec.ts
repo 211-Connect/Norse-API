@@ -21,7 +21,8 @@ const allCounted = (d: Decision, n = 5) =>
   Object.fromEntries(d.count_codes.map((c) => [c, n]));
 const areasQ = (d: Decision) =>
   d.candidates.find((q) => q.reason === 'broaden_areas');
-const ids = (d: Decision) => d.candidates.map((q) => q.id);
+const ids = (d: Decision) =>
+  d.candidates.map((q) => q.id).filter((id) => !id.startsWith('urgency_'));
 const shown = (d: Decision, o = {}) =>
   finalize(d, { counts: counts(allCounted(d)), match: 'spread', ...o });
 
@@ -62,7 +63,9 @@ describe('tier-2 broaden: a guessed area offers every kind of the area', () => {
   });
   it('is dropped when the counts failed (null is never zero)', () => {
     expect(
-      finalize(d, { counts: counts(null), match: 'spread' }).questions,
+      finalize(d, { counts: counts(null), match: 'spread' }).questions.filter(
+        (q) => q.type !== 'confirm_urgency',
+      ),
     ).toEqual([]);
   });
   it('no question when no need is clear, or when the kind is only likely', () => {
@@ -111,7 +114,10 @@ describe('tier-1 broaden: every area settled, the areas in use ticked', () => {
   });
   it('is not offered when the counts failed', () => {
     expect(
-      finalize(picked, { counts: counts(null), match: 'spread' }).questions,
+      finalize(picked, {
+        counts: counts(null),
+        match: 'spread',
+      }).questions.filter((q) => q.type !== 'confirm_urgency'),
     ).toEqual([]);
   });
 });
@@ -126,13 +132,16 @@ describe('two needs: narrow each before any broaden', () => {
     expect(r.questions.map((q) => q.id)).toEqual([
       'area:N-FOD',
       'broaden:N-HOU-01',
+      'urgency_ask',
     ]);
     const housing = r.questions[1];
     expect(values(housing).sort()).toEqual([...childrenOf('N-HOU')].sort());
     expect(ticked(housing)).toEqual(['N-HOU-01']);
   });
   it('one area per question: no mixed list', () => {
-    for (const q of shown(d).questions) {
+    for (const q of shown(d).questions.filter(
+      (x) => x.type !== 'confirm_urgency',
+    )) {
       const areas = new Set(q.options.map((o) => o.value.slice(0, 5)));
       expect(areas.size).toBe(1);
     }
