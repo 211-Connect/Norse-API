@@ -30,12 +30,18 @@ import {
   GridRule,
   Hotline,
   Question,
+  QuestionOption,
   RulesRequest,
   RulesSignals,
   SearchCounts,
   TenantContext,
 } from './types';
 import { cmp } from './util';
+
+const byScoreDesc = (a: QuestionOption, b: QuestionOption) =>
+  (b.score ?? 0) - (a.score ?? 0);
+const emptyLast = (a: QuestionOption, b: QuestionOption) =>
+  Number(a.results_count === 0) - Number(b.results_count === 0);
 
 export function decide(
   request: RulesRequest,
@@ -364,7 +370,12 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     }
     // Option score = classifier confidence + 0.3 * log(1+count) / log(1+max
     // count among this question's options). A null or 0 count adds 0; a 0
-    // count stays listed. Sorted high to low (Lucas 2026-11-19).
+    // count stays listed. Sorted high to low (Lucas 2026-11-19). The start and
+    // no_match questions with no model score on any option keep build order, a 0
+    // count last (Lucas 12-14).
+    const keepsBuildOrder =
+      (q.id === 'start' || q.id === 'no_match') &&
+      !options.some((o) => (o.score ?? 0) > 0);
     const maxCount = Math.max(0, ...options.map((o) => o.results_count ?? 0));
     for (const o of options) {
       const bonus =
@@ -374,7 +385,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
           : 0;
       o.score = round3((o.score ?? 0) + bonus);
     }
-    options.sort((a, b) => b.score - a.score); // stable: ties keep build order
+    options.sort(keepsBuildOrder ? emptyLast : byScoreDesc); // stable: ties keep build order
     if (decision.danger_on)
       options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
     q.options = options;
