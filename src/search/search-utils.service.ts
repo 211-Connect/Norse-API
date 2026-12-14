@@ -71,11 +71,11 @@ export class SearchUtilsService {
     'organization.summary',
   ];
 
-  static buildFacetFilters(
+  static buildFacetFilterGroups(
     facets: Record<string, string | string[]>,
     facetMode: FacetFilterMode = 'and',
-  ): QueryDslQueryContainer[] {
-    const filters: QueryDslQueryContainer[] = [];
+  ): Record<string, QueryDslQueryContainer[]> {
+    const groups: Record<string, QueryDslQueryContainer[]> = {};
 
     for (const [key, value] of Object.entries(facets || {})) {
       const localeField = `${SearchUtilsService.FACETS_FIELD_PREFIX}${key}.keyword`;
@@ -83,35 +83,41 @@ export class SearchUtilsService {
 
       const values = Array.isArray(value) ? value : [value];
 
-      // Each value matches the locale field or the English field.
       const valueTerms = (item: string): QueryDslQueryContainer[] => [
         { term: { [localeField]: item } },
         { term: { [enField]: item } },
       ];
 
       if (facetMode === 'or-within-facet') {
-        // One clause per facet: any ticked value matches (OR inside a facet).
-        // Clauses of different facets are still all required (AND across facets).
-        if (values.length > 0) {
-          filters.push({
-            bool: {
-              should: values.flatMap(valueTerms),
-              minimum_should_match: 1,
-            },
-          });
-        }
+        groups[key] =
+          values.length > 0
+            ? [
+                {
+                  bool: {
+                    should: values.flatMap(valueTerms),
+                    minimum_should_match: 1,
+                  },
+                },
+              ]
+            : [];
         continue;
       }
 
-      // One clause per value: every ticked value must match (AND).
-      for (const item of values) {
-        filters.push({
-          bool: { should: valueTerms(item), minimum_should_match: 1 },
-        });
-      }
+      groups[key] = values.map((item) => ({
+        bool: { should: valueTerms(item), minimum_should_match: 1 },
+      }));
     }
 
-    return filters;
+    return groups;
+  }
+
+  static buildFacetFilters(
+    facets: Record<string, string | string[]>,
+    facetMode: FacetFilterMode = 'and',
+  ): QueryDslQueryContainer[] {
+    return Object.values(
+      SearchUtilsService.buildFacetFilterGroups(facets, facetMode),
+    ).flat();
   }
 
   /**
@@ -135,6 +141,7 @@ export class SearchUtilsService {
   private static readonly FACETS_EN_FIELD_PREFIX = 'facets_en.';
   private static readonly TAXONOMY_NAMES_PREFIX = 'taxonomy_names.';
   private static readonly FACETS_LIMIT = 100;
+  private static readonly FACET_SCOPE_PREFIX = 'scope_';
 
   static buildFilters(
     facets: Record<string, string | string[]>,
@@ -539,6 +546,27 @@ export class SearchUtilsService {
     return aggregations;
   }
 
+  static buildScopedFacetAggregations(
+    tenantFacets: FacetConfig[],
+    locale: string,
+    groups: Record<string, QueryDslQueryContainer[]>,
+  ): Aggregations {
+    const aggregations: Aggregations = {};
+
+    for (const f of tenantFacets) {
+      const others = Object.entries(groups)
+        .filter(([key]) => key !== f.facet)
+        .flatMap(([, clauses]) => clauses);
+
+      aggregations[`${SearchUtilsService.FACET_SCOPE_PREFIX}${f.facet}`] = {
+        filter: { bool: { filter: others } },
+        aggs: SearchUtilsService.buildFacetAggregations([f], locale),
+      };
+    }
+
+    return aggregations;
+  }
+
   static normalizeDocFacets(
     source: RawResourceDocument,
     locale: string,
@@ -595,13 +623,18 @@ export class SearchUtilsService {
 
   static transformAggregations(
     tenantFacets: FacetConfig[],
-    aggregations: Record<string, AggregationsStringTermsAggregate> | undefined,
+    allAggregations:
+      Record<string, AggregationsStringTermsAggregate> | undefined,
     locale: string,
   ): SearchFacet[] {
     const result: SearchFacet[] = [];
 
     for (const f of tenantFacets) {
       const key = f.facet;
+      const aggregations =
+        (allAggregations?.[
+          `${SearchUtilsService.FACET_SCOPE_PREFIX}${key}`
+        ] as unknown as typeof allAggregations) ?? allAggregations;
 
       const labelEn = SearchUtilsService.getLabelFromAgg(
         aggregations,
