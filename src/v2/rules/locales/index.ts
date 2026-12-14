@@ -17,13 +17,15 @@ export interface RawTable {
 
 export type StemKey =
   | 'emergency'
-  | 'today'
-  | 'time'
+  | 'urgencyAsk'
+  | 'urgencyConfirm'
   | 'start'
   | 'noMatch'
   | 'area'
   | 'notice'
   | 'spread'
+  | 'broaden'
+  | 'broadenAreas'
   | 'phoneLine';
 
 /**

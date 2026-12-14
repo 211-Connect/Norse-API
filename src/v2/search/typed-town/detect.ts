@@ -53,10 +53,12 @@ export function queryWords(text: string): string[] {
   return (foldName(text).match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, MAX_WORDS);
 }
 
+/** The text without the town words, and without the one word just before the town if `isLead` accepts it ("in"). */
 export function withoutTownText(
   text: string,
   matchedText: string,
   stateCode?: string,
+  isLead: (word: string) => boolean = () => false,
 ): string {
   const town = matchedText.split(' ');
   const state = stateCode?.toLowerCase();
@@ -68,6 +70,7 @@ export function withoutTownText(
   for (let i = 0; i + town.length <= words.length; i++) {
     if (town.every((word, k) => words[i + k].word === word)) {
       town.forEach((_, k) => dropped.add(i + k));
+      if (i > 0 && isLead(words[i - 1].word)) dropped.add(i - 1);
       const next = i + town.length;
       if (state && words[next]?.word === state) dropped.add(next);
     }
@@ -255,4 +258,32 @@ export function resolveTown(
   return only.sure
     ? { kind: 'apply', ...toMatch(only) }
     : { kind: 'offer', reason: 'weak_match', options: [toMatch(only)] };
+}
+
+export interface QuickTown {
+  matched_text: string;
+  state?: string;
+}
+
+/**
+ * The town words to take out of the model text, from names alone: no early
+ * retrieval counts, so the answer needs no search. A town the tenant has a
+ * service in (or a ZIP or a county named in full) counts; `resolveTown` later
+ * decides apply or offer. Several places or none: undefined.
+ */
+export function quickTown(
+  words: readonly string[],
+  candidates: readonly Candidate[],
+  cityDocs: ReadonlyMap<string, number>,
+): QuickTown | undefined {
+  const found = resolveTown(words, candidates, (slice) =>
+    nameEvidence(slice, cityDocs, null),
+  );
+  if (found.kind === 'apply') {
+    return { matched_text: found.matched_text, state: found.region.state };
+  }
+  if (found.kind !== 'offer' || found.reason !== 'weak_match') return undefined;
+  const [only] = found.options;
+  if ((cityDocs.get(only.matched_text) ?? 0) < 1) return undefined;
+  return { matched_text: only.matched_text, state: only.region.state };
 }

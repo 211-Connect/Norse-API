@@ -75,6 +75,7 @@ import { OrganizationModule } from './organization/organization.module';
 import { ServiceModule } from './service/service.module';
 import { ServiceController } from './service/service.controller';
 import { ServiceSearchInternalModule } from './service/internal/service-search.module';
+import { LineageInternalModule } from './lineage/internal/lineage.module';
 import { OrganizationController } from './organization/organization.controller';
 
 const arcjetKey = configuration().ARCJET_KEY;
@@ -138,6 +139,7 @@ const arcjetKey = configuration().ARCJET_KEY;
     OrganizationModule,
     ServiceModule,
     ServiceSearchInternalModule,
+    LineageInternalModule,
   ],
   controllers: [AppController],
   providers: [

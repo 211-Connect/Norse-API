@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { SearchFromApiEventDto } from '../../contract/dto/search-event.dto';
 import { isFullV2Locale } from '../../../v2/rules/localize';
 import { afterResponse } from '../../../common/http/after-response';
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { logAnalyticsEvent } from './analytics-event-log';
 import { isNorseJob } from './norse-job';
 import type {
@@ -35,7 +36,10 @@ export interface RecordSearchArgs<Q, R> {
 export class SearchEventService {
   private readonly logger = new Logger(SearchEventService.name);
 
-  constructor(private readonly places: SearchPlaceService) {}
+  constructor(
+    private readonly places: SearchPlaceService,
+    private readonly queue: AnalyticsEventQueue,
+  ) {}
 
   recordV1(
     req: Request,
@@ -89,11 +93,9 @@ export class SearchEventService {
             this.places.place(args.query),
             userCoords ? this.places.userPlace(userCoords) : null,
           ]);
-          logAnalyticsEvent(
-            this.logger,
-            SearchFromApiEventDto,
-            build({ ...base, place, userPlace }),
-          );
+          const event = build({ ...base, place, userPlace });
+          logAnalyticsEvent(this.logger, SearchFromApiEventDto, event);
+          this.queue.enqueue(event);
         } catch (error) {
           this.failed(error);
         }

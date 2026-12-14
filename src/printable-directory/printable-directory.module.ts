@@ -16,6 +16,8 @@ import { AuthModule } from 'src/auth/auth.module';
 import { FavoriteListModule } from 'src/favorite-list/favorite-list.module';
 import { ResourceModule } from 'src/resource/resource.module';
 import { SearchModule } from 'src/search/search.module';
+import { CmsConfigModule } from 'src/cms-config/cms-config.module';
+import { V2SearchModule } from 'src/v2/search/v2-search.module';
 import { PrintableDirectoryController } from './printable-directory.controller';
 import { PrintableDirectoryPublicController } from './printable-directory-public.controller';
 import { PrintableDirectoryService } from './printable-directory.service';
@@ -28,6 +30,8 @@ import { PrintableDirectoryDeliveryService } from './printable-directory-deliver
     AuthModule,
     FavoriteListModule,
     SearchModule,
+    V2SearchModule,
+    CmsConfigModule,
     ResourceModule,
     MongooseModule.forFeature([
       { name: PrintableDirectory.name, schema: PrintableDirectorySchema },

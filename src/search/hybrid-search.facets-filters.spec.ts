@@ -64,7 +64,8 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
 
   const isList = (r: any) => r._source === false && r.size === 100;
   const isCount = (r: any) => r.size === 0 && r.aggs?.need_counts;
-  const isMain = (r: any) => r.size === 3 && r.aggs?.languages;
+  const isFacet = (r: any) => r.size === 0 && r.aggs?.scope_languages;
+  const isMain = (r: any) => r.size === 3;
 
   beforeEach(async () => {
     requests = [];
@@ -85,6 +86,15 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
           },
         });
       }
+      if (isFacet(req)) {
+        return Promise.resolve({
+          took: 2,
+          timed_out: false,
+          _shards: shards,
+          hits: { total: { value: 9, relation: 'eq' }, hits: [] },
+          aggregations: { scope_languages: { doc_count: 9, ...facetAggs } },
+        });
+      }
       return Promise.resolve({
         took: 3,
         timed_out: false,
@@ -102,7 +112,7 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
             },
           ],
         },
-        aggregations: facetAggs,
+        aggregations: {},
       });
     });
 

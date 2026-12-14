@@ -1,3 +1,4 @@
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import {
   BadRequestException,
   ForbiddenException,
@@ -32,14 +33,22 @@ function messagesOf(run: () => void): string[] {
   throw new Error('expected a BadRequestException');
 }
 
+const queued = (queue: { enqueue: jest.Mock }) =>
+  queue.enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
+
 describe('AnalyticsIngestService', () => {
   let service: AnalyticsIngestService;
+  let queue: { enqueue: jest.Mock };
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
   beforeEach(async () => {
+    queue = { enqueue: jest.fn() };
     const moduleRef = await Test.createTestingModule({
-      providers: [AnalyticsIngestService],
+      providers: [
+        AnalyticsIngestService,
+        { provide: AnalyticsEventQueue, useFactory: () => queue },
+      ],
     }).compile();
     service = moduleRef.get(AnalyticsIngestService);
     debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
@@ -57,6 +66,7 @@ describe('AnalyticsIngestService', () => {
 
     const events = loggedEvents(debug);
     expect(events).toHaveLength(2);
+    expect(queued(queue)).toEqual(events);
     for (const event of events) {
       expect(event.consumerId).toBe('norse-web');
       expect(Date.parse(String(event.ts))).toBeGreaterThanOrEqual(before);
@@ -111,6 +121,7 @@ describe('AnalyticsIngestService', () => {
     );
     expect(messages.some((m) => m.startsWith('events[0]'))).toBe(false);
     expect(loggedEvents(debug)).toHaveLength(0);
+    expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
   it('rejects a missing tenantId as a contract error', () => {
