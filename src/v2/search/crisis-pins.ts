@@ -1,4 +1,5 @@
 import type { CrisisPoolSettings } from './crisis-pool';
+import type { AreaFilter } from 'src/search/internal/area/area-match';
 import type { Decision, RulesRequest, UrgencyCode } from '../rules/types';
 
 export const CRISIS_PIN_COUNT = 3;
@@ -8,6 +9,7 @@ export type CrisisPins = {
   count: number;
   more?: number;
   pool: CrisisPoolSettings;
+  stateArea?: AreaFilter;
 };
 
 const NOT_IN_DANGER = new Set<UrgencyCode>(['U-1', 'U-2', 'U-3', 'U-4']);
