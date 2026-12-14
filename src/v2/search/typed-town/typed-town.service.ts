@@ -10,6 +10,8 @@ import {
   foldName,
   nameEvidence,
   queryWords,
+  QuickTown,
+  quickTown,
   resolveTown,
   toCandidate,
   townSlices,
@@ -22,6 +24,13 @@ const STATE_FIELD = 'location.physical_address.state';
 const CITY_FIELD = 'location.physical_address.city';
 const MAX_STATES = 10;
 const MAX_CITIES = 5000;
+
+export interface TownRun {
+  /** The town words to take out of the model text. Never rejects; a failure answers undefined. */
+  quick: Promise<QuickTown | undefined>;
+  /** The full answer: apply, offer or none. It waits for the early retrieval counts. */
+  outcome: Promise<TownResolution & { failed?: true }>;
+}
 
 export interface TenantPlaces {
   states: string[];
@@ -112,30 +121,62 @@ export class TypedTownService {
     return places;
   }
 
-  /** The town the text names. A failure answers `none` with `failed` and marks the request degraded. */
-  async resolve(
+  /**
+   * Starts the lookup of the town the text names, once. `quick` comes from
+   * names alone, `outcome` adds the early retrieval counts. A failure answers
+   * `none` with `failed` and marks the request degraded.
+   */
+  begin(
+    text: string,
+    tenantId: string,
+    lang: string,
+    signals: Promise<EarlyTownSignals>,
+  ): TownRun {
+    const words = queryWords(text);
+    if (words.length === 0) {
+      return {
+        quick: Promise.resolve(undefined),
+        outcome: Promise.resolve({ kind: 'none' }),
+      };
+    }
+    const named = this.tenantPlaces(tenantId, lang).then(
+      async ({ states, cityDocs }) => ({
+        cityDocs,
+        candidates: (await this.regions.namedIn(townSlices(words), states)).map(
+          ({ region, names }) => toCandidate(region, names),
+        ),
+      }),
+    );
+    named.catch(() => undefined);
+    const quick = named.then(
+      ({ candidates, cityDocs }) => quickTown(words, candidates, cityDocs),
+      () => undefined,
+    );
+    const outcome = (async (): Promise<TownResolution & { failed?: true }> => {
+      try {
+        const { candidates, cityDocs } = await named;
+        const { wordDocs } = await signals;
+        return resolveTown(words, candidates, (slice) =>
+          nameEvidence(slice, cityDocs, wordDocs),
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Typed town lookup failed: ${(error as Error)?.name ?? 'error'}`,
+        );
+        noteDegraded();
+        return { kind: 'none', failed: true };
+      }
+    })();
+    return { quick, outcome };
+  }
+
+  /** The town the text names (`outcome` of `begin`). */
+  resolve(
     text: string,
     tenantId: string,
     lang: string,
     signals: Promise<EarlyTownSignals>,
   ): Promise<TownResolution & { failed?: true }> {
-    const words = queryWords(text);
-    if (words.length === 0) return { kind: 'none' };
-    try {
-      const { states, cityDocs } = await this.tenantPlaces(tenantId, lang);
-      const found = await this.regions.namedIn(townSlices(words), states);
-      const { wordDocs } = await signals;
-      return resolveTown(
-        words,
-        found.map(({ region, names }) => toCandidate(region, names)),
-        (slice) => nameEvidence(slice, cityDocs, wordDocs),
-      );
-    } catch (error) {
-      this.logger.warn(
-        `Typed town lookup failed: ${(error as Error)?.name ?? 'error'}`,
-      );
-      noteDegraded();
-      return { kind: 'none', failed: true };
-    }
+    return this.begin(text, tenantId, lang, signals).outcome;
   }
 }

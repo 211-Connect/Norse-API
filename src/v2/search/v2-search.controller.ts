@@ -34,6 +34,7 @@ import {
   UsageMetricsService,
   searchOutcomeFromHits,
 } from '../../metrics/usage-metrics.service';
+import { SearchEventService } from '../../analytics/v2/events/search-event.service';
 import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
@@ -82,6 +83,7 @@ export class V2SearchController {
   constructor(
     private readonly v2SearchService: V2SearchService,
     private readonly usageMetrics: UsageMetricsService,
+    private readonly searchEvents: SearchEventService,
   ) {}
 
   @Get()
@@ -126,12 +128,20 @@ export class V2SearchController {
     @Req() req: Request,
   ): Promise<V2SearchResponseDto> {
     setSearchIdHeader(req);
-    return this.trackSearch(req, () =>
+    const startedAt = Date.now();
+    const response = await this.trackSearch(req, () =>
       this.v2SearchService.search({
         headers,
         query,
       }),
     );
+    this.searchEvents.recordV2(req, {
+      acceptLanguage: headers['accept-language'],
+      query,
+      response,
+      startedAt,
+    });
+    return response;
   }
 
   @Get('pins')
