@@ -1,7 +1,7 @@
 import { contentWords } from '../../search/internal/text-matching/word-rarity';
 import { decide, finalize, gridRule, weakMatchDecision } from './engine';
 import { Match } from './match';
-import { areasInPlay, hasEnoughOptions } from './questions';
+import { areasInPlay, hasEnoughOptions, isBroadenId } from './questions';
 import { localizeClarification } from './localize';
 import { clearAreas, needLevel } from './need-level';
 import { childrenOf } from './sune';
@@ -39,7 +39,7 @@ function run(query: string, scores: Record<string, number>, o: Opts = {}) {
     decision,
     clar,
     rule: gridRule(decision, input),
-    ids: clar.questions.map((q) => q.id),
+    ids: clar.questions.map((q) => q.id).filter((id) => !isBroadenId(id)),
   };
 }
 
@@ -48,7 +48,7 @@ const danger = (scores: Record<string, number>): RulesSignals =>
 
 describe('question rule v1: version and constants', () => {
   it('rules version is bumped', () => {
-    expect(RULES_VERSION).toBe('rules-2026-12-01.1');
+    expect(RULES_VERSION).toBe('rules-2026-12-09.1');
   });
   it('the tier 1 use gate and the tier 1 area gate are one value', () => {
     expect(CUTOFFS.area.tier1Min).toBe(CUTOFFS.needs.tier1Use);

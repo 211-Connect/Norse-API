@@ -6,7 +6,7 @@ import { needText } from './need-text';
 import { isTier1, isTier2, NX, tier1Of } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 import { Decision } from './types';
-import { asksNeeds } from './questions';
+import { asksNeeds, isBroadenId } from './questions';
 
 const golden: {
   rows: {
@@ -380,7 +380,9 @@ describe('golden fixture', () => {
       const first = JSON.stringify(run(r));
       for (let i = 0; i < 1000; i++) expect(JSON.stringify(run(r))).toBe(first);
       const d = run(r);
-      for (const q of d.candidates.filter((c) => asksNeeds(c))) {
+      for (const q of d.candidates.filter(
+        (c) => asksNeeds(c) && !isBroadenId(c.id),
+      )) {
         for (const o of q.options) {
           expect(d.boost_needs).not.toContain(o.value);
         }
@@ -396,7 +398,9 @@ describe('golden fixture', () => {
 
   it('food bank -> no needs candidate', () => {
     const d = run(row('food bank'));
-    expect(d.candidates.filter((c) => asksNeeds(c))).toEqual([]);
+    expect(
+      d.candidates.filter((c) => asksNeeds(c) && !isBroadenId(c.id)),
+    ).toEqual([]);
     expect(d.needs.find((n) => n.code === 'N-FOD-01').state).toBe('use');
   });
   it('mental health counseling -> area:N-MHS', () => {

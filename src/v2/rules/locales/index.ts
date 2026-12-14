@@ -24,6 +24,8 @@ export type StemKey =
   | 'area'
   | 'notice'
   | 'spread'
+  | 'broaden'
+  | 'broadenAreas'
   | 'phoneLine';
 
 /**
