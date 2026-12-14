@@ -1,7 +1,10 @@
 import {
+  Body,
   Controller,
   Get,
+  HttpCode,
   Param,
+  Post,
   Query,
   UseGuards,
   Version,
@@ -31,6 +34,7 @@ import {
   PlaceSlugParamDto,
 } from './dto/place.dto';
 import { V1_AND_LEGACY } from '../../common/versioning/api-version';
+import { PinCheckRequestDto, PinCheckResponseDto } from './dto/pin-check.dto';
 
 /**
  * Region typeahead and lookup for ServiceNet's Geography filter (ADR 0024)
@@ -108,6 +112,27 @@ export class RegionController {
   @ApiResponse({ status: 503, description: 'Elasticsearch timed out' })
   getPlace(@Param() params: PlaceSlugParamDto): Promise<PlaceDetailDto> {
     return this.regionService.getPlace(params.slug);
+  }
+
+  @Post('pin-check')
+  @HttpCode(200)
+  @Version(V1_AND_LEGACY)
+  @ApiOperation({
+    summary:
+      'For a batch of map pins: is the named town near, and is the pin inside its ZIP?',
+    description:
+      'For the geocoding pipeline (ISS-3043). Each pin gets every place in its state with the town name it gives, whether one lies within town_within_m metres, and whether the pin lies within zip_within_m metres of its ZIP. Facts only; the caller applies its own rule.',
+  })
+  @ApiResponse({ status: 200, type: PinCheckResponseDto })
+  @ApiResponse({ status: 400, description: 'Invalid request' })
+  @ApiResponse({
+    status: 401,
+    description: 'No gateway API key and no valid internal API key',
+  })
+  @ApiResponse({ status: 502, description: 'Elasticsearch request failed' })
+  @ApiResponse({ status: 503, description: 'Elasticsearch timed out' })
+  checkPins(@Body() body: PinCheckRequestDto): Promise<PinCheckResponseDto> {
+    return this.regionService.checkPins(body);
   }
 
   @Get(':id')
