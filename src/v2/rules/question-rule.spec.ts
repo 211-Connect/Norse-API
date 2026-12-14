@@ -51,7 +51,7 @@ const danger = (scores: Record<string, number>): RulesSignals =>
 
 describe('question rule v1: version and constants', () => {
   it('rules version is bumped', () => {
-    expect(RULES_VERSION).toBe('rules-2026-12-09.1');
+    expect(RULES_VERSION).toBe('rules-2026-12-11.1');
   });
   it('the tier 1 use gate and the tier 1 area gate are one value', () => {
     expect(CUTOFFS.area.tier1Min).toBe(CUTOFFS.needs.tier1Use);

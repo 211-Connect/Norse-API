@@ -63,7 +63,7 @@ export function localizeClarification(
 
   const option = (q: Question, o: QuestionOption): QuestionOption => {
     let label: string | undefined;
-    if (o.parameter === 'needs' || o.parameter === 'passed_needs') {
+    if (o.parameter === 'needs' || o.parameter === 'not_needed') {
       label = text(table.needs, o.value);
     } else if (o.parameter === 'urgency' && o.value) {
       const emergencyKey = EMERGENCY_KEY[o.value];

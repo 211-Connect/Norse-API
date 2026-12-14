@@ -48,6 +48,7 @@ import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { modelText } from './model-text';
 import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
 import { crisisPinsFor, type CrisisPins } from './crisis-pins';
+import { marksOf } from './needs-marks';
 import { CRISIS_POOL } from './crisis-pool';
 import { envFlag } from 'src/common/config/configuration';
 import { RegionReachService, RegionService } from 'src/region/internal';
@@ -659,6 +660,9 @@ export class V2SearchService {
     const {
       needs,
       passed_needs,
+      not_needed,
+      unanswered,
+      crisis,
       urgency,
       clarify,
       town,
@@ -758,7 +762,8 @@ export class V2SearchService {
     typedEmergency?: EmergencySignal | null;
   }) {
     const hasText = text.trim().length > 0;
-    const callerNeeds = dto.needs ?? [];
+    const marks = marksOf(dto);
+    const callerNeeds = marks.needs;
     // Classify is always on for the request (Lucas 2026-11-18): only the tenant
     // setting can turn the need guess off. Full v2 features only for en and es
     // (Lucas 2026-11-20): any other locale runs with AI classification off (no
@@ -810,10 +815,12 @@ export class V2SearchService {
       has_text: hasText,
       has_content_word: hasContentWord(text, lang),
       needs: callerNeeds,
-      passed_needs: dto.passed_needs ?? [],
+      passed_needs: marks.notNeeded,
       taxonomy_picked: (dto.taxonomy?.length ?? 0) > 0,
-      urgency: dto.urgency,
-      crisis_declined: dto.crisis === 'declined',
+      skipped_needs: marks.unanswered,
+      urgency: marks.urgency,
+      crisis_declined: marks.crisis === 'no',
+      crisis_skipped: marks.crisis === 'unanswered',
       clarify: dto.clarify ?? 'auto',
       query: hasText ? modelText(text) : undefined,
       content_words: contentWords(text, lang),
@@ -947,6 +954,9 @@ export class V2SearchService {
       const {
         needs,
         passed_needs,
+        not_needed,
+        unanswered,
+        crisis,
         urgency,
         clarify,
         town,

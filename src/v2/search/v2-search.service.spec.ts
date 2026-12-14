@@ -849,7 +849,15 @@ describe('V2SearchService', () => {
     expect(arg.query.query_type).toBe('hybrid');
     expect(arg.query.page).toBe(2);
     expect(arg.query.limit).toBe(50);
-    for (const key of ['needs', 'passed_needs', 'urgency', 'clarify']) {
+    for (const key of [
+      'needs',
+      'passed_needs',
+      'not_needed',
+      'unanswered',
+      'crisis',
+      'urgency',
+      'clarify',
+    ]) {
       expect(arg.query).not.toHaveProperty(key);
     }
   });
@@ -1110,6 +1118,15 @@ describe('V2SearchService', () => {
         classify: jest.fn().mockResolvedValue(okResult({ 'N-FOD-01': 0.999 })),
       });
       await service.search({ headers, query: dto({ query: 'food' }) });
+      expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
+    });
+
+    it('not_needed and unanswered never make a block', async () => {
+      const { service, searchHybrid } = build({});
+      await service.search({
+        headers,
+        query: dto({ not_needed: ['N-FOD'], unanswered: ['N-HOU'] }),
+      });
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
     });
 
@@ -2278,6 +2295,9 @@ describe('V2SearchService.pins', () => {
     for (const key of [
       'needs',
       'passed_needs',
+      'not_needed',
+      'unanswered',
+      'crisis',
       'urgency',
       'clarify',
       'classify',
@@ -3556,6 +3576,37 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
       .mockResolvedValue(judged({ crisisPinned: ['x1'] }));
     const { result } = run(withEmergency(0.9), {}, search);
     expect(Object.keys(await result)).not.toContain('crisis_more');
+  });
+
+  it('crisis=yes: crisisPins and the hotline question, like urgency U-0', async () => {
+    const { searchHybrid, result } = run(okResult({}), { crisis: 'yes' });
+    const res: any = await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+      count: 3,
+      more: 7,
+      pool: CRISIS_POOL,
+    });
+    expect(res.clarification.questions[0].id).toBe('emergency');
+  });
+
+  it('crisis=no and the old crisis=declined: no pins and no danger question', async () => {
+    for (const crisis of ['no', 'declined'] as const) {
+      const { searchHybrid, result } = run(withEmergency(0.3), { crisis });
+      const res: any = await result;
+      expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
+      const ids = (res.clarification?.questions ?? []).map((q: any) => q.id);
+      expect(ids).not.toContain('emergency');
+    }
+  });
+
+  it('crisis=unanswered: the card is not sent again and the pins stay on a popup band', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.9), {
+      crisis: 'unanswered',
+    });
+    const res: any = await result;
+    const ids = (res.clarification?.questions ?? []).map((q: any) => q.id);
+    expect(ids).not.toContain('emergency');
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toBeDefined();
   });
 
   it('the response body never holds crisisPinned', async () => {

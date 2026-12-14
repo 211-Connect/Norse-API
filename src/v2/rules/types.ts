@@ -9,8 +9,11 @@ export interface RulesRequest {
   passed_needs: string[];
   /** A taxonomy code came in the request: the caller named the exact kind of help. */
   taxonomy_picked?: boolean;
-  urgency?: UrgencyCode; // from the URL; U-X means "time not known" (same as none)
-  crisis_declined?: boolean; // the person answered "not in a crisis"; drops the crisis pins, no other effect
+  urgency?: UrgencyCode; // from the URL; U-X = the person skipped the time question
+  skipped_needs?: string[];
+  urgency_skipped?: boolean;
+  crisis_skipped?: boolean;
+  crisis_declined?: boolean; // the person answered "not in a crisis"; drops the crisis pins and the danger question
   /**
    * The query text has a content word: 2+ letters, not a function word. The
    * soft emergency card needs one (a floor hit or a score at the popup cutoff
@@ -84,7 +87,7 @@ export type QuestionReason =
   | 'broaden_same'
   | 'broaden_areas';
 /** The URL parameter that a pick of an option adds (ADR 0039 Decision 55). */
-export type OptionParameter = 'needs' | 'passed_needs' | 'urgency';
+export type OptionParameter = 'needs' | 'not_needed' | 'urgency';
 export interface QuestionOption {
   label: string;
   /** Spoken description of the need (ADR 0039 Decision 31); need options only. */
