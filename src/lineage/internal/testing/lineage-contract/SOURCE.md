@@ -1,0 +1,1 @@
+Copied from dagster-data-orchestration `lib/provenance/tests/fixtures/lineage_contract/` at origin/main 5b69485a (dagster #889, ISS-2991). Do not edit here: change the fixture in dagster and copy it again. Conventions and the check order are in that directory's README.md.
