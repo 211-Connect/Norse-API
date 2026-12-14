@@ -24,13 +24,19 @@ Set only these to run. Everything else has a default.
 | `MAX_RPS` | `20` | Hard cap on any arrival rate. Ramp steps above it are dropped. The spike jumps to it. |
 | `ACCEPT_LANGUAGE` | `en` | Query parameter `locale` (and header `accept-language`). |
 | `QUERIES_FILE` | `queries.sample.json` | Query file (below). Absolute paths work. |
-| `API_KEY`, `API_KEY_HEADER` | unset, `x-api-key` | Only if the target sits behind the gateway. Never logged. See "Auth". |
+| `API_KEY`, `API_KEY_HEADER` | unset, `x-api-key` | Gateway key. Required on dev (`dev-services.c211.io`). Never logged. See "Auth". |
 | `ALLOW_PROD` | unset | `yes` lets the script run against a production host. |
 | `ALLOW_LOCAL_LOAD` | unset | `yes` lets a non-smoke profile run against localhost. |
 
 ### Auth
 
-v2 reads `tenant_id` and `locale` from the URL only (`v2-url-mirrors.guard.ts`; the gateway guards never deny, they classify the request). A deployment behind the Envoy gateway needs a gateway key. The gateway header name is not verified here: set `API_KEY` and `API_KEY_HEADER` to what the gateway expects. The direct App Platform hosts (`docs/geography-filter.md` names `api-dev.c211.io`) need no key for this route. Unverified for the dev deployment: whether Arcjet (`ARCJET_KEY`) is on and would rate limit or block the k6 user agent. A wave of 403 answers at the first step means that.
+v2 reads `tenant_id` and `locale` from the URL only (`v2-url-mirrors.guard.ts`; the gateway guards never deny, they classify the request).
+
+Dev serves v2 only behind the Envoy gateway: `BASE_URL=https://dev-services.c211.io/norse-api`. The gateway checks every request with `c211-auth` (`charts/c211-auth`), which verifies the `x-api-key` header. A request with no key gets 401 (checked 2026-12-11). Set `API_KEY`; the default `API_KEY_HEADER` (`x-api-key`) is correct. The gateway removes the key before the request reaches Norse-API.
+
+The direct App Platform host `api-dev.c211.io` does not serve v2: `/v2/search` answers 404 there (checked 2026-12-11). A local Norse-API (`http://localhost:8093`) needs no key.
+
+Unverified for the dev deployment: whether Arcjet (`ARCJET_KEY`) is on and would rate limit or block the k6 user agent. A wave of 403 answers at the first step means that.
 
 ### Query file
 
@@ -84,18 +90,18 @@ Run from the repo root. Replace the placeholders. Keep the laptop awake, on a wi
 
 ```
 # 0. smoke (5 requests)
-PROFILE=smoke BASE_URL=<dev base url> TENANT_ID=<tenant uuid> k6 run load-tests/v2-search/v2-search.js
+PROFILE=smoke BASE_URL=https://dev-services.c211.io/norse-api API_KEY=<gateway key> TENANT_ID=<tenant uuid> k6 run load-tests/v2-search/v2-search.js
 
 # 1. ramp (about 13 minutes if no step is slow)
-caffeinate -is env PROFILE=ramp BASE_URL=<dev base url> TENANT_ID=<tenant uuid> \
+caffeinate -is env PROFILE=ramp BASE_URL=https://dev-services.c211.io/norse-api API_KEY=<gateway key> TENANT_ID=<tenant uuid> \
   QUERIES_FILE=/Users/Wimbazu_1/02_Dev/04_c211/WORK-LOG/HANDOFF-ASSETS/v2-search--serving/load-test/queries-real.json \
   k6 run load-tests/v2-search/v2-search.js 2>&1 | tee load-tests/v2-search/results/ramp-run.log
 
 # 2. spike (about 2.5 minutes), after a clean ramp
-PROFILE=spike MAX_RPS=20 BASE_URL=... TENANT_ID=... k6 run load-tests/v2-search/v2-search.js
+PROFILE=spike MAX_RPS=20 BASE_URL=... API_KEY=... TENANT_ID=... k6 run load-tests/v2-search/v2-search.js
 
 # 3. soak (10 minutes)
-PROFILE=soak SOAK_RPS=10 BASE_URL=... TENANT_ID=... k6 run load-tests/v2-search/v2-search.js
+PROFILE=soak SOAK_RPS=10 BASE_URL=... API_KEY=... TENANT_ID=... k6 run load-tests/v2-search/v2-search.js
 ```
 
 ## Before the run
