@@ -264,3 +264,11 @@ Use them for relevant tasks (e.g. Mongoose schema changes, ES|QL analytics queri
 NestJS architecture questions) but always reconcile their suggestions with the
 conventions in this file — repo conventions win over generic skill advice. Review any
 skill-generated code for correctness and security before accepting it.
+
+## Cross-system stewardship
+
+Start from the issue and local code. If investigation finds or may find an
+endpoint, DTO, API version, data store, queue/event, or authentication boundary,
+follow `../architecture-docs/SKILL.md`: discover the actual boundary, then use
+the catalog for impact and evidence. Update it when the boundary changes and
+run `npm run validate` there.
