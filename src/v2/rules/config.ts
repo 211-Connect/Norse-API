@@ -1,7 +1,7 @@
 import { ELIGIBILITY_CUTOFFS } from './eligibility-settings';
 import { Hotline } from './types';
 
-export const RULES_VERSION = 'rules-2026-12-09.1';
+export const RULES_VERSION = 'rules-2026-12-11.1';
 
 const TIER1_USE = 0.8;
 

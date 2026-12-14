@@ -450,12 +450,12 @@ export class V2QuestionOptionDto {
   description?: string;
 
   @ApiProperty({
-    enum: ['needs', 'passed_needs', 'urgency'],
+    enum: ['needs', 'not_needed', 'urgency'],
     nullable: true,
     description:
       'The URL parameter that a pick of this option adds. One question can mix kinds. null (with value null): the pick writes nothing to the URL (no option uses it today).',
   })
-  parameter: 'needs' | 'passed_needs' | 'urgency' | null;
+  parameter: 'needs' | 'not_needed' | 'urgency' | null;
 
   @ApiProperty({
     nullable: true,
@@ -476,7 +476,7 @@ export class V2QuestionOptionDto {
 
   @ApiPropertyOptional({
     description:
-      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in passed_needs. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option.',
+      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option.',
   })
   preselected?: boolean;
 

@@ -1,4 +1,4 @@
-import { confirmedCodes, passedCodes } from './bands';
+import { areaDeclined, confirmedCodes } from './bands';
 import { CUTOFFS } from './config';
 import { scoreOf } from './scores';
 import { childrenOf, isTier2, NX, TIER1_CODES, tier1Of } from './sune';
@@ -37,10 +37,9 @@ export function clearAreas(
   if (signals.needs.status !== 'ok') return [];
   const scores = signals.needs.scores ?? {};
   const confirmed = confirmedCodes(req);
-  const passed = passedCodes(req);
   const out: (ClearArea & { sort: number })[] = [];
   for (const t of TIER1_CODES) {
-    if (passed.has(t)) continue;
+    if (areaDeclined(req, t)) continue;
     const callerKind = confirmed.some((c) => isTier2(c) && tier1Of(c) === t);
     const best = Math.max(0, ...childrenOf(t).map((c) => scoreOf(scores, c)));
     // A likely kind (not sure enough to settle the kind) counts for nothing

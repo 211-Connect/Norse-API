@@ -24,7 +24,9 @@ export type V2SearchEventQuery = Pick<
   V2SearchQueryDto,
   | 'needs'
   | 'passed_needs'
+  | 'not_needed'
   | 'urgency'
+  | 'crisis'
   | 'page'
   | 'limit'
   | 'coords'
