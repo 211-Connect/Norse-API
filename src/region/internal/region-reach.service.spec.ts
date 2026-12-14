@@ -1,3 +1,4 @@
+import { runTrackingDegraded } from '../../common/degraded/degraded-scope';
 import { RegionReachService } from './region-reach.service';
 
 const outline = {
@@ -46,7 +47,7 @@ describe('RegionReachService', () => {
   });
 
   it('reads a shape built by another instance from Redis', async () => {
-    const stored = { type: 'Polygon', coordinates: [] };
+    const stored = { ...outline };
     const { service, get } = build({ stored });
     expect(await service.reach('zip:00002', 10)).toBe(stored);
     expect(get).not.toHaveBeenCalled();
@@ -79,5 +80,97 @@ describe('RegionReachService', () => {
     const grown = await service.getWithReach('zip:00006', 5);
     expect(grown.distance).toBe(5);
     expect(grown.reach_geometry).toMatchObject({ type: 'Polygon' });
+  });
+
+  it('outline builds once, then serves from memory', async () => {
+    const { service, get, cache } = build();
+    const [a, b] = await Promise.all([
+      service.outline('zip:00007'),
+      service.outline('zip:00007'),
+    ]);
+    expect(a).toBe(outline);
+    expect(b).toBe(a);
+    expect(await service.outline('zip:00007')).toBe(a);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(cache.set).toHaveBeenCalledWith(
+      'region_outline:v1:zip:00007',
+      outline,
+      expect.any(Number),
+    );
+  });
+
+  it('outline reads Redis first and is null when the Region fails', async () => {
+    const stored = { ...outline };
+    const cached = build({ stored });
+    expect(await cached.service.outline('zip:00008')).toBe(stored);
+    expect(cached.get).not.toHaveBeenCalled();
+
+    const failing = build({
+      get: jest.fn(async () => {
+        throw new Error('ES down');
+      }),
+    });
+    expect(await failing.service.outline('zip:00009')).toBeNull();
+  });
+
+  it.each([
+    ['no geometry', {}],
+    ['an empty Polygon', { type: 'Polygon', coordinates: [] }],
+    ['a Point', { type: 'Point', coordinates: [-120.3, 46.4] }],
+    [
+      'a ring of one point',
+      { type: 'Polygon', coordinates: [[[-120.3, 46.4]]] },
+    ],
+  ])(
+    'a Region with %s has no outline and nothing is cached',
+    async (_, geometry) => {
+      const id = `zip:empty-${JSON.stringify(geometry).length}`;
+      const { service, cache } = build({
+        get: jest.fn(async () => ({ id, geometry })),
+      });
+      expect(await service.outline(id)).toBeNull();
+      expect(cache.set).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['no points', { type: 'Polygon', coordinates: [] }],
+    ['no coordinates', { type: 'MultiPolygon' }],
+    ['a null polygon', { type: 'MultiPolygon', coordinates: [null] }],
+    ['null coordinates', { type: 'Polygon', coordinates: null }],
+  ])('a shape in Redis with %s is not read', async (_, stored) => {
+    const id = `zip:bad-${JSON.stringify(stored).length}`;
+    const { service, get } = build({ stored });
+    expect(await service.outline(id)).toBe(outline);
+    expect(await service.reach(id, 10)).toMatchObject({ type: 'Polygon' });
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed outline read marks the search degraded; a missing outline does not', async () => {
+    const failing = build({
+      get: jest.fn(async () => {
+        throw new Error('ES down');
+      }),
+    });
+    const failed = await runTrackingDegraded(() =>
+      Promise.all([
+        failing.service.outline('zip:00011'),
+        failing.service.outline('zip:00011'),
+      ]),
+    );
+    expect(failed).toEqual({ result: [null, null], degraded: true });
+
+    const joined = await Promise.all([
+      runTrackingDegraded(() => failing.service.outline('zip:00012')),
+      runTrackingDegraded(() => failing.service.outline('zip:00012')),
+    ]);
+    expect(joined.map((r) => r.degraded)).toEqual([true, true]);
+
+    const missing = build({
+      get: jest.fn(async (id: string) => ({ id, geometry: {} })),
+    });
+    expect(
+      await runTrackingDegraded(() => missing.service.outline('zip:00013')),
+    ).toEqual({ result: null, degraded: false });
   });
 });

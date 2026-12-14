@@ -47,6 +47,7 @@ import { ArcjetGuard } from 'src/common/guards/arcjet.guard';
 import { X_TENANT_ID_HEADER_DESCRIPTION } from 'src/common/swagger/header-descriptions';
 import { V1_AND_LEGACY } from '../common/versioning/api-version';
 import { ApiResourceNavigationHeaders } from '../analytics/v2/context/analytics-context.swagger';
+import { ResourceFetchEventService } from '../analytics/v2/events/resource-fetch-event.service';
 
 @ApiTags('Resource')
 @ApiExtraModels(TransformedResourceOpenApiDto)
@@ -57,6 +58,7 @@ export class ResourceController {
   constructor(
     private readonly resourceService: ResourceService,
     private readonly usageMetrics: UsageMetricsService,
+    private readonly resourceFetchEvents: ResourceFetchEventService,
   ) {}
 
   @Get(':id')
@@ -82,12 +84,19 @@ export class ResourceController {
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
     @Req() req: Request,
   ): Promise<TransformedResource> {
-    return this.trackResource(
-      req,
-      this.resourceService.findById(id, {
-        headers,
-      }),
-    );
+    try {
+      const resource = await this.trackResource(
+        req,
+        this.resourceService.findById(id, { headers }),
+      );
+      this.resourceFetchEvents.record(req, id, 'found');
+      return resource;
+    } catch (error) {
+      if (resourceOutcomeFromError(error) === 'not_found') {
+        this.resourceFetchEvents.record(req, id, 'not_found');
+      }
+      throw error;
+    }
   }
 
   @Get('original/:id')

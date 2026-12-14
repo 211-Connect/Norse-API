@@ -94,10 +94,9 @@ export class SearchPlaceService {
 function parseCoords(
   coords: SearchPlaceInput['coords'],
 ): [number, number] | undefined {
-  const parts =
-    typeof coords === 'string' ? coords.split(',').map(Number) : coords;
-  if (!parts || parts.length !== 2) return undefined;
-  const [lng, lat] = parts;
+  // The v1 DTO checks neither the range nor finiteness (`1e999`).
+  if (!coords || coords.length !== 2) return undefined;
+  const [lng, lat] = coords;
   if (!Number.isFinite(lng) || !Number.isFinite(lat)) return undefined;
   if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return undefined;
   return [lng, lat];
