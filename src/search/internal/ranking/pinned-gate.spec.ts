@@ -1,6 +1,7 @@
 import {
   PINNED_GATE_FRACTION,
   demoteFarPins,
+  foldPinsByService,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
   v2PinnedState,
@@ -53,14 +54,15 @@ describe('selectGatedPinnedIds', () => {
           { id: 'a', score: 9 },
         ],
         10,
+        0.85,
       ),
     ).toEqual(['c', 'a', 'b']);
   });
 
   it('uses the default fraction', () => {
-    expect(PINNED_GATE_FRACTION).toBe(0.85);
-    expect(selectGatedPinnedIds([{ id: 'a', score: 8.5 }], 10)).toEqual(['a']);
-    expect(selectGatedPinnedIds([{ id: 'a', score: 8.4 }], 10)).toEqual([]);
+    expect(PINNED_GATE_FRACTION).toBe(0.955);
+    expect(selectGatedPinnedIds([{ id: 'a', score: 9.6 }], 10)).toEqual(['a']);
+    expect(selectGatedPinnedIds([{ id: 'a', score: 9.5 }], 10)).toEqual([]);
   });
 
   it('honours a custom fraction', () => {
@@ -227,5 +229,26 @@ describe('demoteFarPins', () => {
         ]),
       }),
     ).toEqual(['near', 'a', 'f1', 'f2', 'b']);
+  });
+});
+
+describe('foldPinsByService', () => {
+  const keys: Record<string, string> = { a: 'S', b: 'S', c: 'S', d: 'T' };
+  const keyOf = (id: string) => keys[id];
+
+  it('keeps the first id of each service and ids with no key', () => {
+    expect(foldPinsByService(['a', 'b', 'x', 'd', 'c'], keyOf)).toEqual([
+      'a',
+      'x',
+      'd',
+    ]);
+  });
+
+  it('never drops a kept id, and it still claims its service', () => {
+    expect(foldPinsByService(['a', 'b', 'c'], keyOf, new Set(['b']))).toEqual([
+      'a',
+      'b',
+    ]);
+    expect(foldPinsByService(['a', 'c'], keyOf, new Set(['a']))).toEqual(['a']);
   });
 });

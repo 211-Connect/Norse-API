@@ -142,7 +142,9 @@ import {
 } from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
+  foldPinsByService,
   PINNED_GATE_TIER_BOOST,
+  CRISIS_PINNED_GATE_FRACTION,
   demoteFarPins,
   pinnedGateUsesQuery,
   selectGatedPinnedIds,
@@ -431,12 +433,20 @@ type ServiceCopies = {
   nearestOutlineMiles?: number;
 };
 
+type FollowerRead = {
+  ids: Set<string>;
+  settled: Promise<
+    { docs: Map<string, EsHit<SearchSource>> } | { error: unknown }
+  >;
+};
+
 export type DedupeInfo = {
   alsoAtByKey: Map<string, number>;
   keyOfDoc: Map<string, string>;
   copiesByKey: Map<string, string[]>;
   followersByKey: Map<string, string[]>;
   takeByKey?: Map<string, number>;
+  windowLeaders?: string[];
   foldTotal?: number;
   degraded: boolean;
 };
@@ -941,6 +951,7 @@ export class HybridSearchService {
           failed: false,
         });
 
+    const followerRead = this.startFollowerRead(request, dedupeInfo);
     const pinsPromise = pinsRequest
       ? this.readResponsePins(pinsRequest, pinsGroupKeyOfDoc)
       : Promise.resolve(undefined);
@@ -1014,6 +1025,7 @@ export class HybridSearchService {
       dedupeInfo,
       leaderHits,
       toHit,
+      followerRead,
     });
     const crisisMore =
       crisisMoreIds && crisisMoreIds.length > 0
@@ -1887,8 +1899,10 @@ export class HybridSearchService {
 
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
     // parallel with the need-boost top score and the fused order.
+    const gateKeys = new Map<string, string>();
     const gatePromise: Promise<PinnedGate> = gateActive
       ? this.fetchPinnedGate({
+          keysOut: gateKeys,
           index,
           preference,
           queryStr,
@@ -1897,6 +1911,9 @@ export class HybridSearchService {
           filters: [...baseFilters],
           wordRarity,
           keyword,
+          coords,
+          distance: distance ?? 0,
+          v2,
           outlines,
         })
       : Promise.resolve({ ids: [] });
@@ -2193,11 +2210,19 @@ export class HybridSearchService {
     );
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
-    const gatedPinnedIds = [
-      ...crisisIds,
-      ...namedIds.filter((id) => !crisisSet.has(id)),
-      ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
-    ].slice(0, RRF_LIST_SIZE);
+    const gatedPinnedIds = foldPinsByService(
+      [
+        ...crisisIds,
+        ...namedIds.filter((id) => !crisisSet.has(id)),
+        ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+      ],
+      (id) =>
+        dedupeInfo?.keyOfDoc.get(id) ??
+        crisisKeys.get(id) ??
+        gateKeys.get(id) ??
+        nameHits?.keys?.get(id),
+      crisisSet,
+    ).slice(0, RRF_LIST_SIZE);
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);
       const pinnedKeys = new Set<string>();
@@ -2311,6 +2336,7 @@ export class HybridSearchService {
         const key = keys[plan.start + i];
         if (key !== undefined) info.takeByKey?.set(key, take);
       });
+      info.windowLeaders = fusedIds.slice(plan.start, plan.start + plan.count);
     }
 
     const request = this.buildHybridQuery({
@@ -2579,8 +2605,8 @@ export class HybridSearchService {
 
   /**
    * The keyword list, the top `RRF_LIST_SIZE` ids, with the same clauses as
-   * the main query. Returns undefined, and sends nothing, when the query has
-   * no lexical clauses. Rejects when the request fails; `fetchFusedOrder`
+   * the main query. Returns undefined, and sends nothing, when the text is
+   * empty (a browse with picks) or the query has no lexical clauses. Rejects when the request fails; `fetchFusedOrder`
    * handles that.
    */
   private fetchKeywordList(args: {
@@ -2594,9 +2620,10 @@ export class HybridSearchService {
     dedupe?: boolean;
   }): Promise<RankedList> | undefined {
     const { filters, queryStr, wordRarity, keyword } = args;
-    const lexical = keyword
-      ? this.buildLexicalShouldClauses(queryStr, wordRarity)
-      : [];
+    const lexical =
+      keyword && queryStr.trim().length > 0
+        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+        : [];
     if (lexical.length === 0) return undefined;
     const names = (args.nameWords ?? []).length > 0;
     const typos = names
@@ -2788,6 +2815,11 @@ export class HybridSearchService {
           filters,
           wordRarity: args.wordRarity,
           keyword: args.keyword,
+          keysOut: args.keysOut ?? new Map(),
+          coords: undefined,
+          distance: 0,
+          v2: true,
+          fraction: CRISIS_PINNED_GATE_FRACTION,
         })
       : Promise.resolve({ ids: [] as string[] });
     const fused = await this.fetchFusedOrder({
@@ -3013,7 +3045,8 @@ export class HybridSearchService {
     sort?: Sort,
   ): Promise<RankedList> {
     const dedupe = args.dedupe === true;
-    const source = dedupe
+    const keyed = dedupe || names;
+    const source = keyed
       ? needTerms
         ? { includes: [...NEED_LIST_SOURCE.includes, ...SERVICE_KEY_SOURCE] }
         : names
@@ -3060,7 +3093,7 @@ export class HybridSearchService {
         const partial = isPartialElasticsearchResult(response);
         if (partial) noteDegraded();
         const keys = new Map<string, string>();
-        if (dedupe) {
+        if (keyed) {
           for (const h of hits) {
             if (h._id !== undefined)
               keys.set(h._id, serviceKeyOf(h._id, h._source));
@@ -3068,7 +3101,7 @@ export class HybridSearchService {
         }
         return {
           ...(needTerms && { itemWeights }),
-          ...(dedupe && { keys }),
+          ...(keyed && { keys }),
           ids: hits
             .map((h) => h._id)
             .filter((id): id is string => id !== undefined),
@@ -3086,6 +3119,7 @@ export class HybridSearchService {
               hits: response.hits.hits.flatMap((h) =>
                 h._id === undefined ? [] : [nameHit(h._id, h._source)],
               ),
+              keys,
             },
           }),
         };
@@ -3846,8 +3880,10 @@ export class HybridSearchService {
     dedupeInfo: DedupeInfo | undefined;
     leaderHits: SearchHit[];
     toHit: (hit: EsHit<SearchSource>) => SearchHit;
+    followerRead?: FollowerRead;
   }): Promise<SearchHit[]> {
-    const { options, request, dedupeInfo, leaderHits, toHit } = args;
+    const { options, request, dedupeInfo, leaderHits, toHit, followerRead } =
+      args;
     if (!dedupeInfo) return leaderHits;
     const tenantId = options.headers['x-tenant-id'];
     const keyOfHit = (hit: SearchHit) =>
@@ -3867,22 +3903,23 @@ export class HybridSearchService {
     }
 
     const leaderIds = new Set(leaderHits.map((hit) => hit._id as string));
-    const chosen = new Map<string, string[]>();
-    for (const hit of leaderHits) {
-      const key = keyOfHit(hit);
-      if (chosen.has(key)) continue;
-      const ids = (dedupeInfo.followersByKey.get(key) ?? [])
-        .filter((id) => !leaderIds.has(id))
-        .slice(0, dedupeInfo.takeByKey?.get(key) ?? 0);
-      chosen.set(key, ids);
-    }
+    const chosen = this.chooseFollowers(
+      dedupeInfo,
+      leaderHits.map((hit) => ({ id: hit._id as string, key: keyOfHit(hit) })),
+      leaderIds,
+    );
 
     const wanted = [...chosen.values()].flat();
     let followerHits = new Map<string, SearchHit>();
     let failed = false;
     if (wanted.length > 0) {
       try {
-        followerHits = await this.readFollowers(request, wanted, toHit);
+        followerHits = await this.readFollowers(
+          request,
+          wanted,
+          toHit,
+          followerRead,
+        );
       } catch (error) {
         failed = true;
         this.logger.warn(
@@ -3926,17 +3963,96 @@ export class HybridSearchService {
     return out;
   }
 
+  private chooseFollowers(
+    dedupeInfo: DedupeInfo,
+    leaders: { id: string; key: string }[],
+    leaderIds: Set<string>,
+  ): Map<string, string[]> {
+    const chosen = new Map<string, string[]>();
+    for (const { key } of leaders) {
+      if (chosen.has(key)) continue;
+      const ids = (dedupeInfo.followersByKey.get(key) ?? [])
+        .filter((id) => !leaderIds.has(id))
+        .slice(0, dedupeInfo.takeByKey?.get(key) ?? 0);
+      chosen.set(key, ids);
+    }
+    return chosen;
+  }
+
+  /**
+   * Starts the follower read for the planned page while the main search runs,
+   * so the read leaves the stage after it. A filter can drop a planned leader;
+   * `readFollowers` then reads the ids the prefetch missed.
+   */
+  private startFollowerRead(
+    request: SearchRequest,
+    dedupeInfo: DedupeInfo | undefined,
+  ): FollowerRead | undefined {
+    if (!dedupeInfo || dedupeInfo.degraded || !dedupeInfo.windowLeaders) {
+      return undefined;
+    }
+    const leaders = dedupeInfo.windowLeaders.flatMap((id) => {
+      const key = dedupeInfo.keyOfDoc.get(id);
+      return key === undefined ? [] : [{ id, key }];
+    });
+    const planned = [
+      ...this.chooseFollowers(
+        dedupeInfo,
+        leaders,
+        new Set(dedupeInfo.windowLeaders),
+      ).values(),
+    ].flat();
+    if (planned.length === 0) return undefined;
+    const settled = this.fetchFollowerDocs(request, planned).then(
+      (docs) => ({ docs }),
+      (error: unknown) => ({ error }),
+    );
+    return { ids: new Set(planned), settled };
+  }
+
   private async readFollowers(
     request: SearchRequest,
     wanted: string[],
     toHit: (hit: EsHit<SearchSource>) => SearchHit,
+    prefetched?: FollowerRead,
   ): Promise<Map<string, SearchHit>> {
+    const docs = new Map<string, EsHit<SearchSource>>();
+    const early = prefetched ? await prefetched.settled : undefined;
+    const prefetchOk = early !== undefined && 'docs' in early;
+    if (prefetchOk) {
+      for (const [id, doc] of early.docs) docs.set(id, doc);
+    }
+    const retry = wanted.filter(
+      (id) => !docs.has(id) && !(prefetchOk && prefetched?.ids.has(id)),
+    );
+    if (retry.length > 0) {
+      for (const [id, doc] of await this.fetchFollowerDocs(request, retry)) {
+        docs.set(id, doc);
+      }
+    }
+    const byId = new Map<string, SearchHit>();
+    for (const id of wanted) {
+      const doc = docs.get(id);
+      if (doc) byId.set(id, toHit(doc));
+    }
+    const missing = wanted.length - byId.size;
+    if (missing > 0) {
+      this.logger.warn(`RRF followers missing from the read: ${missing}`);
+      noteDegraded();
+    }
+    return byId;
+  }
+
+  private async fetchFollowerDocs(
+    request: SearchRequest,
+    ids: string[],
+  ): Promise<Map<string, EsHit<SearchSource>>> {
     const followerRequest: SearchRequest = {
       ...request,
       from: 0,
-      size: wanted.length,
+      size: ids.length,
       track_total_hits: false,
-      query: { bool: { filter: [{ ids: { values: wanted } }] } },
+      query: { bool: { filter: [{ ids: { values: ids } }] } },
     };
     delete followerRequest.aggs;
     delete followerRequest.aggregations;
@@ -3953,14 +4069,9 @@ export class HybridSearchService {
     if (response.timed_out || (response._shards?.failed ?? 0) > 0) {
       throw new Error('partial response');
     }
-    const byId = new Map<string, SearchHit>();
+    const byId = new Map<string, EsHit<SearchSource>>();
     for (const hit of response.hits.hits) {
-      if (hit._id !== undefined) byId.set(hit._id, toHit(hit));
-    }
-    const missing = wanted.filter((id) => !byId.has(id)).length;
-    if (missing > 0) {
-      this.logger.warn(`RRF followers missing from the read: ${missing}`);
-      noteDegraded();
+      if (hit._id !== undefined) byId.set(hit._id, hit);
     }
     return byId;
   }
@@ -5616,9 +5727,9 @@ export class HybridSearchService {
   }
 
   /**
-   * v2 pinned gate (Lucas 2026-11-18). One request, size 0: relevance only
-   * (lexical, taxonomy, vector; no geography, no pinned bonus), the same query
-   * the cutoff probe uses minus its pinned clause. Returns pinned ids whose
+   * v2 pinned gate (Lucas 2026-11-18; 2026-12-09 option B). One request,
+   * size 0: the main summed query's score (lexical, taxonomy, vector and the
+   * distance functions; no pinned bonus). Returns pinned ids whose
    * relevance reaches PINNED_GATE_FRACTION x the best non-pinned relevance.
    * Never rejects: on error [] (no pinned bonus).
    */
@@ -5631,7 +5742,12 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     wordRarity: WordRarity;
     keyword: boolean;
+    keysOut: Map<string, string>;
+    coords: number[] | undefined;
+    distance: number;
+    v2: boolean;
     outlines?: ReachGeometry[];
+    fraction?: number;
   }): Promise<PinnedGate> {
     const {
       index,
@@ -5642,7 +5758,12 @@ export class HybridSearchService {
       filters,
       wordRarity,
       keyword,
+      keysOut,
+      coords,
+      distance,
+      v2,
       outlines,
+      fraction,
     } = args;
     try {
       const innerBool: QueryDslQueryContainer = {
@@ -5659,8 +5780,9 @@ export class HybridSearchService {
       };
       const scoreFunctions = this.buildScoreFunctions(
         queryVector,
-        undefined,
-        0,
+        coords,
+        distance,
+        v2,
       );
       const query: QueryDslQueryContainer =
         scoreFunctions.length > 0
@@ -5691,7 +5813,9 @@ export class HybridSearchService {
                   top: {
                     top_hits: {
                       size: PINNED_GATE_MAX_HITS,
-                      _source: outlines ? ['location.point'] : false,
+                      _source: outlines
+                        ? ['location.point', ...SERVICE_KEY_SOURCE]
+                        : SERVICE_KEY_SOURCE,
                     },
                   },
                 },
@@ -5717,11 +5841,18 @@ export class HybridSearchService {
       };
       const aggregations = response.aggregations as
         { pinned?: GateAgg; other?: GateAgg } | undefined;
-      const pinnedHits = (aggregations?.pinned?.top?.hits?.hits ?? [])
-        .filter((h) => typeof h._id === 'string')
-        .map((h) => ({ id: h._id as string, score: h._score ?? 0 }));
+      const pinnedRaw = (aggregations?.pinned?.top?.hits?.hits ?? []).filter(
+        (h) => typeof h._id === 'string',
+      );
+      for (const h of pinnedRaw) {
+        keysOut.set(h._id as string, serviceKeyOf(h._id as string, h._source));
+      }
+      const pinnedHits = pinnedRaw.map((h) => ({
+        id: h._id as string,
+        score: h._score ?? 0,
+      }));
       const topOther = aggregations?.other?.top?.hits?.hits?.[0]?._score ?? 0;
-      const gated = selectGatedPinnedIds(pinnedHits, topOther);
+      const gated = selectGatedPinnedIds(pinnedHits, topOther, fraction);
       this.logger.debug(
         `Pinned gate: pinned hits=${pinnedHits.length}, top other=${topOther}, gated=${gated.length}`,
       );

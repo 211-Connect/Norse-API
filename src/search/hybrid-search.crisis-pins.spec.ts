@@ -611,6 +611,17 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       ).toBe(true);
     });
 
+    it('keeps the crisis gate at 0.85 of the top score, with no distance', async () => {
+      pinnedMode = 'top';
+      gateHits = [{ id: 'g1', score: 0.9 }];
+      const result = await run({ crisisPins: pins() });
+      expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+      const crisisGate = requests.find(
+        (r) => r.aggs?.pinned && JSON.stringify(r.query).includes('crisis_p'),
+      );
+      expect(JSON.stringify(crisisGate.query)).not.toContain('gauss');
+    });
+
     it('sets the main fusion flag from the crisis request, not from its result', async () => {
       poolList = [];
       plainCrisisIds = [];
