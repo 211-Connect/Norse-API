@@ -81,7 +81,7 @@ export function needLevel(
   matchNone = false,
 ): NeedLevel {
   if (signals.needs.status !== 'ok') return 'unclear';
-  if (confirmedCodes(req).includes(NX)) return 'kind';
+  if (req.taxonomy_picked || confirmedCodes(req).includes(NX)) return 'kind';
   const areas = clearAreas(req, signals, matchNone);
   if (areas.length === 0) return 'unclear';
   if (!areas.every((a) => a.kind_clear)) return 'area';
