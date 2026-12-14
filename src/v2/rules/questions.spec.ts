@@ -2,6 +2,7 @@ import { placementOf } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import {
+  isBroadenId,
   mentalHealthPlacement,
   noMatchQuestion,
   withMentalHealthOption,
@@ -9,7 +10,8 @@ import {
 import { TIER1_CODES } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 
-const ids = (d: ReturnType<typeof decide>) => d.candidates.map((q) => q.id);
+const ids = (d: ReturnType<typeof decide>) =>
+  d.candidates.map((q) => q.id).filter((id) => !isBroadenId(id));
 const opts = (d: ReturnType<typeof decide>, id: string) =>
   d.candidates.find((q) => q.id === id).options.map((o) => o.value);
 
@@ -115,11 +117,12 @@ describe('emergency question', () => {
       urgency: { level: 'U-1', score: 0.85 },
       emergency: { status: 'ok', score: 0.001 },
     });
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
+    const q = d.candidates.find((c) => c.id === 'urgency_ask');
     expect(q.options.map((o) => o.label)).toEqual([
       'Today',
-      'A deadline is coming',
-      'Not urgent',
+      'This week',
+      'Later',
+      'Planning ahead',
     ]);
   });
   it('only the emergency question offers U-0 (Lucas 2026-11-13: "in danger -> u0")', () => {
@@ -364,7 +367,7 @@ describe('option shape (Decision 55)', () => {
     const q = d.candidates.find((c) => c.type === 'find_need');
     expect(q).toBeDefined();
     for (const o of q.options) {
-      expect(Object.keys(o)).toEqual([
+      expect(Object.keys(o).filter((k) => k !== 'urgency')).toEqual([
         'label',
         'description',
         'parameter',
@@ -381,11 +384,12 @@ describe('option shape (Decision 55)', () => {
       urgency: { level: 'U-1', score: 0.85 },
       emergency: { status: 'ok', score: 0.001 },
     });
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
+    const q = d.candidates.find((c) => c.id === 'urgency_ask');
     expect(q.options[0]).toEqual({
       label: 'Today',
       parameter: 'urgency',
       value: 'U-1',
+      preselected: true,
     });
   });
 });
@@ -399,18 +403,15 @@ describe('time questions', () => {
     urgency: { level, score: 0.85 },
     emergency: { status: 'ok' as const, score: 0.001 },
   });
-  it('today question for level U-1', () => {
-    const d = decide(req(), askU('U-1'));
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
-    expect(q.step).toBe(1);
-    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-3']);
-  });
-  it('time question for other level', () => {
+  it('unsure model: a before-results ask with the guess ticked and four options', () => {
     const q = decide(req(), askU('U-2')).candidates.find(
-      (c) => c.id === 'urgency_time',
+      (c) => c.id === 'urgency_ask',
     );
-    expect(q.step).toBe(5);
-    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-4', 'U-3']);
+    expect(q.importance).toBe('high');
+    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-3', 'U-4']);
+    expect(q.options.filter((o) => o.preselected).map((o) => o.value)).toEqual([
+      'U-2',
+    ]);
   });
   it('caller urgency=U-X means time not known: the time question still shows (ISS-2499)', () => {
     const d = decide(req({ urgency: 'U-X' }), askU('U-1'));
@@ -419,7 +420,7 @@ describe('time questions', () => {
       source: 'default',
       state: 'ask',
     });
-    expect(ids(d)).toContain('urgency_today');
+    expect(ids(d)).toContain('urgency_ask');
   });
   it('caller urgency=U-X: the model urgency guess is still used (ISS-2499)', () => {
     const s = askU('U-2');
@@ -553,9 +554,9 @@ describe('two Tier 1 needs in the text: one which-kind question each, the most u
     });
     expect(fin(req(), s)).toEqual(['area:N-HOU', 'area:N-FOD']);
   });
-  it('live "baby formula and somewhere to live": housing has a kind in use, so food is asked', () => {
+  it('live "baby formula and somewhere to live": housing has a kind in use, so food is asked, then the housing guess is shown', () => {
     const s = sig({ 'N-HOU': 0.98, 'N-HOU-04': 0.97, 'N-FOD': 0.9 });
-    expect(fin(req(), s)).toEqual(['area:N-FOD']);
+    expect(fin(req(), s)).toEqual(['area:N-FOD', 'broaden:N-HOU-04']);
   });
   it('after the caller answers (needs set), the next need is asked', () => {
     expect(ids(decide(req({ needs: ['N-FOD-01'] }), sig(both)))).toEqual([
@@ -607,7 +608,9 @@ describe('area questions', () => {
       req({ needs: ['N-HOU-02'] }),
       sig({ 'N-HOU-01': 0.5, 'N-HOU-03': 0.5, 'N-FOD-01': 0.4 }),
     );
-    const all = d.candidates.flatMap((q) => q.options.map((o) => o.value));
+    const all = d.candidates
+      .filter((q) => !isBroadenId(q.id))
+      .flatMap((q) => q.options.map((o) => o.value));
     expect(all.filter((c) => c.startsWith('N-HOU'))).toEqual([]);
   });
   it('confirmed Tier 1 plus confirmed child -> no area question', () => {
@@ -691,8 +694,8 @@ describe('importance per question type', () => {
     );
     expect(imp(d, 'emergency')).toBe('critical');
   });
-  it('urgency_today and start are high', () => {
-    expect(imp(decide(req(), askU('U-1')), 'urgency_today')).toBe('high');
+  it('urgency_ask and start are high', () => {
+    expect(imp(decide(req(), askU('U-1')), 'urgency_ask')).toBe('high');
     expect(imp(decide(req(), sig({})), 'start')).toBe('high');
   });
   it('area questions are high, both reasons', () => {
@@ -704,8 +707,10 @@ describe('importance per question type', () => {
     const rule = decide(req(), sig({ 'N-MHS': 0.98, 'N-MHS-01': 0.38 }));
     expect(imp(rule, 'area:N-MHS')).toBe('high');
   });
-  it('urgency_time is low', () => {
-    expect(imp(decide(req(), askU('U-2')), 'urgency_time')).toBe('low');
+  it('urgency_confirm (a sure guess) is medium, beside the results', () => {
+    const sure = askU('U-2');
+    sure.urgency.score = 0.95;
+    expect(imp(decide(req(), sure), 'urgency_confirm')).toBe('medium');
   });
 });
 
@@ -942,7 +947,8 @@ describe('need name: option label and area stem read needText', () => {
         sig({ [`${t1}-01`]: 0.3, [`${t1}-02`]: 0.2 }),
       );
       const q = d.candidates.find((c) => c.id === `area:${t1}`);
-      if (q) expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
+      if (q)
+        expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
     }
   });
   it('an unknown code falls back to the code', () => {
@@ -958,7 +964,7 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
   const rival = { 'N-FOD': 1000, 'N-HOU': 900, 'N-HEA': 800, [MHS]: 1 };
   const counts = { total: 5000, by_code: rival };
   const needQuestions = (d: ReturnType<typeof decide>) =>
-    d.candidates.filter((q) => q.type === 'find_need');
+    d.candidates.filter((q) => q.type === 'find_need' && !isBroadenId(q.id));
   const finalOptions = (
     d: ReturnType<typeof decide>,
     id: string,

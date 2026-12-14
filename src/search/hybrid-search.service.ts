@@ -165,7 +165,7 @@ export const VIRTUAL_DISTANCE_IN_SCALES = 1;
 const NEED_BOOST_FRACTION = 0.1;
 const NEED_BOOST_TIER1_FACTOR = 0.5;
 // Urgency boost (ISS-2867): a used urgency lifts like one tier 2 need.
-const URGENCY_BOOST_FACTOR = 1;
+const URGENCY_BOOST_FACTOR = 0.1;
 
 /**
  * The one check for a boostable urgency (David, PR #364): code U-1..U-4 and a
@@ -296,6 +296,8 @@ const ordersByFusion = (
 export type HybridSearchResult = SearchResponse & {
   /** Present only when counts were asked for and the count succeeded. */
   needCounts?: Record<string, number>;
+  /** v2 only, internal. Present only when `countUrgent` was asked and the count succeeded. */
+  urgentCount?: number;
   /**
    * Question rule v1 only, internal: the count read failed or was cut short.
    * Absent for a tenant with no need tags (not a failure).
@@ -410,6 +412,13 @@ type HybridSearchOptions = {
    * `needs=` filter. Every code is returned, 0 when the aggregation omits it.
    */
   countCodes?: string[];
+  /**
+   * v2 only. Also count the services of the same population tagged U-1 or U-2
+   * (`sune_urgency_weights`, a rank_features field: matched with a
+   * rank_feature clause, `exists` finds none), returned as `urgentCount`. The urgency question
+   * reads it to see whether an answer can move the list.
+   */
+  countUrgent?: boolean;
   /**
    * v2 only. When true, a tenant index with no docs holding `sune_needs` makes
    * the need counts "not counted" (a global agg is added to the count request).
@@ -852,8 +861,13 @@ export class HybridSearchService {
           countRequest,
           options.countCodes ?? [],
           options.nullCountsWithoutNeedTags === true,
+          options.countUrgent === true,
         )
-      : Promise.resolve({ counts: undefined, failed: false });
+      : Promise.resolve({
+          counts: undefined,
+          urgent: undefined,
+          failed: false,
+        });
 
     type Resp = Awaited<
       ReturnType<
@@ -938,8 +952,11 @@ export class HybridSearchService {
       );
     }
 
-    const { counts: needCounts, failed: needCountsFailed } =
-      await needCountsPromise;
+    const {
+      counts: needCounts,
+      urgent: urgentCount,
+      failed: needCountsFailed,
+    } = await needCountsPromise;
 
     return {
       search: {
@@ -962,6 +979,7 @@ export class HybridSearchService {
       // document is unchanged for every existing consumer.
       ...(cutoff ? { relevance_cutoff: cutoff } : {}),
       ...(needCounts ? { needCounts } : {}),
+      ...(urgentCount !== undefined ? { urgentCount } : {}),
       ...(needCountsFailed && options.nullCountsWithoutNeedTags === true
         ? { needCountsFailed: true as const }
         : {}),
@@ -993,7 +1011,12 @@ export class HybridSearchService {
     request: SearchRequest,
     codes: string[],
     nullWithoutNeedTags = false,
-  ): Promise<{ counts?: Record<string, number>; failed: boolean }> {
+    withUrgent = false,
+  ): Promise<{
+    counts?: Record<string, number>;
+    urgent?: number;
+    failed: boolean;
+  }> {
     try {
       const data = await this.metrics.observeDownstream(
         'elasticsearch',
@@ -1009,11 +1032,23 @@ export class HybridSearchService {
         nullWithoutNeedTags &&
         (data.timed_out ||
           (data._shards?.failed ?? 0) > 0 ||
-          !data.aggregations?.need_counts ||
-          !data.aggregations.tenant_needs)
+          (codes.length > 0 &&
+            (!data.aggregations?.need_counts ||
+              !data.aggregations.tenant_needs)))
       ) {
         this.logger.warn('Need counts incomplete; treated as not counted');
         return { failed: true };
+      }
+      const urgentAgg = data.aggregations?.urgent_tagged as unknown as
+        { doc_count?: number } | undefined;
+      const urgent =
+        withUrgent && typeof urgentAgg?.doc_count === 'number'
+          ? urgentAgg.doc_count
+          : undefined;
+      if (codes.length === 0) {
+        return urgent === undefined
+          ? { failed: true }
+          : { urgent, failed: false };
       }
       const tenantNeeds = data.aggregations?.tenant_needs as unknown as
         { with_needs?: { doc_count?: number } } | undefined;
@@ -1032,7 +1067,11 @@ export class HybridSearchService {
       for (const b of buckets) {
         if (b.key in counts) counts[b.key] = b.doc_count;
       }
-      return { counts, failed: false };
+      return {
+        counts,
+        ...(urgent !== undefined && { urgent }),
+        failed: false,
+      };
     } catch (error) {
       this.logger.warn(`Need counts skipped: ${(error as Error).message}`);
       return { failed: true };
@@ -1088,6 +1127,37 @@ export class HybridSearchService {
         ReturnType<typeof this.runClassifyIndependentStage>
       >;
       return { wordDocs: stage1.wordRarity?.docs ?? null };
+    } catch {
+      return { wordDocs: null };
+    }
+  }
+
+  /**
+   * Counts only, for a request that cannot start the early stage (an area
+   * search): the cached tenant document count per content word. Never rejects.
+   */
+  async townWordSignals(options: {
+    headers: HybridSearchOptions['headers'];
+    query: Pick<HybridSearchOptions['query'], 'query'>;
+  }): Promise<EarlyTownSignals> {
+    try {
+      const { headers, query: q } = options;
+      const tenantId = headers['x-tenant-id'];
+      const lang = headers['accept-language'] || 'en';
+      const queryStr = typeof q.query === 'string' ? q.query : String(q.query);
+      const index = await this.resolveHybridIndex(tenantId, lang);
+      const preference = shardPreference(
+        'hybrid',
+        `${tenantId}|${lang}|${queryStr}`,
+      );
+      const rarity = await this.getWordRarity(
+        index,
+        tenantId,
+        lang,
+        queryStr,
+        preference,
+      );
+      return { wordDocs: rarity?.docs ?? null };
     } catch {
       return { wordDocs: null };
     }
@@ -1908,8 +1978,9 @@ export class HybridSearchService {
     });
 
     const countCodes = options.countCodes ?? [];
+    const countUrgent = options.countUrgent === true;
     const countRequest: SearchRequest | undefined =
-      countCodes.length > 0
+      countCodes.length > 0 || countUrgent
         ? {
             index,
             preference,
@@ -1934,38 +2005,53 @@ export class HybridSearchService {
               },
             },
             aggs: {
-              // Tenant-wide, ignoring the search filters (a global agg): does
-              // this tenant's index hold any doc with `sune_needs`? If not,
-              // every count would be a false 0, so runNeedCounts reports
-              // "not counted" instead.
-              ...(options.nullCountsWithoutNeedTags && {
-                tenant_needs: {
-                  global: {},
-                  aggs: {
-                    with_needs: {
-                      filter: {
-                        bool: {
-                          filter: [
-                            {
-                              term: {
-                                tenant_id: options.headers['x-tenant-id'],
-                              },
-                            },
-                            { exists: { field: 'sune_needs' } },
-                          ],
-                        },
-                      },
+              ...(countUrgent && {
+                urgent_tagged: {
+                  filter: {
+                    bool: {
+                      should: ['U-1', 'U-2'].map((code) => ({
+                        rank_feature: { field: `sune_urgency_weights.${code}` },
+                      })),
+                      minimum_should_match: 1,
                     },
                   },
                 },
               }),
-              need_counts: {
-                terms: {
-                  field: 'sune_needs',
-                  include: countCodes,
-                  size: countCodes.length,
+              // Tenant-wide, ignoring the search filters (a global agg): does
+              // this tenant's index hold any doc with `sune_needs`? If not,
+              // every count would be a false 0, so runNeedCounts reports
+              // "not counted" instead.
+              ...(options.nullCountsWithoutNeedTags &&
+                countCodes.length > 0 && {
+                  tenant_needs: {
+                    global: {},
+                    aggs: {
+                      with_needs: {
+                        filter: {
+                          bool: {
+                            filter: [
+                              {
+                                term: {
+                                  tenant_id: options.headers['x-tenant-id'],
+                                },
+                              },
+                              { exists: { field: 'sune_needs' } },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  },
+                }),
+              ...(countCodes.length > 0 && {
+                need_counts: {
+                  terms: {
+                    field: 'sune_needs',
+                    include: countCodes,
+                    size: countCodes.length,
+                  },
                 },
-              },
+              }),
             },
           }
         : undefined;

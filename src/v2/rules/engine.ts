@@ -1,9 +1,11 @@
 import { emergencyBand, needStates, urgencyState } from './bands';
+import { placementOf } from './contract';
 import { CUTOFFS, PHONE_LINE, RULES_VERSION, STEMS } from './config';
 import { likelyAreas, needLevel, openAreas } from './need-level';
 import {
   asksNeeds,
   hasEnoughOptions,
+  isBroadenId,
   COUNT_BONUS_WEIGHT,
   buildCandidates,
   countCodesOf,
@@ -12,6 +14,7 @@ import {
   placeMentalHealth,
 } from './questions';
 import { Match } from './match';
+import { crisisRank } from './related-needs';
 import { scoreOf } from './scores';
 import {
   effort,
@@ -30,6 +33,7 @@ import {
   Question,
   RulesRequest,
   RulesSignals,
+  SearchCounts,
   TenantContext,
 } from './types';
 import { cmp } from './util';
@@ -201,11 +205,16 @@ function filterByRule(
   likely: string[],
 ): Question[] {
   const keepNeed = (q: Question): boolean => {
+    // Broaden questions are built only for areas the search is sure of.
+    if (isBroadenId(q.id))
+      return rule === 'R1' || rule === 'R2' || rule === 'R3';
     switch (rule) {
       case 'no_results':
         return q.id === 'no_match';
       case 'R3':
         return q.id.startsWith('area:');
+      case 'R1':
+        return q.id === 'start' || q.id.startsWith('area:');
       case 'R2':
         // Rule C: a likely kind keeps its quiet question beside the results.
         return likely.some((t) => q.id === `area:${t}`);
@@ -217,7 +226,7 @@ function filterByRule(
           questions.find((c) => c.id === 'start');
         return q === pick;
       }
-      default: // R1, R2, R5 (start only, see applyR5)
+      default: // R5 (start only, see applyR5)
         return false;
     }
   };
@@ -262,6 +271,45 @@ function orderAreaQuestions(kept: Question[], decision: Decision): Question[] {
   return out;
 }
 
+/**
+ * The urgency question shows only when its answer can change the list: a need
+ * is in use, the rule shows results, and some but not all services of the cut
+ * population carry U-1 or U-2. A count that is missing is no spread (a failure
+ * is never read as one).
+ */
+function urgencyCanMove(
+  decision: Decision,
+  rule: GridRule,
+  counts: SearchCounts,
+): boolean {
+  if (rule !== 'R1' && rule !== 'R2' && rule !== 'R3') return false;
+  if (!decision.needs.some((n) => n.state === 'use')) return false;
+  const { total, urgent } = counts;
+  return (
+    typeof total === 'number' &&
+    typeof urgent === 'number' &&
+    urgent > 0 &&
+    urgent < total
+  );
+}
+
+/** Whether a decision holds an urgency candidate: the search then counts U-1 and U-2 services. */
+export function wantsUrgencyCount(decision: Decision): boolean {
+  return [
+    ...decision.candidates,
+    ...(decision.if_match_none?.candidates ?? []),
+  ].some((q) => q.type === 'confirm_urgency');
+}
+
+/** At most `maxQuestions` questions before the results; any number beside them (Lucas 2026-12-10). */
+export function capBeforeResults(questions: Question[]): Question[] {
+  let before = 0;
+  return questions.filter(
+    (q) =>
+      placementOf(q) === 'with_results' || ++before <= CUTOFFS.maxQuestions,
+  );
+}
+
 export function finalize(base: Decision, input: FinalizeInput): Clarification {
   const decision = forMatch(base, input);
   const { counts } = input;
@@ -280,11 +328,17 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
 
   let kept: Question[] = [];
   for (const q of questions) {
+    if (q.type === 'confirm_urgency') {
+      if (urgencyCanMove(decision, rule, counts)) kept.push(q);
+      continue;
+    }
     if (!asksNeeds(q)) {
       kept.push(q);
       continue;
     }
     if (total !== null && total === 0) continue;
+    const broaden = isBroadenId(q.id);
+    if (broaden && counts.by_code === null) continue;
     const options = [];
     for (const o of q.options) {
       if (counts.by_code !== null) {
@@ -306,9 +360,12 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       o.score = round3((o.score ?? 0) + bonus);
     }
     options.sort((a, b) => b.score - a.score); // stable: ties keep build order
-    q.options = decision.mental_health_placement
-      ? placeMentalHealth(options, decision.mental_health_placement)
-      : options;
+    if (broaden && decision.mental_health_placement)
+      options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
+    q.options =
+      decision.mental_health_placement && !broaden
+        ? placeMentalHealth(options, decision.mental_health_placement)
+        : options;
     const needOpts = needOptions(options);
     if (!hasEnoughOptions(needOpts)) continue;
     const counted = needOpts.filter((o) => typeof o.results_count === 'number');
@@ -336,6 +393,13 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     }
   }
 
+  // R1: a name match never blocks the named org; the need questions only
+  // show the way to every need, beside the results.
+  if (rule === 'R1') {
+    for (const q of kept)
+      if (asksNeeds(q) && !isBroadenId(q.id)) q.importance = 'low';
+  }
+
   for (const q of kept) {
     for (const o of q.options) o.results_count ??= null;
     q.value = valueOf(
@@ -348,9 +412,16 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   // The emergency question is always first, in both bands (a soft-band one is
   // only `high`, so priority alone could rank another question above it).
   const emergencyFirst = (q: Question) => (q.type === 'emergency' ? 0 : 1);
+  const BESIDE_ORDER: Partial<Record<Question['reason'], number>> = {
+    broaden_same: 1,
+    urgency_inferred: 2,
+    broaden_areas: 3,
+  };
+  const broadenLast = (q: Question) => BESIDE_ORDER[q.reason] ?? 0;
   kept.sort(
     (a, b) =>
       emergencyFirst(a) - emergencyFirst(b) ||
+      broadenLast(a) - broadenLast(b) ||
       b.priority - a.priority ||
       cmp(a.id, b.id),
   );
@@ -365,7 +436,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   }
   return {
     rules_version: decision.rules_version,
-    questions: kept.slice(0, CUTOFFS.maxQuestions),
+    questions: capBeforeResults(kept),
     ...(notice && { notice }),
     ...(phone_line && { phone_line }),
   };
