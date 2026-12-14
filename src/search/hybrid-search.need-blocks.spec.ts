@@ -34,11 +34,13 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
   let mainHits: any[];
   let mainTotal: unknown;
   let tenantNeedDocs: number;
+  let urgentDocs: number;
 
   beforeEach(async () => {
     requests = [];
     countMode = 'ok';
     tenantNeedDocs = 50;
+    urgentDocs = 12;
     searchConfig = {};
     mainHits = [];
     mainTotal = { value: 7, relation: 'eq' };
@@ -47,7 +49,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
         return Promise.resolve({ hits: { hits: [] } });
       }
       requests.push(req);
-      if (req.aggs?.need_counts) {
+      if (req.aggs?.need_counts || req.aggs?.urgent_tagged) {
         if (countMode === 'throw') return Promise.reject(new Error('es down'));
         if (countMode === 'noaggs')
           return Promise.resolve({ ...mainResponse, aggregations: undefined });
@@ -58,15 +60,21 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
             _shards: { total: 2, successful: 1, skipped: 0, failed: 1 },
           }),
           aggregations: {
-            ...(countMode !== 'notenant' && {
-              tenant_needs: { with_needs: { doc_count: tenantNeedDocs } },
+            ...(req.aggs.urgent_tagged && {
+              urgent_tagged: { doc_count: urgentDocs },
             }),
-            need_counts: {
-              buckets: [
-                { key: 'N-FOD-01', doc_count: 4 },
-                { key: 'N-FOD', doc_count: 6 },
-              ],
-            },
+            ...(countMode !== 'notenant' &&
+              req.aggs.need_counts && {
+                tenant_needs: { with_needs: { doc_count: tenantNeedDocs } },
+              }),
+            ...(req.aggs.need_counts && {
+              need_counts: {
+                buckets: [
+                  { key: 'N-FOD-01', doc_count: 4 },
+                  { key: 'N-FOD', doc_count: 6 },
+                ],
+              },
+            }),
           },
         });
       }
@@ -121,7 +129,8 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     service.searchHybrid({ headers, query: baseQuery, ...extra } as any);
   const mainRequest = () =>
     requests.find((r) => !r.aggs?.need_counts && r.track_total_hits === true);
-  const countRequest = () => requests.find((r) => r.aggs?.need_counts);
+  const countRequest = () =>
+    requests.find((r) => r.aggs?.need_counts || r.aggs?.urgent_tagged);
   const filtersOf = (req: any) =>
     (req.query.function_score ? req.query.function_score.query : req.query).bool
       .filter;
@@ -250,6 +259,39 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
   it('counts: without nullCountsWithoutNeedTags, the count request has no tenant_needs agg', async () => {
     await run({ countCodes: ['N-FOD'] });
     expect(Object.keys(countRequest().aggs)).toEqual(['need_counts']);
+  });
+
+  it('urgent count: not asked, no urgent aggregation and no extra request', async () => {
+    const res: any = await run({ countCodes: ['N-FOD'] });
+    expect(countRequest().aggs).not.toHaveProperty('urgent_tagged');
+    expect(res).not.toHaveProperty('urgentCount');
+  });
+
+  it('urgent count: asked with codes, one request counts U-1 or U-2 tags next to the codes', async () => {
+    const res: any = await run({ countCodes: ['N-FOD'], countUrgent: true });
+    expect(requests.filter((r) => r.size === 0)).toHaveLength(1);
+    const f = countRequest().aggs.urgent_tagged.filter.bool;
+    expect(f.should.map((c: any) => c.rank_feature.field)).toEqual([
+      'sune_urgency_weights.U-1',
+      'sune_urgency_weights.U-2',
+    ]);
+    expect(f.minimum_should_match).toBe(1);
+    expect(res.urgentCount).toBe(12);
+    expect(res.needCounts['N-FOD']).toBe(6);
+  });
+
+  it('urgent count: asked without codes, no terms aggregation is built', async () => {
+    const res: any = await run({ countUrgent: true });
+    expect(Object.keys(countRequest().aggs)).toEqual(['urgent_tagged']);
+    expect(res.urgentCount).toBe(12);
+    expect(res).not.toHaveProperty('needCounts');
+  });
+
+  it('urgent count: 0 tagged is a 0, a failed read is absent (never a 0)', async () => {
+    urgentDocs = 0;
+    expect(((await run({ countUrgent: true })) as any).urgentCount).toBe(0);
+    countMode = 'throw';
+    expect(await run({ countUrgent: true })).not.toHaveProperty('urgentCount');
   });
 
   it('counts: with the option, a tenant index with 0 docs holding sune_needs leaves needCounts out (not counted)', async () => {

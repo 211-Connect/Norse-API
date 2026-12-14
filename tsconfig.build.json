@@ -6,6 +6,7 @@
     "dist",
     "**/*spec.ts",
     "src/live",
-    "src/common/testing"
+    "src/common/testing",
+    "src/lineage/internal/testing"
   ]
 }

@@ -212,6 +212,8 @@ export class SearchHit {
 
   crisis_pin?: true;
 
+  distance_miles?: number;
+
   group_size?: number;
 
   group_total?: number;

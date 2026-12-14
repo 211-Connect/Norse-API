@@ -56,7 +56,7 @@ npx jest src/analytics/contract
 
 The `search` event (`SearchFromApiEventDto`) is written by `GET /search` (v1) and `GET /v2/search` through `SearchEventService` (`src/analytics/v2/events/`), in the controllers and not in the search service, so printable directories are not counted. Only a search that answered gives an event; a failed one gives none. A call from `norse-web` without `x-surface` gives none either: Norse sends `x-surface` on every visitor's request, so such a call is one of Norse's own jobs (landing page warm-up, hybrid config cache), not a person searching. `eventId`, `requestId` and `searchId` are all `req.id`.
 
-- After the response has been sent, or the client has gone away (also when the connection dropped before the search answered: every search still gives one event), the service fills in `place` and checks the event against the contract. Until the queue (ISS-2920) exists, it logs the event on one line at debug level (`[analytics-event] {...}`), plus a warning with the failing fields when it breaks the contract. Nothing here can fail or slow the request.
+- After the response has been sent, or the client has gone away (also when the connection dropped before the search answered: every search still gives one event), the service fills in `place` and checks the event against the contract. It logs the event on one line at debug level (`[analytics-event] {...}`), plus a warning with the failing fields when it breaks the contract, and puts it on the queue (see [The queue](#the-queue-analytics-events)). Nothing here can fail or slow the request.
 - `place` and `userPlace` come from `SearchPlaceService` (same folder). `place` comes from the request's location parameters only. With `coords`: `mode: "radius"`, `distance`, the point rounded to 2 decimals (about 1 km) as `cell`, and `zip`, `city`, `county` and `state` from reverse geocoding that rounded point with OpenCage (cached in Redis; on an error or after 2 s they stay `null`). With `region`: `mode: "region"` only, for now. Neither: `null`.
 - `userPlace`: where the visitor is, from `x-user-coords` (the browser location the visitor shared, sent by Norse, rounded to about 1 km): reverse-geocoded like `place`, giving only `zip`, `city`, `county` and `state`, never the point; `null` without the header or when nothing is found.
 - `null` for now: `widgetId`, `filters`, `cacheHits` (the cache flags live only on trace spans).
@@ -66,7 +66,7 @@ The `resource_fetch` event (`ResourceFetchEventDto`) is written by `GET /resourc
 - `outcome`: `found` for a 200, `not_found` for a 404 (including a moved listing that answers with a redirect). Any other failure (a 400, e.g. no translation for the locale, or a 5xx) gives no event, like a failed search, so `error` is not produced for now. The outcome is the lookup's, not the final HTTP status: a later failure (e.g. in an interceptor) does not change it.
 - `serviceAtLocationId` is the id from the path, as asked for. An id longer than `ID_MAX_LENGTH` (anything typed into the path) gives no event; a legacy Mongo `_id` link still gives one.
 - `searchId` and `rank` come from `x-search-id` and `x-rank` (`req.analyticsContext`, read from any caller). A deep link has neither: both `null`. A `rank` without a valid `searchId` is dropped (`null`): a position means nothing without its search.
-- `eventId` and `requestId` are `req.id`. Norse's own jobs give no event, and the event is logged after the response, as for `search`.
+- `eventId` and `requestId` are `req.id`. Norse's own jobs give no event, and the event is logged and queued after the response, as for `search`.
 
 ## Events from Norse: `POST /analytics/v2/events`
 
@@ -86,10 +86,28 @@ x-tenant-id: <tenant uuid>
 - Limits on the fields Norse fills from its context (all `search` events): `websiteId` a UUID, `utmSource` 1-100 characters, `referrerHost` 1-253, `widgetId` 1-128. A cache-hit `search` has `surface` `website` or `widget`, never `api`.
 - Server-owned fields: `ts` (when the event reached Norse-API) and `consumerId` (from the gateway) are set by Norse-API; values in the body are replaced. Everything else (`sessionId`, `surface`, `utmSource`, ...) is taken from the event: one batch can mix sessions, and `norse-web` is trusted.
 - All or nothing: one event that breaks its contract gives `400` with one `events[i].field: message` per violation, and nothing is recorded. Norse is our code, so a bad event is a bug to see at once.
-- Success: `202` with no body. Each event is logged like the other producers (`logAnalyticsEvent`) until the queue (ISS-2920) exists. That log is at debug level, so with the default `LOG_LEVEL=warn` an accepted event is not kept anywhere until then.
+- Success: `202` with no body. Each event is logged and queued like the other producers' events. The `202` does not wait for Redis: an event that cannot be queued is dropped and counted, as for the others.
 
 ```bash
 npx jest src/analytics/v2/ingest
+```
+
+## The queue: `analytics-events`
+
+`AnalyticsEventQueue` (`src/analytics/v2/queue/`, ISS-2920) puts every event the three producers make on the BullMQ queue `analytics-events` in `analytics-redis` (`ANALYTICS_REDIS_URL`, not the cache Redis). The Python writer reads it.
+
+- Every event is queued, also one that broke its contract (logged with a warning): the writer sends it to `analytics-events-dead`.
+- Batches: one job per batch, name `events`, data `{ "events": [ ... ] }`. A batch is sent at 50 events or 1 s after its first event, whichever comes first, and on shutdown. One batch can mix event types, tenants and sessions.
+- Job options: 5 attempts with exponential backoff from 1 s, safe because the writer inserts with `ON CONFLICT (event_id) DO NOTHING`. A finished job is removed; a job that failed every attempt stays in the failed list (the last 10 000).
+- Never in the request's way: events are queued after the response, and `enqueue` only adds to an in-memory batch. The Redis client has no offline queue and a 1 s command timeout.
+- A batch is dropped, never retried by Norse-API, when `ANALYTICS_REDIS_URL` is empty (a warning at start-up), when Redis is not connected (dropped at once, not waited for) or when Redis refuses the job. Counted in `norse_analytics_events_total{outcome="dropped"}`; queued events count as `outcome="queued"`.
+- Kill switch: `ANALYTICS_V2_ENABLED`, on by default; `false` turns it off. Off: no Redis client, nothing queued or counted. Events are still logged at debug level either way.
+
+See the jobs on the local compose Redis (`ANALYTICS_V2_IT=true` also runs the queue's integration test against it):
+
+```bash
+docker compose exec analytics-redis valkey-cli LLEN bull:analytics-events:wait   # in Norse/
+ANALYTICS_V2_IT=true npx jest src/analytics/v2
 ```
 
 ## Python writer
