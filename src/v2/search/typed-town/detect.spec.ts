@@ -431,3 +431,32 @@ describe('withoutTownText with the Region state', () => {
     expect(withoutTownText(text, 'auburn', 'WA')).toBe(rest);
   });
 });
+
+describe('withoutTownText lead words', () => {
+  const isLead = (word: string) => ['in', 'near'].includes(word);
+
+  it('keeps the lead words by default', () => {
+    expect(withoutTownText('food in tacoma', 'tacoma')).toBe('food in');
+  });
+
+  it('drops the lead word just before the town', () => {
+    expect(withoutTownText('food in tacoma', 'tacoma', 'WA', isLead)).toBe(
+      'food',
+    );
+    expect(withoutTownText('tacoma food', 'tacoma', 'WA', isLead)).toBe('food');
+  });
+
+  it('drops one lead word, not a run of them', () => {
+    expect(
+      withoutTownText('i want to kill myself in tacoma', 'tacoma', 'WA', (w) =>
+        ['in', 'myself'].includes(w),
+      ),
+    ).toBe('i want to kill myself');
+  });
+
+  it('drops only the words that touch the town', () => {
+    expect(
+      withoutTownText('in need of food in tacoma wa', 'tacoma', 'WA', isLead),
+    ).toBe('in need of food');
+  });
+});
