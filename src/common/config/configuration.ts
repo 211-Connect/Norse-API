@@ -80,7 +80,7 @@ export default () => ({
         parseInt(process.env.ANALYTICS_SESSION_CACHE_TTL_MS, 10) || 60_000,
       l1Enabled: process.env.ANALYTICS_L1_CACHE_ENABLED !== 'false',
     },
-    v2Enabled: envFlag(process.env.ANALYTICS_V2_ENABLED, false),
+    v2Enabled: envFlag(process.env.ANALYTICS_V2_ENABLED, true),
     redisUrl: process.env.ANALYTICS_REDIS_URL || '',
     // Dev only (ISS-2921): trust Norse's context headers without the gateway's
     // x-connect211-consumer: norse-web. On only for `true` (any case), and only

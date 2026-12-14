@@ -21,7 +21,8 @@ export const ANALYTICS_REDIS_COMMAND_TIMEOUT_MS = 1_000;
  *   waiting for the reconnect (ISS-2920).
  * - Start-up does not wait for Redis: the client connects and reconnects in
  *   the background (`connect()` only settles once connected).
- * - With `ANALYTICS_V2_ENABLED` off no client is made and `client` is null.
+ * - With `ANALYTICS_V2_ENABLED` off, or no `ANALYTICS_REDIS_URL`, no client is
+ *   made and `client` is null.
  */
 @Injectable()
 export class AnalyticsRedisService
@@ -39,6 +40,12 @@ export class AnalyticsRedisService
   async onModuleInit(): Promise<void> {
     const { v2Enabled, redisUrl } = analyticsConfig(this.config);
     if (!v2Enabled) {
+      return;
+    }
+    if (!redisUrl) {
+      this.logger.warn(
+        'ANALYTICS_V2_ENABLED is on but ANALYTICS_REDIS_URL is empty: analytics events are dropped',
+      );
       return;
     }
     this.redis = createClient({

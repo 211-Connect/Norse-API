@@ -21,6 +21,7 @@ import { PermissionsSideChannelService } from '../../../auth/gateway/permissions
 import { TenantScopeGuard } from '../../../auth/gateway/tenant-scope.guard';
 import { configureHttp } from '../../../common/http/configure-http';
 import { TenantMiddleware } from '../../../common/middleware/TenantMiddleware';
+import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { AnalyticsIngestController } from './analytics-ingest.controller';
 import { AnalyticsIngestModule } from './analytics-ingest.module';
 import { INGEST_BATCH_MAX } from './dto/ingest-events.dto';
@@ -61,7 +62,10 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
     }
     const moduleRef = await Test.createTestingModule({
       imports: [TestModule],
-    }).compile();
+    })
+      .overrideProvider(AnalyticsEventQueue)
+      .useValue({ enqueue: () => undefined })
+      .compile();
     app = moduleRef.createNestApplication({ logger: false });
     // As in main.ts.
     app.useGlobalPipes(
