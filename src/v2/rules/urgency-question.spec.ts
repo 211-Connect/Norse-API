@@ -152,13 +152,17 @@ describe('urgency question: order and placement', () => {
       order.indexOf('urgency_confirm'),
     );
   });
-  it('contract: confirm is with_results, ask is before_results', () => {
+  it('contract: urgency never blocks, sure or unsure or no guess', () => {
     const place = (s: ReturnType<typeof sig>, id: string) =>
       toContractClarification(shown(decide(req(), s))).questions.find(
         (q) => q.id === id,
       ).placement;
     expect(place(sure, 'urgency_confirm')).toBe('with_results');
-    expect(place(unsure, 'urgency_ask')).toBe('before_results');
+    expect(place(unsure, 'urgency_ask')).toBe('with_results');
+    expect(place(sig(foodBank, withUrgency('U-1', 0.85)), 'urgency_ask')).toBe(
+      'with_results',
+    );
+    expect(place(sig(foodBank), 'urgency_ask')).toBe('with_results');
   });
 });
 
@@ -197,7 +201,7 @@ describe('cap: one need question before the results, any number beside', () => {
       ]),
     ).toEqual([
       'with_results:emergency',
-      'before_results:urgency_ask',
+      'with_results:urgency_ask',
       'before_results:area:N-A',
       'with_results:area:N-B',
       'with_results:area:N-C',
@@ -214,7 +218,7 @@ describe('cap: one need question before the results, any number beside', () => {
   });
 });
 
-describe('urgency question: asked on every search, the gate picks placement', () => {
+describe('urgency question: asked on every search, always beside the results', () => {
   const vague = decide(req(), sig(foodBank));
   const placeOf = (d: Decision, o = {}) =>
     toContractClarification(shown(d, o)).questions.map(
@@ -228,8 +232,8 @@ describe('urgency question: asked on every search, the gate picks placement', ()
     expect(q.importance).toBe('high');
     expect(q.options.some((o) => o.preselected)).toBe(false);
   });
-  it('drop + spread: placed before the results', () => {
-    expect(placeOf(vague)).toContain('before_results:urgency_ask');
+  it('drop + spread: beside the results (urgency never blocks)', () => {
+    expect(placeOf(vague)).toContain('with_results:urgency_ask');
   });
   it('counts null: kept beside the results, last, after every broaden question', () => {
     const d = decide(req({ needs: ['N-FOD-02'] }), {

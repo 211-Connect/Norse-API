@@ -88,12 +88,15 @@ The question has no `level` field (Lucas, 2026-11-13). A client reads `placement
 
 A question is `{id, type, placement, stem, options, multi_select, allow_other, none_of_these, hotlines?}`.
 
-| Engine type                    | Response `type`   | Importance       | `placement`      |
-| ------------------------------ | ----------------- | ---------------- | ---------------- |
-| `emergency`                    | `emergency`       | critical         | `popup`          |
-| `emergency`                    | `emergency`       | high             | `before_results` |
-| `confirm_urgency`, `find_need` | `urgency`, `need` | critical or high | `before_results` |
-| `confirm_urgency`, `find_need` | `urgency`, `need` | medium or low    | `with_results`   |
+| Question | `placement` |
+| --- | --- |
+| `emergency`, strong band | `popup` |
+| `urgency` | `with_results` (it never blocks the results) |
+| any question while a crisis signal is on | `with_results` |
+| the results never wait for it, or the search already uses its ticked guess | `with_results` |
+| any other question | `before_results` |
+
+In an `area:*` question an option with `secondary: true` belongs behind "Show more". An option is secondary when its model score is below 0.12 and it is not in the top 2. When no option reaches 0.12, only the options after the fourth are secondary. A client that ignores the flag shows the list as before.
 
 - `importance`, `priority`, `value`, `uncertainty`, `reason`, `step` and option `score` are not sent. The trace attribute `v2.questions` holds `id|importance|reason|value|uncertainty`, comma-separated.
 - `hotlines` are on the danger question only; with U-1 to U-4 that question is gone. Pages with no search response keep the client's default line.

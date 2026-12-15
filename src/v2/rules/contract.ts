@@ -51,6 +51,7 @@ const TYPE_OF: Record<QuestionType, ContractType> = {
  * - a crisis signal is on (the list holds an emergency question): with_results
  * - the results never wait for it: with_results
  * - the search already uses its ticked guess: with_results
+ * - the urgency question never blocks: with_results (Lucas 2026-12-14)
  * - any other question: before_results
  */
 export function placementOf(
@@ -58,9 +59,9 @@ export function placementOf(
   crisisSignal = q.type === 'emergency',
 ): Placement {
   if (q.type === 'emergency' && q.importance === 'critical') return 'popup';
-  return crisisSignal || q.results_first || q.guess_used
-    ? 'with_results'
-    : 'before_results';
+  const resultsGoFirst =
+    q.type === 'confirm_urgency' || q.results_first || q.guess_used;
+  return crisisSignal || resultsGoFirst ? 'with_results' : 'before_results';
 }
 
 const toContractOption = (o: QuestionOption): ContractOption => ({
@@ -70,6 +71,7 @@ const toContractOption = (o: QuestionOption): ContractOption => ({
   value: o.value,
   results_count: o.results_count ?? null,
   ...(o.preselected && { preselected: true }),
+  ...(o.secondary && { secondary: true }),
   ...(o.urgency && { urgency: o.urgency }),
 });
 

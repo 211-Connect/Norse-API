@@ -2354,6 +2354,10 @@
             "type": "boolean",
             "description": "Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option."
           },
+          "secondary": {
+            "type": "boolean",
+            "description": "Area questions only: true when the model is not confident of this option. Show it behind \"Show more\"; a picked option always shows. Absent for every other option."
+          },
           "urgency": {
             "type": "string",
             "enum": [
