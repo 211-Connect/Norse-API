@@ -548,7 +548,7 @@ export class V2ClarificationDto {
   @ApiProperty({
     type: [V2QuestionDto],
     description:
-      'Ranked. At most 3 with placement `before_results` per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
+      'Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
   })
   questions: V2QuestionDto[];
 
