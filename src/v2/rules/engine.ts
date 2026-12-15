@@ -326,8 +326,7 @@ export function wantsUrgencyCount(decision: Decision): boolean {
 /**
  * At most `maxNeedQuestions` need questions before the results; the next one
  * waits beside the results, first in the beside order, and is not dropped.
- * With one emergency and one urgency question this keeps at most three before
- * the results (Lucas 2026-12-10, 2026-12-11).
+ * (Lucas 2026-12-10, 2026-12-11).
  */
 export function capBeforeResults(questions: Question[]): Question[] {
   let needsBefore = 0;
@@ -404,7 +403,8 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     options.sort((a, b) => b.score - a.score); // stable: ties keep build order
     if (decision.danger_on)
       options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
-    if (q.id.startsWith('area:')) markSecondary(options, confident);
+    if (q.id.startsWith('area:') && !decision.danger_on)
+      markSecondary(options, confident);
     q.options = options;
     const needOpts = needOptions(options);
     if (!hasEnoughOptions(needOpts)) continue;

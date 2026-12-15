@@ -55,6 +55,22 @@ describe('Tier 2 floor: weak area choices are secondary (d2612-acf8)', () => {
     expect(boosted.secondary).toBe(true);
   });
 
+  it('while the danger signal is on, no choice is hidden', () => {
+    const d = decide(
+      req(),
+      sig(
+        { 'N-SAF': 0.99, 'N-SAF-01': 0.3 },
+        { emergency: { status: 'ok', score: 0.3, floor_hit: false } },
+      ),
+    );
+    const options = finalize(d, {
+      counts: counted(d),
+      match: 'spread',
+    }).questions.find((q) => q.id === 'area:N-SAF').options;
+    expect(options.length).toBeGreaterThan(4);
+    expect(options.filter((o) => o.secondary)).toEqual([]);
+  });
+
   it('only area questions mark options secondary', () => {
     const decisions = [
       decide(req(), sig({ 'N-FOD': 0.5, 'N-HOU': 0.4 })),
