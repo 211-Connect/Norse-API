@@ -5778,7 +5778,7 @@ describe('V2SearchService need tabs: which tab opens', () => {
 
   const opened = async (
     guesses: Record<string, number>,
-    answers: Record<string, string[]>,
+    answers: Record<string, string | string[]>,
     search = jest.fn().mockResolvedValue(page(4)),
   ) => {
     const { service } = build({
@@ -5834,6 +5834,12 @@ describe('V2SearchService need tabs: which tab opens', () => {
     expect(await opened({ 'N-FOD': 0.93 }, { needs: ['N-FOD-01'] })).toEqual([
       'N-FOD',
     ]);
+  });
+
+  it('a read of one need tab keeps that tab as the default while another area is unanswered', async () => {
+    expect(
+      await opened(foodAndRent, { needs: ['N-FOD-01'], need_tab: 'N-FOD' }),
+    ).toEqual(['N-FOD']);
   });
 
   it('opens Matches all needs when both areas are picked and share a service', async () => {

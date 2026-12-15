@@ -220,7 +220,7 @@ const needTabsReply = (
         : hit,
     );
   }
-  const opens = (tab: NeedTabRead) => !waiting && tab.coversAll;
+  const opens = (tab: NeedTabRead) => (!waiting || !all) && tab.coversAll;
   return {
     hits: [...cards.values()],
     need_tabs: [
