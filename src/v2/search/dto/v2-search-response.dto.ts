@@ -482,7 +482,7 @@ export class V2QuestionOptionDto {
 
   @ApiPropertyOptional({
     description:
-      'Area questions only: true when the model is not confident of this option. Show it behind "Show more"; a picked option always shows. Absent for every other option.',
+      'Area questions only: true when the model is not confident of this option. Show it behind "Show more"; a picked option always shows. Never set while a danger signal is on. Absent for every other option.',
   })
   secondary?: boolean;
 

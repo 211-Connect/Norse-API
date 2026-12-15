@@ -243,7 +243,7 @@ const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
  * model is unsure or has no guess, so it asks "How soon"; the guess is ticked
  * when the model has one. `confirm`: the model is sure, the guess is already
  * used, so it asks "Does this look right?". Each option sends its own code.
- * Finalize picks the placement from the spread gate.
+ * It never blocks the results (Lucas 2026-12-14).
  */
 function urgencyQuestion(
   level: string | undefined,
