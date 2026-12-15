@@ -393,4 +393,133 @@ describe('RegionController (internal/regions)', () => {
       expect(search).not.toHaveBeenCalled();
     });
   });
+
+  describe('POST /internal/regions/pin-check', () => {
+    const post = (body: object, key: string | null = INTERNAL_API_KEY) => {
+      const req = request(app.getHttpServer())
+        .post('/internal/regions/pin-check')
+        .set('x-api-version', '1');
+      return (key ? req.set('x-internal-api-key', key) : req).send(body);
+    };
+    const pin = {
+      key: 'loc-1',
+      lat: 40.3641,
+      lng: -111.7385,
+      city: 'Manila',
+      state: 'ut',
+      zip: '84046',
+    };
+    const body = { town_within_m: 10000, zip_within_m: 1000, pins: [pin] };
+
+    it('finds the named towns, then answers every pin in one search', async () => {
+      search
+        .mockResolvedValueOnce({
+          hits: {
+            hits: [
+              {
+                _source: {
+                  id: 'place:4947620',
+                  name: 'Manila',
+                  state: 'UT',
+                  aliases: ['Manila town'],
+                },
+              },
+            ],
+          },
+        })
+        .mockResolvedValueOnce({
+          hits: {
+            hits: [{ _source: { id: 'zip:84046' }, matched_queries: ['zk0'] }],
+          },
+        });
+
+      const res = await post(body).expect(200);
+      expect(res.body).toEqual({
+        results: [
+          {
+            key: 'loc-1',
+            town: { ids: ['place:4947620'], within: false },
+            zip: { id: 'zip:84046', found: true, within: false },
+          },
+        ],
+      });
+      expect(search).toHaveBeenCalledTimes(2);
+      const [townReq, nearReq] = search.mock.calls.map((call) => call[0]);
+      expect(townReq.query.bool.filter).toContainEqual({
+        terms: { state: ['UT'] },
+      });
+      expect(JSON.stringify(nearReq.query)).toContain('"distance":"10000m"');
+      expect(JSON.stringify(nearReq.query)).toContain('"distance":"1000m"');
+    });
+
+    it('matches its response against the generated internal contract', async () => {
+      const document = await createInternalRegionsOpenApi();
+      expect(document.paths['/internal/regions/pin-check']?.post).toBeDefined();
+      const ajv = new Ajv({ strict: false });
+      const valid = ajv.compile({
+        components: document.components,
+        $ref: '#/components/schemas/PinCheckResponseDto',
+      });
+      search
+        .mockResolvedValueOnce({ hits: { hits: [] } })
+        .mockResolvedValueOnce({
+          hits: {
+            hits: [
+              { _source: { id: 'zip:84046' }, matched_queries: ['zk0', 'z0'] },
+            ],
+          },
+        });
+      const res = await post(body).expect(200);
+      expect(valid(res.body)).toBe(true);
+      expect(
+        valid({ results: [{ ...res.body.results[0], zip: { found: 'yes' } }] }),
+      ).toBe(false);
+    });
+
+    it('does not call Elasticsearch when no pin has a town or a ZIP', async () => {
+      const res = await post({
+        ...body,
+        pins: [{ key: 'k', lat: 1, lng: 2, state: 'WA' }],
+      }).expect(200);
+      expect(res.body.results).toEqual([
+        {
+          key: 'k',
+          town: { ids: [], within: null },
+          zip: { id: null, found: false, within: null },
+        },
+      ]);
+      expect(search).not.toHaveBeenCalled();
+    });
+
+    it('requires the internal key', async () => {
+      await post(body, null).expect(401);
+      await post(body, 'wrong').expect(401);
+      expect(search).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['no pins', { ...body, pins: [] }],
+      [
+        'too many pins',
+        {
+          ...body,
+          pins: Array.from({ length: 201 }, (_, i) => ({
+            ...pin,
+            key: String(i),
+          })),
+        },
+      ],
+      ['latitude out of range', { ...body, pins: [{ ...pin, lat: 91 }] }],
+      ['longitude not a number', { ...body, pins: [{ ...pin, lng: 'west' }] }],
+      ['bad state', { ...body, pins: [{ ...pin, state: 'Utah' }] }],
+      ['ZIP+4', { ...body, pins: [{ ...pin, zip: '84046-1234' }] }],
+      ['no key', { ...body, pins: [{ ...pin, key: undefined }] }],
+      ['no town distance', { zip_within_m: 1000, pins: [pin] }],
+      ['negative ZIP distance', { ...body, zip_within_m: -1 }],
+      ['town distance over the cap', { ...body, town_within_m: 100001 }],
+    ])('rejects %s with 400', async (_label, bad) => {
+      await post(bad).expect(400);
+      expect(search).not.toHaveBeenCalled();
+    });
+  });
 });
