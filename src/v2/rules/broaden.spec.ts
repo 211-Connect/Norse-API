@@ -267,3 +267,21 @@ describe('sleep-tonight urgency and the contract', () => {
     expect('preselected' in o.find((x) => x.value === 'N-HOU-03')).toBe(false);
   });
 });
+
+describe('urgency sits before the broadening questions', () => {
+  const urgent = {
+    urgency: { level: 'U-2' as const, score: 0.95 },
+  };
+  it('beside the results the urgency question comes before broaden_same and broaden_areas', () => {
+    const d = decide(req(), sig({ 'N-FOD': 0.99, 'N-FOD-02': 1 }, urgent));
+    const reasons = shown(d, {
+      counts: { ...counts(allCounted(d)), urgent: 10 },
+    }).questions.map((q) => d.candidates.find((c) => c.id === q.id)?.reason);
+    const u = reasons.indexOf('urgency_inferred');
+    expect(u).toBeGreaterThanOrEqual(0);
+    for (const r of ['broaden_same', 'broaden_areas']) {
+      const i = reasons.indexOf(r as never);
+      if (i >= 0) expect(u).toBeLessThan(i);
+    }
+  });
+});
