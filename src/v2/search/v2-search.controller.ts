@@ -90,7 +90,12 @@ export class V2SearchController {
 
   @Get()
   @Version('2')
-  @UseGuards(V2SearchEnabledGuard, V2UrlMirrorsGuard, ArcjetGuard, V2RepeatedParamsGuard)
+  @UseGuards(
+    V2SearchEnabledGuard,
+    V2UrlMirrorsGuard,
+    ArcjetGuard,
+    V2RepeatedParamsGuard,
+  )
   @SetCdnCacheTTL(V2_SEARCH_CDN_TTL)
   @RequireCdnUrlMirrors()
   @ApiOperation({
