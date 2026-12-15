@@ -35,7 +35,6 @@ import {
   RulesSignals,
   SearchCounts,
   TenantContext,
-  QuestionOption,
 } from './types';
 import { cmp } from './util';
 
