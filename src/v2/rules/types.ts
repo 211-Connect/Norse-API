@@ -99,6 +99,7 @@ export interface QuestionOption {
   score?: number;
   /** Broaden option only: a need the search already uses, shown ticked so the person can untick a wrong guess. */
   preselected?: boolean;
+  secondary?: boolean;
   /** Need option only: urgency the pick also sends (additive; absent for most options). */
   urgency?: 'U-1';
 }
