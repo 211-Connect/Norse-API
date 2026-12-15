@@ -1,6 +1,5 @@
 import {
   ArgumentMetadata,
-  BadRequestException,
   PipeTransform,
   ValidationPipe,
 } from '@nestjs/common';
@@ -49,14 +48,6 @@ export class V2SearchQueryPipe implements PipeTransform {
   });
 
   transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
-    const repeated = repeatedSingleValueMessages(value);
-    if (repeated.length > 0) {
-      throw new BadRequestException({
-        statusCode: 400,
-        message: repeated,
-        error: 'Bad Request',
-      });
-    }
     return this.validation.transform(withoutUrlOnlyParams(value), metadata);
   }
 }

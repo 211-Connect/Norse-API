@@ -49,15 +49,6 @@ describe('V2SearchQueryPipe (api-edge-small-fixes)', () => {
     expect(msgs.join(' ')).toContain('boundary, proximity');
   });
 
-  it('g3/g6: a repeated single-value param says send it once', async () => {
-    expect(await messages(`${BASE}&urgency=U-1&urgency=U-2`)).toContain(
-      'urgency was sent 2 times; send it once',
-    );
-    expect(await messages(`${BASE}&limit=1&limit=5`)).toContain(
-      'limit was sent 2 times; send it once',
-    );
-  });
-
   it('g3/g6: list params may repeat', async () => {
     await expect(
       run(`${BASE}&needs=N-FOD-01&needs=N-HOU-01&query=food`),
