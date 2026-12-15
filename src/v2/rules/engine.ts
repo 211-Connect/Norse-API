@@ -438,8 +438,8 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   // only `high`, so priority alone could rank another question above it).
   const emergencyFirst = (q: Question) => (q.type === 'emergency' ? 0 : 1);
   const BESIDE_ORDER: Partial<Record<Question['reason'], number>> = {
-    broaden_same: 1,
-    urgency_inferred: 2,
+    urgency_inferred: 1,
+    broaden_same: 2,
     broaden_areas: 3,
   };
   const broadenLast = (q: Question) => BESIDE_ORDER[q.reason] ?? 0;

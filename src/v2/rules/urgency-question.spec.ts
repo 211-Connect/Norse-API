@@ -142,14 +142,14 @@ describe('urgency question: spread gate', () => {
 });
 
 describe('urgency question: order and placement', () => {
-  it('the sure question sits beside the results, after the tier-2 broaden and before the tier-1 list', () => {
+  it('the sure question sits beside the results, before the tier-2 and tier-1 broaden', () => {
     const d = decide(req({ needs: ['N-FOD-02'] }), {
       ...sig({ 'N-FOD': 0.99, 'N-HOU': 0.99, 'N-HOU-01': 0.984 }),
       ...withUrgency('U-1', 0.97),
     });
     const order = idsOf(d);
-    expect(order.indexOf('broaden:N-HOU-01')).toBeLessThan(
-      order.indexOf('urgency_confirm'),
+    expect(order.indexOf('urgency_confirm')).toBeLessThan(
+      order.indexOf('broaden:N-HOU-01'),
     );
   });
   it('contract: urgency never blocks, sure or unsure or no guess', () => {
