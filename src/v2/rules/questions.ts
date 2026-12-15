@@ -254,6 +254,7 @@ function urgencyQuestion(
     id: ask ? 'urgency_ask' : 'urgency_confirm',
     type: 'confirm_urgency',
     importance: ask ? 'high' : 'medium',
+    guess_used: !ask,
     reason: ask ? 'urgency_unsure' : 'urgency_inferred',
     step: ask ? 1 : 5,
     stem: ask ? STEMS.urgencyAsk : STEMS.urgencyConfirm,
@@ -367,7 +368,7 @@ export function buildCandidates(
         if (q) out.push(q);
       }
     }
-    // Rule C: a likely kind shows results; its area asks 'which kind' quietly (importance medium).
+    // Rule C: a likely kind asks 'which kind' after the open areas (importance medium).
     if (level !== 'unclear') {
       for (const t1 of likelyAreas(req, signals, matchNone)) {
         const q = areaQuestion(t1, 'area_only', 'medium');
@@ -500,6 +501,7 @@ function broadenQuestions(
         id: `broaden:${g.kinds[0]}`,
         type: 'find_need',
         importance: 'low',
+        guess_used: true,
         reason: 'broaden_same',
         step: 4,
         stem: STEMS.broaden.replace(
@@ -534,6 +536,7 @@ function broadenQuestions(
           id: `broaden:${areas[0].code}`,
           type: 'find_need',
           importance: 'low',
+          guess_used: true,
           reason: 'broaden_areas',
           step: 4,
           stem: STEMS.broadenAreas,

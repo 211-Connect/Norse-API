@@ -267,7 +267,7 @@ function sortAreaQuestions(qs: Question[], decision: Decision): Question[] {
 function orderAreaQuestions(kept: Question[], decision: Decision): Question[] {
   const slots = kept.flatMap((q, i) => (q.id.startsWith('area:') ? [i] : []));
   if (slots.length < 2) return kept;
-  // The one 'high' area question (D2) goes first, then the entropy order.
+  // A 'high' area question goes first, then the entropy order.
   const ordered = sortAreaQuestions(
     slots.map((i) => kept[i]),
     decision,
@@ -311,23 +311,28 @@ export function wantsUrgencyCount(decision: Decision): boolean {
 }
 
 /**
- * At most `maxQuestions` questions before the results; any number beside them.
- * A question past the cap moves beside the results, first in the beside order,
- * and is not dropped (Lucas 2026-12-10, 2026-12-11).
+ * At most `maxNeedQuestions` need questions before the results; the next one
+ * waits beside the results, first in the beside order, and is not dropped.
+ * With one emergency and one urgency question this keeps at most three before
+ * the results (Lucas 2026-12-10, 2026-12-11).
  */
 export function capBeforeResults(questions: Question[]): Question[] {
-  let before = 0;
+  let needsBefore = 0;
   const demoted: Question[] = [];
   const out: Question[] = [];
   for (const q of questions) {
-    if (placementOf(q) === 'with_results' || ++before <= CUTOFFS.maxQuestions) {
-      out.push(q);
-    } else {
-      demoted.push({ ...q, importance: 'medium' });
-    }
+    const waits =
+      asksNeeds(q) &&
+      placementOf(q) !== 'with_results' &&
+      ++needsBefore > CUTOFFS.maxNeedQuestions;
+    if (waits) demoted.push({ ...q, results_first: true });
+    else out.push(q);
   }
-  const firstBeside = out.findIndex((q) => placementOf(q) === 'with_results');
-  out.splice(firstBeside < 0 ? out.length : firstBeside, 0, ...demoted);
+  const afterBefore = out.reduce(
+    (at, q, i) => (placementOf(q) === 'with_results' ? at : i + 1),
+    0,
+  );
+  out.splice(afterBefore, 0, ...demoted);
   return out;
 }
 
@@ -352,7 +357,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     if (q.type === 'confirm_urgency') {
       if (!urgencyApplies(decision, rule)) continue;
       q.changes_results = urgencyCanMove(counts);
-      if (!q.changes_results) q.importance = 'low';
+      if (!q.changes_results) q.results_first = true;
       kept.push(q);
       continue;
     }
@@ -405,25 +410,10 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     kept.push(q);
   }
 
-  // D2: in R3 the most uncertain open area keeps 'high'; every other area
-  // question is 'medium'. The order is the one orderAreaQuestions gives.
-  if (rule === 'R3') {
-    const open = kept.filter(
-      (q) =>
-        q.id.startsWith('area:') &&
-        !decision.likely_areas.includes(q.id.slice('area:'.length)),
-    );
-    const first = open.length > 0 ? sortAreaQuestions(open, decision)[0] : null;
-    for (const q of kept) {
-      if (q.id.startsWith('area:') && q !== first) q.importance = 'medium';
-    }
-  }
-
-  // R1: a name match never blocks the named org; the need questions only
-  // show the way to every need, beside the results.
+  // R1: a name match never blocks the named org; every question but the
+  // emergency one sits beside the results.
   if (rule === 'R1') {
-    for (const q of kept)
-      if (asksNeeds(q) && !isBroadenId(q.id)) q.importance = 'low';
+    for (const q of kept) if (q.type !== 'emergency') q.results_first = true;
   }
 
   for (const q of kept) {
