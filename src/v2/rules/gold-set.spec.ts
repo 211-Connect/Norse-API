@@ -205,6 +205,25 @@ describe('question-order gold set (459 real queries, saved scores)', () => {
     expect(bad.map((r) => r.row.query)).toEqual([]);
   });
 
+  it('only the known row hides every answer-key child behind Show more', () => {
+    const hidden = results.flatMap(({ row, out }) => {
+      const keyed = new Set(
+        row.acceptable.flatMap((a) => [
+          ...(a.uses_one_of ?? []),
+          ...(a.seq ?? []).flatMap((w) => w.offer ?? []),
+        ]),
+      );
+      return out.strict
+        .filter((q) => q.id.startsWith('area:'))
+        .filter((q) => {
+          const right = q.options.filter((o) => keyed.has(o.value));
+          return right.length > 0 && right.every((o) => o.secondary);
+        })
+        .map((q) => `#${row.i} ${row.query} ${q.id}`);
+    });
+    expect(hidden).toEqual(['#258 t i cant afford court cos area:N-LEG']);
+  });
+
   it('never asks more than 3 questions', () => {
     expect(results.filter((r) => r.out.questions.length > 3)).toEqual([]);
   });

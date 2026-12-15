@@ -279,6 +279,24 @@ function orderAreaQuestions(kept: Question[], decision: Decision): Question[] {
   return out;
 }
 
+const confidentValues = (options: QuestionOption[]): Set<string> =>
+  new Set(
+    options
+      .filter((o) => (o.score ?? 0) >= CUTOFFS.options.primaryMin)
+      .map((o) => o.value),
+  );
+
+function markSecondary(
+  options: QuestionOption[],
+  confident: Set<string>,
+): void {
+  const { alwaysShow, fallbackShow } = CUTOFFS.options;
+  const keptByRank = confident.size > 0 ? alwaysShow : fallbackShow;
+  options.forEach((o, rank) => {
+    if (rank >= keptByRank && !confident.has(o.value)) o.secondary = true;
+  });
+}
+
 /** The urgency question needs a need in use and a rule that shows results. */
 function urgencyApplies(decision: Decision, rule: GridRule): boolean {
   return (
@@ -313,8 +331,7 @@ export function wantsUrgencyCount(decision: Decision): boolean {
 /**
  * At most `maxNeedQuestions` need questions before the results; the next one
  * waits beside the results, first in the beside order, and is not dropped.
- * With one emergency and one urgency question this keeps at most three before
- * the results (Lucas 2026-12-10, 2026-12-11).
+ * (Lucas 2026-12-10, 2026-12-11).
  */
 export function capBeforeResults(questions: Question[]): Question[] {
   let needsBefore = 0;
@@ -357,7 +374,6 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     if (q.type === 'confirm_urgency') {
       if (!urgencyApplies(decision, rule)) continue;
       q.changes_results = urgencyCanMove(counts);
-      if (!q.changes_results) q.results_first = true;
       kept.push(q);
       continue;
     }
@@ -376,6 +392,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       }
       options.push(o);
     }
+    const confident = confidentValues(options);
     // Option score = classifier confidence + 0.3 * log(1+count) / log(1+max
     // count among this question's options). A null or 0 count adds 0; a 0
     // count stays listed. Sorted high to low (Lucas 2026-11-19). The start and
@@ -396,6 +413,8 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     options.sort(keepsBuildOrder ? emptyLast : byScoreDesc); // stable: ties keep build order
     if (decision.danger_on)
       options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
+    if (q.id.startsWith('area:') && !decision.danger_on)
+      markSecondary(options, confident);
     q.options = options;
     const needOpts = needOptions(options);
     if (!hasEnoughOptions(needOpts)) continue;
@@ -429,8 +448,8 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
   // only `high`, so priority alone could rank another question above it).
   const emergencyFirst = (q: Question) => (q.type === 'emergency' ? 0 : 1);
   const BESIDE_ORDER: Partial<Record<Question['reason'], number>> = {
-    broaden_same: 1,
-    urgency_inferred: 2,
+    urgency_inferred: 1,
+    broaden_same: 2,
     broaden_areas: 3,
   };
   const broadenLast = (q: Question) => BESIDE_ORDER[q.reason] ?? 0;

@@ -481,6 +481,12 @@ export class V2QuestionOptionDto {
   preselected?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      'Area questions only: true when the model is not confident of this option. Show it behind "Show more"; a picked option always shows. Never set while a danger signal is on. Absent for every other option.',
+  })
+  secondary?: boolean;
+
+  @ApiPropertyOptional({
     enum: ['U-1'],
     description:
       'Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it.',

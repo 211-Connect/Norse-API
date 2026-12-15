@@ -1,16 +1,18 @@
 import { ELIGIBILITY_CUTOFFS } from './eligibility-settings';
 import { Hotline } from './types';
 
-export const RULES_VERSION = 'rules-2026-12-11.1';
+export const RULES_VERSION = 'rules-2026-12-14.1';
 
 const TIER1_USE = 0.8;
+const NEED_ASK = 0.12;
 
 export const CUTOFFS = {
   emergency: { popup: 0.65, soft: 0.217 }, // Argus hard-negative retrain (argus-hn-notok-s0-floor4-2026-11-18) tuned cutoffs
   urgency: { drop: 0.8, use: 0.93 }, // score < drop -> drop; drop <= s < use -> ask; s >= use -> use
   // Search reads the same gates: Tier 2 boosts from `use`, Tier 1 from `tier1Use`.
   // Tier 2: s >= use -> use; ask <= s < use -> ask; else drop. Tier 1 is never `ask`: s >= tier1Use -> use; else drop.
-  needs: { use: 0.97, tier1Use: TIER1_USE, ask: 0.12 },
+  needs: { use: 0.97, tier1Use: TIER1_USE, ask: NEED_ASK },
+  options: { primaryMin: NEED_ASK, alwaysShow: 2, fallbackShow: 4 },
   // tier2Max: a Tier 2 score from here makes the AREA clear.
   // kindClearMin (D1 = option D, Lucas 2026-11-23): a Tier 2 score from here makes the
   // KIND clear (results show, no blocking question); below needs.use the area also

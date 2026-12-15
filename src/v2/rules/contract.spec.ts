@@ -80,9 +80,9 @@ describe('question contract v2: mapping rows', () => {
       'before_results',
     ],
     [
-      'urgency the model is unsure of',
+      'urgency never blocks, also when the model is unsure of it',
       { type: 'confirm_urgency', importance: 'high' },
-      'before_results',
+      'with_results',
     ],
     [
       'broaden: the search already uses its ticked guess',
@@ -107,6 +107,31 @@ describe('question contract v2: mapping rows', () => {
   ];
   it.each(rows)('%s', (_n, input, placement) => {
     expect(placementOf(input)).toBe(placement);
+  });
+
+  it('emits secondary only for flagged options', () => {
+    const out = toContractClarification(
+      clar(
+        q({
+          id: 'area:N-FOD',
+          type: 'find_need',
+          options: [
+            { label: 'a', parameter: 'needs', value: 'N-FOD-01' },
+            {
+              label: 'b',
+              parameter: 'needs',
+              value: 'N-FOD-02',
+              secondary: true,
+            },
+          ],
+        }),
+      ),
+    );
+    expect(out.questions[0].options.map((o) => o.secondary)).toEqual([
+      undefined,
+      true,
+    ]);
+    expect(out.questions[0].options[0]).not.toHaveProperty('secondary');
   });
 
   it('maps the type names', () => {
