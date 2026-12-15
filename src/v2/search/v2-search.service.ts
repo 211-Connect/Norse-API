@@ -25,7 +25,7 @@ import {
   isFullV2Locale,
   localizeClarification,
 } from '../rules/localize';
-import { isTier1, isTier2, withParents } from '../rules/sune';
+import { isTier1, isTier2, NX, withParents } from '../rules/sune';
 import {
   AiClassificationSetting,
   Decision,
@@ -178,10 +178,25 @@ const needTabDefs = (
   ];
 };
 
+/** A likely area the person has neither picked nor denied (Lucas 2026-12-14). */
+const hasUnansweredArea = (
+  needs: { code: string; state: string }[],
+  answered: string[],
+): boolean => {
+  const answeredAreas = new Set(answered.map(topNeedOf));
+  return needs.some(
+    (n) =>
+      n.state === 'use' &&
+      n.code !== NX &&
+      !answeredAreas.has(topNeedOf(n.code)),
+  );
+};
+
 const needTabsReply = (
   main: V2SearchHitDto[],
   tabs: NeedTabRead[],
   all: { count: number | null } | undefined,
+  waiting: boolean,
 ): { need_tabs: V2NeedTabDto[]; hits: V2SearchHitDto[] } => {
   const cards = new Map<string, V2SearchHitDto>(
     main.map((hit) => [hit._id, hit]),
@@ -205,7 +220,7 @@ const needTabsReply = (
         : hit,
     );
   }
-  const covering = tabs.some((tab) => tab.coversAll);
+  const opens = (tab: NeedTabRead) => (!waiting || !all) && tab.coversAll;
   return {
     hits: [...cards.values()],
     need_tabs: [
@@ -216,16 +231,16 @@ const needTabsReply = (
               areas: [],
               count: all.count,
               ids: main.map((hit) => hit._id),
-              default: !covering,
+              default: !tabs.some(opens),
             },
           ]
         : []),
-      ...tabs.map(({ key, areas, count, coversAll, hits }) => ({
-        key,
-        areas,
-        count,
-        ids: hits.map((hit) => hit._id),
-        default: coversAll,
+      ...tabs.map((tab) => ({
+        key: tab.key,
+        areas: tab.areas,
+        count: tab.count,
+        ids: tab.hits.map((hit) => hit._id),
+        default: opens(tab),
       })),
     ],
   };
@@ -1461,6 +1476,10 @@ export class V2SearchService {
         dto.need_tab === undefined || dto.need_tab === ALL_RESULTS_TAB
           ? { count: counts.total }
           : undefined,
+        hasUnansweredArea(decision.needs, [
+          ...selectedNeeds,
+          ...(rulesRequest.passed_needs ?? []),
+        ]),
       );
 
     // Question rule v1: what the returned hits say about the query. Only the
