@@ -1,3 +1,4 @@
+import { SERVICE_AREA_CORE } from './area/area-match';
 import { PRIVATE_SOURCE_EXCLUDES } from './enrichment-fields';
 
 /**
@@ -15,6 +16,7 @@ export const SEARCH_EXCLUDED_TAXONOMY_FIELDS = [
 export const SEARCH_SOURCE_EXCLUDES: string[] = [
   'embedding',
   'service_area',
+  SERVICE_AREA_CORE,
   ...SEARCH_EXCLUDED_TAXONOMY_FIELDS,
   ...PRIVATE_SOURCE_EXCLUDES,
 ];
