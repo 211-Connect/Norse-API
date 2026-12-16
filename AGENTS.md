@@ -233,6 +233,9 @@ Scaffold `<module>/dto/`, `<module>.controller.ts`, `<module>.service.ts`, and
 - Env vars are documented in [.env.template](.env.template) and mapped in
   [src/common/config/configuration.ts](src/common/config/configuration.ts) — add new
   vars to **both** when introducing config.
+- `analytics-db/` holds the hand-written SQL migrations of the Analytics V2 database, run
+  with dbmate, never by the app — see [analytics-db/README.md](analytics-db/README.md).
+  dbmate reads its own `analytics-db/.env`, not the app's `.env`.
 
 ## Bootstrap & integrations
 

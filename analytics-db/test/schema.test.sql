@@ -1,0 +1,230 @@
+-- Schema test, for a local database only. Runs in one transaction that is rolled back, so it leaves nothing behind.
+-- Run as analytics_admin after the migrations:
+--   psql "postgresql://analytics_admin:analytics@localhost:5433/analytics" -f analytics-db/test/schema.test.sql
+-- Prints "schema test passed" or stops at the first failed check.
+
+\set ON_ERROR_STOP on
+BEGIN;
+
+CREATE FUNCTION pg_temp.check(ok boolean, what text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', what; END IF;
+END $$;
+
+-- Runs a statement as a role and checks that it fails with the expected SQLSTATE.
+CREATE FUNCTION pg_temp.check_fails(role text, stmt text, state text, what text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE format('SET LOCAL ROLE %I', role);
+  BEGIN
+    EXECUTE stmt;
+  EXCEPTION WHEN OTHERS THEN
+    RESET ROLE;
+    IF SQLSTATE <> state THEN RAISE EXCEPTION 'FAILED: % (got % %)', what, SQLSTATE, SQLERRM; END IF;
+    RETURN;
+  END;
+  RESET ROLE;
+  RAISE EXCEPTION 'FAILED: % (statement succeeded)', what;
+END $$;
+
+-- One batch as the writer inserts it: searches, then needs, then resource fetches.
+CREATE FUNCTION pg_temp.insert_batch() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  SET LOCAL ROLE analytics_writer;
+  INSERT INTO analytics.search_events (event_id, ts, tenant_id, session_id, surface, event_version, search_id,
+    request_id, served_from, page, result_limit, api_version, locale, questions, query, query_type,
+    result_count, results, weak_match, urgency_value, urgency_source, urgency_state,
+    place_state, place_county_fips, place_county, place_zip, bot_verdict, results_from_search_id)
+  VALUES
+    -- api search with needs and urgency, no results
+    ('00000000-0000-7000-8000-000000000001', '2026-12-16 10:00Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     '00000000-0000-7000-8000-000000000001', '00000000-0000-7000-8000-000000000001', 'norse_api', 1, 25, 'v2', 'en', '{}',
+     'no food', 'hybrid', 0, '{}', true, 'U-2', 'inferred', 'use', 'WA', '53077', 'Yakima County', '98901', 'allow', NULL),
+    -- api search with three results
+    ('00000000-0000-7000-8000-000000000002', '2026-12-16 10:05Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     '00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000002', 'norse_api', 1, 25, 'v1', 'en', '{}',
+     'food bank', 'topic', 3, '{r1,r2,r3}', NULL, NULL, NULL, NULL, 'WA', '53077', 'Yakima', '98901', 'allow', NULL),
+    -- page 2 of the same results: not a new search
+    ('00000000-0000-7000-8000-000000000003', '2026-12-16 10:06Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     '00000000-0000-7000-8000-000000000003', '00000000-0000-7000-8000-000000000003', 'norse_api', 2, 25, 'v1', 'en', '{}',
+     'food bank', 'topic', 3, '{r4}', NULL, NULL, NULL, NULL, 'WA', '53077', 'Yakima', '98901', 'allow', NULL),
+    -- bot search: not counted
+    ('00000000-0000-7000-8000-000000000004', '2026-12-16 10:07Z', '00000000-0000-0000-0000-0000000000aa', 'b1', 'website', 1,
+     '00000000-0000-7000-8000-000000000004', '00000000-0000-7000-8000-000000000004', 'norse_api', 1, 25, 'v1', 'en', '{}',
+     'food bank', 'topic', 3, '{r1}', NULL, NULL, NULL, NULL, 'WA', '53077', 'Yakima', '98901', 'bot', NULL),
+    -- full search from Norse cache
+    ('00000000-0000-7000-8000-000000000005', '2026-12-16 10:08Z', '00000000-0000-0000-0000-0000000000aa', 's2', 'website', 1,
+     '00000000-0000-7000-8000-000000000005', NULL, 'norse_cache', 1, 25, 'v1', 'en', '{}',
+     'food bank', 'topic', 3, '{r1,r2,r3}', NULL, NULL, NULL, NULL, 'WA', '53077', 'Yakima', '98901', 'allow',
+     '00000000-0000-7000-8000-000000000002'),
+    -- a query longer than a btree entry
+    ('00000000-0000-7000-8000-000000000006', '2026-12-16 10:09Z', '00000000-0000-0000-0000-0000000000aa', 's3', 'website', 1,
+     '00000000-0000-7000-8000-000000000006', '00000000-0000-7000-8000-000000000006', 'norse_api', 1, 25, 'v1', 'en', '{}',
+     (SELECT string_agg(md5(i::text), '') FROM generate_series(1, 125) i), 'hybrid', 1, '{r9}', NULL, NULL, NULL, NULL,
+     NULL, NULL, NULL, NULL, 'allow', NULL)
+  ON CONFLICT DO NOTHING;
+  INSERT INTO analytics.search_event_needs (event_id, ts, position, tenant_id, code, state, source, confidence) VALUES
+    ('00000000-0000-7000-8000-000000000001', '2026-12-16 10:00Z', 1, '00000000-0000-0000-0000-0000000000aa', 'N-FOD-01', 'use', 'inferred', 0.9),
+    ('00000000-0000-7000-8000-000000000001', '2026-12-16 10:00Z', 2, '00000000-0000-0000-0000-0000000000aa', 'N-HOU', 'ask', 'inferred', 0.4),
+    -- a second search in the same ZIP with the same need, sent twice: counts once
+    ('00000000-0000-7000-8000-000000000002', '2026-12-16 10:05Z', 1, '00000000-0000-0000-0000-0000000000aa', 'N-FOD-01', 'use', 'inferred', 0.8),
+    ('00000000-0000-7000-8000-000000000002', '2026-12-16 10:05Z', 2, '00000000-0000-0000-0000-0000000000aa', 'N-FOD-01', 'use', 'inferred', 0.7),
+    -- needs of a page-2 search and of a bot search: not counted
+    ('00000000-0000-7000-8000-000000000003', '2026-12-16 10:06Z', 1, '00000000-0000-0000-0000-0000000000aa', 'N-FOD-02', 'use', 'inferred', 0.8),
+    ('00000000-0000-7000-8000-000000000004', '2026-12-16 10:07Z', 1, '00000000-0000-0000-0000-0000000000aa', 'N-FOD-02', 'use', 'caller', NULL),
+    -- a need whose tenant differs from its search's: not counted
+    ('00000000-0000-7000-8000-000000000001', '2026-12-16 10:00Z', 3, '00000000-0000-0000-0000-0000000000bb', 'N-FOD-02', 'use', 'inferred', 0.5)
+  ON CONFLICT DO NOTHING;
+  INSERT INTO analytics.resource_fetch_events (event_id, ts, tenant_id, session_id, surface, event_version, request_id,
+    search_id, rank, service_at_location_id, entry, outcome) VALUES
+    ('00000000-0000-7000-8000-000000000011', '2026-12-16 10:10Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     '00000000-0000-7000-8000-000000000011', '00000000-0000-7000-8000-000000000002', 2, 'r2', 'search_card', 'found'),
+    ('00000000-0000-7000-8000-000000000012', '2026-12-16 10:11Z', '00000000-0000-0000-0000-0000000000aa', NULL, 'website', 1,
+     '00000000-0000-7000-8000-000000000012', NULL, NULL, 'r2', 'deep_link', 'found'),
+    ('00000000-0000-7000-8000-000000000013', '2026-12-16 10:12Z', '00000000-0000-0000-0000-0000000000aa', NULL, 'api', 1,
+     '00000000-0000-7000-8000-000000000013', NULL, NULL, 'r7', NULL, 'not_found')
+  ON CONFLICT DO NOTHING;
+  RESET ROLE;
+END $$;
+
+-- Every daily count for the test tenant, as one text, to compare before and after.
+CREATE FUNCTION pg_temp.daily_snapshot() RETURNS text LANGUAGE sql AS $$
+  SELECT concat_ws(' | ',
+    (SELECT string_agg(concat_ws(',', day, surface, served_from, searches, zero_results, next_pages), ';' ORDER BY served_from)
+       FROM analytics.search_daily WHERE tenant_id = '00000000-0000-0000-0000-0000000000aa'),
+    (SELECT string_agg(concat_ws(',', session_id, searches), ';' ORDER BY session_id)
+       FROM analytics.search_daily_sessions WHERE tenant_id = '00000000-0000-0000-0000-0000000000aa'),
+    (SELECT string_agg(concat_ws(',', md5(query), searches, zero_results), ';' ORDER BY md5(query))
+       FROM analytics.search_daily_queries WHERE tenant_id = '00000000-0000-0000-0000-0000000000aa'),
+    (SELECT string_agg(concat_ws(',', place_zip, place_county, searches, zero_results), ';' ORDER BY place_zip)
+       FROM analytics.search_daily_places WHERE tenant_id = '00000000-0000-0000-0000-0000000000aa'),
+    (SELECT string_agg(concat_ws(',', tier1, code, state, source, place_state, place_county_fips, place_zip,
+            searches, zero_results, weak_matches), ';' ORDER BY code, state, source)
+       FROM analytics.search_daily_needs WHERE tenant_id = '00000000-0000-0000-0000-0000000000aa'),
+    (SELECT string_agg(concat_ws(',', urgency_value, urgency_source, urgency_state, place_state, place_county_fips,
+            place_zip, searches, zero_results, weak_matches), ';' ORDER BY urgency_value)
+       FROM analytics.search_daily_urgency WHERE tenant_id = '00000000-0000-0000-0000-0000000000aa'),
+    (SELECT string_agg(concat_ws(',', service_at_location_id, entry, fetches), ';' ORDER BY service_at_location_id, entry)
+       FROM analytics.resource_daily_fetches WHERE tenant_id = '00000000-0000-0000-0000-0000000000aa'))
+$$;
+
+CREATE TEMP TABLE snapshots (step text PRIMARY KEY, value text);
+
+DO $$
+DECLARE t constant uuid := '00000000-0000-0000-0000-0000000000aa';
+BEGIN
+  -- the writer's batch is counted by the triggers
+  PERFORM pg_temp.insert_batch();
+  PERFORM pg_temp.check((SELECT searches = 3 AND zero_results = 1 AND next_pages = 1 FROM analytics.search_daily
+    WHERE tenant_id = t AND served_from = 'norse_api'), 'api searches: page 1 only, bot left out');
+  PERFORM pg_temp.check((SELECT searches = 1 FROM analytics.search_daily
+    WHERE tenant_id = t AND served_from = 'norse_cache'), 'cache search counted');
+  PERFORM pg_temp.check((SELECT searches = 2 FROM analytics.search_daily_queries
+    WHERE tenant_id = t AND query = 'food bank'), 'query counts api and cache searches, page 1, no bots');
+  PERFORM pg_temp.check((SELECT count(*) = 1 FROM analytics.search_daily_queries
+    WHERE tenant_id = t AND length(query) = 4000), 'a 4000-character query is counted');
+  PERFORM pg_temp.check((SELECT searches = 3 AND zero_results = 1 AND place_county IS NOT NULL FROM analytics.search_daily_places
+    WHERE tenant_id = t AND place_zip = '98901'), 'one row per ZIP whatever the county spelling');
+  PERFORM pg_temp.check((SELECT sum(searches) = 4 FROM analytics.search_daily_sessions
+    WHERE tenant_id = t), 'sessions: page 1, no bots');
+  PERFORM pg_temp.check((SELECT tier1 = 'N-FOD' AND searches = 2 AND zero_results = 1 AND weak_matches = 1
+    AND place_zip = '98901' FROM analytics.search_daily_needs WHERE tenant_id = t AND code = 'N-FOD-01'),
+    'need summed over two searches, once per search, with its Tier 1 code');
+  PERFORM pg_temp.check((SELECT tier1 = 'N-HOU' AND state = 'ask' AND searches = 1
+    FROM analytics.search_daily_needs WHERE tenant_id = t AND code = 'N-HOU'), 'a Tier 1 need is its own Tier 1');
+  PERFORM pg_temp.check(NOT EXISTS (SELECT FROM analytics.search_daily_needs WHERE code = 'N-FOD-02'),
+    'needs of page-2 and bot searches, and of another tenant, are left out');
+  PERFORM pg_temp.check((SELECT searches = 1 FROM analytics.search_daily_urgency
+    WHERE tenant_id = t AND urgency_value = 'U-2'), 'urgency counted');
+  PERFORM pg_temp.check((SELECT sum(fetches) = 2 FROM analytics.resource_daily_fetches
+    WHERE tenant_id = t), 'only found resources counted');
+  INSERT INTO snapshots VALUES ('first', pg_temp.daily_snapshot());
+
+  -- a retried batch changes no count
+  PERFORM pg_temp.insert_batch();
+  PERFORM pg_temp.check(pg_temp.daily_snapshot() = (SELECT value FROM snapshots WHERE step = 'first'),
+    'retried batch leaves the aggregates unchanged');
+
+  -- rebuild_daily recounts a broken day from the raw events and leaves other days alone
+  SET LOCAL ROLE analytics_migrator;
+  UPDATE analytics.search_daily SET searches = 99;
+  DELETE FROM analytics.search_daily_sessions;
+  DELETE FROM analytics.search_daily_queries;
+  UPDATE analytics.search_daily_places SET zero_results = 99;
+  DELETE FROM analytics.search_daily_needs;
+  DELETE FROM analytics.search_daily_urgency;
+  UPDATE analytics.resource_daily_fetches SET fetches = 99;
+  INSERT INTO analytics.search_daily (tenant_id, day, surface, served_from, searches)
+    VALUES (t, '2026-12-17', 'website', 'norse_api', 7);
+  PERFORM analytics.rebuild_daily('2026-12-16', '2026-12-16');
+  RESET ROLE;
+  PERFORM pg_temp.check((SELECT searches = 7 FROM analytics.search_daily WHERE tenant_id = t AND day = '2026-12-17'),
+    'rebuild_daily leaves other days alone');
+  DELETE FROM analytics.search_daily WHERE tenant_id = t AND day = '2026-12-17';
+  PERFORM pg_temp.check(pg_temp.daily_snapshot() = (SELECT value FROM snapshots WHERE step = 'first'),
+    'rebuild_daily restores every count of the day');
+END $$;
+
+-- 42501: insufficient privilege; 23514: check violation; P0001: raised by rebuild_daily.
+SELECT pg_temp.check_fails('analytics_writer',
+  $$UPDATE analytics.search_events SET query = 'x'$$, '42501', 'writer cannot update events');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$DELETE FROM analytics.search_events$$, '42501', 'writer cannot delete events');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$TRUNCATE analytics.search_events$$, '42501', 'writer cannot truncate events');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$SELECT count(*) FROM analytics.search_events$$, '42501', 'writer cannot read events');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.resource_fetch_events (event_id, ts, tenant_id, surface, event_version, request_id, service_at_location_id, outcome)
+    VALUES ('00000000-0000-7000-8000-000000000011', '2026-12-16 10:10Z', gen_random_uuid(), 'api', 1, gen_random_uuid(), 'r1', 'found')
+    ON CONFLICT (event_id, ts) DO NOTHING$$, '42501', 'writer must use a bare ON CONFLICT DO NOTHING');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$UPDATE analytics.search_daily SET searches = 0$$, '42501', 'writer cannot change aggregates');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$DELETE FROM analytics.search_daily_needs$$, '42501', 'writer cannot delete need aggregates');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$SELECT analytics.daily_search_statements('x')$$, '42501', 'writer cannot call the statement builders');
+SELECT pg_temp.check_fails('analytics_reader',
+  $$UPDATE analytics.search_daily_urgency SET searches = 0$$, '42501', 'reader cannot change aggregates');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_daily (tenant_id, day, surface, served_from) VALUES (gen_random_uuid(), '2026-12-16', 'api', 'norse_api')$$,
+  '42501', 'writer cannot insert aggregates');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.resource_fetch_events_2026_12 (event_id, ts, tenant_id, surface, event_version, request_id, service_at_location_id, outcome)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 'api', 1, gen_random_uuid(), 'r1', 'found')$$,
+  '42501', 'writer cannot insert into a partition directly');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$SELECT analytics.rebuild_daily('2026-12-16', '2026-12-16')$$, '42501', 'writer cannot run rebuild_daily');
+SELECT pg_temp.check_fails('analytics_reader',
+  $$INSERT INTO analytics.resource_fetch_events (event_id, ts, tenant_id, surface, event_version, request_id, service_at_location_id, outcome)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 'api', 1, gen_random_uuid(), 'r1', 'found')$$,
+  '42501', 'reader cannot insert');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_events (event_id, ts, tenant_id, surface, event_version, search_id, served_from, page, result_limit, results_from_search_id)
+    VALUES ('00000000-0000-7000-8000-0000000000f1', '2026-12-16', gen_random_uuid(), 'website', 1, '00000000-0000-7000-8000-0000000000f1', 'norse_cache', 1, 25, gen_random_uuid())$$,
+  '23514', 'cache search without results and locale is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_events (event_id, ts, tenant_id, surface, event_version, search_id, request_id, served_from, page, result_limit, api_version, locale, questions, result_count, results, results_from_search_id)
+    VALUES ('00000000-0000-7000-8000-0000000000f2', '2026-12-16', gen_random_uuid(), 'website', 1, '00000000-0000-7000-8000-0000000000f2', gen_random_uuid(), 'norse_api', 1, 25, 'v1', 'en', '{}', 0, '{}', gen_random_uuid())$$,
+  '23514', 'api search pointing at another search is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.resource_fetch_events (event_id, ts, tenant_id, surface, event_version, request_id, service_at_location_id, entry, outcome)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 'website', 1, gen_random_uuid(), 'r1', 'banner', 'found')$$,
+  '23514', 'unknown entry is rejected');
+SELECT pg_temp.check_fails('analytics_migrator',
+  $$SELECT analytics.rebuild_daily('2026-11-01', '2026-11-30')$$, 'P0001', 'rebuild_daily refuses days without raw events');
+
+DO $$
+BEGIN
+  SET LOCAL ROLE analytics_reader;
+  PERFORM pg_temp.check((SELECT count(*) > 0 FROM analytics.events), 'reader can read the events view');
+  PERFORM pg_temp.check((SELECT count(*) > 0 FROM analytics.search_daily), 'reader can read aggregates');
+  RESET ROLE;
+  PERFORM pg_temp.check((SELECT reloptions @> '{security_invoker=true}' FROM pg_class WHERE oid = 'analytics.events'::regclass),
+    'events view runs with the caller''s rights');
+  PERFORM pg_temp.check((SELECT bool_and(n >= 25) AND count(*) = 3 FROM (SELECT count(*) n FROM pg_inherits i
+    JOIN pg_class c ON c.oid = i.inhparent WHERE c.relnamespace = 'analytics'::regnamespace AND c.relkind = 'p'
+    GROUP BY c.oid) x), 'each event table has at least 24 monthly partitions plus default');
+END $$;
+
+\echo schema test passed
+ROLLBACK;
