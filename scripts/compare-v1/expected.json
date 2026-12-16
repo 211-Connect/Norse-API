@@ -1,0 +1,9 @@
+[
+  {
+    "query": "^resource",
+    "ignore": [
+      "_sync"
+    ],
+    "reason": "PR #419: detail responses no longer return the writer's _sync field"
+  }
+]

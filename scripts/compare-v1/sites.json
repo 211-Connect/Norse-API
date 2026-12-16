@@ -1,0 +1,67 @@
+[
+  {
+    "name": "wa",
+    "tenant": "bad518d2-c4f3-4e41-9692-17b48f2f384e",
+    "vars": {
+      "town": "Seattle",
+      "coords": "-122.3321,47.6062",
+      "zip": "98101",
+      "county": "county:53033"
+    }
+  },
+  {
+    "name": "dupage",
+    "tenant": "e5c1130a-7266-4a41-8875-f00fa8edeb74",
+    "vars": {
+      "town": "Wheaton",
+      "coords": "-88.1070,41.8661",
+      "zip": "60187",
+      "county": "county:17043"
+    },
+    "drop": [
+      "coords",
+      "location",
+      "distance"
+    ]
+  },
+  {
+    "name": "va",
+    "tenant": "c64d01b5-10af-440c-92bd-50201957c6ae",
+    "vars": {
+      "town": "Richmond",
+      "coords": "-77.4360,37.5407",
+      "zip": "23219",
+      "county": "county:51760"
+    }
+  },
+  {
+    "name": "az",
+    "tenant": "c3df216f-3912-409a-b44f-46d6fc845317",
+    "vars": {
+      "town": "Phoenix",
+      "coords": "-112.0740,33.4484",
+      "zip": "85003",
+      "county": "county:04013"
+    }
+  },
+  {
+    "name": "scc",
+    "tenant": "303ba4e4-1f54-4381-a453-b4b71300ad95",
+    "vars": {
+      "town": "Santa Cruz",
+      "coords": "-122.0308,36.9741",
+      "zip": "95060",
+      "county": "county:06087"
+    }
+  },
+  {
+    "name": "pa",
+    "tenant": "48810c2f-a681-408a-97dc-79543eeb9262",
+    "vars": {
+      "town": "Philadelphia",
+      "coords": "-75.1652,39.9526",
+      "zip": "19103",
+      "county": "county:42101"
+    }
+  }
+]
