@@ -127,27 +127,14 @@ describe('SearchUtilsService.buildRegionFilter (area search)', () => {
 
 describe('SearchUtilsService.buildRegionFilter with Region cores (ISS-2954)', () => {
   const coreA = { type: 'Polygon', coordinates: [[[3, 3]]] };
-  const within = (id: string) => ({
-    geo_shape: {
-      service_area: {
-        indexed_shape: { index: 'regions', id, path: 'geometry' },
-        relation: 'within',
-      },
-    },
-  });
-  const servingCore = (id: string, core: unknown) => ({
-    bool: {
-      should: [inline('service_area', core), within(id)],
-      minimum_should_match: 1,
-    },
-  });
+  const servingCore = (core: unknown) => inline('service_area', core);
 
-  it('a service area must reach the core or lie wholly within the Region; locations keep the outline', () => {
+  it('a service area must reach the core; locations keep the outline', () => {
     expect(
       SearchUtilsService.buildRegionFilter(area({ cores: [coreA] })),
     ).toEqual({
       bool: {
-        should: [located('county:53033'), servingCore('county:53033', coreA)],
+        should: [located('county:53033'), servingCore(coreA)],
         minimum_should_match: 1,
       },
     });
@@ -160,7 +147,7 @@ describe('SearchUtilsService.buildRegionFilter with Region cores (ISS-2954)', ()
     expect(filter.bool?.should).toEqual([
       located('county:53033'),
       located('zip:98948'),
-      servingCore('county:53033', coreA),
+      servingCore(coreA),
       serving('zip:98948'),
     ]);
   });
@@ -176,7 +163,7 @@ describe('SearchUtilsService.buildRegionFilter with Region cores (ISS-2954)', ()
     );
     expect(filter.bool?.should).toEqual([
       located('county:53033'),
-      servingCore('county:53033', coreA),
+      servingCore(coreA),
       inline('service_area', grownA),
     ]);
   });

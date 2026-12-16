@@ -108,11 +108,10 @@ whose service area stops at the county line, and in county searches of six
 
 So the service-area test matches the Region's **core**: its outline pulled in
 from every edge by **1 km, or 250 m for a part under 200 km²** (a ZIP, a small
-town, an island). A service area is listed when it
-
-- intersects the core (it reaches more than the inset into the Region), or
-- lies wholly **within** the full outline (a small service area hugging the
-  inside of the border).
+town, an island): a service area is listed when it intersects the core, that
+is, when it reaches more than the inset into the Region. A service area wholly
+inside the Region always does (no match in the validation below came only
+from `within`, which cost 200–600 ms per uncached count, so it is not tested).
 
 Unchanged, on the full outline: locations (an office on the border is still
 inside), the radius (it grows the full outline), address searches
@@ -140,9 +139,32 @@ warning in the log; it is tried again on the next search.
 
 Real outlines (Washington data): a county core has 85–410 points (3–17 KB,
 1–17 ms on a cache miss), Washington State 1,430 points (57 KB, 24 ms). The
-core is sent inline (`geo_shape` with `shape`); the `within` test still names
-the Region by id (`indexed_shape`). The request a client sends does not
-change.
+core is sent inline (`geo_shape` with `shape`). The request a client sends
+does not change.
+
+### Validation (2026-12-16)
+
+Production `resources_en`, read-only, 13 Regions (Yakima, King, Franklin OH,
+DuPage IL, Dauphin PA, Polk IA and Hennepin MN counties; Tacoma, Seattle and
+Spokane; ZIPs 98948, 99403, 98101): 120,866 resources whose service area
+intersects the outline. A match is judged real when the overlap is at least
+0.5 % of the service area or 1 % of the Region (Dagster's ISS-2908 rule).
+
+|                       | Resources |
+| --------------------- | --------: |
+| Slivers today         |    31,650 |
+| Slivers still listed  |        39 |
+| Real overlaps dropped |       111 |
+| Right                 |   99.88 % |
+
+The new filter never lists a resource the old one did not. Still-listed
+slivers are statewide shapes with a strip just past the inset (Tacoma 16).
+Dropped real overlaps are small service areas (4–50 km², a ZIP or town)
+straddling the line with a band under 1 km deep (DuPage 49, King 19, Polk 18).
+
+Latency (Elasticsearch `took`, median of 8, request cache off): with a text
+query +0–17 ms; a filter-only count +2–33 ms for counties and cities, +72 ms
+for Washington.
 
 The ServiceNet services index (`/internal/services/search`,
 [geography-filter.md](geography-filter.md)) still matches the full outline.

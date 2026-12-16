@@ -307,10 +307,10 @@ export class SearchUtilsService {
    * searched as its outline only.
    *
    * The service-area test uses each Region's core (`area.cores`, sent inline):
-   * a service area must reach past the core's inset into the Region, or lie
-   * wholly within the full outline. A service area that only grazes the
-   * border no longer matches (ISS-2954). A Region without a core uses its
-   * full outline. Locations and the radius use the full outline.
+   * a service area must reach past the core's inset into the Region, so one
+   * that only grazes the border no longer matches (ISS-2954). A Region
+   * without a core uses its full outline. Locations and the radius use the
+   * full outline.
    */
   static buildRegionFilter(area: AreaFilter): QueryDslQueryContainer {
     const inRegions = (field: 'location.point' | 'service_area') =>
@@ -328,33 +328,15 @@ export class SearchUtilsService {
       }));
     const overlapping = inRegions('service_area');
     const servingRegions = area.regionIds.map(
-      (id, i): QueryDslQueryContainer => {
+      (_, i): QueryDslQueryContainer => {
         const core = area.cores?.[i];
-        if (!core) return overlapping[i];
-        return {
-          bool: {
-            should: [
-              {
-                geo_shape: {
-                  service_area: { shape: core, relation: 'intersects' },
-                },
+        return core
+          ? {
+              geo_shape: {
+                service_area: { shape: core, relation: 'intersects' },
               },
-              {
-                geo_shape: {
-                  service_area: {
-                    indexed_shape: {
-                      index: REGIONS_INDEX,
-                      id,
-                      path: REGION_GEOMETRY_PATH,
-                    },
-                    relation: 'within',
-                  },
-                },
-              },
-            ],
-            minimum_should_match: 1,
-          },
-        };
+            }
+          : overlapping[i];
       },
     );
     const hasLocation = { exists: { field: 'location.point' } };
