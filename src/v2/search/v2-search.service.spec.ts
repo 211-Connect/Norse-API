@@ -4347,12 +4347,38 @@ describe('V2SearchService typed town (G6)', () => {
       },
     );
 
-    it('keeps the text when a number stands next to the place', async () => {
+    it.each(['211 Spokane', '5 Spokane', '\ubc25 Spokane'])(
+      'keeps the text when a number or a one-letter word stands next to the place: %p',
+      async (text) => {
+        const { service, searchHybrid } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        await service.search({ headers, query: dto({ query: text }) });
+        expect(searchHybrid.mock.calls[0][0].query.query).not.toBe('');
+      },
+    );
+
+    it('keeps the text and its soft emergency card when the other words are all function words', async () => {
       const { service, searchHybrid } = build({
+        classify: jest.fn().mockResolvedValue(
+          okResult(
+            {},
+            {
+              signals: {
+                needs: { status: 'ok', scores: {} },
+                emergency: { status: 'ok', score: 0.001, floor_hit: true },
+              },
+            },
+          ),
+        ),
         typedTown: typed(apply),
         getSummaries: jest.fn().mockResolvedValue([spokane]),
       });
-      await service.search({ headers, query: dto({ query: '211 Spokane' }) });
+      await service.search({
+        headers,
+        query: dto({ query: 'I cant do this, Spokane' }),
+      });
       expect(searchHybrid.mock.calls[0][0].query.query).not.toBe('');
     });
 

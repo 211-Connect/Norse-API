@@ -50,6 +50,7 @@ import {
   SearchClassificationClient,
 } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
+import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { modelText } from './model-text';
 import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
 import { crisisPinsFor, type CrisisPins } from './crisis-pins';
@@ -73,6 +74,7 @@ import {
   QuickTown,
   TownResolution,
   withoutTownText,
+  queryWords as allWords,
 } from './typed-town/detect';
 import { TownRun, TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
@@ -530,19 +532,28 @@ function withTown(
   };
 }
 
-/** The typed place applied and the text holds nothing else: the area is listed like an empty query. */
+/**
+ * The typed place applied, the text holds nothing else and it reads as no
+ * emergency: the area is listed like an empty query. Every word counts here,
+ * a single digit or letter too.
+ */
 function isPlaceOnly(
   text: string,
   resolution: TownOutcome | undefined,
+  decision: Pick<Decision, 'emergency_band'> | undefined,
   lang: string,
 ): boolean {
   if (resolution?.kind !== 'apply') return false;
+  if (decision?.emergency_band !== 'none') return false;
   const rest = withoutTownText(
     text,
     resolution.matched_text,
     resolution.region.state,
   );
-  return contentWords(rest, lang).every((word) => FILLER_WORDS.has(word));
+  const functionWords = functionWordsFor(lang);
+  return allWords(rest).every(
+    (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
+  );
 }
 function rankingText(
   text: string,
@@ -852,7 +863,7 @@ export class V2SearchService {
         )
       : await townPending;
     const lang = headers['accept-language'] || 'en';
-    const placeOnly = isPlaceOnly(text, resolution, lang);
+    const placeOnly = isPlaceOnly(text, resolution, decided?.decision, lang);
     if (placeOnly) {
       needScores = undefined;
       urgencyBoost = undefined;
@@ -1237,7 +1248,12 @@ export class V2SearchService {
       classifiedText.decided.decision,
       classifiedText.decided.rulesRequest,
     );
-    const placeOnly = isPlaceOnly(text, resolution, lang);
+    const placeOnly = isPlaceOnly(
+      text,
+      resolution,
+      classifiedText.decided.decision,
+      lang,
+    );
     const searched = placeOnly ? text : classifiedText.searched;
     const decided = placeOnly
       ? await this.classifyAndDecide({
