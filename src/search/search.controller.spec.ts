@@ -81,7 +81,10 @@ describe('SearchController', () => {
         },
         {
           provide: RegionReachService,
-          useValue: { reach: jest.fn(async () => null) },
+          useValue: {
+            reach: jest.fn(async () => null),
+            core: jest.fn(async () => null),
+          },
         },
         {
           provide: SearchEventService,

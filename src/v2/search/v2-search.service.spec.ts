@@ -166,6 +166,7 @@ function build(opts: {
     {
       reach: jest.fn(async () => ({ type: 'Polygon', coordinates: [] })),
       outline: jest.fn(async () => null),
+      core: jest.fn(async () => null),
     } as unknown as RegionReachService,
     { searchPins } as unknown as SearchService,
     {

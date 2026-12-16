@@ -305,6 +305,12 @@ export class SearchUtilsService {
    * The grown outlines are sent inline: `SearchService` loaded them, cached by
    * Region and miles. A Region whose grown outline could not be built is
    * searched as its outline only.
+   *
+   * The service-area test uses each Region's core (`area.cores`, sent inline):
+   * a service area must reach past the core's inset into the Region, or lie
+   * wholly within the full outline. A service area that only grazes the
+   * border no longer matches (ISS-2954). A Region without a core uses its
+   * full outline. Locations and the radius use the full outline.
    */
   static buildRegionFilter(area: AreaFilter): QueryDslQueryContainer {
     const inRegions = (field: 'location.point' | 'service_area') =>
@@ -320,12 +326,43 @@ export class SearchUtilsService {
           },
         },
       }));
+    const overlapping = inRegions('service_area');
+    const servingRegions = area.regionIds.map(
+      (id, i): QueryDslQueryContainer => {
+        const core = area.cores?.[i];
+        if (!core) return overlapping[i];
+        return {
+          bool: {
+            should: [
+              {
+                geo_shape: {
+                  service_area: { shape: core, relation: 'intersects' },
+                },
+              },
+              {
+                geo_shape: {
+                  service_area: {
+                    indexed_shape: {
+                      index: REGIONS_INDEX,
+                      id,
+                      path: REGION_GEOMETRY_PATH,
+                    },
+                    relation: 'within',
+                  },
+                },
+              },
+            ],
+            minimum_should_match: 1,
+          },
+        };
+      },
+    );
     const hasLocation = { exists: { field: 'location.point' } };
     const hasServiceArea = { exists: { field: 'service_area' } };
 
     const should: QueryDslQueryContainer[] = [
       ...inRegions('location.point'),
-      ...inRegions('service_area'),
+      ...servingRegions,
     ];
 
     if (area.distance > 0) {

@@ -9,7 +9,8 @@ The code: `SearchUtilsService.buildRegionFilter`
 (`src/search/internal/area/resolve-area.ts`), `SearchService.withArea`
 (`src/search/search.service.ts`), `RegionService.regionOf` / `getSummaries`
 (`src/region/internal/region.service.ts`), the grown outlines in
-`src/region/internal/region-reach.ts` and `region-reach.service.ts`, and the
+`src/region/internal/region-reach.ts` and `region-reach.service.ts` (with the
+Region cores), and the
 constants in `src/search/internal/area/area-match.ts`.
 
 ## Request
@@ -31,7 +32,7 @@ area the miles and sets the query's own `distance` to 0).
 Every search path uses the same filter: keyword, taxonomy, more-like-this,
 hybrid, `/v2/search`, `GET /search/pins`, `GET /v2/search/pins` and printable
 directories. `resolveArea` settles the area once per request (it checks the
-ids exist, fills the defaults and loads the grown outlines), then the builders
+ids exist, fills the defaults and loads the Region cores and grown outlines), then the builders
 pass it to `buildFilters`. The internal services geography filter
 (`/internal/services/search`) has its own model
 ([geography-filter.md](geography-filter.md)).
@@ -43,8 +44,9 @@ where it is) and a **service area** (`service_area`, where it serves). Each
 shape of an area search has one job:
 
 - the **Region outline** asks who serves this place: a resource whose service
-  area overlaps the Region, or whose location is inside it, is listed —
-  wherever its office is;
+  area reaches into the Region (past a border strip, see
+  [Border slivers](#border-slivers)), or whose location is inside it, is
+  listed — wherever its office is;
 - the **radius** asks how far the visitor will drive past the outline: with
   `distance` > 0, a resource whose location is inside the Region grown by that
   many miles is listed too (`radius_match=located`). With
@@ -90,8 +92,60 @@ It has no location, so the radius never reaches it, and it sorts last under
 `sort=distance`.
 
 "Overlaps" is Elasticsearch `intersects`: sharing any part of the Region, not
-covering all of it. "Inside" is the same relation on a point, so a location
-on the Region's border counts as inside.
+covering all of it. For service areas that part has to reach past the
+Region's border strip ([Border slivers](#border-slivers)). "Inside" is
+`intersects` on a point, so a location on the Region's border counts as
+inside.
+
+## Border slivers
+
+Service areas and Region outlines come from different sources, each
+simplified on its own, so along a shared border they cross back and forth in
+strips typically 100–500 m wide (rarely 750 m). Plain `intersects` counts such
+a strip as serving the Region: a Yakima County search listed a Tacoma shelter
+whose service area stops at the county line, and in county searches of six
+211s 12–56 % of the service-area matches were only strips (ISS-2954).
+
+So the service-area test matches the Region's **core**: its outline pulled in
+from every edge by **1 km, or 250 m for a part under 200 km²** (a ZIP, a small
+town, an island). A service area is listed when it
+
+- intersects the core (it reaches more than the inset into the Region), or
+- lies wholly **within** the full outline (a small service area hugging the
+  inside of the border).
+
+Unchanged, on the full outline: locations (an office on the border is still
+inside), the radius (it grows the full outline), address searches
+(`service_area contains point`, see [location-search.md](location-search.md)),
+and the Region drawn on the map.
+
+How the core is built (`coreGeometry`, Turf `@turf/simplify`, `@turf/buffer`,
+`@turf/area`):
+
+1. Simplify the outline with the finest tolerance (0.0001°, about 11 m, then
+   0.0005°, 0.001°, 0.005°) that leaves at most 4,000 points. An inward buffer
+   of a very detailed edge is costly, so a coastline is simplified further.
+2. Buffer each polygon part inward by its own inset (by the part's area). A
+   part too narrow to survive is kept whole, so a service area inside it
+   still matches. Holes grow by the same inset.
+3. If the core has more than 2,000 points, start again with the next
+   tolerance.
+
+`RegionReachService.core` builds it once per Region and keeps it in memory
+(shared with the grown outlines: 500 entries, 1 h) and Redis
+(`region_core:v1:<id>`, 7 days). A Region with no usable outline is
+remembered as having no core. A Region whose core cannot be built (the
+`regions` read fails, Turf throws) uses its full outline, as before, with a
+warning in the log; it is tried again on the next search.
+
+Real outlines (Washington data): a county core has 85–410 points (3–17 KB,
+1–17 ms on a cache miss), Washington State 1,430 points (57 KB, 24 ms). The
+core is sent inline (`geo_shape` with `shape`); the `within` test still names
+the Region by id (`indexed_shape`). The request a client sends does not
+change.
+
+The ServiceNet services index (`/internal/services/search`,
+[geography-filter.md](geography-filter.md)) still matches the full outline.
 
 ## The radius
 

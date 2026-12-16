@@ -16,7 +16,8 @@ import {
  * the Regions exist (`getSummaries` throws a 400 otherwise), fills
  * `radius_match`/`unlocated` from the tenant's CMS search settings when the
  * caller left them out, and with `distance` > 0 loads each Region grown by
- * that many miles — see docs/area-search.md. v2 (`rankingVersion: 'v2'`)
+ * that many miles, and each Region's core for the "Area only" service-area
+ * test — see docs/area-search.md. v2 (`rankingVersion: 'v2'`)
  * ignores the tenant `unlocated` default and uses `virtual` (Lucas
  * 2026-11-18). `area_match` is ignored (deprecated). No `region`: no area,
  * and no dependency is called.
@@ -27,7 +28,7 @@ export async function resolveArea(
     'region' | 'distance' | 'radius_match' | 'unlocated'
   >,
   regionService: Pick<RegionService, 'getSummaries'>,
-  regionReach: Pick<RegionReachService, 'reach' | 'outline'>,
+  regionReach: Pick<RegionReachService, 'reach' | 'outline' | 'core'>,
   searchConfig: () => Promise<SearchConfigCache>,
   opts: { rankingVersion?: 'v1' | 'v2'; regionDistance?: boolean } = {},
 ): Promise<{ area?: AreaFilter; resolved?: ResolvedLocationDto }> {
@@ -41,12 +42,13 @@ export async function resolveArea(
   }
 
   const withOutlines = opts.rankingVersion === 'v2' && opts.regionDistance;
-  const [regions, config, outlines] = await Promise.all([
+  const [regions, config, outlines, cores] = await Promise.all([
     regionService.getSummaries(query.region),
     searchConfig(),
     withOutlines
       ? Promise.all(query.region.map((id) => regionReach.outline(id)))
       : undefined,
+    Promise.all(query.region.map((id) => regionReach.core(id))),
   ]);
   // After getSummaries: an unknown id is a 400 before any outline is grown.
   const reach =
@@ -66,6 +68,7 @@ export async function resolveArea(
         : tenantUnlocated(config)),
     ...(reach && { reach }),
     ...(outlines && { outlines }),
+    ...(cores.some(Boolean) && { cores }),
   };
   return {
     area,

@@ -1,3 +1,4 @@
+import area from '@turf/area';
 import buffer from '@turf/buffer';
 import simplify from '@turf/simplify';
 import type { Feature, MultiPolygon, Polygon } from 'geojson';
@@ -91,6 +92,117 @@ export function reachGeometry(
   for (const tolerance of REACH_TOLERANCES_DEG) {
     result = grow(outline, miles, tolerance);
     if (result && countPoints(result) <= REACH_MAX_POINTS) return result;
+  }
+  return result;
+}
+
+/**
+ * A Region's core: its outline pulled in from every edge, for the "Area only"
+ * service-area test of an area search, so a service area that only grazes
+ * the Region along its border is not listed (ISS-2954) — see
+ * docs/area-search.md.
+ *
+ * Service areas and Region outlines come from different sources, so along a
+ * shared border they cross back and forth in strips typically 100–500 m wide
+ * (rarely 750 m). A service area reaching less than the inset into the Region
+ * no longer intersects its core.
+ */
+
+/** Inset of a Region part of at least `CORE_SMALL_PART_KM2`, in km. */
+export const CORE_INSET_KM = 1;
+
+/** Inset of a smaller part (a ZIP, a small town, an island), in km. */
+export const CORE_SMALL_INSET_KM = 0.25;
+
+/** Parts smaller than this get the small inset. */
+export const CORE_SMALL_PART_KM2 = 200;
+
+/**
+ * Tolerances tried in order until the core is small enough, in degrees. Far
+ * finer than the radius ones: the inset is a few hundred metres, so the
+ * simplify error (up to the tolerance, 0.0001° ≈ 11 m first) must stay small
+ * beside it.
+ */
+export const CORE_TOLERANCES_DEG = [0.0001, 0.0005, 0.001, 0.005] as const;
+
+/** Points a core may have before a coarser tolerance is tried. */
+export const CORE_MAX_POINTS = 2000;
+
+/**
+ * Points the simplified outline may have before it is buffered. An inward
+ * buffer costs far more than an outward one on a detailed edge (every
+ * concave vertex gets an arc and the offset curve crosses itself), so a
+ * coastline of tens of thousands of points is simplified further first.
+ */
+export const CORE_MAX_INPUT_POINTS = 4000;
+
+/** The inset of one polygon part (outer ring and holes), in km. */
+export function coreInsetKm(part: Polygon): number {
+  const km2 = area(part) / 1e6;
+  return km2 < CORE_SMALL_PART_KM2 ? CORE_SMALL_INSET_KM : CORE_INSET_KM;
+}
+
+const partsOf = (outline: OutlineGeometry): Polygon[] =>
+  outline.type === 'Polygon'
+    ? [outline]
+    : outline.coordinates.map((coordinates) => ({
+        type: 'Polygon',
+        coordinates,
+      }));
+
+function simplified(
+  outline: OutlineGeometry,
+  toleranceDeg: number,
+): OutlineGeometry | null {
+  const feature: Feature<OutlineGeometry> = {
+    type: 'Feature',
+    properties: {},
+    geometry: outline,
+  };
+  const geometry = simplify(feature, { tolerance: toleranceDeg }).geometry;
+  return isUsableOutline(geometry) ? geometry : null;
+}
+
+function shrinkPart(part: Polygon): Polygon[] {
+  const shrunk = buffer(part, -coreInsetKm(part), {
+    units: 'kilometers',
+    steps: STEPS,
+  })?.geometry;
+  // A part narrower than twice its inset vanishes: keep it whole, so a
+  // service area inside it still matches.
+  if (!isUsableOutline(shrunk)) return [part];
+  return partsOf(shrunk);
+}
+
+function shrink(outline: OutlineGeometry): OutlineGeometry {
+  const shrunk = partsOf(outline).flatMap(shrinkPart);
+  return shrunk.length === 1
+    ? shrunk[0]
+    : {
+        type: 'MultiPolygon',
+        coordinates: shrunk.map((part) => part.coordinates),
+      };
+}
+
+/**
+ * The Region's core: each part pulled in by `coreInsetKm` (1 km, or 250 m
+ * for a part under 200 km²), a part too narrow to survive kept whole. `null`
+ * for a geometry that is not a Polygon/MultiPolygon. Throws when Turf cannot
+ * buffer it.
+ *
+ * The outline is simplified first, with the finest tolerance that leaves at
+ * most `CORE_MAX_INPUT_POINTS`, so the core's edge sits within that
+ * tolerance (about 11 m with the first one) of the exact inset.
+ */
+export function coreGeometry(outline: unknown): OutlineGeometry | null {
+  if (!isUsableOutline(outline)) return null;
+  let result: OutlineGeometry | null = null;
+  for (const [i, tolerance] of CORE_TOLERANCES_DEG.entries()) {
+    const last = i === CORE_TOLERANCES_DEG.length - 1;
+    const simple = simplified(outline, tolerance) ?? outline;
+    if (!last && countPoints(simple) > CORE_MAX_INPUT_POINTS) continue;
+    result = shrink(simple);
+    if (countPoints(result) <= CORE_MAX_POINTS) return result;
   }
   return result;
 }

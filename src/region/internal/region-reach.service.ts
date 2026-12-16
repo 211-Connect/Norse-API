@@ -4,6 +4,7 @@ import { Cache } from 'cache-manager';
 import { LRUCache } from 'lru-cache';
 import { noteDegraded } from '../../common/degraded/degraded-scope';
 import {
+  coreGeometry,
   isUsableOutline,
   OutlineGeometry,
   reachGeometry,
@@ -42,6 +43,10 @@ export class RegionReachService {
     string,
     Promise<OutlineGeometry | null | typeof OUTLINE_FAILED>
   >();
+  private readonly coreReads = new Map<
+    string,
+    Promise<OutlineGeometry | null>
+  >();
 
   constructor(
     private readonly regionService: RegionService,
@@ -78,6 +83,51 @@ export class RegionReachService {
     if (read !== OUTLINE_FAILED) return read;
     noteDegraded();
     return null;
+  }
+
+  /**
+   * The Region's core (`coreGeometry`: pulled in by 1 km, 250 m for a small
+   * part), for the "Area only" service-area test — see docs/area-search.md.
+   * `null` when it cannot be built (logged; the caller matches the full
+   * outline, as before ISS-2954). Never throws.
+   */
+  async core(id: string): Promise<OutlineGeometry | null> {
+    const key = `region_core:${KEY_VERSION}:${id}`;
+    const remembered = memory.get(key);
+    if (remembered) return remembered.geometry;
+
+    const pending = this.coreReads.get(key);
+    if (pending) return pending;
+    const loading = this.loadCore(key, id).finally(() =>
+      this.coreReads.delete(key),
+    );
+    this.coreReads.set(key, loading);
+    return loading;
+  }
+
+  private async loadCore(
+    key: string,
+    id: string,
+  ): Promise<OutlineGeometry | null> {
+    const stored = await this.fromRedis(key);
+    if (stored) return stored.geometry;
+    try {
+      const region = await this.regionService.get(id);
+      const geometry = coreGeometry(region.geometry);
+      if (!geometry) {
+        this.logger.warn(`Region ${id} has no outline to take a core from`);
+      }
+      // Remembered even when null, so a Region without a usable outline is
+      // not reloaded on every search for the next hour.
+      memory.set(key, { geometry });
+      if (geometry) await this.store(key, geometry);
+      return geometry;
+    } catch (error) {
+      this.logger.warn(
+        `Region ${id} core could not be built: ${(error as Error)?.message}`,
+      );
+      return null;
+    }
   }
 
   private sharedOutlineRead(
