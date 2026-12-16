@@ -62,6 +62,15 @@ current staging value (the `en` row for translated fields); then row lineage
 the raw source row, `transformed_field`, and the value match. Values compare as text after the
 copy steps (trim, '' as NULL), in the same form as dagster's `values_match`.
 
+**A record with several source rows (ISS-3064).** Row lineage reads every row of the record's
+newest run, not only the newest row. A Whatcom or Visions service is built from an Airtable
+Resource (a service-at-location row) and the Service it links, so it records both rows. Each
+field is answered from the row whose table that field's column lineage names, so a Service field
+reads the Service record and a Resource field reads the Resource record. When a field's lineage
+names both tables, as `COALESCE(resource.email, service.email)` does, the rows are tried in the
+order the lineage names them and the first matching column answers. With no match, the first
+row's refusal stands. A record with one source row is answered exactly as before.
+
 ## Sources and settings
 
 - **Mongo:** `openlineage.events` in `LINEAGE_EVENTS_DATABASE` (default `openlineage`) and

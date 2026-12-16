@@ -53,13 +53,15 @@ export interface LineageWarehouse {
     locale: string,
   ): Promise<WarehouseRow | null>;
   /**
-   * The newest PROV_RECORD_LINEAGE row for an HSDS record. 'absent' when the writer's schema
-   * is readable but has no PROV_RECORD_LINEAGE table (a refusal, not unavailability).
+   * The PROV_RECORD_LINEAGE rows of an HSDS record's newest run, newest first: one per source
+   * row the record was built from (ISS-3064: a Whatcom service records its Airtable Resource and
+   * its Service). Empty when the record has none. 'absent' when the writer's schema is readable
+   * but has no PROV_RECORD_LINEAGE table (a refusal, not unavailability).
    */
   rowLineage(
     schema: string,
     hsdsRecordId: string,
-  ): Promise<RowLineage | null | 'absent'>;
+  ): Promise<RowLineage[] | 'absent'>;
   /** The newest PROV_RECORD_LINEAGE run id of a writer schema (the lineage epoch), or null. */
   latestRun(schema: string): Promise<string | null>;
   /** The columns of a raw source table (DESCRIBE TABLE). */
