@@ -237,6 +237,10 @@ Scaffold `<module>/dto/`, `<module>.controller.ts`, `<module>.service.ts`, and
   with dbmate, never by the app — see [analytics-db/README.md](analytics-db/README.md).
   dbmate reads its own `analytics-db/.env`, not the app's `.env`. `compose.yaml` starts the local
   analytics Redis and database (`docker compose up -d`); the app itself needs neither to run.
+- `analytics-writer/` is the Python process that stores the queued analytics events in that
+  database (its own image, not part of the Nest app) — see
+  [analytics-writer/README.md](analytics-writer/README.md). A change to `src/analytics/contract`
+  needs the matching change in its `contract.py`.
 
 ## Bootstrap & integrations
 

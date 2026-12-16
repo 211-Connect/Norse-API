@@ -112,7 +112,7 @@ ANALYTICS_V2_IT=true npx jest src/analytics/v2
 
 ## Python writer
 
-The writer (ISS-2923) has no copy of these DTOs. It validates with its own model; how it gets example payloads is not decided yet. It should check the `AnalyticsEventPayloadDto` fields and `event` first (an unknown event name or a broken payload goes to `analytics-events-dead`), then the event's own fields. A change here needs the matching change in the writer.
+The writer (`analytics-writer/`, ISS-2923) has no copy of these DTOs. It checks events with its own Pydantic model, `analytics-writer/src/analytics_writer/contract.py`, which mirrors them and adds the limits the database enforces. An unknown event name or a broken payload goes to `analytics-events-dead`. Its tests use the payloads of `FIXTURES` in `contract.spec.ts`, copied with `node scripts/export-fixtures.mjs` (from `analytics-writer/`). A change here needs the matching change in the writer's model and a new copy of the fixtures. See [analytics-writer/README.md](../analytics-writer/README.md).
 
 ## Norse
 
@@ -122,6 +122,6 @@ Norse (a separate repo) sends the cache-hit `search` event and, in M2, browser e
 
 1. A new event: a `<event>-event.dto.ts` class extending `AnalyticsEventPayloadDto`, with `event` pinned by `@Equals`. Add its name to `ANALYTICS_EVENT_NAMES`.
 2. Add a payload for each shape of the event to `FIXTURES` in `contract.spec.ts`.
-3. `npx jest src/analytics/contract`; update the Python writer and Norse.
+3. `npx jest src/analytics/contract`; update the Python writer (`contract.py`, `node scripts/export-fixtures.mjs`) and Norse.
 
 Changes that old events still pass (a new optional field, a new event, a new value in a closed list) keep `eventVersion`; deploy the writer before the producer starts sending them. A change that old events would fail (a renamed or removed field, a new required field, a narrower type) raises `eventVersion` (add the new number to `ANALYTICS_EVENT_VERSIONS`): keep the old version's class, pick the class by `eventVersion`, deploy the writer before the producer, and drop the old class once no queued or stored event uses it.
