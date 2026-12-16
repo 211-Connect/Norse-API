@@ -36,6 +36,10 @@ createServer(async (req, res) => {
       const pending = forward(req, body);
       answers.set(key, pending);
       pending.then(
+        (a) => console.log(`embedding ${answers.size}: ${a.status}`),
+        () => {},
+      );
+      pending.then(
         (answer) => answer.status >= 300 && answers.delete(key),
         () => answers.delete(key),
       );

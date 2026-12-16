@@ -21,27 +21,25 @@ export function stable(value, ignored = []) {
   );
 }
 
+const byId = (a, b) => String(a.id).localeCompare(String(b.id));
+
 export function summarize(body, ignored) {
   if (body?.search?.hits) {
-    const { total, hits } = body.search.hits;
-    const facets = Array.isArray(body.facets)
-      ? Object.fromEntries(
-          body.facets.map((f) => [
-            f.key,
-            f.values.map((v) => `${v.en}=${v.doc_count}`),
-          ]),
-        )
-      : stable(body.facets ?? null);
+    const { search, facets, ...rest } = body;
+    const { total, hits } = search.hits;
     return {
-      total: typeof total === 'number' ? total : total?.value,
+      total: stable(total, ignored),
       ids: hits.map((hit) => hit._id),
-      facets,
+      docs: stable(hits, ignored),
+      facets: stable(facets ?? null, ignored),
+      rest: stable(rest, ignored),
     };
   }
   if (Array.isArray(body?.pins)) {
+    const { pins, ...rest } = body;
     return {
-      total: body.total,
-      pins: body.pins.map((pin) => pin.id).sort(),
+      pins: stable([...pins].sort(byId), ignored),
+      rest: stable(rest, ignored),
     };
   }
   return { body: stable(body, ignored) };
@@ -95,7 +93,7 @@ export function varsFrom(body) {
   return Object.fromEntries(
     Object.entries({
       first_id: source.service_at_location_id,
-      original_id: source.original_id,
+      original_id: body?.originalId,
       org_id: source.organization?.id,
       facet_key: facet?.key,
       facet_value: facet?.values[0]?.en,
@@ -127,7 +125,7 @@ export function explain(expected, site, id, field) {
   return expected.find(
     (rule) =>
       !rule.ignore &&
-      (!rule.field || rule.field === field) &&
+      (rule.field === field || (!rule.field && field !== 'status')) &&
       applies(rule, site, id),
   )?.reason;
 }

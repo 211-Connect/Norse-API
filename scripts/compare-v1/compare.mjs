@@ -24,7 +24,7 @@ const { values: args } = parseArgs({
   },
 });
 
-if (!args.old || !args.new) {
+if (!args.old || !args.new || args.old === args.new) {
   console.error(
     'usage: node compare.mjs --old URL --new URL [--sites f] [--queries f] [--expected f] [--site id] [--out report.md]',
   );
@@ -37,6 +37,15 @@ const sites = load(args.sites, './sites.json').filter(
   (s) => !args.site || args.site.includes(s.name),
 );
 const queries = load(args.queries, './queries.json');
+const unknown = (args.site ?? []).filter(
+  (n) => !sites.some((s) => s.name === n),
+);
+if (unknown.length || !sites.length || !queries.length) {
+  console.error(
+    `nothing to run for: ${unknown.join(', ') || 'sites or queries'}`,
+  );
+  process.exit(2);
+}
 const expected = load(args.expected, './expected.json');
 
 async function call(base, site, query) {
@@ -91,6 +100,8 @@ for (const site of sites) {
   const skipped = [];
   let ran = 0;
   let empty = 0;
+  let searches = 0;
+  const sent = new Set();
   let faceted = 0;
   for (const template of expand(queries)) {
     const query = fill(without(template, site.drop), vars);
@@ -98,13 +109,23 @@ for (const site of sites) {
       skipped.push(`${template.id} (no value for a placeholder)`);
       continue;
     }
+    const request = JSON.stringify({
+      ...query,
+      id: undefined,
+      optional: undefined,
+    });
+    if (sent.has(request)) {
+      skipped.push(`${query.id} (same request as an earlier one)`);
+      continue;
+    }
+    sent.add(request);
     const [a, b] = [
       await call(args.old, site, query),
       await call(args.new, site, query),
     ];
     if (query.capture && ok(a)) Object.assign(vars, varsFrom(a.body));
     if (!ok(a) && !ok(b) && a.status === b.status) {
-      if (query.optional) {
+      if (query.optional?.includes(a.status)) {
         skipped.push(`${query.id} (both ${a.status})`);
         continue;
       }
@@ -114,7 +135,10 @@ for (const site of sites) {
     }
     ran++;
     if (a.body?.facets?.length) faceted++;
-    if (a.body?.search?.hits && !a.body.search.hits.hits.length) empty++;
+    if (a.body?.search?.hits) {
+      searches++;
+      if (!a.body.search.hits.hits.length) empty++;
+    }
     const ignored = ignoredKeys(expected, site.name, query.id);
     for (const diff of compare(a, b, ignored)) {
       const reason = explain(expected, site.name, query.id, diff.field);
@@ -126,6 +150,10 @@ for (const site of sites) {
         reason ? `intended: ${reason}` : 'UNEXPLAINED',
       ]);
     }
+  }
+  if (searches === empty) {
+    broken++;
+    rows.push(['(site)', 'no search returned a result', '', '', 'ERROR']);
   }
   const summary = `${site.name}: ${ran} compared, ${rows.length} differences or errors, ${skipped.length} skipped, ${empty} with no results, ${faceted} with facets`;
   console.log(summary);
@@ -142,7 +170,7 @@ for (const site of sites) {
   }
 }
 
-const code = unexplained ? 1 : broken || !sites.length ? 2 : 0;
+const code = unexplained ? 1 : broken ? 2 : 0;
 report.push(
   '',
   `Unexplained differences: ${unexplained}. Failed on both: ${broken}. Exit ${code}.`,

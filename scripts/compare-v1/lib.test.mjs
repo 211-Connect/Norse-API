@@ -46,3 +46,24 @@ test('an ignore rule hides one key and nothing else', () => {
   assert.deepEqual(compare(before, res({ name: 'a' }), ['_sync']), []);
   assert.equal(compare(before, res({ name: 'b' }), ['_sync']).length, 1);
 });
+
+test('a changed document or pin with the same ids is a difference', () => {
+  const doc = (name) => ({
+    status: 200,
+    body: {
+      search: { hits: { total: 1, hits: [{ _id: 'a', _source: { name } }] } },
+    },
+  });
+  assert.equal(compare(doc('x'), doc('y'))[0].field, 'docs');
+  const pin = (lat) => ({
+    status: 200,
+    body: { total: 1, pins: [{ id: 'a', lat }] },
+  });
+  assert.equal(compare(pin(1), pin(2))[0].field, 'pins');
+});
+
+test('a rule without a field never explains a status change', () => {
+  const rules = [{ query: '^food', reason: 'PR 1' }];
+  assert.equal(explain(rules, 'wa', 'food', 'status'), undefined);
+  assert.equal(explain(rules, 'wa', 'food', 'ids'), 'PR 1');
+});
