@@ -236,22 +236,23 @@ export class FixtureWarehouse implements LineageWarehouse {
   async rowLineage(
     schema: string,
     id: string,
-  ): Promise<RowLineage | null | 'absent'> {
+  ): Promise<RowLineage[] | 'absent'> {
     const fqn = `NORSE_ELT.${schema}.PROV_RECORD_LINEAGE`.toUpperCase();
     if (this.f.absentTables.has(fqn)) return 'absent';
     const t = this.f.tables[fqn];
-    if (!t) return null;
+    if (!t) return [];
     const rows = (t.rows as Json[])
       .filter((r) => r.HSDS_RECORD_ID === id)
       .sort((a, b) => String(b.CREATED_AT).localeCompare(String(a.CREATED_AT)));
-    const r = rows[0];
-    return r
-      ? {
-          sourceTableId: r.SOURCE_TABLE_ID,
-          sourceRecordId: r.SOURCE_RECORD_ID,
-          runId: r.DAGSTER_RUN_ID ?? null,
-        }
-      : null;
+    // The newest run's rows only, as the Snowflake read's QUALIFY keeps them.
+    const run = rows[0]?.DAGSTER_RUN_ID ?? null;
+    return rows
+      .filter((r) => (r.DAGSTER_RUN_ID ?? null) === run)
+      .map((r) => ({
+        sourceTableId: r.SOURCE_TABLE_ID,
+        sourceRecordId: r.SOURCE_RECORD_ID,
+        runId: r.DAGSTER_RUN_ID ?? null,
+      }));
   }
 
   async latestRun(schema: string) {

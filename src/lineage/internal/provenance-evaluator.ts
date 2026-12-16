@@ -99,7 +99,7 @@ export async function evaluateCell(
   );
   if (!row) {
     const lineage = await sources.warehouse.rowLineage(schema, recordId);
-    return lineage && lineage !== 'absent'
+    return lineage !== 'absent' && lineage.length > 0
       ? result(
           'stale_row_lineage',
           `${schema}.${target.recordTable} has no row ${recordId}`,
@@ -119,19 +119,20 @@ export async function evaluateCell(
     );
   }
 
-  // 6. Row lineage.
-  const rowLineage = await sources.warehouse.rowLineage(schema, recordId);
-  if (rowLineage === 'absent') {
+  // 6. Row lineage: the source rows of the record's newest run (all share its run id).
+  const rowLineages = await sources.warehouse.rowLineage(schema, recordId);
+  if (rowLineages === 'absent') {
     return result(
       'no_row_lineage',
       `${schema} has no PROV_RECORD_LINEAGE table`,
     );
   }
-  if (!rowLineage)
+  if (rowLineages.length === 0)
     return result(
       'no_row_lineage',
       `${schema}.PROV_RECORD_LINEAGE: ${recordId}`,
     );
+  const rowLineage = rowLineages[0];
   const epoch = rowLineage.runId;
 
   const lineage = await target.lineage();
@@ -153,15 +154,78 @@ export async function evaluateCell(
     );
   }
 
-  return matchCandidates(
+  return matchAcrossRows(
     cell,
     schema,
     target,
     lineage,
-    rowLineage,
+    rowLineages,
     sources,
     result,
   );
+}
+
+/**
+ * The cell against each source row its column lineage reaches (ISS-3064). A record built from
+ * several source rows, such as a Whatcom service from its Airtable Resource and its Service,
+ * answers each field from the row whose table that field's lineage names. Rows are tried in the
+ * order the lineage first names their tables, which is COALESCE order, and the first row with a
+ * matching column answers. With no match anywhere, the first row's refusal stands. A record
+ * with one row, or whose rows the lineage does not name, is answered from its newest row as
+ * before.
+ */
+async function matchAcrossRows(
+  cell: ProvenanceCell,
+  schema: string,
+  target: Target,
+  lineage: ColumnLineage,
+  rows: RowLineage[],
+  sources: EvaluatorSources,
+  result: (
+    reason: RefusalReason,
+    detail: string,
+    more?: Partial<Pick<CellResult, 'epoch' | 'explanation'>>,
+  ) => CellResult,
+): Promise<CellResult> {
+  const firstNamed = (row: RowLineage) =>
+    lineage.inputFields.findIndex(
+      (f) =>
+        !isWholeTable(f) &&
+        !!f.name &&
+        tableName(f.name) === tableName(row.sourceTableId),
+    );
+  const reached = rows
+    .filter((row) => firstNamed(row) >= 0)
+    .sort((a, b) => firstNamed(a) - firstNamed(b));
+  if (reached.length <= 1) {
+    return matchCandidates(
+      cell,
+      schema,
+      target,
+      lineage,
+      reached[0] ?? rows[0],
+      sources,
+      result,
+    );
+  }
+  let first: CellResult | null = null;
+  for (const row of reached) {
+    const answer = await matchCandidates(
+      cell,
+      schema,
+      target,
+      lineage,
+      row,
+      sources,
+      result,
+    );
+    // A matched column decides, eligible or (for a transformed column) refused.
+    if (answer.eligibility.eligible || answer.explanation?.matchedColumn) {
+      return answer;
+    }
+    first ??= answer;
+  }
+  return first!;
 }
 
 async function translate(

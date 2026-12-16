@@ -14,6 +14,11 @@ describe('lineage SQL', () => {
     expect(LineageSql.rowLineage('WA211_V2')).toContain(
       'FROM NORSE_ELT.WA211_V2.PROV_RECORD_LINEAGE WHERE HSDS_RECORD_ID = ?',
     );
+    // Every source row of the record's newest run, not just the newest row (ISS-3064).
+    expect(LineageSql.rowLineage('WA211_V2')).toContain(
+      'QUALIFY EQUAL_NULL(DAGSTER_RUN_ID, FIRST_VALUE(DAGSTER_RUN_ID) OVER (ORDER BY CREATED_AT DESC))',
+    );
+    expect(LineageSql.rowLineage('WA211_V2')).not.toContain('LIMIT 1');
     expect(
       LineageSql.translationRow('X', 'service_translations', 'service_id'),
     ).toBe(

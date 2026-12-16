@@ -52,6 +52,12 @@ export function typedRow(
   return out;
 }
 
+/**
+ * The most source rows one record's run can name. A Whatcom service names two (its Airtable
+ * Resource and Service); the cap only keeps a malformed lineage table from returning thousands.
+ */
+const MAX_SOURCE_ROWS = 20;
+
 /** Snowflake's "does not exist or not authorized" (SQL compilation error 002003). */
 const NOT_VISIBLE = /does not exist or not authorized/i;
 
@@ -67,7 +73,8 @@ export const LineageSql = {
   translationRow: (schema: string, table: string, parentColumn: string) =>
     `SELECT * FROM ${fqn('NORSE_STAGING', schema, table)} WHERE ${identifier(parentColumn)} = ? AND LOCALE = ? LIMIT 1`,
   rowLineage: (schema: string) =>
-    `SELECT SOURCE_TABLE_ID, SOURCE_RECORD_ID, DAGSTER_RUN_ID FROM ${fqn('NORSE_ELT', schema, 'PROV_RECORD_LINEAGE')} WHERE HSDS_RECORD_ID = ? ORDER BY CREATED_AT DESC LIMIT 1`,
+    // Every row of the record's newest run: a record built from several source rows has one each.
+    `SELECT SOURCE_TABLE_ID, SOURCE_RECORD_ID, DAGSTER_RUN_ID FROM ${fqn('NORSE_ELT', schema, 'PROV_RECORD_LINEAGE')} WHERE HSDS_RECORD_ID = ? QUALIFY EQUAL_NULL(DAGSTER_RUN_ID, FIRST_VALUE(DAGSTER_RUN_ID) OVER (ORDER BY CREATED_AT DESC)) ORDER BY CREATED_AT DESC LIMIT ${MAX_SOURCE_ROWS}`,
   latestRun: (schema: string) =>
     `SELECT DAGSTER_RUN_ID FROM ${fqn('NORSE_ELT', schema, 'PROV_RECORD_LINEAGE')} ORDER BY CREATED_AT DESC LIMIT 1`,
   eltSchemaVisible: () =>
@@ -279,7 +286,7 @@ export class SnowflakeLineageWarehouse
   async rowLineage(
     schema: string,
     hsdsRecordId: string,
-  ): Promise<RowLineage | null | 'absent'> {
+  ): Promise<RowLineage[] | 'absent'> {
     let r: Result;
     try {
       r = await this.raw(LineageSql.rowLineage(schema), [hsdsRecordId]);
@@ -295,13 +302,11 @@ export class SnowflakeLineageWarehouse
       if (Number(visible.rows[0]?.N ?? 0) > 0) return 'absent';
       throw this.unavailable(error);
     }
-    const row = r.rows[0];
-    if (!row) return null;
-    return {
+    return r.rows.map((row) => ({
       sourceTableId: String(row.SOURCE_TABLE_ID),
       sourceRecordId: String(row.SOURCE_RECORD_ID),
       runId: row.DAGSTER_RUN_ID == null ? null : String(row.DAGSTER_RUN_ID),
-    };
+    }));
   }
 
   async latestRun(schema: string): Promise<string | null> {
