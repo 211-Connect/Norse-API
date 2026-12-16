@@ -57,6 +57,9 @@ export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];
 /** Ids that are not UUIDs: sessionId, consumerId, serviceAtLocationId, result ids. */
 export const ID_MAX_LENGTH = 128;
 export const NEED_CODE_MAX_LENGTH = 64;
+
+/** At most this many needs in one list of a search event (the writer and the database rely on it). */
+export const NEEDS_MAX = 50;
 /** Norse cuts utm_source to 100 characters before encoding it. */
 export const UTM_SOURCE_MAX_LENGTH = 100;
 /** Longest DNS name. */

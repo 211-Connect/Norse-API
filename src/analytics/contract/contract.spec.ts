@@ -576,6 +576,26 @@ describe('analytics event contract (class-validator)', () => {
       expect(isValid(API, { ...v2(), utmSource: 'u'.repeat(100) })).toBe(true);
     });
 
+    it('more needs than NEEDS_MAX in a list', () => {
+      const need = v2().needs[0];
+      expect(isValid(API, { ...v2(), needs: Array(51).fill(need) })).toBe(
+        false,
+      );
+      expect(isValid(API, { ...v2(), needs: Array(50).fill(need) })).toBe(true);
+      const request = v2().request as Record<string, unknown>;
+      expect(
+        isValid(API, {
+          ...v2(),
+          request: { ...request, passedNeeds: Array(51).fill('N-FOD') },
+        }),
+      ).toBe(false);
+    });
+
+    it('a query longer than the search request allows', () => {
+      expect(isValid(API, { ...v2(), query: 'q'.repeat(501) })).toBe(false);
+      expect(isValid(API, { ...v2(), query: 'q'.repeat(500) })).toBe(true);
+    });
+
     it('surface api on a cache-hit search', () => {
       expect(isValid(CACHE, { ...cache(), surface: 'api' })).toBe(false);
       expect(isValid(CACHE, { ...cache(), surface: 'widget' })).toBe(true);
