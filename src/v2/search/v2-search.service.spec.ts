@@ -4316,19 +4316,45 @@ describe('V2SearchService typed town (G6)', () => {
       }
     });
 
-    it.each(['in Spokane', 'ok Spokane'])(
-      'keeps the whole text when only the town carries meaning: %p',
+    it.each(['Spokane', 'in Spokane', 'ok Spokane', 'spokane, WA'])(
+      'lists the area like an empty query when the text holds only the place: %p',
       async (text) => {
-        const { service, searchHybrid } = build({
+        const { service, searchHybrid, searchPins, classify } = build({
           typedTown: typed(apply),
           getSummaries: jest.fn().mockResolvedValue([spokane]),
+          search: jest.fn().mockResolvedValue({
+            ...hybridResponse(),
+            judges: { keyword_top: 0, vector_top: 0 },
+          }),
         });
-        await service.search({ headers, query: dto({ query: text }) });
-        expect(searchHybrid.mock.calls[0][0].query.query).toBe(
-          text.toLowerCase(),
-        );
+        const query = dto({ query: text });
+        const res = await service.search({ headers, query });
+        await service.pins({ headers, query });
+        for (const [arg] of [
+          searchHybrid.mock.calls[0],
+          searchPins.mock.calls[0],
+        ]) {
+          expect(arg.query.query).toBe('');
+          expect(arg.query.relevance_cutoff).toBe('off');
+          expect(arg.query.region).toEqual(['place:5367000']);
+          expect(arg.nameWords).toBeUndefined();
+          expect(arg.needScores ?? []).toEqual([]);
+        }
+        expect(classify).toHaveBeenCalledTimes(2);
+        expect(res.weak_match).toBe(false);
+        expect(res.intent.query).toBe(text);
+        expect(res.location_used).toMatchObject({ source: 'query' });
       },
     );
+
+    it('keeps the text when a number stands next to the place', async () => {
+      const { service, searchHybrid } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.search({ headers, query: dto({ query: '211 Spokane' }) });
+      expect(searchHybrid.mock.calls[0][0].query.query).not.toBe('');
+    });
 
     it('keeps an organization named after its town in the text when the town is only offered', async () => {
       const { service, searchHybrid } = build({

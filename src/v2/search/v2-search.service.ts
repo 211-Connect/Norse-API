@@ -530,6 +530,20 @@ function withTown(
   };
 }
 
+/** The typed place applied and the text holds nothing else: the area is listed like an empty query. */
+function isPlaceOnly(
+  text: string,
+  resolution: TownOutcome | undefined,
+  lang: string,
+): boolean {
+  if (resolution?.kind !== 'apply') return false;
+  const rest = withoutTownText(
+    text,
+    resolution.matched_text,
+    resolution.region.state,
+  );
+  return contentWords(rest, lang).every((word) => FILLER_WORDS.has(word));
+}
 function rankingText(
   text: string,
   resolution: TownOutcome | undefined,
@@ -837,11 +851,13 @@ export class V2SearchService {
           decided.rulesRequest,
         )
       : await townPending;
-    const ranked = rankingText(
-      searched,
-      resolution,
-      headers['accept-language'] || 'en',
-    );
+    const lang = headers['accept-language'] || 'en';
+    const placeOnly = isPlaceOnly(text, resolution, lang);
+    if (placeOnly) {
+      needScores = undefined;
+      urgencyBoost = undefined;
+    }
+    const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
     const orgWords = this.orgWordsOf(ranked, headers);
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
@@ -869,7 +885,7 @@ export class V2SearchService {
           ...v1Fields,
           ...(ranked !== text && { query: ranked }),
           query_type: 'hybrid',
-          ...(text.trim().length === 0 && { relevance_cutoff: 'off' }),
+          ...(ranked.trim().length === 0 && { relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
         fusedCutoff: tenantCutoffWindow(searchConfig),
@@ -1168,7 +1184,7 @@ export class V2SearchService {
           ...(hasText && { query: modelText(ranked) }),
           query_type: 'hybrid',
           // A browse has nothing to trim, so it stays off.
-          ...(!hasText && { relevance_cutoff: 'off' }),
+          ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2' as const,
         fusedCutoff: cutoffWindow,
@@ -1209,10 +1225,28 @@ export class V2SearchService {
     const searchConfig = await withSpan('v2.tenant_config', () =>
       this.tenantConfig.getSearchConfig(headers['x-tenant-id']),
     );
-    const { decided, searched } = await this.classifyCorrected(
+    const classifiedText = await this.classifyCorrected(
       { headers, dto, text, searchConfig, townQuick: townRun.quick },
       this.spellingFor(dto, headers, earlyStart),
     );
+
+    // An area search (`region`, PR #313): an unknown Region is a 400 before
+    // the search runs. The tenant config read above gives the defaults.
+    const resolution = safeForEmergency(
+      await townPending,
+      classifiedText.decided.decision,
+      classifiedText.decided.rulesRequest,
+    );
+    const placeOnly = isPlaceOnly(text, resolution, lang);
+    const searched = placeOnly ? text : classifiedText.searched;
+    const decided = placeOnly
+      ? await this.classifyAndDecide({
+          headers,
+          dto,
+          text: '',
+          searchConfig,
+        })
+      : classifiedText.decided;
     const {
       signals,
       rulesRequest,
@@ -1233,20 +1267,13 @@ export class V2SearchService {
     const countUrgent =
       dto.clarify !== 'never' && rules.wantsUrgencyCount(decision);
 
-    // An area search (`region`, PR #313): an unknown Region is a 400 before
-    // the search runs. The tenant config read above gives the defaults.
-    const resolution = safeForEmergency(
-      await townPending,
-      decision,
-      rulesRequest,
-    );
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';
     const restart = townApplied || corrected;
     const retrievalOptions = restart
       ? retrievalOptionsFor(
           searchQuery,
-          rankingText(searched, resolution, lang),
+          placeOnly ? '' : rankingText(searched, resolution, lang),
         )
       : requestOptions;
     const early = restart ? undefined : earlyStart;
@@ -1497,7 +1524,7 @@ export class V2SearchService {
     // No text (browse): no match; finalize reads it as `spread`.
     // A pick after a weak match: the picks lead, so the page says nothing about the text.
     const weakPick = weak && callerNeeds.length > 0;
-    if (hasText && !weakPick) {
+    if (hasText && !placeOnly && !weakPick) {
       match = matchOf({
         words: rulesRequest.content_words ?? [],
         texts: topPage ? topTexts(response) : [],
