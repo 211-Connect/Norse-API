@@ -35,7 +35,7 @@ export class AnalyticsEventPayloadDto {
   @ApiProperty({
     format: 'uuid',
     description:
-      'UUIDv7, unique per event and the same on every retry, so the writer stores it once (ON CONFLICT event_id). Norse-API uses the requestId; a Norse cache hit uses its new searchId; the browser makes a new one.',
+      'UUIDv7, unique per event and the same on every retry, so the writer stores it once (primary key event_id, ts). Norse-API uses the requestId; a Norse cache hit uses its new searchId; the browser makes a new one.',
   })
   @IsUUID('7')
   eventId: string;

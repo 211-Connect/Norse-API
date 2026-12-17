@@ -48,7 +48,7 @@ describe('analytics V2 connections, servers down', () => {
 });
 
 /**
- * Against the local `analytics-redis` from Norse/compose.yaml:
+ * Against the local `analytics-redis` from compose.yaml (`docker compose up -d`):
  *   ANALYTICS_V2_IT=true npx jest src/analytics/v2
  * The URL defaults to the compose value; override with ANALYTICS_REDIS_URL.
  */
