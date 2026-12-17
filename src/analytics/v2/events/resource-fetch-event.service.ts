@@ -44,11 +44,8 @@ export class ResourceFetchEventService {
       }
       const event = this.build(req, serviceAtLocationId, outcome);
       afterResponse(req, () => {
-        if (logAnalyticsEvent(this.logger, ResourceFetchEventDto, event)) {
-          this.queue.enqueue(event);
-        } else {
-          this.queue.rejectInvalid();
-        }
+        logAnalyticsEvent(this.logger, event);
+        this.queue.enqueueIfValid(event, ResourceFetchEventDto);
       });
     } catch (error) {
       this.logger.warn(

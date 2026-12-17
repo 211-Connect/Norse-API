@@ -1,3 +1,6 @@
+import { ConfigService } from '@nestjs/config';
+import { MetricsService } from '../../../metrics/metrics.service';
+import { AnalyticsRedisService } from '../analytics-redis.service';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { EventEmitter } from 'events';
 import { Logger } from '@nestjs/common';
@@ -100,13 +103,15 @@ function loggedEvents(debug: jest.SpyInstance): Record<string, any>[] {
     .map((message) => JSON.parse(message.slice('[analytics-event] '.length)));
 }
 
-const queued = (queue: { enqueue: jest.Mock }) =>
-  queue.enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
+const queued = (enqueue: jest.SpyInstance) =>
+  enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
 
 describe('SearchEventService', () => {
   let places: { place: jest.Mock; userPlace: jest.Mock };
   let service: SearchEventService;
-  let queue: { enqueue: jest.Mock; rejectInvalid: jest.Mock };
+  let queue: AnalyticsEventQueue;
+  let enqueue: jest.SpyInstance;
+  let metrics: { recordAnalyticsEvents: jest.Mock };
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
@@ -115,10 +120,17 @@ describe('SearchEventService', () => {
       place: jest.fn().mockResolvedValue(null),
       userPlace: jest.fn().mockResolvedValue(null),
     };
-    queue = { enqueue: jest.fn(), rejectInvalid: jest.fn() };
+    // The real queue checks the contract; only sending to Redis is replaced.
+    metrics = { recordAnalyticsEvents: jest.fn() };
+    queue = new AnalyticsEventQueue(
+      new ConfigService({ analytics: { v2Enabled: true } }),
+      { client: null } as unknown as AnalyticsRedisService,
+      metrics as unknown as MetricsService,
+    );
+    enqueue = jest.spyOn(queue, 'enqueue').mockImplementation();
     service = new SearchEventService(
       places as unknown as SearchPlaceService,
-      queue as unknown as AnalyticsEventQueue,
+      queue,
     );
     debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
@@ -424,14 +436,14 @@ describe('SearchEventService', () => {
     service.recordV1(req, v1());
     await flush();
     expect(loggedEvents(debug)).toHaveLength(0);
-    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
 
     finish();
     await flush();
 
     const events = loggedEvents(debug);
     expect(events).toHaveLength(1);
-    expect(queued(queue)).toEqual(events);
+    expect(queued(enqueue)).toEqual(events);
     expect(events[0]).toMatchObject({
       event: 'search',
       eventId: REQUEST_ID,
@@ -466,8 +478,8 @@ describe('SearchEventService', () => {
         'search breaks the contract, not queued: tenantId',
       ),
     );
-    expect(queue.enqueue).not.toHaveBeenCalled();
-    expect(queue.rejectInvalid).toHaveBeenCalledTimes(1);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(metrics.recordAnalyticsEvents).toHaveBeenCalledWith('invalid', 1);
   });
 
   it('without x-user-coords no userPlace is looked up', async () => {

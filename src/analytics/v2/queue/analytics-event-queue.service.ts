@@ -9,6 +9,7 @@ import {
 import type { RedisClientType } from 'redis';
 
 import { MetricsService } from '../../../metrics/metrics.service';
+import { contractErrors } from '../../contract/contract-errors';
 import { analyticsConfig } from '../analytics.config';
 import { AnalyticsRedisService } from '../analytics-redis.service';
 
@@ -52,9 +53,31 @@ export class AnalyticsEventQueue implements OnModuleDestroy {
     }
   }
 
-  /** Counts an event that broke its contract and was not queued. */
-  rejectInvalid(): void {
-    if (this.enabled) this.metrics.recordAnalyticsEvents('invalid', 1);
+  /**
+   * Queues `event` only if it passes its contract class `dto`: the writer does not check the
+   * contract. One that breaks it is logged with the failing fields and counted as invalid.
+   * Returns whether it was queued. Never throws.
+   */
+  enqueueIfValid(
+    event: Record<string, unknown>,
+    dto: new () => object,
+  ): boolean {
+    if (!this.enabled) return false;
+    let errors: string[];
+    try {
+      errors = contractErrors(dto, event);
+    } catch (error) {
+      errors = [`could not be checked: ${String(error)}`];
+    }
+    if (errors.length > 0) {
+      this.metrics.recordAnalyticsEvents('invalid', 1);
+      this.logger.warn(
+        `[analytics-event] ${String(event.event)} breaks the contract, not queued: ${errors.join('; ')}`,
+      );
+      return false;
+    }
+    this.enqueue(event);
+    return true;
   }
 
   async flush(): Promise<void> {

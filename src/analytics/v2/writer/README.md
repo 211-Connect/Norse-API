@@ -9,7 +9,7 @@ Norse-API but loading none of its Nest modules; the API does not run it. Ticket:
 A job is one batch, `{"events": [...]}`, of up to 50 events.
 
 1. Picks each event's table by `event` and, on a search, `servedFrom`. It does not check the
-   contract: Norse-API queues only events that pass it (`logAnalyticsEvent`, the ingest
+   contract: Norse-API queues only events that pass it (`AnalyticsEventQueue.enqueueIfValid`, the ingest
    endpoint), and the database's types, NOT NULL and CHECK constraints refuse what still breaks
    it. Unknown fields are ignored, so a producer with a newer contract loses nothing. An event
    without a known `event` or `servedFrom` goes to `analytics-events-dead`.
