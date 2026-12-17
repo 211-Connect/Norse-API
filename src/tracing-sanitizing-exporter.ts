@@ -58,10 +58,11 @@ const ALLOWED_ATTRIBUTES = [
   'hybrid.cutoff',
   'hybrid.need_counts',
   // Bounded values only (no user text): `hybrid.embed_winner` is local, remote
-  // or none; `v2.match` is concentrated, spread or none; `v2.match.name` is
+  // or none; `hybrid.embed_fallback` is busy or error; `v2.match` is concentrated, spread or none; `v2.match.name` is
   // skipped, failed, named, none or veto_generic/veto_topic; `v2.urgency_boost`
   // is none or U-1 to U-4. The searched name is never written to these.
   'hybrid.embed_winner',
+  'hybrid.embed_fallback',
   'v2.match',
   'v2.match.name',
   'v2.urgency_boost',
