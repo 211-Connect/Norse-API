@@ -101,6 +101,14 @@ export interface AreaFilter {
    * the search's identity, like `reach`.
    */
   outlines?: (ReachGeometry | null)[];
+  /**
+   * Each Region's core (its outline pulled in by 750 m), in `regionIds`
+   * order, for the "Area only" service-area test; `null` when it could not be
+   * built (that Region's test then uses its full outline). Absent: every
+   * Region uses its full outline. Not part of the search's identity, like
+   * `reach`. See docs/area-search.md.
+   */
+  cores?: (ReachGeometry | null)[];
 }
 
 /** A Region grown by some miles: GeoJSON Polygon or MultiPolygon. */

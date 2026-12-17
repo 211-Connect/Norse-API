@@ -125,6 +125,50 @@ describe('SearchUtilsService.buildRegionFilter (area search)', () => {
   });
 });
 
+describe('SearchUtilsService.buildRegionFilter with Region cores (ISS-2954)', () => {
+  const coreA = { type: 'Polygon', coordinates: [[[3, 3]]] };
+  const servingCore = (core: unknown) => inline('service_area', core);
+
+  it('a service area must reach the core; locations keep the outline', () => {
+    expect(
+      SearchUtilsService.buildRegionFilter(area({ cores: [coreA] })),
+    ).toEqual({
+      bool: {
+        should: [located('county:53033'), servingCore(coreA)],
+        minimum_should_match: 1,
+      },
+    });
+  });
+
+  it('a Region without a core keeps the full outline test', () => {
+    const filter = SearchUtilsService.buildRegionFilter(
+      area({ regionIds: ['county:53033', 'zip:98948'], cores: [coreA, null] }),
+    );
+    expect(filter.bool?.should).toEqual([
+      located('county:53033'),
+      located('zip:98948'),
+      servingCore(coreA),
+      serving('zip:98948'),
+    ]);
+  });
+
+  it('the radius still grows the full outline', () => {
+    const filter = SearchUtilsService.buildRegionFilter(
+      area({
+        distance: 5,
+        radiusMatch: 'serving',
+        reach: [grownA],
+        cores: [coreA],
+      }),
+    );
+    expect(filter.bool?.should).toEqual([
+      located('county:53033'),
+      servingCore(coreA),
+      inline('service_area', grownA),
+    ]);
+  });
+});
+
 describe('SearchUtilsService.buildFilters with an area', () => {
   it('replaces the coords, radius and geo_type rules', () => {
     const filters = SearchUtilsService.buildFilters(

@@ -1,5 +1,11 @@
 import type { Polygon, Position } from 'geojson';
-import { REACH_MAX_POINTS, countPoints, reachGeometry } from './region-reach';
+import {
+  CORE_MAX_POINTS,
+  REACH_MAX_POINTS,
+  coreGeometry,
+  countPoints,
+  reachGeometry,
+} from './region-reach';
 
 // A 0.2° × 0.2° square around Toppenish, WA (lat ≈ 46.4).
 const LAT = 46.4;
@@ -106,5 +112,119 @@ describe('reachGeometry', () => {
     ring.push(ring[0]);
     const grown = reachGeometry({ type: 'Polygon', coordinates: [ring] }, 5)!;
     expect(countPoints(grown)).toBeLessThanOrEqual(REACH_MAX_POINTS);
+  });
+});
+
+describe('coreGeometry (ISS-2954)', () => {
+  const KM_PER_DEG_LAT = 111.2;
+  const kmPerDegLon = (lat: number) =>
+    KM_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180);
+  /** A point `km` in from the square's west edge, at its middle. */
+  const inFromWest = (sq: Polygon, km: number): Position => {
+    const [[west, south], , [, north]] = sq.coordinates[0];
+    const lat = (south + north) / 2;
+    return [west + km / kmPerDegLon(lat), lat];
+  };
+  const box = (lon: number, lat: number, half: number): Polygon => ({
+    type: 'Polygon',
+    coordinates: [
+      [
+        [lon - half, lat - half],
+        [lon + half, lat - half],
+        [lon + half, lat + half],
+        [lon - half, lat + half],
+        [lon - half, lat - half],
+      ],
+    ],
+  });
+
+  it('is null for a geometry that is not an outline', () => {
+    expect(coreGeometry({ type: 'Point', coordinates: [0, 0] })).toBeNull();
+    expect(coreGeometry(undefined)).toBeNull();
+  });
+
+  it('pulls a county-sized Region in by 750 m', () => {
+    // `square`: about 15 × 22 km.
+    const core = coreGeometry(square)!;
+    expect(inside(inFromWest(square, 0.7), core)).toBe(false);
+    expect(inside(inFromWest(square, 0.8), core)).toBe(true);
+    expect(inside([LON, LAT], core)).toBe(true);
+  });
+
+  it('pulls a ZIP-sized Region in by the same 750 m', () => {
+    const zip = box(LON, LAT, 0.03); // about 4.6 × 6.7 km
+    const core = coreGeometry(zip)!;
+    expect(inside(inFromWest(zip, 0.7), core)).toBe(false);
+    expect(inside(inFromWest(zip, 0.8), core)).toBe(true);
+  });
+
+  it('keeps a downtown ZIP narrower than 1.5 km whole', () => {
+    const zip = box(LON, LAT, 0.006); // about 0.9 × 1.3 km
+    expect(coreGeometry(zip)).toEqual(zip);
+  });
+
+  it('keeps a part too narrow to survive whole', () => {
+    const strip: Polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [LON, LAT],
+          [LON + 0.1, LAT],
+          [LON + 0.1, LAT + 0.003],
+          [LON, LAT + 0.003],
+          [LON, LAT],
+        ],
+      ],
+    };
+    const core = coreGeometry(strip)!;
+    expect(inside([LON + 0.05, LAT + 0.0015], core)).toBe(true);
+  });
+
+  it('shrinks each part of a MultiPolygon on its own; a vanishing island stays whole', () => {
+    const island = box(LON + 0.5, LAT, 0.001); // about 150 m across
+    const core = coreGeometry({
+      type: 'MultiPolygon',
+      coordinates: [
+        square.coordinates,
+        box(LON + 0.3, LAT, 0.03).coordinates,
+        island.coordinates,
+      ],
+    })!;
+    expect(core.type).toBe('MultiPolygon');
+    expect(core.coordinates).toHaveLength(3);
+    expect(inside(inFromWest(square, 0.7), core)).toBe(false);
+    expect(inside(inFromWest(box(LON + 0.3, LAT, 0.03), 0.7), core)).toBe(
+      false,
+    );
+    expect(inside(inFromWest(box(LON + 0.3, LAT, 0.03), 0.8), core)).toBe(true);
+    expect(inside([LON + 0.5, LAT], core)).toBe(true);
+  });
+
+  it('grows holes by the same inset', () => {
+    const hole = box(LON, LAT, 0.02).coordinates[0].slice().reverse();
+    const withHole: Polygon = {
+      type: 'Polygon',
+      coordinates: [square.coordinates[0], hole],
+    };
+    const core = coreGeometry(withHole)!;
+    // 0.5 km outside the hole's west edge: in the Region, not in its core.
+    const holeWest = LON - 0.02;
+    expect(inside([holeWest - 0.5 / kmPerDegLon(LAT), LAT], withHole)).toBe(
+      true,
+    );
+    expect(inside([holeWest - 0.5 / kmPerDegLon(LAT), LAT], core)).toBe(false);
+    expect(inside([holeWest - 1.5 / kmPerDegLon(LAT), LAT], core)).toBe(true);
+  });
+
+  it('keeps a detailed outline under the point cap', () => {
+    const ring: Position[] = [];
+    for (let i = 0; i < 20000; i++) {
+      const a = (i / 20000) * 2 * Math.PI;
+      const r = 0.5 + (i % 2 ? 0.0004 : 0);
+      ring.push([LON + r * Math.cos(a), LAT + r * Math.sin(a)]);
+    }
+    ring.push(ring[0]);
+    const core = coreGeometry({ type: 'Polygon', coordinates: [ring] })!;
+    expect(countPoints(core)).toBeLessThanOrEqual(CORE_MAX_POINTS);
   });
 });

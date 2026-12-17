@@ -173,4 +173,53 @@ describe('RegionReachService', () => {
       await runTrackingDegraded(() => missing.service.outline('zip:00013')),
     ).toEqual({ result: null, degraded: false });
   });
+
+  describe('core (ISS-2954)', () => {
+    it('builds once, then serves from memory and stores it in Redis', async () => {
+      const { service, get, cache } = build();
+      const [a, b] = await Promise.all([
+        service.core('county:90001'),
+        service.core('county:90001'),
+      ]);
+      const c = await service.core('county:90001');
+      expect(a?.type).toBe('Polygon');
+      expect(b).toBe(a);
+      expect(c).toBe(a);
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(cache.set).toHaveBeenCalledWith(
+        'region_core:v1:750:county:90001',
+        a,
+        expect.any(Number),
+      );
+    });
+
+    it('reads a core built by another instance from Redis', async () => {
+      const stored = { ...outline };
+      const { service, get, cache } = build({ stored });
+      expect(await service.core('county:90002')).toBe(stored);
+      expect(cache.get).toHaveBeenCalledWith('region_core:v1:750:county:90002');
+      expect(get).not.toHaveBeenCalled();
+    });
+
+    it('a Region that cannot be loaded gives null, never throws, and is retried', async () => {
+      const get = jest.fn(async () => {
+        throw new Error('es down');
+      });
+      const { service } = build({ get });
+      expect(await service.core('county:90003')).toBeNull();
+      expect(await service.core('county:90003')).toBeNull();
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+
+    it('a Region without an outline is remembered as null', async () => {
+      const get = jest.fn(
+        async (id: string) => ({ id, geometry: null }) as any,
+      );
+      const { service, cache } = build({ get });
+      expect(await service.core('county:90004')).toBeNull();
+      expect(await service.core('county:90004')).toBeNull();
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(cache.set).not.toHaveBeenCalled();
+    });
+  });
 });
