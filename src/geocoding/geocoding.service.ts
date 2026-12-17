@@ -60,8 +60,8 @@ export class GeocodingService {
       query.proximity && providerKey === GeocodingProvider.MAPBOX
         ? query.proximity.map((n) => n.toFixed(3)).join(',')
         : '';
-    // v2: Mapbox hits carry `region_id` (docs/area-search.md).
-    const cacheKey = `geocode:forward:v2:${providerKey}:${address}:${locale}:${limit}:${types}:${proximity}`;
+    // v3: a failed Region lookup is never cached; v2 entries may hold one.
+    const cacheKey = `geocode:forward:v3:${providerKey}:${address}:${locale}:${limit}:${types}:${proximity}`;
 
     const cachedResult =
       await this.cacheManager.get<ForwardGeocodeResponseDto[]>(cacheKey);
@@ -73,10 +73,12 @@ export class GeocodingService {
       const results = await this.getProvider(query.provider).forwardGeocode(
         query,
       );
-      if (providerKey === GeocodingProvider.MAPBOX) {
-        await this.attachRegions(results);
+      const regionLookupFailed =
+        providerKey === GeocodingProvider.MAPBOX &&
+        (await this.attachRegions(results));
+      if (!regionLookupFailed) {
+        await this.cacheManager.set(cacheKey, results, this.cacheTTL);
       }
-      await this.cacheManager.set(cacheKey, results, this.cacheTTL);
       return results;
     } catch (error) {
       this.logger.error(
@@ -96,16 +98,19 @@ export class GeocodingService {
 
   /**
    * Adds the id of the Region each hit is an area of (null for points). A
-   * failed lookup leaves the hit a point rather than failing the geocode.
+   * failed lookup leaves the hit a point rather than failing the geocode, and
+   * is reported so the caller does not cache the degraded reply.
    */
   private async attachRegions(
     results: ForwardGeocodeResponseDto[],
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let failed = false;
     await Promise.all(
       results.map(async (result) => {
         const region = await this.regionService
           .regionOf(result)
           .catch((error) => {
+            failed = true;
             this.logger.warn(
               `Region lookup failed for "${result.address}": ${error?.message}`,
             );
@@ -114,6 +119,7 @@ export class GeocodingService {
         result.region_id = region?.id ?? null;
       }),
     );
+    return failed;
   }
 
   /**

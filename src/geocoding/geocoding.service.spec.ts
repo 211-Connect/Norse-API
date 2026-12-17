@@ -194,6 +194,53 @@ describe('GeocodingService.forwardGeocode region_id (area search)', () => {
     expect(result.region_id).toBeNull();
   });
 
+  it('does not cache a reply when a Region lookup failed', async () => {
+    mapbox.forwardGeocode.mockResolvedValue([hit(['place'])]);
+    regionService.regionOf.mockRejectedValue(new Error('es down'));
+
+    await service.forwardGeocode(dto({ address: 'Seattle' }));
+    await service.forwardGeocode(dto({ address: 'Seattle' }));
+
+    expect(regionService.regionOf).toHaveBeenCalledTimes(2);
+    expect(cache.set).not.toHaveBeenCalled();
+  });
+
+  it('still caches a null region that came without an error', async () => {
+    mapbox.forwardGeocode.mockResolvedValue([hit(['address'])]);
+    regionService.regionOf.mockResolvedValue(null);
+
+    await service.forwardGeocode(dto({ address: '400 Broad St' }));
+    await service.forwardGeocode(dto({ address: '400 Broad St' }));
+
+    expect(mapbox.forwardGeocode).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed lookup does not poison the next call', async () => {
+    mapbox.forwardGeocode.mockImplementation(async () => [hit(['place'])]);
+    regionService.regionOf
+      .mockRejectedValueOnce(new Error('es down'))
+      .mockResolvedValueOnce({ id: 'place:5363000' });
+
+    const [first] = await service.forwardGeocode(dto({ address: 'Seattle' }));
+    const [second] = await service.forwardGeocode(dto({ address: 'Seattle' }));
+
+    expect(first.region_id).toBeNull();
+    expect(second.region_id).toBe('place:5363000');
+  });
+
+  it('does not read a forward entry cached under the earlier key version', async () => {
+    store.set('geocode:forward:v2:mapbox:Seattle:en:5::', [
+      { ...hit(['place']), region_id: null },
+    ]);
+    mapbox.forwardGeocode.mockResolvedValue([hit(['place'])]);
+    regionService.regionOf.mockResolvedValue({ id: 'place:5363000' });
+
+    const [result] = await service.forwardGeocode(dto({ address: 'Seattle' }));
+
+    expect(mapbox.forwardGeocode).toHaveBeenCalledTimes(1);
+    expect(result.region_id).toBe('place:5363000');
+  });
+
   it('does not resolve OpenCage hits', async () => {
     opencage.forwardGeocode.mockResolvedValue([hit(['city'])]);
 

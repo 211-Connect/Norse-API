@@ -1298,6 +1298,36 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         expect(keptIds()).not.toContain('d');
       });
 
+      it('a region with no point: the floor applies to the outline order', async () => {
+        await run(
+          { sort: 'distance', relevance_cutoff: 'on' },
+          {
+            area: {
+              regionIds: ['city:tacoma'],
+              distance: 0,
+              radiusMatch: 'located',
+              unlocated: 'virtual',
+              outlines: [
+                {
+                  type: 'Polygon',
+                  coordinates: [
+                    [
+                      [-122.5, 47.2],
+                      [-122.4, 47.2],
+                      [-122.4, 47.3],
+                      [-122.5, 47.2],
+                    ],
+                  ],
+                },
+              ],
+            },
+          },
+        );
+        const ids = mainRequest().query.pinned.ids;
+        expect(ids).not.toContain('d');
+        expect(ids.length).toBeGreaterThan(0);
+      });
+
       it('cut off: the floor does not apply and the weak service stays', async () => {
         await run(NEAREST);
         expect([...keptIds()].sort()).toEqual([...FUSED].sort());
@@ -1361,6 +1391,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(JSON.stringify(main.query.pinned.organic)).not.toContain('"ids"');
       expect(response.search.hits.total.value).toBe(1234);
       expect(response.judges).toBeUndefined();
+      expect(JSON.stringify(requests)).not.toContain('organization.name');
     });
 
     it('pinned-first orders the browse list, not the fused page', async () => {

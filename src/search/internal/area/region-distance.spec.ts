@@ -1,5 +1,6 @@
 import {
   milesToOutline,
+  outlinesCenter,
   orderByRegion,
   orderByRegionDistance,
   orderByRegionHybrid,
@@ -175,5 +176,21 @@ describe('orderByRegionHybrid', () => {
         weight: 0.25,
       }),
     ).toEqual(['inNear', 'inFar', 'outside']);
+  });
+});
+
+describe('outlinesCenter', () => {
+  it('is the middle of the bounding box', () => {
+    const [lon, lat] = outlinesCenter([square]) as [number, number];
+    expect(lon).toBeCloseTo(-122.45);
+    expect(lat).toBeCloseTo(47.25);
+  });
+
+  it.each([
+    ['a point', { type: 'Point', coordinates: [-122.4, 47.2] }],
+    ['an empty polygon', { type: 'Polygon', coordinates: [] }],
+  ])('is undefined for %s, never NaN', (_name, outline) => {
+    expect(outlinesCenter([outline])).toBeUndefined();
+    expect(outlinesCenter([])).toBeUndefined();
   });
 });

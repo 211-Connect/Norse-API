@@ -24,7 +24,12 @@ constants in `src/search/internal/area/area-match.ts`.
 | `area_match`   | **Deprecated and ignored.** Accepted so old callers still validate; a request that sends it gets a `Deprecation: true` response header.                                                                                     |
 
 With `region` set, `geo_type` is ignored. `coords`, if also sent, only sets
-the origin for `sort=distance`; Norse sends the Region's centroid. Ranking is
+the origin for `sort=distance`. Without `coords`, `sort=distance` orders by
+miles from the Region's outline, 0 inside it: a text search keeps its strong
+matches only, then orders them by those miles; a browse takes the 100 services
+nearest the middle of the outline, services inside the outline first, orders
+them by the miles, and lists the rest the same way: inside first, then by
+distance from that middle. Picked needs do not reorder a browse. Ranking is
 the same at every radius: with a Region, `distance` widens which resources
 match but is not the scale of hybrid's distance score (`withArea` hands the
 area the miles and sets the query's own `distance` to 0).
@@ -336,8 +341,8 @@ behavior — when:
 
 A hit never widens to a larger Region: a city without a place Region does not
 become its county. The lookup runs once per geocoder cache miss and is cached
-with the hit (`geocode:forward:v2:…`, 7 days). A failed lookup leaves the
-hit a point rather than failing the geocode. OpenCage hits get no
+with the hit (`geocode:forward:v3:…`, 7 days). A failed lookup leaves the
+hit a point rather than failing the geocode, and that reply is not cached. OpenCage hits get no
 `region_id`.
 
 ## Printable directories
