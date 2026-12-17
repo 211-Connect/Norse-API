@@ -1,11 +1,11 @@
 import { DatabaseError, Pool } from 'pg';
-import * as store from './store';
+import * as store from '../store';
 import {
   describe as describeError,
   isEventError,
   TRIES,
   Writer,
-} from './writer';
+} from '../writer';
 
 function dbError(code: string, message = 'refused'): DatabaseError {
   const error = new DatabaseError(message, 0, 'error');

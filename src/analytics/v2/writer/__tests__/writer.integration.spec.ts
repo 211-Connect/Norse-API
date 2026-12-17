@@ -6,9 +6,9 @@
 import { createNodeRedisClient, Queue, QueueEvents, Worker } from 'bullmq';
 import { Client, Pool } from 'pg';
 import { createClient } from 'redis';
-import { DEAD_QUEUE } from './main';
-import { batch, uuid7 } from './testing/events';
-import { Writer } from './writer';
+import { DEAD_QUEUE } from '../main';
+import { batch, uuid7 } from '../testing/events';
+import { Writer } from '../writer';
 
 const IT = process.env.ANALYTICS_WRITER_IT === 'true';
 const REDIS_URL =

@@ -1,6 +1,6 @@
 import { DatabaseError, PoolClient } from 'pg';
-import { storeEvents } from './store';
-import { isEventError } from './writer';
+import { storeEvents } from '../store';
+import { isEventError } from '../writer';
 
 describe('storeEvents', () => {
   it('a failed ROLLBACK is not an event error, so the connection is dropped', async () => {

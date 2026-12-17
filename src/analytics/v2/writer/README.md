@@ -78,7 +78,7 @@ npx jest src/analytics/v2/writer                                  # unit tests
 ANALYTICS_WRITER_IT=true npx jest src/analytics/v2/writer         # also against local Redis and database
 ```
 
-The integration tests use a new tenant and their own queue, and delete what they wrote.
+The tests live in `__tests__/` (unlike the rest of the repo, where specs sit next to the code), their helpers in `testing/`. The integration tests use a new tenant and their own queue, and delete what they wrote.
 
 ## Deployment
 

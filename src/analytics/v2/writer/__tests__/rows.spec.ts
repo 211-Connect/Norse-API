@@ -1,10 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Event } from './contract';
-import { fetchRow, needRows, searchRow, tableRows } from './rows';
-import { batch } from './testing/events';
+import { Event } from '../contract';
+import { fetchRow, needRows, searchRow, tableRows } from '../rows';
+import { batch } from '../testing/events';
 
-const MIGRATIONS = join(__dirname, '../../../../analytics-db/migrations');
+const MIGRATIONS = join(__dirname, '../../../../../analytics-db/migrations');
 const MIGRATION = readFileSync(
   join(
     MIGRATIONS,

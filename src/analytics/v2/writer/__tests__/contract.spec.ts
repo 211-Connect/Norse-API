@@ -1,4 +1,4 @@
-import { InvalidEvent, parseEvent } from './contract';
+import { InvalidEvent, parseEvent } from '../contract';
 
 const reason = (raw: unknown) => {
   try {
