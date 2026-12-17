@@ -235,7 +235,8 @@ Scaffold `<module>/dto/`, `<module>.controller.ts`, `<module>.service.ts`, and
   vars to **both** when introducing config.
 - `analytics-db/` holds the hand-written SQL migrations of the Analytics V2 database, run
   with dbmate, never by the app — see [analytics-db/README.md](analytics-db/README.md).
-  dbmate reads its own `analytics-db/.env`, not the app's `.env`.
+  dbmate reads its own `analytics-db/.env`, not the app's `.env`. `compose.yaml` starts the local
+  analytics Redis and database (`docker compose up -d`); the app itself needs neither to run.
 
 ## Bootstrap & integrations
 

@@ -17,16 +17,14 @@ a person runs them locally and the deploy runs them on staging and production (I
 
 ## Local setup
 
-Start `analytics-db` from `Norse/compose.yaml` (profile `analytics`), install
-[dbmate](https://github.com/amacneil/dbmate) (`brew install dbmate`), then:
+Install [dbmate](https://github.com/amacneil/dbmate) (`brew install dbmate`), then from the repo
+root:
 
 ```sh
+docker compose up -d   # compose.yaml: analytics-redis on 6380, analytics-db on 5433
+
 cd analytics-db
 cp .env.example .env   # once; git ignores .env. dbmate reads it from the current directory.
-
-# once: the analytics roles and the migrator's rights (local only; ISS-2913 makes them elsewhere)
-psql "postgresql://analytics_admin:analytics@localhost:5433/analytics" -f local-roles.sql
-
 dbmate migrate
 
 # test: one rolled-back transaction, prints "schema test passed"
@@ -44,5 +42,8 @@ day 2026-12-16.
 The writer inserts with a bare `ON CONFLICT DO NOTHING`. It has INSERT only, so a conflict target
 such as `ON CONFLICT (event_id, ts)` is refused (the test checks it).
 
-`local-roles.sql` creates the missing roles and sets the password `analytics` on all three, so
-`.env.example` works as it is. Run it again after resetting the database volume.
+The database container runs `local-roles.sql` when it starts on an empty volume: it creates the
+roles (local only; ISS-2913 makes them elsewhere) and sets the password `analytics` on all three,
+so `.env.example` works as it is. On a database that did not get it, run it once as the admin:
+`psql "postgresql://analytics_admin:analytics@localhost:5433/analytics" -f local-roles.sql`.
+`docker compose down -v` deletes both volumes: start again from `docker compose up -d`.

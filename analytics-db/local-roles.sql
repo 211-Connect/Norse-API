@@ -1,7 +1,8 @@
 -- Local development only, never on a shared server. Creates the analytics roles when they are
 -- missing, sets the well-known password "analytics" on all three and lets the migrator create
 -- the schema. On staging and production an administrator makes the roles
--- (ISS-2913). Run once as analytics_admin:
+-- (ISS-2913). compose.yaml runs it when the database starts on an empty volume; else run it once
+-- as analytics_admin:
 --   psql "postgresql://analytics_admin:analytics@localhost:5433/analytics" -f analytics-db/local-roles.sql
 
 DO $$
