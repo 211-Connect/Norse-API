@@ -86,7 +86,7 @@ export class RegionReachService {
   }
 
   /**
-   * The Region's core (`coreGeometry`: pulled in by 1 km, 250 m for a small
+   * The Region's core (`coreGeometry`: pulled in by 750 m, 250 m for a small
    * part), for the "Area only" service-area test — see docs/area-search.md.
    * `null` when it cannot be built (logged; the caller matches the full
    * outline, as before ISS-2954). Never throws.

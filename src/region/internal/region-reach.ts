@@ -108,8 +108,13 @@ export function reachGeometry(
  * no longer intersects its core.
  */
 
-/** Inset of a Region part of at least `CORE_SMALL_PART_KM2`, in km. */
-export const CORE_INSET_KM = 1;
+/**
+ * Inset of a Region part of at least `CORE_SMALL_PART_KM2`, in km. Chosen by
+ * sweeping 400 m–1 km over 145,000 production matches (docs/area-search.md):
+ * at 500 m and less border strips come back by the thousand; 600–750 m drop
+ * the fewest real overlaps, and 750 m keeps a margin above that edge.
+ */
+export const CORE_INSET_KM = 0.75;
 
 /** Inset of a smaller part (a ZIP, a small town, an island), in km. */
 export const CORE_SMALL_INSET_KM = 0.25;
@@ -185,7 +190,7 @@ function shrink(outline: OutlineGeometry): OutlineGeometry {
 }
 
 /**
- * The Region's core: each part pulled in by `coreInsetKm` (1 km, or 250 m
+ * The Region's core: each part pulled in by `coreInsetKm` (750 m, or 250 m
  * for a part under 200 km²), a part too narrow to survive kept whole. `null`
  * for a geometry that is not a Polygon/MultiPolygon. Throws when Turf cannot
  * buffer it.

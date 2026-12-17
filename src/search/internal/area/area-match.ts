@@ -102,7 +102,7 @@ export interface AreaFilter {
    */
   outlines?: (ReachGeometry | null)[];
   /**
-   * Each Region's core — its outline pulled in by 1 km (250 m for a small
+   * Each Region's core — its outline pulled in by 750 m (250 m for a small
    * part) — in `regionIds` order, for the "Area only" service-area test;
    * `null` when it could not be built (that Region's test then uses its full
    * outline). Absent: every Region uses its full outline. Not part of the

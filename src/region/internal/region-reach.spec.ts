@@ -143,11 +143,11 @@ describe('coreGeometry (ISS-2954)', () => {
     expect(coreGeometry(undefined)).toBeNull();
   });
 
-  it('pulls a Region of 200 km² or more in by 1 km', () => {
+  it('pulls a Region of 200 km² or more in by 750 m', () => {
     // `square`: about 15 × 22 km.
     const core = coreGeometry(square)!;
-    expect(inside(inFromWest(square, 0.9), core)).toBe(false);
-    expect(inside(inFromWest(square, 1.1), core)).toBe(true);
+    expect(inside(inFromWest(square, 0.7), core)).toBe(false);
+    expect(inside(inFromWest(square, 0.8), core)).toBe(true);
     expect(inside([LON, LAT], core)).toBe(true);
   });
 
@@ -187,7 +187,7 @@ describe('coreGeometry (ISS-2954)', () => {
     })!;
     expect(core.type).toBe('MultiPolygon');
     expect(core.coordinates).toHaveLength(3);
-    expect(inside(inFromWest(square, 0.9), core)).toBe(false);
+    expect(inside(inFromWest(square, 0.7), core)).toBe(false);
     expect(inside(inFromWest(box(LON + 0.3, LAT, 0.03), 0.3), core)).toBe(true);
     expect(inside([LON + 0.5, LAT], core)).toBe(true);
   });
