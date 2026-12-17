@@ -3,6 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { PrintableDirectoryPreviewSectionResourceDto } from 'src/printable-directory/dto';
+import { RegionService } from 'src/region/internal/region.service';
 import { ResourceService } from 'src/resource/resource.service';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import { SearchService } from 'src/search/search.service';
@@ -65,11 +66,15 @@ export function pickSectionIds(
   });
 }
 
+/** Longitude, latitude: the search API's `coords` order. */
+type LngLat = [number, number];
+
 /**
  * Resolves a printable guide (docs/printable-guides.md): every source of
- * every section is an ordinary search in the guide's area, run in parallel;
- * sections are then filled in order, removing duplicates across sections
- * when asked, and the kept resources are loaded in one batch.
+ * every section is an ordinary search in the guide's area, run in parallel,
+ * nearest first; sections are then filled in order, removing duplicates
+ * across sections when asked, and the kept resources are loaded in one
+ * batch.
  */
 @Injectable()
 export class PrintableGuideService {
@@ -78,6 +83,7 @@ export class PrintableGuideService {
   constructor(
     private readonly searchService: SearchService,
     private readonly resourceService: ResourceService,
+    private readonly regionService: RegionService,
   ) {}
 
   async preview(
@@ -93,6 +99,7 @@ export class PrintableGuideService {
       'accept-language': previewLocale,
     };
     const removeDuplicates = request.removeDuplicates !== false;
+    const origin = await this.origin(request);
 
     const sourceIds = await Promise.all(
       request.sections.map((section) => {
@@ -106,7 +113,7 @@ export class PrintableGuideService {
         );
         return Promise.all(
           section.sources.map((source) =>
-            this.searchSource(source, request, limit, searchHeaders),
+            this.searchSource(source, request, origin, limit, searchHeaders),
           ),
         );
       }),
@@ -167,20 +174,45 @@ export class PrintableGuideService {
     };
   }
 
+  /**
+   * Where distances are measured from: the request's point, else the area's
+   * centroid. A printed guide is for one place, so its searches list the
+   * nearest first: an area search also returns services elsewhere whose
+   * service area reaches it (e.g. statewide), which by relevance alone can
+   * crowd out the ones in the area. Without either, relevance order.
+   */
+  private async origin(
+    request: GuidePreviewRequestDto,
+  ): Promise<LngLat | undefined> {
+    if (request.coords) {
+      return [request.coords.longitude, request.coords.latitude];
+    }
+    if (!request.region) return undefined;
+    try {
+      const [summary] = await this.regionService.getSummaries([request.region]);
+      const centroid = summary?.centroid;
+      return centroid ? [centroid.lng, centroid.lat] : undefined;
+    } catch (error) {
+      this.logger.warn(
+        { err: error, region: request.region },
+        'No centroid for a guide area; listing by relevance',
+      );
+      return undefined;
+    }
+  }
+
   private async searchSource(
     source: GuidePreviewSourceDto,
     request: GuidePreviewRequestDto,
+    origin: LngLat | undefined,
     limit: number,
     headers: HeadersDto,
   ): Promise<string[]> {
-    const coords = request.coords
-      ? [request.coords.longitude, request.coords.latitude]
-      : undefined;
     const query = plainToInstance(SearchResourcesQueryDto, {
       query: source.query,
       query_type: source.queryType,
       region: request.region,
-      coords,
+      ...(origin && { coords: origin, sort: 'distance' }),
       // With a region the area's shape is searched; a radius only without.
       distance: request.region ? undefined : request.distance,
       limit,

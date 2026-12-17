@@ -23,7 +23,9 @@ renders both with the same PDF components.
     `zip:98402`). Searched as the area's shape with the tenant's
     `radius_match`/`unlocated` settings, as `GET /search` does with `region`.
   - `coords` `{ latitude, longitude }` — the distance origin; without
-    `region`, a radius search of `distance` miles around it.
+    `region`, a radius search of `distance` miles around it. With only
+    `region`, the origin is the region's centroid (`RegionService`
+    summary).
   - `removeDuplicates` (default `true`).
   - `sections[]` (1–20): `id` (echoed), `heading` and `description` already
     in the requested locale, `maxResources` (1–100), `sources[]` (1–10) of
@@ -41,11 +43,15 @@ Norse's templates are far smaller. Norse also puts the route behind Arcjet.
 `PrintableGuideService.preview`:
 
 1. Every source of every section runs as an ordinary `SearchService`
-   search in the area, all in parallel. Each fetches `maxResources` plus
+   search in the area, all in parallel, sorted by distance from the origin
+   (after the tenant's pinned resources unless its pinned mode is `ignore`), so
+   a city's guide lists the city's places before the rest of its county.
+   Without an origin (the centroid lookup failed) it falls back to
+   relevance. Each fetches `maxResources` plus
    headroom (25 with `removeDuplicates`, else 10; the search's own bounds
    25–300 apply), so losing hits to earlier sections or to hits that fail
    to load doesn't leave a section short.
-2. `pickSectionIds` fills sections in order: sources in order, relevance
+2. `pickSectionIds` fills sections in order: sources in order, search
    order within each, no repeats within a section, at most `maxResources`;
    with `removeDuplicates`, a resource is kept only in the first section
    that has it. The limit applies after duplicates are removed.

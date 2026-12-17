@@ -1,4 +1,5 @@
 import { HeadersDto } from 'src/common/dto/headers.dto';
+import { RegionService } from 'src/region/internal/region.service';
 import { ResourceService } from 'src/resource/resource.service';
 import { SearchService } from 'src/search/search.service';
 import { GuidePreviewRequestDto } from './dto/guide-preview.request.dto';
@@ -95,11 +96,17 @@ describe('PrintableGuideService.preview', () => {
         errors: [],
       }),
     );
+    const getSummaries = jest.fn((ids: string[]) =>
+      Promise.resolve(
+        ids.map((id) => ({ id, centroid: { lat: 47.04, lng: -122.14 } })),
+      ),
+    );
     const service = new PrintableGuideService(
       { searchResources } as unknown as SearchService,
       { findManyByIds } as unknown as ResourceService,
+      { getSummaries } as unknown as RegionService,
     );
-    return { service, searchResources, findManyByIds };
+    return { service, searchResources, findManyByIds, getSummaries };
   };
 
   const request = (
@@ -151,6 +158,7 @@ describe('PrintableGuideService.preview', () => {
       query_type: 'taxonomy',
       region: ['county:53053'],
       coords: [-122.44, 47.25],
+      sort: 'distance',
       limit: 50,
     });
     expect(first.headers).toMatchObject({
@@ -195,6 +203,36 @@ describe('PrintableGuideService.preview', () => {
     ]);
     expect(findManyByIds).toHaveBeenCalledTimes(2);
     expect(findManyByIds.mock.calls[1][0]).toEqual(['r2']);
+  });
+
+  it("lists nearest the area's centroid when no point is sent", async () => {
+    const { service, searchResources, getSummaries } = make({});
+    await service.preview(
+      request({ coords: undefined }),
+      'tenant-1',
+      'en',
+      headers,
+    );
+    expect(getSummaries).toHaveBeenCalledWith(['county:53053']);
+    expect(searchResources.mock.calls[0][0].query).toMatchObject({
+      region: ['county:53053'],
+      coords: [-122.14, 47.04],
+      sort: 'distance',
+    });
+  });
+
+  it('keeps relevance order when the area has no centroid', async () => {
+    const { service, searchResources, getSummaries } = make({});
+    getSummaries.mockRejectedValueOnce(new Error('index down'));
+    await service.preview(
+      request({ coords: undefined }),
+      'tenant-1',
+      'en',
+      headers,
+    );
+    const { query } = searchResources.mock.calls[0][0];
+    expect(query.coords).toBeUndefined();
+    expect(query.sort).toBe('relevance');
   });
 
   it('searches a radius only without a region', async () => {
