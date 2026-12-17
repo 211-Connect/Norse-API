@@ -16,7 +16,8 @@ import {
  * the Regions exist (`getSummaries` throws a 400 otherwise), fills
  * `radius_match`/`unlocated` from the tenant's CMS search settings when the
  * caller left them out, and with `distance` > 0 loads each Region grown by
- * that many miles — see docs/area-search.md. v2 (`rankingVersion: 'v2'`)
+ * that many miles, and each Region's core for the "Area only" service-area
+ * test — see docs/area-search.md. v2 (`rankingVersion: 'v2'`)
  * ignores the tenant `unlocated` default and uses `virtual` (Lucas
  * 2026-11-18). `area_match` is ignored (deprecated). No `region`: no area,
  * and no dependency is called.
@@ -27,9 +28,9 @@ export async function resolveArea(
     'region' | 'distance' | 'radius_match' | 'unlocated'
   >,
   regionService: Pick<RegionService, 'getSummaries'>,
-  regionReach: Pick<RegionReachService, 'reach'>,
+  regionReach: Pick<RegionReachService, 'reach' | 'outline' | 'core'>,
   searchConfig: () => Promise<SearchConfigCache>,
-  opts: { rankingVersion?: 'v1' | 'v2' } = {},
+  opts: { rankingVersion?: 'v1' | 'v2'; regionDistance?: boolean } = {},
 ): Promise<{ area?: AreaFilter; resolved?: ResolvedLocationDto }> {
   if (!query.region?.length) return {};
 
@@ -40,17 +41,22 @@ export async function resolveArea(
     );
   }
 
-  const [regions, config] = await Promise.all([
+  const withOutlines = opts.rankingVersion === 'v2' && opts.regionDistance;
+  const [regions, config, outlines] = await Promise.all([
     regionService.getSummaries(query.region),
     searchConfig(),
+    withOutlines
+      ? Promise.all(query.region.map((id) => regionReach.outline(id)))
+      : undefined,
   ]);
-  // After getSummaries: an unknown id is a 400 before any outline is grown.
-  const reach =
+  // After getSummaries: an unknown id is a 400 before any outline is grown
+  // or shrunk.
+  const [reach, cores] = await Promise.all([
     distance > 0
-      ? await Promise.all(
-          query.region.map((id) => regionReach.reach(id, distance)),
-        )
-      : undefined;
+      ? Promise.all(query.region.map((id) => regionReach.reach(id, distance)))
+      : undefined,
+    Promise.all(query.region.map((id) => regionReach.core(id))),
+  ]);
   const area: AreaFilter = {
     regionIds: query.region,
     distance,
@@ -61,6 +67,8 @@ export async function resolveArea(
         ? DEFAULT_UNLOCATED
         : tenantUnlocated(config)),
     ...(reach && { reach }),
+    ...(outlines && { outlines }),
+    ...(cores.some(Boolean) && { cores }),
   };
   return {
     area,

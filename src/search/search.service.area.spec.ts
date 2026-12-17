@@ -42,6 +42,7 @@ describe('SearchService area search (region)', () => {
   const buildPinsRequest = jest.fn();
   const grown = { type: 'Polygon', coordinates: [[[0, 0]]] };
   const reach = jest.fn(async () => grown);
+  const core = jest.fn(async (): Promise<unknown> => null);
   const sentFilters = () => search.mock.calls[0][0].query.bool.filter;
 
   beforeEach(async () => {
@@ -78,7 +79,7 @@ describe('SearchService area search (region)', () => {
         },
         { provide: MetricsService, useValue: createMetricsServiceMock() },
         { provide: RegionService, useValue: { getSummaries } },
-        { provide: RegionReachService, useValue: { reach } },
+        { provide: RegionReachService, useValue: { reach, core } },
       ],
     }).compile();
     service = module.get(SearchService);
@@ -105,6 +106,26 @@ describe('SearchService area search (region)', () => {
       unlocated: 'virtual',
     });
     expect(reach).not.toHaveBeenCalled();
+  });
+
+  it('matches service areas against the Region core (ISS-2954)', async () => {
+    const kingCore = { type: 'Polygon', coordinates: [[[5, 5]]] };
+    core.mockResolvedValueOnce(kingCore);
+    await service.searchResources({
+      headers,
+      query: query({ region: ['county:53033'], coords: [-122, 47.5] }),
+    });
+
+    expect(core).toHaveBeenCalledWith('county:53033');
+    expect(sentFilters()).toContainEqual(
+      SearchUtilsService.buildRegionFilter({
+        regionIds: ['county:53033'],
+        distance: 0,
+        radiusMatch: 'located',
+        unlocated: 'virtual',
+        cores: [kingCore],
+      }),
+    );
   });
 
   it('reaches distance miles past the Region with its grown outline', async () => {

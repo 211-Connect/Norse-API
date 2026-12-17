@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
+import { placementOf } from './contract';
 import { decide, finalize } from './engine';
 import { LABELS, RULES_VERSION } from './config';
 import { BAND_BASE } from './importance';
@@ -6,7 +7,7 @@ import { needText } from './need-text';
 import { isTier1, isTier2, NX, tier1Of } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 import { Decision } from './types';
-import { asksNeeds } from './questions';
+import { asksNeeds, isBroadenId } from './questions';
 
 const golden: {
   rows: {
@@ -27,7 +28,9 @@ const mk = (
   type:
     parameter === 'needs'
       ? ('find_need' as const)
-      : ('confirm_urgency' as const),
+      : id === 'emergency'
+        ? ('emergency' as const)
+        : ('confirm_urgency' as const),
   importance: 'high' as const,
   reason: 'no_need' as const,
   step,
@@ -65,25 +68,52 @@ const dec = (
   count_codes: [],
 });
 
+const withNeed = (d: Decision): Decision => ({
+  ...d,
+  needs: [{ code: 'N-HOU', state: 'use', source: 'caller' }],
+});
+
 describe('finalize', () => {
   const counts = (total: number, by_code: Record<string, number> | null) => ({
     total,
     by_code,
+    urgent: 1,
   });
-  it('match concentrated keeps emergency + time, drops needs', () => {
+  it('match concentrated keeps emergency + time, and need questions quiet', () => {
     const d = dec([
       mk('emergency', 0, ['U-3'], 'urgency'),
-      mk('urgency_today', 1, ['U-1'], 'urgency'),
+      mk('urgency_ask', 1, ['U-1'], 'urgency'),
       mk('start', 2, ['N-HOU', 'N-FOD']),
     ]);
     const r = finalize(d, {
       counts: counts(10, { 'N-HOU': 5 }),
       match: 'concentrated',
     });
+    expect(r.questions.map((q) => q.id)).toEqual(['emergency', 'start']);
+    expect(placementOf(r.questions.find((q) => q.id === 'start')!)).toBe(
+      'with_results',
+    );
+  });
+  it('match concentrated with a picked need keeps emergency + time, and need questions quiet', () => {
+    const d = withNeed(
+      dec([
+        mk('emergency', 0, ['U-3'], 'urgency'),
+        mk('urgency_ask', 1, ['U-1'], 'urgency'),
+        mk('start', 2, ['N-HOU', 'N-FOD']),
+      ]),
+    );
+    const r = finalize(d, {
+      counts: counts(10, { 'N-HOU': 5 }),
+      match: 'concentrated',
+    });
     expect(r.questions.map((q) => q.id)).toEqual([
       'emergency',
-      'urgency_today',
+      'urgency_ask',
+      'start',
     ]);
+    expect(placementOf(r.questions.find((q) => q.id === 'start')!)).toBe(
+      'with_results',
+    );
   });
   it('sets counts and keeps 0-count options; a code missing from counted by_code is 0', () => {
     // An Elasticsearch aggregation can leave out a code with no matches, so a
@@ -115,11 +145,69 @@ describe('finalize', () => {
   });
   it('a counted option keeps its number; no question carries level', () => {
     const d = dec([mk('start', 2, ['N-HOU', 'N-FOD'])]);
+    for (const o of d.candidates[0].options) o.score = 0.4;
     const [q] = finalize(d, {
       counts: counts(10, { 'N-HOU': 4, 'N-FOD': 6 }),
     }).questions;
     expect(q.options.map((o) => o.results_count)).toEqual([6, 4]); // sorted by score: the larger count first
     expect(q).not.toHaveProperty('level');
+  });
+  it('options with no model score keep build order; a 0 count goes last', () => {
+    const d = dec([mk('start', 2, ['N-HOU', 'N-FOD', 'N-MON', 'N-HLT'])]);
+    const [q] = finalize(d, {
+      counts: counts(10, { 'N-HOU': 0, 'N-FOD': 2, 'N-MON': 1, 'N-HLT': 9 }),
+    }).questions;
+    expect(q.options.map((o) => o.value)).toEqual([
+      'N-FOD',
+      'N-MON',
+      'N-HLT',
+      'N-HOU',
+    ]);
+  });
+  it('start question the model cannot rank (small real scores) keeps the default area order whatever the counts', () => {
+    const d = decide(req(), sig({ 'N-FOD': 0.01, 'N-LEG': 0.29 }));
+    const [q] = finalize(d, {
+      counts: counts(100, { 'N-LEG': 90, 'N-HOU': 1, 'N-FOD': 1, 'N-MON': 1 }),
+    }).questions.filter((x) => x.id === 'start');
+    const values = q.options.map((o) => o.value);
+    expect(values.slice(0, 3)).toEqual(['N-HOU', 'N-FOD', 'N-MON']);
+  });
+  it('a soft emergency band with a small Mental Health score leads with the crisis areas, then the default area order', () => {
+    const d = decide(
+      req(),
+      sig(
+        { 'N-FOD': 0.01, 'N-LEG': 0.29, 'N-MHS-01': 0.2 },
+        { emergency: { status: 'ok', score: 0.3, floor_hit: false } },
+      ),
+    );
+    const [q] = finalize(d, {
+      counts: counts(100, {
+        'N-LEG': 90,
+        'N-MHS-01': 80,
+        'N-HOU': 1,
+        'N-FOD': 1,
+        'N-MON': 1,
+      }),
+    }).questions.filter((x) => x.id === 'start');
+    const values = q.options.map((o) => o.value);
+    expect(values.slice(0, 5)).toEqual([
+      'N-MHS',
+      'N-SAF',
+      'N-HOU',
+      'N-FOD',
+      'N-MON',
+    ]);
+  });
+  it('an area question the model cannot rank stays sorted by result count', () => {
+    const d = dec([mk('area:N-HOU', 2, ['N-HOU-01', 'N-HOU-02', 'N-HOU-03'])]);
+    const [q] = finalize(d, {
+      counts: counts(100, { 'N-HOU-01': 0, 'N-HOU-02': 1, 'N-HOU-03': 50 }),
+    }).questions;
+    expect(q.options.map((o) => o.value)).toEqual([
+      'N-HOU-03',
+      'N-HOU-02',
+      'N-HOU-01',
+    ]);
   });
   it('keeps the decide-time uncertainty when an option has 0 results', () => {
     const d = dec([mk('start', 2, ['N-HOU', 'N-FOD', 'N-MON'], 'needs', 0.8)], {
@@ -199,14 +287,16 @@ describe('finalize', () => {
     expect(finalize(d, { counts: counts(0, {}) }).questions).toEqual([]);
   });
   it('ranks by priority, caps at 3', () => {
-    const d = dec(
-      [
-        mk('narrow:1', 4, ['N-FOD-01', 'N-FOD-02'], 'needs', 0.1),
-        mk('area:N-HOU', 3, ['N-HOU-01', 'N-HOU-02'], 'needs', 0.6),
-        mk('urgency_today', 1, ['U-1'], 'urgency', 0.3),
-      ],
-      {},
-      'area',
+    const d = withNeed(
+      dec(
+        [
+          mk('narrow:1', 4, ['N-FOD-01', 'N-FOD-02'], 'needs', 0.1),
+          mk('area:N-HOU', 3, ['N-HOU-01', 'N-HOU-02'], 'needs', 0.6),
+          mk('urgency_ask', 1, ['U-1'], 'urgency', 0.3),
+        ],
+        {},
+        'area',
+      ),
     );
     const r = finalize(d, {
       counts: counts(10, {
@@ -219,10 +309,7 @@ describe('finalize', () => {
       }),
     });
     // Rule R3 keeps the area questions only (narrow and start are dropped).
-    expect(r.questions.map((q) => q.id)).toEqual([
-      'area:N-HOU',
-      'urgency_today',
-    ]);
+    expect(r.questions.map((q) => q.id)).toEqual(['area:N-HOU', 'urgency_ask']);
     const d2 = dec(
       [
         mk('area:N-B', 3, ['N-HOU-01', 'N-HOU-02']),
@@ -280,17 +367,15 @@ describe('numeric order', () => {
     });
   const run = (signals: ReturnType<typeof sig>) =>
     finalize(decide(req(), signals), {
-      counts: { total: 100, by_code: null },
+      counts: { total: 100, by_code: null, urgent: 10 },
     }).questions;
 
-  it('a near-equal area question ranks before urgency_today', () => {
+  it('a near-equal area question ranks before urgency_ask', () => {
     const ids = run(withUrgency(tier1Area, 0.9)).map((q) => q.id);
-    expect(ids).toContain('urgency_today');
-    expect(ids.indexOf('area:N-HOU')).toBeLessThan(
-      ids.indexOf('urgency_today'),
-    );
+    expect(ids).toContain('urgency_ask');
+    expect(ids.indexOf('area:N-HOU')).toBeLessThan(ids.indexOf('urgency_ask'));
   });
-  it('a low-entropy area question ranks after urgency_today', () => {
+  it('a low-entropy area question ranks after urgency_ask', () => {
     const ids = run(
       withUrgency(
         {
@@ -302,9 +387,7 @@ describe('numeric order', () => {
         0.85,
       ),
     ).map((q) => q.id);
-    expect(ids.indexOf('urgency_today')).toBeLessThan(
-      ids.indexOf('area:N-HOU'),
-    );
+    expect(ids.indexOf('urgency_ask')).toBeLessThan(ids.indexOf('area:N-HOU'));
   });
   it('the result split changes the order', () => {
     const d = dec(
@@ -380,7 +463,9 @@ describe('golden fixture', () => {
       const first = JSON.stringify(run(r));
       for (let i = 0; i < 1000; i++) expect(JSON.stringify(run(r))).toBe(first);
       const d = run(r);
-      for (const q of d.candidates.filter((c) => asksNeeds(c))) {
+      for (const q of d.candidates.filter(
+        (c) => asksNeeds(c) && !isBroadenId(c.id),
+      )) {
         for (const o of q.options) {
           expect(d.boost_needs).not.toContain(o.value);
         }
@@ -396,13 +481,15 @@ describe('golden fixture', () => {
 
   it('food bank -> no needs candidate', () => {
     const d = run(row('food bank'));
-    expect(d.candidates.filter((c) => asksNeeds(c))).toEqual([]);
+    expect(
+      d.candidates.filter((c) => asksNeeds(c) && !isBroadenId(c.id)),
+    ).toEqual([]);
     expect(d.needs.find((n) => n.code === 'N-FOD-01').state).toBe('use');
   });
   it('mental health counseling -> area:N-MHS', () => {
     expect(
       run(row('mental health counseling')).candidates.map((c) => c.id),
-    ).toEqual(['area:N-MHS']);
+    ).toEqual(['urgency_ask', 'area:N-MHS']);
   });
   it('knife -> emergency popup', () => {
     const d = run(row("he has a knife and he's outside"));

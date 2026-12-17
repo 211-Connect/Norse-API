@@ -57,40 +57,81 @@ const clar = (...questions: Question[]): Clarification => ({
 });
 
 describe('question contract v2: mapping rows', () => {
-  const rows: [string, Pick<Question, 'type' | 'importance'>, string][] = [
+  type In = Parameters<typeof placementOf>[0];
+  const rows: [string, In, string][] = [
     [
       'danger, strong band',
       { type: 'emergency', importance: 'critical' },
       'popup',
     ],
     [
-      'danger, soft band',
+      'danger, soft band: a crisis signal, so beside the results',
       { type: 'emergency', importance: 'high' },
-      'before_results',
+      'with_results',
     ],
     [
-      'need: start / spread / least-certain area / no_match',
+      'need question with no pre-tick (start, spread, area, no_match)',
       { type: 'find_need', importance: 'high' },
       'before_results',
     ],
     [
-      '"is it urgent today?"',
-      { type: 'confirm_urgency', importance: 'high' },
+      'likely kind with no pre-tick (C3)',
+      { type: 'find_need', importance: 'medium' },
       'before_results',
     ],
     [
-      'likely kind and other open R3 areas',
-      { type: 'find_need', importance: 'medium' },
+      'urgency never blocks, also when the model is unsure of it',
+      { type: 'confirm_urgency', importance: 'high' },
       'with_results',
     ],
     [
-      '"how soon?"',
-      { type: 'confirm_urgency', importance: 'low' },
+      'broaden: the search already uses its ticked guess',
+      { type: 'find_need', importance: 'low', guess_used: true },
       'with_results',
+    ],
+    [
+      'urgency the search already uses',
+      { type: 'confirm_urgency', importance: 'medium', guess_used: true },
+      'with_results',
+    ],
+    [
+      'the results never wait (no spread, named organization, past the cap)',
+      { type: 'find_need', importance: 'high', results_first: true },
+      'with_results',
+    ],
+    [
+      'strong danger stays the inline crisis card',
+      { type: 'emergency', importance: 'critical', results_first: true },
+      'popup',
     ],
   ];
   it.each(rows)('%s', (_n, input, placement) => {
     expect(placementOf(input)).toBe(placement);
+  });
+
+  it('emits secondary only for flagged options', () => {
+    const out = toContractClarification(
+      clar(
+        q({
+          id: 'area:N-FOD',
+          type: 'find_need',
+          options: [
+            { label: 'a', parameter: 'needs', value: 'N-FOD-01' },
+            {
+              label: 'b',
+              parameter: 'needs',
+              value: 'N-FOD-02',
+              secondary: true,
+            },
+          ],
+        }),
+      ),
+    );
+    expect(out.questions[0].options.map((o) => o.secondary)).toEqual([
+      undefined,
+      true,
+    ]);
+    expect(out.questions[0].options[0]).not.toHaveProperty('secondary');
   });
 
   it('maps the type names', () => {
@@ -157,6 +198,24 @@ describe('question contract v2: the rest of the clarification', () => {
     const out = toContractClarification(c);
     expect(JSON.stringify(out)).not.toContain('engine_only');
     expect(Object.keys(out)).toEqual(['rules_version', 'questions']);
+  });
+  it('the danger flag of the engine never reaches the response', () => {
+    const d = decide(
+      req(),
+      sig({}, { emergency: { status: 'ok', score: 0.9, floor_hit: false } }),
+    );
+    expect(d.danger_on).toBe(true);
+    const out = toContractClarification(
+      finalize(d, { counts: { total: 10, by_code: null } }),
+    );
+    expect(JSON.stringify(out)).not.toContain('danger_on');
+    expect(Object.keys(out).sort()).toEqual(
+      ['questions', 'rules_version']
+        .concat(
+          Object.keys(out).filter((k) => ['notice', 'phone_line'].includes(k)),
+        )
+        .sort(),
+    );
   });
   it('does not change its input', () => {
     const c = clar(emergencyQ('critical'), q({ id: 'a', type: 'find_need' }));

@@ -1,3 +1,4 @@
+import { placementOf } from './contract';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { decide, finalize } from './engine';
 import { req } from '../../common/testing/v2-rules-helpers';
@@ -21,10 +22,14 @@ import { modelText } from '../search/model-text';
  * MIN_PASS is the measured count on development. Raise it when the engine or
  * the models improve; a drop means the rules got worse (or the key changed).
  */
-const MIN_PASS = 378;
+const MIN_PASS = 355;
 
-/** Measured count with blocking questions only (Lucas 2026-11-23). */
-const MEASURED_PASS = 387;
+/**
+ * Measured count with blocking questions only (Lucas 2026-11-23). C3 (Lucas
+ * 2026-12-14) asks a no-pre-tick kind question before the results; the draft
+ * key still wants results first for those rows (387 to 364).
+ */
+const MEASURED_PASS = 364;
 
 /**
  * Row ids (`i`) that fail on development when MIN_PASS was measured. Only
@@ -34,11 +39,12 @@ const MEASURED_PASS = 387;
  * silently. Update the list together with MEASURED_PASS.
  */
 const KNOWN_FAILING = new Set([
-  3, 21, 24, 26, 31, 35, 42, 43, 46, 52, 60, 62, 65, 71, 74, 80, 85, 90, 93, 97,
-  98, 101, 110, 120, 121, 123, 138, 142, 143, 147, 149, 153, 155, 159, 172, 179,
-  180, 186, 191, 194, 221, 228, 230, 234, 257, 259, 263, 264, 266, 273, 278,
-  281, 291, 294, 303, 306, 307, 311, 338, 341, 344, 351, 356, 361, 364, 369,
-  372, 384, 388, 394, 417, 435,
+  3, 6, 17, 21, 24, 26, 31, 34, 35, 42, 43, 46, 48, 52, 60, 62, 65, 71, 74, 80,
+  85, 90, 93, 97, 98, 101, 110, 120, 121, 123, 132, 135, 138, 142, 143, 147,
+  149, 153, 159, 162, 172, 174, 179, 180, 186, 191, 194, 196, 201, 205, 216,
+  217, 219, 221, 228, 234, 236, 243, 256, 257, 259, 263, 264, 266, 273, 275,
+  278, 281, 282, 291, 294, 300, 303, 304, 306, 307, 311, 327, 329, 330, 338,
+  339, 341, 344, 351, 356, 364, 369, 372, 376, 384, 388, 394, 398, 417,
 ]);
 
 interface Want {
@@ -100,14 +106,16 @@ function run(row: Row) {
   const clar = finalize(decision, {
     counts: { total: 100, by_code: byCode },
   });
-  // A question counts as asked only when it blocks (importance high or
-  // critical). A quiet 'medium' or 'low' question shows beside the results, and
-  // the draft key lists blocking questions only; `strict` keeps every question.
-  const blocking = (q: Question) =>
-    q.importance === 'high' || q.importance === 'critical';
+  // A question counts as asked when it blocks (placement popup or
+  // before_results) or is the crisis card. A question beside the results is
+  // quiet, and the draft key lists asked questions only; `strict` keeps every
+  // question.
+  const crisisSignal = clar.questions.some((q) => q.type === 'emergency');
+  const asked = (q: Question) =>
+    q.type === 'emergency' || placementOf(q, crisisSignal) !== 'with_results';
   return {
     decision,
-    questions: clar.questions.filter(blocking),
+    questions: clar.questions.filter(asked),
     strict: clar.questions,
   };
 }
@@ -195,6 +203,25 @@ describe('question-order gold set (459 real queries, saved scores)', () => {
       return expected && r.out.questions[0]?.id !== 'emergency';
     });
     expect(bad.map((r) => r.row.query)).toEqual([]);
+  });
+
+  it('only the known row hides every answer-key child behind Show more', () => {
+    const hidden = results.flatMap(({ row, out }) => {
+      const keyed = new Set(
+        row.acceptable.flatMap((a) => [
+          ...(a.uses_one_of ?? []),
+          ...(a.seq ?? []).flatMap((w) => w.offer ?? []),
+        ]),
+      );
+      return out.strict
+        .filter((q) => q.id.startsWith('area:'))
+        .filter((q) => {
+          const right = q.options.filter((o) => keyed.has(o.value));
+          return right.length > 0 && right.every((o) => o.secondary);
+        })
+        .map((q) => `#${row.i} ${row.query} ${q.id}`);
+    });
+    expect(hidden).toEqual(['#258 t i cant afford court cos area:N-LEG']);
   });
 
   it('never asks more than 3 questions', () => {

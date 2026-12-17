@@ -71,6 +71,55 @@ export class SearchUtilsService {
     'organization.summary',
   ];
 
+  static buildFacetFilterGroups(
+    facets: Record<string, string | string[]>,
+    facetMode: FacetFilterMode = 'and',
+  ): Record<string, QueryDslQueryContainer[]> {
+    const groups: Record<string, QueryDslQueryContainer[]> = {};
+
+    for (const [key, value] of Object.entries(facets || {})) {
+      const localeField = `${SearchUtilsService.FACETS_FIELD_PREFIX}${key}.keyword`;
+      const enField = `${SearchUtilsService.FACETS_EN_FIELD_PREFIX}${key}.keyword`;
+
+      const values = Array.isArray(value) ? value : [value];
+
+      const valueTerms = (item: string): QueryDslQueryContainer[] => [
+        { term: { [localeField]: item } },
+        { term: { [enField]: item } },
+      ];
+
+      if (facetMode === 'or-within-facet') {
+        groups[key] =
+          values.length > 0
+            ? [
+                {
+                  bool: {
+                    should: values.flatMap(valueTerms),
+                    minimum_should_match: 1,
+                  },
+                },
+              ]
+            : [];
+        continue;
+      }
+
+      groups[key] = values.map((item) => ({
+        bool: { should: valueTerms(item), minimum_should_match: 1 },
+      }));
+    }
+
+    return groups;
+  }
+
+  static buildFacetFilters(
+    facets: Record<string, string | string[]>,
+    facetMode: FacetFilterMode = 'and',
+  ): QueryDslQueryContainer[] {
+    return Object.values(
+      SearchUtilsService.buildFacetFilterGroups(facets, facetMode),
+    ).flat();
+  }
+
   /**
    * organization.name is handled exclusively via the name tier (phrase/exact/
    * prefix on .clean/.lc). organization.description is mission-statement prose
@@ -92,6 +141,7 @@ export class SearchUtilsService {
   private static readonly FACETS_EN_FIELD_PREFIX = 'facets_en.';
   private static readonly TAXONOMY_NAMES_PREFIX = 'taxonomy_names.';
   private static readonly FACETS_LIMIT = 100;
+  private static readonly FACET_SCOPE_PREFIX = 'scope_';
 
   static buildFilters(
     facets: Record<string, string | string[]>,
@@ -113,39 +163,7 @@ export class SearchUtilsService {
       filters.push({ term: { 'organization.id': organizationId } });
     }
 
-    for (const [key, value] of Object.entries(facets || {})) {
-      const localeField = `${SearchUtilsService.FACETS_FIELD_PREFIX}${key}.keyword`;
-      const enField = `${SearchUtilsService.FACETS_EN_FIELD_PREFIX}${key}.keyword`;
-
-      const values = Array.isArray(value) ? value : [value];
-
-      // Each value matches the locale field or the English field.
-      const valueTerms = (item: string): QueryDslQueryContainer[] => [
-        { term: { [localeField]: item } },
-        { term: { [enField]: item } },
-      ];
-
-      if (facetMode === 'or-within-facet') {
-        // One clause per facet: any ticked value matches (OR inside a facet).
-        // Clauses of different facets are still all required (AND across facets).
-        if (values.length > 0) {
-          filters.push({
-            bool: {
-              should: values.flatMap(valueTerms),
-              minimum_should_match: 1,
-            },
-          });
-        }
-        continue;
-      }
-
-      // One clause per value: every ticked value must match (AND).
-      for (const item of values) {
-        filters.push({
-          bool: { should: valueTerms(item), minimum_should_match: 1 },
-        });
-      }
-    }
+    filters.push(...SearchUtilsService.buildFacetFilters(facets, facetMode));
 
     if (age !== undefined) {
       filters.push({
@@ -287,6 +305,12 @@ export class SearchUtilsService {
    * The grown outlines are sent inline: `SearchService` loaded them, cached by
    * Region and miles. A Region whose grown outline could not be built is
    * searched as its outline only.
+   *
+   * The service-area test uses each Region's core (`area.cores`, sent inline):
+   * a service area must reach past the core's inset into the Region, so one
+   * that only grazes the border no longer matches (ISS-2954). A Region
+   * without a core uses its full outline. Locations and the radius use the
+   * full outline.
    */
   static buildRegionFilter(area: AreaFilter): QueryDslQueryContainer {
     const inRegions = (field: 'location.point' | 'service_area') =>
@@ -302,12 +326,25 @@ export class SearchUtilsService {
           },
         },
       }));
+    const overlapping = inRegions('service_area');
+    const servingRegions = area.regionIds.map(
+      (_, i): QueryDslQueryContainer => {
+        const core = area.cores?.[i];
+        return core
+          ? {
+              geo_shape: {
+                service_area: { shape: core, relation: 'intersects' },
+              },
+            }
+          : overlapping[i];
+      },
+    );
     const hasLocation = { exists: { field: 'location.point' } };
     const hasServiceArea = { exists: { field: 'service_area' } };
 
     const should: QueryDslQueryContainer[] = [
       ...inRegions('location.point'),
-      ...inRegions('service_area'),
+      ...servingRegions,
     ];
 
     if (area.distance > 0) {
@@ -528,6 +565,27 @@ export class SearchUtilsService {
     return aggregations;
   }
 
+  static buildScopedFacetAggregations(
+    tenantFacets: FacetConfig[],
+    locale: string,
+    groups: Record<string, QueryDslQueryContainer[]>,
+  ): Aggregations {
+    const aggregations: Aggregations = {};
+
+    for (const f of tenantFacets) {
+      const others = Object.entries(groups)
+        .filter(([key]) => key !== f.facet)
+        .flatMap(([, clauses]) => clauses);
+
+      aggregations[`${SearchUtilsService.FACET_SCOPE_PREFIX}${f.facet}`] = {
+        filter: { bool: { filter: others } },
+        aggs: SearchUtilsService.buildFacetAggregations([f], locale),
+      };
+    }
+
+    return aggregations;
+  }
+
   static normalizeDocFacets(
     source: RawResourceDocument,
     locale: string,
@@ -584,13 +642,18 @@ export class SearchUtilsService {
 
   static transformAggregations(
     tenantFacets: FacetConfig[],
-    aggregations: Record<string, AggregationsStringTermsAggregate> | undefined,
+    allAggregations:
+      Record<string, AggregationsStringTermsAggregate> | undefined,
     locale: string,
   ): SearchFacet[] {
     const result: SearchFacet[] = [];
 
     for (const f of tenantFacets) {
       const key = f.facet;
+      const aggregations =
+        (allAggregations?.[
+          `${SearchUtilsService.FACET_SCOPE_PREFIX}${key}`
+        ] as unknown as typeof allAggregations) ?? allAggregations;
 
       const labelEn = SearchUtilsService.getLabelFromAgg(
         aggregations,

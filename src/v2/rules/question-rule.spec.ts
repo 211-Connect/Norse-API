@@ -1,7 +1,8 @@
 import { contentWords } from '../../search/internal/text-matching/word-rarity';
 import { decide, finalize, gridRule, weakMatchDecision } from './engine';
 import { Match } from './match';
-import { areasInPlay, hasEnoughOptions } from './questions';
+import { areasInPlay, hasEnoughOptions, isBroadenId } from './questions';
+import { placementOf } from './contract';
 import { localizeClarification } from './localize';
 import { clearAreas, needLevel } from './need-level';
 import { childrenOf } from './sune';
@@ -39,7 +40,9 @@ function run(query: string, scores: Record<string, number>, o: Opts = {}) {
     decision,
     clar,
     rule: gridRule(decision, input),
-    ids: clar.questions.map((q) => q.id),
+    ids: clar.questions
+      .map((q) => q.id)
+      .filter((id) => !isBroadenId(id) && !id.startsWith('urgency_')),
   };
 }
 
@@ -48,7 +51,7 @@ const danger = (scores: Record<string, number>): RulesSignals =>
 
 describe('question rule v1: version and constants', () => {
   it('rules version is bumped', () => {
-    expect(RULES_VERSION).toBe('rules-2026-12-01.1');
+    expect(RULES_VERSION).toBe('rules-2026-12-14.1');
   });
   it('the tier 1 use gate and the tier 1 area gate are one value', () => {
     expect(CUTOFFS.area.tier1Min).toBe(CUTOFFS.needs.tier1Use);
@@ -108,25 +111,96 @@ describe('step 2: no results', () => {
 });
 
 describe('R1: the hits are concentrated', () => {
-  it('a clear area but no need question', () => {
+  const need = (r: ReturnType<typeof run>) =>
+    r.clar.questions.filter((q) => q.type === 'find_need');
+  it('a clear area keeps its kind question beside the results', () => {
     const r = run('ymca', { 'N-HLT': 0.9 }, { match: 'concentrated' });
     expect(r.rule).toBe('R1');
-    expect(r.ids).toEqual([]);
+    const area = need(r).find((q) => q.id === 'area:N-HLT');
+    expect(placementOf(area!)).toBe('with_results');
   });
-  it('an unclear need: start is built but dropped', () => {
-    const r = run('ymca', { 'N-HLT': 0.02 }, { match: 'concentrated' });
-    expect(r.decision.candidates.map((q) => q.id)).toContain('start');
+  it('an unclear need keeps start, quiet, nothing ticked (YMCA)', () => {
+    const r = run('ymca', {}, { match: 'concentrated' });
     expect(r.rule).toBe('R1');
-    expect(r.ids).toEqual([]);
+    const start = need(r).find((q) => q.id === 'start');
+    expect(start).toBeDefined();
+    expect(placementOf(start!)).toBe('with_results');
+    expect(start?.options.some((o) => o.preselected)).toBe(false);
+    expect(start?.options.length).toBeGreaterThanOrEqual(16);
+  });
+  it('no need question blocks the results', () => {
+    const r = run('ymca', { 'N-HLT': 0.02 }, { match: 'concentrated' });
+    for (const q of need(r)) expect(placementOf(q)).toBe('with_results');
+  });
+  it('a caller pick keeps that area narrow question beside the results', () => {
+    const r = run(
+      'ymca',
+      {},
+      { match: 'concentrated', request: { needs: ['N-FOD'] } },
+    );
+    const q = need(r).find((c) => c.id === 'area:N-FOD');
+    expect(q).toBeDefined();
+    expect(placementOf(q!)).toBe('with_results');
+  });
+  it('a named search keeps every question beside the results, urgency included (cocoon house)', () => {
+    const scores = { 'N-DLC': 0.96, 'N-DLC-03': 0.96 };
+    const decision = decide(
+      req({ query: 'cocoon house', content_words: words('cocoon house') }),
+      sig(scores),
+      {},
+    );
+    const by_code: Record<string, number> = {};
+    for (const c of decision.count_codes) by_code[c] = 10;
+    const qs = finalize(decision, {
+      counts: { total: 100, by_code, urgent: 30 },
+      match: 'concentrated',
+    }).questions;
+    expect(qs.map((q) => q.id)).toContain('urgency_ask');
+    for (const q of qs) expect(placementOf(q)).toBe('with_results');
   });
   it('no phone line, no notice', () => {
     const r = run('ymca', {}, { match: 'concentrated' });
     expect('phone_line' in r.clar).toBe(false);
     expect('notice' in r.clar).toBe(false);
   });
-  it('emergency stays first', () => {
+  it('emergency stays first and the only blocking question', () => {
     const r = run('ymca', {}, { match: 'concentrated', signals: danger({}) });
+    expect(r.ids[0]).toBe('emergency');
+    expect(r.ids.slice(1).every((id) => id === 'start')).toBe(true);
+  });
+  it('the spread question is never kept under R1', () => {
+    const r = run(
+      'ymca',
+      { 'N-FOD': 0.5, 'N-HOU': 0.5 },
+      { match: 'concentrated' },
+    );
+    expect(r.ids).not.toContain('spread');
+  });
+});
+
+describe('a picked taxonomy is a clear need', () => {
+  it('no text, no need score: no need question, rule R2', () => {
+    const r = run(
+      '',
+      {},
+      { request: { has_text: false, taxonomy_picked: true } },
+    );
+    expect(r.decision.need_level).toBe('kind');
+    expect(r.rule).toBe('R2');
+    expect(r.ids).toEqual([]);
+  });
+  it('emergency stays first', () => {
+    const r = run(
+      'i want to end it',
+      {},
+      { request: { taxonomy_picked: true }, signals: danger({}) },
+    );
     expect(r.ids).toEqual(['emergency']);
+  });
+  it('no taxonomy: browse still asks start', () => {
+    const r = run('', {}, { request: { has_text: false } });
+    expect(r.rule).toBe('R4');
+    expect(r.ids).toEqual(['start']);
   });
 });
 
@@ -213,7 +287,7 @@ describe('R3: an open area', () => {
     expect(r.clar.questions[0].reason).toBe('area_only');
     expect(r.clar.questions[0].importance).toBe('medium');
   });
-  it('D2: with two open areas the most uncertain stays high, the other is medium', () => {
+  it('with two open areas the most uncertain asks before the results, the other waits beside', () => {
     const r = run('housing food', {
       'N-HOU': 0.85,
       'N-FOD': 0.85,
@@ -221,12 +295,10 @@ describe('R3: an open area', () => {
     });
     expect(r.rule).toBe('R3');
     expect(r.decision.open_areas).toHaveLength(2);
-    const imp = r.clar.questions
+    const places = r.clar.questions
       .filter((q) => q.id.startsWith('area:'))
-      .map((q) => q.importance);
-    expect(imp.filter((i) => i === 'high')).toHaveLength(1);
-    expect(imp.filter((i) => i === 'medium')).toHaveLength(1);
-    expect(imp[0]).toBe('high');
+      .map((q) => placementOf(q));
+    expect(places).toEqual(['before_results', 'with_results']);
   });
   it('D2: one open area stays high', () => {
     const r = run('food', { 'N-FOD': 0.85 });

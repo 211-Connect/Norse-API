@@ -95,23 +95,41 @@ const errorResult = (): ClassifyResult => ({
   eligibility: { status: 'unknown', cause: 'failed' },
 });
 
+function withBegin(town: { resolve: jest.Mock; begin?: jest.Mock }) {
+  if (town.begin) return town;
+  const begin = jest.fn((...args: unknown[]) => ({
+    outcome: town.resolve(...args),
+    quick: Promise.resolve(undefined),
+  }));
+  return { resolve: town.resolve, begin };
+}
+
 function build(opts: {
   classify?: jest.Mock;
   search?: jest.Mock;
   startEarlyRetrieval?: jest.Mock;
+  townWordSignals?: jest.Mock;
   searchConfig?: SearchConfigCache;
   getSummaries?: jest.Mock;
   searchPins?: jest.Mock;
   cutoffWindow?: string;
   answerCache?: V2AnswerCache;
   metrics?: { recordEligibilitySignal: jest.Mock };
-  typedTown?: { resolve: jest.Mock };
+  typedTown?: {
+    resolve: jest.Mock;
+    begin?: jest.Mock;
+    tenantPlaces?: jest.Mock;
+  };
+  spelling?: Record<string, string>;
+  config?: Record<string, string>;
 }) {
   const classify = opts.classify ?? jest.fn().mockResolvedValue(okResult({}));
   const searchHybrid =
     opts.search ?? jest.fn().mockResolvedValue(hybridResponse());
   const startEarlyRetrieval =
     opts.startEarlyRetrieval ?? jest.fn().mockReturnValue({ stage: undefined });
+  const townWordSignals =
+    opts.townWordSignals ?? jest.fn().mockResolvedValue({ wordDocs: null });
   const getSearchConfig = jest
     .fn()
     .mockResolvedValue(
@@ -119,26 +137,41 @@ function build(opts: {
         (opts.cutoffWindow ? { cutoff_window: opts.cutoffWindow } : {}),
     );
   const getSummaries = opts.getSummaries ?? jest.fn().mockResolvedValue([]);
+  const createTabBatch = jest.fn();
   const searchPins =
     opts.searchPins ??
     jest.fn().mockResolvedValue({ total: 0, truncated: false, pins: [] });
-  const typedTown = opts.typedTown ?? {
-    resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+  const typedTown = {
+    tenantPlaces:
+      opts.typedTown?.tenantPlaces ??
+      jest.fn().mockResolvedValue({ states: [], cityDocs: new Map() }),
+    ...withBegin(
+      opts.typedTown ?? {
+        resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+      },
+    ),
   };
   const service = new V2SearchService(
     { classify } as unknown as SearchClassificationClient,
     {
       searchHybrid,
+      createTabBatch,
       startEarlyRetrieval,
       earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
+      spellingOf: jest.fn().mockResolvedValue(opts.spelling ?? {}),
+      townWordSignals,
     } as unknown as HybridSearchService,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
     {
       reach: jest.fn(async () => ({ type: 'Polygon', coordinates: [] })),
+      outline: jest.fn(async () => null),
+      core: jest.fn(async () => null),
     } as unknown as RegionReachService,
     { searchPins } as unknown as SearchService,
-    { get: () => undefined } as unknown as ConfigService,
+    {
+      get: (key: string) => opts.config?.[key],
+    } as unknown as ConfigService,
     opts.answerCache ??
       ({
         read: jest.fn().mockResolvedValue(undefined),
@@ -154,7 +187,9 @@ function build(opts: {
     service,
     classify,
     searchHybrid,
+    createTabBatch,
     startEarlyRetrieval,
+    townWordSignals,
     getSearchConfig,
     getSummaries,
     typedTown,
@@ -248,6 +283,60 @@ describe('V2SearchService', () => {
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg).not.toHaveProperty('countCodes');
       expect(arg.query.filters).toEqual({ languages: 'Spanish' });
+    });
+
+    describe('urgent count wiring', () => {
+      const urgentFood = okResult(
+        { 'N-FOD': 0.99, 'N-FOD-02': 1 },
+        {
+          signals: {
+            needs: { status: 'ok', scores: { 'N-FOD': 0.99, 'N-FOD-02': 1 } },
+            emergency: { status: 'ok', score: 0.001, floor_hit: false },
+            urgency: { level: 'U-1', score: 0.97 },
+          },
+        },
+      );
+      const run = async (
+        urgentCount: number | undefined,
+        over: Partial<V2SearchQueryDto> = {},
+      ) => {
+        const { service, searchHybrid } = build({
+          classify: jest.fn().mockResolvedValue(urgentFood),
+          search: jest.fn().mockResolvedValue({
+            ...hybridResponse(100),
+            needCounts: { 'N-FOD-02': 5 },
+            ...(urgentCount !== undefined && { urgentCount }),
+          }),
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'food bank today', ...over }),
+        });
+        const urgencyIds = res.clarification.questions
+          .map((q) => q.id)
+          .filter((id) => id.startsWith('urgency_'));
+        return { res, arg: searchHybrid.mock.calls[0][0], urgencyIds };
+      };
+
+      it('asks for the urgent count and shows the question when the spread splits', async () => {
+        const { res, arg, urgencyIds } = await run(20);
+        expect(arg.countUrgent).toBe(true);
+        expect(urgencyIds).toEqual(['urgency_confirm']);
+        expect(res).not.toHaveProperty('urgentCount');
+      });
+
+      it('a missing urgent count (failed read) keeps the urgency question beside the results', async () => {
+        const { res, urgencyIds } = await run(undefined);
+        expect(urgencyIds).toEqual(['urgency_confirm']);
+        expect(
+          res.clarification.questions.find((q) => q.id === 'urgency_confirm'),
+        ).toMatchObject({ placement: 'with_results' });
+      });
+
+      it('clarify=never asks for no urgent count', async () => {
+        const { arg } = await run(20, { clarify: 'never' });
+        expect(arg).not.toHaveProperty('countUrgent');
+      });
     });
   });
 
@@ -764,7 +853,15 @@ describe('V2SearchService', () => {
     expect(arg.query.query_type).toBe('hybrid');
     expect(arg.query.page).toBe(2);
     expect(arg.query.limit).toBe(50);
-    for (const key of ['needs', 'passed_needs', 'urgency', 'clarify']) {
+    for (const key of [
+      'needs',
+      'passed_needs',
+      'not_needed',
+      'unanswered',
+      'crisis',
+      'urgency',
+      'clarify',
+    ]) {
       expect(arg.query).not.toHaveProperty(key);
     }
   });
@@ -955,7 +1052,63 @@ describe('V2SearchService', () => {
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toEqual([
         'N-FOD-01',
         'N-HOU',
+        'N-FOD',
       ]);
+    });
+
+    it('a picked Tier 2 need adds its Tier 1 parent as a pick: selectedNeeds and boost', async () => {
+      const { service, searchHybrid } = build({});
+      await service.search({
+        headers,
+        query: dto({ needs: ['N-HOU-04', 'N-FOD-01'] }),
+      });
+      const call = searchHybrid.mock.calls[0][0];
+      expect(call.selectedNeeds).toEqual([
+        'N-HOU-04',
+        'N-FOD-01',
+        'N-HOU',
+        'N-FOD',
+      ]);
+      expect(call.needScores).toEqual(
+        expect.arrayContaining([
+          { code: 'N-HOU', tier: 'tier1', score: 1, picked: true },
+          { code: 'N-FOD', tier: 'tier1', score: 1, picked: true },
+        ]),
+      );
+    });
+
+    it('a URL that already holds the parents gives the same picks', async () => {
+      const a = build({});
+      await a.service.search({
+        headers,
+        query: dto({ needs: ['N-HOU-04', 'N-HOU'] }),
+      });
+      const b = build({});
+      await b.service.search({ headers, query: dto({ needs: ['N-HOU-04'] }) });
+      const ca = a.searchHybrid.mock.calls[0][0];
+      const cb = b.searchHybrid.mock.calls[0][0];
+      expect([...ca.selectedNeeds].sort()).toEqual(
+        [...cb.selectedNeeds].sort(),
+      );
+      const byCode = (x: { code: string }, y: { code: string }) =>
+        x.code.localeCompare(y.code);
+      expect([...ca.needScores].sort(byCode)).toEqual(
+        [...cb.needScores].sort(byCode),
+      );
+    });
+
+    it('a guessed child does not add its guessed parent', async () => {
+      const { service, searchHybrid } = build({
+        classify: jest
+          .fn()
+          .mockResolvedValue(okResult({ 'N-HOU-04': 0.99, 'N-HOU': 0.9 })),
+      });
+      await service.search({ headers, query: dto({ query: 'rent help' }) });
+      const call = searchHybrid.mock.calls[0][0];
+      expect(call.selectedNeeds).toBeUndefined();
+      expect(
+        call.needScores.map((n: { code: string }) => n.code),
+      ).not.toContain('N-HOU');
     });
 
     it('sends no selectedNeeds when N-X is the only need', async () => {
@@ -969,6 +1122,15 @@ describe('V2SearchService', () => {
         classify: jest.fn().mockResolvedValue(okResult({ 'N-FOD-01': 0.999 })),
       });
       await service.search({ headers, query: dto({ query: 'food' }) });
+      expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
+    });
+
+    it('not_needed and unanswered never make a block', async () => {
+      const { service, searchHybrid } = build({});
+      await service.search({
+        headers,
+        query: dto({ not_needed: ['N-FOD'], unanswered: ['N-HOU'] }),
+      });
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
     });
 
@@ -1186,7 +1348,7 @@ describe('V2SearchService', () => {
       });
       expect(strip(emergencyQ(pop))).toEqual(strip(emergencyQ(soft)));
       expect(emergencyQ(pop).placement).toBe('popup');
-      expect(emergencyQ(soft).placement).toBe('before_results');
+      expect(emergencyQ(soft).placement).toBe('with_results');
       expect(emergencyQ(pop)).not.toHaveProperty('importance');
       expect(soft.clarification.questions[0].id).toBe('emergency');
       expect(emergencyQ(pop)).not.toHaveProperty('level');
@@ -1203,7 +1365,7 @@ describe('V2SearchService', () => {
         query: dto({ query: 'help' }),
       });
       expect(res.clarification.questions[0].id).toBe('emergency');
-      expect(emergencyQ(res).placement).toBe('before_results');
+      expect(emergencyQ(res).placement).toBe('with_results');
     });
     it('caller U-0 with no text -> popup with hotlines, no options; results stay', async () => {
       const { service, searchHybrid } = build({});
@@ -1288,6 +1450,18 @@ describe('V2SearchService', () => {
       expect(res.model_version).toBeNull();
     });
 
+    it('taxonomy alone: a clear need, so no which-need question', async () => {
+      const { service } = build({});
+      const res = await service.search({
+        headers,
+        query: dto({ taxonomy: ['BD-1800.2000'] }),
+      });
+      const needQuestions = (res.clarification?.questions ?? []).filter(
+        (q) => q.type === 'need',
+      );
+      expect(needQuestions).toEqual([]);
+    });
+
     it('taxonomy plus needs: no classify, the scope stays and the needs label and boost', async () => {
       const { service, classify, searchHybrid } = build({});
       await service.search({
@@ -1298,9 +1472,10 @@ describe('V2SearchService', () => {
       const call = searchHybrid.mock.calls[0][0];
       expect(call.query.taxonomy).toEqual(['BD-1800.2000']);
       expect(call.query).not.toHaveProperty('needs');
-      expect(call.selectedNeeds).toEqual(['N-FOD-01']);
+      expect(call.selectedNeeds).toEqual(['N-FOD-01', 'N-FOD']);
       expect(call.needScores).toEqual([
         { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
+        { code: 'N-FOD', tier: 'tier1', score: 1, picked: true },
       ]);
     });
 
@@ -1408,8 +1583,9 @@ describe('V2SearchService with AI classification off', () => {
     const arg = searchHybrid.mock.calls[0][0];
     expect(arg.needScores).toEqual([
       { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
+      { code: 'N-FOD', tier: 'tier1', score: 1, picked: true },
     ]);
-    expect(arg.selectedNeeds).toEqual(['N-FOD-01']);
+    expect(arg.selectedNeeds).toEqual(['N-FOD-01', 'N-FOD']);
   });
 
   describe('where the setting comes from (tenant setting only)', () => {
@@ -1594,6 +1770,23 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
     r.clarification.questions.map((q) => q.id);
 
   describe('(a) weak, no needs', () => {
+    it('sends empty pins with include_pins=true, whatever the read returned', async () => {
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ...firstResponse(),
+          pins: [{ id: 'a', lat: 1, lng: 2, name: null, needs: [] }],
+        })
+        .mockResolvedValueOnce(secondResponse(40, { 'N-FOD': 5 }));
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text, include_pins: 'true' } as never),
+      });
+      expect(res.weak_match).toBe(true);
+      expect(res.pins).toEqual([]);
+    });
+
     it('returns no results; asks no_match; counts from a second call', async () => {
       const search = jest
         .fn()
@@ -1631,6 +1824,33 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(second.needScores).toEqual([]);
       expect(second.countCodes).toHaveLength(TIER1_CODES.length);
       expect(second).not.toHaveProperty('needFilter');
+    });
+
+    it('the default top areas lead the no_match question; an area with no services goes last', async () => {
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(firstResponse())
+        .mockResolvedValueOnce(
+          secondResponse(40, {
+            'N-HLT': 5390,
+            'N-REL': 4022,
+            'N-HOU': 10,
+            'N-FOD': 5,
+            'N-MON': 3,
+          }),
+        );
+      const { service } = build({ classify: weakClassify(), search });
+      const res = await service.search({
+        headers,
+        query: dto({ query: text }),
+      });
+      const options = res.clarification.questions[0].options;
+      expect(options.slice(0, 3).map((o) => o.value)).toEqual([
+        'N-HOU',
+        'N-FOD',
+        'N-MON',
+      ]);
+      expect(options[options.length - 1].results_count).toBe(0);
     });
 
     it('a used urgency boosts the first call only, never the text-free second call (ISS-2867)', async () => {
@@ -1731,16 +1951,17 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(call.urgencyBoost).toEqual({ code: 'U-1', score: 1 });
     });
 
-    it('trusted judges: text keeps full weight and the cut', async () => {
+    it('a pick with trusted judges: need list 2, text 1, name lift 1, tie-aware needs, the cut stays', async () => {
       const { call } = await run({ needs: ['N-FOD'] });
-      expect(call.fusionPlanFor(loudJudges, false)).toEqual({
+      const pickedPlan = {
         textWeight: 1,
+        needWeight: 2,
+        nameLiftWeight: 1,
+        tieAwareNeeds: true,
         cut: 'always',
-      });
-      expect(call.fusionPlanFor(undefined, false)).toEqual({
-        textWeight: 1,
-        cut: 'always',
-      });
+      };
+      expect(call.fusionPlanFor(loudJudges, false)).toEqual(pickedPlan);
+      expect(call.fusionPlanFor(undefined, false)).toEqual(pickedPlan);
     });
 
     it('no pick: weak text keeps the default plan', async () => {
@@ -1905,6 +2126,7 @@ describe('V2SearchService area search (region, PR #313)', () => {
       radiusMatch: 'serving',
       unlocated: 'virtual',
       reach: [{ type: 'Polygon', coordinates: [] }],
+      outlines: [null],
     });
     // Ranking is the same at every radius: the area carries the distance.
     expect(call.query.distance).toBe(0);
@@ -1914,6 +2136,18 @@ describe('V2SearchService area search (region, PR #313)', () => {
       radius_match: 'serving',
       unlocated: 'virtual',
     });
+  });
+
+  it('V2_REGION_DISTANCE=false sends no outlines to searchHybrid', async () => {
+    const { service, searchHybrid } = build({
+      getSummaries: jest.fn().mockResolvedValue([king]),
+      config: { V2_REGION_DISTANCE: 'false' },
+    });
+    await service.search({
+      headers,
+      query: dto({ query: 'food', region: ['county:53033'] }),
+    });
+    expect(searchHybrid.mock.calls[0][0].area.outlines).toBeUndefined();
   });
 
   // The early stage builds its filters before the Region is resolved, so an
@@ -1953,6 +2187,7 @@ describe('V2SearchService area search (region, PR #313)', () => {
       distance: 0,
       radiusMatch: 'serving',
       unlocated: 'none',
+      outlines: [null],
     });
     expect(result.resolved_location).toMatchObject({
       radius_match: 'serving',
@@ -2064,6 +2299,9 @@ describe('V2SearchService.pins', () => {
     for (const key of [
       'needs',
       'passed_needs',
+      'not_needed',
+      'unanswered',
+      'crisis',
       'urgency',
       'clarify',
       'classify',
@@ -2502,7 +2740,7 @@ describe('question contract v2 in the service', () => {
     });
     expect(
       res.clarification.questions.map((q: any) => [q.id, q.placement]),
-    ).toEqual([['emergency', 'before_results']]);
+    ).toEqual([['emergency', 'with_results']]);
   });
 });
 
@@ -2538,12 +2776,12 @@ describe('match in the service (tenant on)', () => {
     return res.clarification.questions.map((q) => q.id);
   };
 
-  it('a named org: concentrated (R1), no need question; one org that only fills the page is not', async () => {
+  it('a named org: concentrated (R1), only the quiet start question; one org that only fills the page is not', async () => {
     const orgs = [
       ...Array.from({ length: 9 }, () => 'YMCA of Seattle'),
       'Other Org',
     ];
-    expect(await ask('ymca', orgs, named)).toEqual([]);
+    expect(await ask('ymca', orgs, named)).toEqual(['start']);
     expect(await ask('ymca', orgs)).not.toEqual([]);
   });
   it('the words are only in org names, not in the hits: none (R5), start stays with notice', async () => {
@@ -2845,8 +3083,12 @@ describe('V2SearchService name match (question rule v1)', () => {
     return { res, ...b };
   };
   const call = (m: jest.Mock) => m.mock.calls[0][0];
-  const asked = (r: { res: { clarification: { questions: unknown[] } } }) =>
-    r.res.clarification.questions.length;
+  const asked = (r: {
+    res: { clarification: { questions: { placement?: string }[] } };
+  }) =>
+    r.res.clarification.questions.filter(
+      (q) => q.placement === 'before_results',
+    ).length;
 
   it('the early start and the search get the same content words', async () => {
     const { searchHybrid, startEarlyRetrieval } = await ask({
@@ -2868,7 +3110,7 @@ describe('V2SearchService name match (question rule v1)', () => {
     expect(call(searchHybrid)).not.toHaveProperty('nameWords');
   });
 
-  it('a named org: no question, stored; the claim never reaches the response', async () => {
+  it('a named org: no blocking question, stored; the claim never reaches the response', async () => {
     const r = await ask({ claim: claim() });
     expect(asked(r)).toBe(0);
     expect(isMarkedNotStorable(r.res)).toBe(false);
@@ -2876,7 +3118,7 @@ describe('V2SearchService name match (question rule v1)', () => {
   });
 
   it.each(['relevance', 'distance', 'name'])(
-    'sort=%s: a named org in the radius asks nothing, one outside it runs the grid',
+    'sort=%s: a named org in the radius blocks nothing, one outside it runs the grid',
     async (sort) => {
       expect(asked(await ask({ sort, claim: claim() }))).toBe(0);
       // Outside the radius the keyword list has no hit of it: no claim.
@@ -2932,7 +3174,9 @@ describe('V2SearchService name match (question rule v1)', () => {
     expect((await at({}, none)).notice?.kind).toBe('may_not_match');
     expect((await at({ page: 2 }, none)).notice).toBeUndefined();
     expect((await at({ sort: 'distance' }, none)).notice).toBeUndefined();
-    expect((await at({ page: 9 }, claim())).questions).toEqual([]);
+    expect(
+      (await at({ page: 9 }, claim())).questions.map((q) => q.placement),
+    ).toEqual(['with_results']);
     for (const lang of ['ru', 'ko'])
       expect((await at({}, none, lang)).notice).toBeUndefined();
   });
@@ -3190,8 +3434,116 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     await result;
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
-      preferSelfHarm: true,
+      more: 7,
       pool: CRISIS_POOL,
+    });
+  });
+
+  describe('no place: crisis pins serve the tenant state (Lucas 12-11)', () => {
+    const places = (states: string[]) =>
+      jest.fn().mockResolvedValue({ states, cityDocs: new Map() });
+    const stateCall = (
+      over: Record<string, unknown>,
+      tenantPlaces: jest.Mock,
+    ) => {
+      const built = build({
+        classify: jest.fn().mockResolvedValue(withEmergency(0.9)),
+        typedTown: {
+          resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+          tenantPlaces,
+        },
+      });
+      return {
+        ...built,
+        result: built.service.search({
+          headers,
+          query: dto({ query: 'suicide hotline New York', ...over }),
+        }),
+      };
+    };
+
+    it('hands the tenant state outline to the crisis pins when no coords, region or town', async () => {
+      const { searchHybrid, result } = stateCall({}, places(['NY']));
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins.stateArea).toEqual({
+        regionIds: ['state:NY'],
+        distance: 0,
+        radiusMatch: 'located',
+        unlocated: 'virtual',
+      });
+    });
+
+    it('lists every tenant state', async () => {
+      const { searchHybrid, result } = stateCall({}, places(['NY', 'NJ']));
+      await result;
+      expect(
+        searchHybrid.mock.calls[0][0].crisisPins.stateArea.regionIds,
+      ).toEqual(['state:NY', 'state:NJ']);
+    });
+
+    it('adds no state area when the search has coords', async () => {
+      const tenantPlaces = places(['NY']);
+      const { searchHybrid, result } = stateCall(
+        { coords: [-73.99, 40.73] },
+        tenantPlaces,
+      );
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins).not.toHaveProperty(
+        'stateArea',
+      );
+      expect(tenantPlaces).not.toHaveBeenCalled();
+    });
+
+    it('adds no state area when the search has a region', async () => {
+      const { searchHybrid, result } = stateCall(
+        { region: ['county:36061'] },
+        places(['NY']),
+      );
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins).not.toHaveProperty(
+        'stateArea',
+      );
+    });
+
+    it('adds no state area to a search without crisis pins', async () => {
+      const tenantPlaces = places(['NY']);
+      const built = build({
+        typedTown: {
+          resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+          tenantPlaces,
+        },
+      });
+      await built.service.search({
+        headers,
+        query: dto({ query: 'food' }),
+      });
+      expect(tenantPlaces).not.toHaveBeenCalled();
+    });
+
+    it('no states: no state area and no degraded mark', async () => {
+      const { searchHybrid, result } = stateCall({}, places([]));
+      await result;
+      expect(searchHybrid.mock.calls[0][0].crisisPins).not.toHaveProperty(
+        'stateArea',
+      );
+    });
+
+    it('a failing state read runs the crisis search without the state area and marks it degraded', async () => {
+      const built = build({
+        classify: jest.fn().mockResolvedValue(withEmergency(0.9)),
+        typedTown: {
+          resolve: jest.fn().mockResolvedValue({ kind: 'none' }),
+          tenantPlaces: jest.fn().mockRejectedValue(new Error('es down')),
+        },
+      });
+      const res = await built.service.search({
+        headers,
+        query: dto({ query: 'suicide hotline New York' }),
+      });
+      const options = built.searchHybrid.mock.calls[0][0];
+      expect(options.crisisPins).not.toHaveProperty('stateArea');
+      expect(options.crisisPins.count).toBe(3);
+      expect(isMarkedNotStorable(res)).toBe(true);
     });
   });
 
@@ -3206,9 +3558,59 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     await result;
     expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
       count: 3,
-      preferSelfHarm: true,
+      more: 7,
       pool: CRISIS_POOL,
     });
+  });
+
+  it('crisis_more reaches the caller as crisis_more, never as crisisMore', async () => {
+    const more = [{ _id: 'm1', _source: {} }];
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1'], crisisMore: more }));
+    const { result } = run(withEmergency(0.9), {}, search);
+    const res = (await result) as any;
+    expect(res.crisis_more).toEqual(more);
+    expect(JSON.stringify(res)).not.toContain('crisisMore');
+  });
+
+  it('a search with no extra crisis lines has no crisis_more key', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue(judged({ crisisPinned: ['x1'] }));
+    const { result } = run(withEmergency(0.9), {}, search);
+    expect(Object.keys(await result)).not.toContain('crisis_more');
+  });
+
+  it('crisis=yes: crisisPins and the hotline question, like urgency U-0', async () => {
+    const { searchHybrid, result } = run(okResult({}), { crisis: 'yes' });
+    const res: any = await result;
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toEqual({
+      count: 3,
+      more: 7,
+      pool: CRISIS_POOL,
+    });
+    expect(res.clarification.questions[0].id).toBe('emergency');
+  });
+
+  it('crisis=no and the old crisis=declined: no pins and no danger question', async () => {
+    for (const crisis of ['no', 'declined'] as const) {
+      const { searchHybrid, result } = run(withEmergency(0.3), { crisis });
+      const res: any = await result;
+      expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
+      const ids = (res.clarification?.questions ?? []).map((q: any) => q.id);
+      expect(ids).not.toContain('emergency');
+    }
+  });
+
+  it('crisis=unanswered: the card is not sent again and the pins stay on a popup band', async () => {
+    const { searchHybrid, result } = run(withEmergency(0.9), {
+      crisis: 'unanswered',
+    });
+    const res: any = await result;
+    const ids = (res.clarification?.questions ?? []).map((q: any) => q.id);
+    expect(ids).not.toContain('emergency');
+    expect(searchHybrid.mock.calls[0][0].crisisPins).toBeDefined();
   });
 
   it('the response body never holds crisisPinned', async () => {
@@ -3722,7 +4124,40 @@ describe('V2SearchService typed town (G6)', () => {
   });
 
   describe('typed town', () => {
-    it('applies the town: area region, caller coords kept, same classify text', async () => {
+    it('a request with region still gets the town word counts, without the early retrieval', async () => {
+      const town = typed(apply);
+      const townWordSignals = jest
+        .fn()
+        .mockResolvedValue({ wordDocs: { food: 40 } });
+      const { service, startEarlyRetrieval } = build({
+        typedTown: town,
+        townWordSignals,
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'food in Spokane', region: ['place:5363000'] }),
+      });
+      expect(startEarlyRetrieval).not.toHaveBeenCalled();
+      expect(townWordSignals).toHaveBeenCalledTimes(1);
+      const signals = town.resolve.mock.calls[0][3];
+      await expect(signals).resolves.toEqual({ wordDocs: { food: 40 } });
+    });
+
+    it('a request without region does not use the counts-only read', async () => {
+      const { service, townWordSignals, startEarlyRetrieval } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'food in Spokane' }),
+      });
+      expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
+      expect(townWordSignals).not.toHaveBeenCalled();
+    });
+
+    it('applies the town: area region, saved coords dropped, same classify text', async () => {
       const town = typed(apply);
       const getSummaries = jest.fn().mockResolvedValue([spokane]);
       const { service, searchHybrid, classify, startEarlyRetrieval } = build({
@@ -3746,7 +4181,7 @@ describe('V2SearchService typed town (G6)', () => {
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg.area.regionIds).toEqual(['place:5367000']);
       expect(arg.query.region).toEqual(['place:5367000']);
-      expect(arg.query.coords).toEqual([-120, 47]);
+      expect(arg.query.coords).toBeUndefined();
       expect(getSummaries).toHaveBeenCalledWith(['place:5367000']);
       expect(startEarlyRetrieval).not.toHaveBeenCalled();
       expect(classify.mock.calls[0][0]).toBe(modelText('Food bank  Spokane?'));
@@ -3757,6 +4192,79 @@ describe('V2SearchService typed town (G6)', () => {
       });
       expect(res).not.toHaveProperty('location_note');
       expect(res.intent.query).toBe('Food bank  Spokane?');
+    });
+
+    it.each([
+      ['with a saved region', { region: ['place:5380010'] }],
+      ['with no saved area', {}],
+    ])('the pins read the town word counts %s', async (_name, saved) => {
+      const town = typed(apply);
+      const townWordSignals = jest
+        .fn()
+        .mockResolvedValue({ wordDocs: { food: 40 } });
+      const { service, searchPins } = build({
+        typedTown: town,
+        townWordSignals,
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.pins({
+        headers,
+        query: dto({ query: 'Food in  Spokane', ...saved }),
+      });
+      expect(townWordSignals).toHaveBeenCalledTimes(1);
+      expect(townWordSignals.mock.calls[0][0].query.query).toBe(
+        modelText('Food in  Spokane'),
+      );
+      const signals = town.resolve.mock.calls[0][3];
+      await expect(signals).resolves.toEqual({ wordDocs: { food: 40 } });
+      expect(searchPins.mock.calls[0][0].query.region).toEqual([
+        'place:5367000',
+      ]);
+    });
+
+    it('a typed town drops the saved point on the list and on the pins', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      const query = dto({
+        query: 'food in Spokane',
+        coords: [-122.33, 47.6],
+        region: ['place:5363000'],
+      });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.region).toEqual(['place:5367000']);
+        expect(arg.query.coords).toBeUndefined();
+      }
+    });
+
+    it('keeps the saved point when the query names no town', async () => {
+      const { service, searchHybrid, searchPins } = build({
+        typedTown: typed({ kind: 'none' }),
+      });
+      const query = dto({ query: 'food', coords: [-122.33, 47.6] });
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      for (const [arg] of [
+        searchHybrid.mock.calls[0],
+        searchPins.mock.calls[0],
+      ]) {
+        expect(arg.query.coords).toEqual([-122.33, 47.6]);
+      }
+    });
+
+    it.each([
+      ['town=off', { query: 'food in Spokane', town: 'off' as const }],
+      ['no text', { query: '' }],
+    ])('the pins read no town word counts: %s', async (_name, params) => {
+      const { service, townWordSignals } = build({});
+      await service.pins({ headers, query: dto(params) });
+      expect(townWordSignals).not.toHaveBeenCalled();
     });
 
     it('sets no search point for a typed town', async () => {
@@ -3809,19 +4317,71 @@ describe('V2SearchService typed town (G6)', () => {
       }
     });
 
-    it.each(['in Spokane', 'ok Spokane'])(
-      'keeps the whole text when only the town carries meaning: %p',
+    it.each(['Spokane', 'in Spokane', 'ok Spokane', 'spokane, WA'])(
+      'lists the area like an empty query when the text holds only the place: %p',
+      async (text) => {
+        const { service, searchHybrid, searchPins, classify } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+          search: jest.fn().mockResolvedValue({
+            ...hybridResponse(),
+            judges: { keyword_top: 0, vector_top: 0 },
+          }),
+        });
+        const query = dto({ query: text });
+        const res = await service.search({ headers, query });
+        await service.pins({ headers, query });
+        for (const [arg] of [
+          searchHybrid.mock.calls[0],
+          searchPins.mock.calls[0],
+        ]) {
+          expect(arg.query.query).toBe('');
+          expect(arg.query.relevance_cutoff).toBe('off');
+          expect(arg.query.region).toEqual(['place:5367000']);
+          expect(arg.nameWords).toBeUndefined();
+          expect(arg.needScores ?? []).toEqual([]);
+        }
+        expect(classify).toHaveBeenCalledTimes(2);
+        expect(res.weak_match).toBe(false);
+        expect(res.intent.query).toBe(text);
+        expect(res.location_used).toMatchObject({ source: 'query' });
+      },
+    );
+
+    it.each(['211 Spokane', '5 Spokane', '\ubc25 Spokane'])(
+      'keeps the text when a number or a one-letter word stands next to the place: %p',
       async (text) => {
         const { service, searchHybrid } = build({
           typedTown: typed(apply),
           getSummaries: jest.fn().mockResolvedValue([spokane]),
         });
         await service.search({ headers, query: dto({ query: text }) });
-        expect(searchHybrid.mock.calls[0][0].query.query).toBe(
-          text.toLowerCase(),
-        );
+        expect(searchHybrid.mock.calls[0][0].query.query).not.toBe('');
       },
     );
+
+    it('keeps the text and its soft emergency card when the other words are all function words', async () => {
+      const { service, searchHybrid } = build({
+        classify: jest.fn().mockResolvedValue(
+          okResult(
+            {},
+            {
+              signals: {
+                needs: { status: 'ok', scores: {} },
+                emergency: { status: 'ok', score: 0.001, floor_hit: true },
+              },
+            },
+          ),
+        ),
+        typedTown: typed(apply),
+        getSummaries: jest.fn().mockResolvedValue([spokane]),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'I cant do this, Spokane' }),
+      });
+      expect(searchHybrid.mock.calls[0][0].query.query).not.toBe('');
+    });
 
     it('keeps an organization named after its town in the text when the town is only offered', async () => {
       const { service, searchHybrid } = build({
@@ -3962,8 +4522,263 @@ describe('V2SearchService typed town (G6)', () => {
       expect(startEarlyRetrieval).toHaveBeenCalledTimes(1);
       const call = searchHybrid.mock.calls[0][0];
       expect(call).not.toHaveProperty('early');
-      expect(call.query.coords).toEqual([-122.3, 47.6]);
+      expect(call.query.coords).toBeUndefined();
       expect(call.area).toBeDefined();
+    });
+
+    describe('classify reads the text without the town', () => {
+      const tacoma = {
+        kind: 'apply',
+        region: { ...spokane, id: 'place:5370000', name: 'Tacoma' },
+        matched_text: 'tacoma',
+      };
+      const quickTown = (quick: object | undefined, resolution: object) => {
+        const resolve = jest.fn().mockResolvedValue(resolution);
+        return {
+          resolve,
+          begin: jest.fn((...args: unknown[]) => ({
+            outcome: resolve(...args),
+            quick: Promise.resolve(quick),
+          })),
+        };
+      };
+      const tacomaQuick = { matched_text: 'tacoma', state: 'WA' };
+
+      it('classifies food for food in tacoma', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        expect(classify.mock.calls[1][0]).toBe('food');
+      });
+
+      it('strips in, near, for or at before the town and keeps other words', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food near tacoma' }),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food for tacoma' }),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'shelter at tacoma' }),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food with tacoma' }),
+        });
+        expect(classify.mock.calls[1][0]).toBe('food');
+        expect(classify.mock.calls[3][0]).toBe('food');
+        expect(classify.mock.calls[5][0]).toBe('shelter');
+        expect(classify.mock.calls[7][0]).toBe('food with');
+      });
+
+      it('classifies the full text too, for the emergency and urgency read', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        const inputs = classify.mock.calls.map((c) => c[0]);
+        expect(inputs).toEqual(['food in tacoma', 'food']);
+      });
+
+      it.each([
+        ['i want to hurt myself', 'hurt'],
+        ['i have no hope', 'hope'],
+      ])(
+        'a town that is also a crisis word does not hide the emergency: %s',
+        async (query, townWord) => {
+          const byText = jest.fn((text: string) =>
+            Promise.resolve(
+              /hurt myself|no hope/.test(text)
+                ? okResult(
+                    {},
+                    {
+                      signals: {
+                        needs: { status: 'ok', scores: {} },
+                        emergency: {
+                          status: 'ok',
+                          score: 0.9,
+                          floor_hit: true,
+                        },
+                      },
+                    },
+                  )
+                : okResult({}),
+            ),
+          );
+          const { service } = build({
+            typedTown: quickTown(
+              { matched_text: townWord, state: 'WA' },
+              { ...tacoma, matched_text: townWord },
+            ),
+            classify: byText,
+          });
+          const res = await service.search({ headers, query: dto({ query }) });
+          expect(res.clarification.questions[0].id).toBe('emergency');
+        },
+      );
+
+      it('uses the needs of the full text when the stripped text fails', async () => {
+        const classify = jest.fn((text: string) =>
+          Promise.resolve(
+            text === 'food' ? errorResult() : okResult({ 'N-FOD': 0.95 }),
+          ),
+        );
+        const { service } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+          classify,
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        expect(JSON.stringify(res)).toContain('N-FOD');
+      });
+
+      it('uses the stripped emergency read when the full-text read fails', async () => {
+        const classify = jest.fn((text: string) =>
+          Promise.resolve(
+            text === 'i want to kill myself in tacoma'
+              ? errorResult()
+              : okResult(
+                  {},
+                  {
+                    signals: {
+                      needs: { status: 'ok', scores: {} },
+                      emergency: { status: 'ok', score: 0.9, floor_hit: true },
+                    },
+                  },
+                ),
+          ),
+        );
+        const { service } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+          classify,
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'i want to kill myself in tacoma' }),
+        });
+        expect(res.clarification.questions[0].id).toBe('emergency');
+      });
+
+      it('classifies the full text alone when the quick town check is slow', async () => {
+        const town = {
+          resolve: jest.fn(),
+          begin: jest.fn(() => ({
+            quick: new Promise(() => undefined),
+            outcome: Promise.resolve({ kind: 'none' }),
+          })),
+        };
+        const { service, classify } = build({ typedTown: town });
+        await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        expect(classify.mock.calls.map((c) => c[0])).toEqual([
+          'food in tacoma',
+        ]);
+      });
+
+      it('classifies the full text when the town is all the text', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({ headers, query: dto({ query: 'tacoma' }) });
+        expect(classify.mock.calls[0][0]).toBe('tacoma');
+      });
+
+      it('classifies the full text when no town is found', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(undefined, { kind: 'none' }),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        expect(classify.mock.calls[0][0]).toBe('food in tacoma');
+      });
+
+      it('does not wait for the slow town check before it classifies', async () => {
+        let endOutcome: (v: unknown) => void = () => undefined;
+        const town = {
+          resolve: jest.fn(),
+          begin: jest.fn(() => ({
+            quick: Promise.resolve(tacomaQuick),
+            outcome: new Promise((resolve) => (endOutcome = resolve)),
+          })),
+        };
+        const { service, classify } = build({ typedTown: town });
+        const pending = service.search({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(classify).toHaveBeenCalledTimes(2);
+        endOutcome({ kind: 'none' });
+        await pending;
+      });
+
+      it('classifies the same stripped text for the pins', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.pins({
+          headers,
+          query: dto({ query: 'food in tacoma' }),
+        });
+        expect(classify.mock.calls[1][0]).toBe('food');
+      });
+
+      it('a crisis text keeps its stop words before the town', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'i want to kill myself in tacoma' }),
+        });
+        expect(classify.mock.calls[0][0]).toBe(
+          'i want to kill myself in tacoma',
+        );
+        expect(classify.mock.calls[1][0]).toBe('i want to kill myself');
+      });
+
+      it('a crisis text with a town still reaches the emergency band', async () => {
+        const { service } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+          classify: jest.fn().mockResolvedValue(
+            okResult(
+              {},
+              {
+                signals: {
+                  needs: { status: 'ok', scores: {} },
+                  emergency: { status: 'ok', score: 0.9, floor_hit: true },
+                },
+              },
+            ),
+          ),
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'i want to kill myself in tacoma' }),
+        });
+        expect(res.location_used).toEqual({ source: 'none' });
+        expect(res.location_note).toMatchObject({ type: 'offer' });
+        expect(res.clarification.questions[0].id).toBe('emergency');
+      });
     });
 
     describe('emergency query', () => {
@@ -4103,7 +4918,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(town.resolve).toHaveBeenCalledTimes(1);
       const query = searchPins.mock.calls[0][0].query;
       expect(query.region).toEqual(['place:5367000']);
-      expect(query.coords).toEqual([-120, 47]);
+      expect(query.coords).toBeUndefined();
       expect(query).not.toHaveProperty('town');
     });
 
@@ -4341,6 +5156,47 @@ describe('V2SearchService group_by', () => {
     expect(arg.query).not.toHaveProperty('followers_per_service');
   });
 
+  it('asks searchHybrid for pins with include_pins=true and returns them, not marking the answer', async () => {
+    const pins = [{ id: 'a', lat: 1, lng: 2, needs: ['N-FOD'] }];
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue({ ...grouped(), pins }),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', include_pins: 'true' } as never),
+    });
+    const arg = searchHybrid.mock.calls[0][0];
+    expect(arg.withPins).toBe(true);
+    expect(arg.query).not.toHaveProperty('include_pins');
+    expect(response.pins).toEqual(pins);
+  });
+
+  it('sends no pins and does not ask for them by default', async () => {
+    const { service, searchHybrid } = build({
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('withPins');
+    expect(response).not.toHaveProperty('pins');
+  });
+
+  it('does not store the answer when the pin read failed', async () => {
+    const { service } = build({
+      search: jest
+        .fn()
+        .mockResolvedValue({ ...grouped(), pinsFailed: true as const }),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', include_pins: 'true' } as never),
+    });
+    expect(response).not.toHaveProperty('pinsFailed');
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+
   it('leaves followersPerService out of searchHybrid when the caller sends none', async () => {
     const { service, searchHybrid } = build({
       search: jest.fn().mockResolvedValue(grouped()),
@@ -4421,6 +5277,7 @@ describe('V2SearchService group_by', () => {
       query: dto({ query: 'food', group_by: 'service' }),
     });
     const counts = res.clarification.questions
+      .filter((q) => q.type !== 'urgency')
       .flatMap((q) => q.options)
       .filter((o) => o.results_count !== undefined)
       .map((o) => [o.value, o.results_count]);
@@ -4428,6 +5285,22 @@ describe('V2SearchService group_by', () => {
     for (const [value, count] of counts) {
       expect(count).toBe({ 'N-FOD': 2, 'N-HOU': 1 }[value as string] ?? 0);
     }
+  });
+
+  it('the urgency question options are not counted (null, never 0) on a grouped search', async () => {
+    const { service } = build({
+      classify: foodClassify(),
+      search: jest.fn().mockResolvedValue(grouped()),
+    });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food', group_by: 'service' }),
+    });
+    const urgency = res.clarification.questions.find(
+      (q) => q.type === 'urgency',
+    );
+    expect(urgency).toBeDefined();
+    for (const o of urgency!.options) expect(o.results_count).toBeNull();
   });
 
   it('a weak match with no pick returns location: no hits, counts count locations', async () => {
@@ -4449,5 +5322,602 @@ describe('V2SearchService group_by', () => {
     expect(res.weak_match).toBe(true);
     expect(res.grouped_by).toBe('location');
     expect(res.search.hits.hits).toEqual([]);
+  });
+});
+
+describe('V2SearchService spelling correction', () => {
+  const spelling = { homless: 'homeless' };
+  const textsOf = (classify: jest.Mock) => classify.mock.calls.map((c) => c[0]);
+  const searchedOf = (searchHybrid: jest.Mock) =>
+    searchHybrid.mock.calls[0][0].query.query;
+
+  it('classifies and searches the corrected text and says so', async () => {
+    const { service, classify, searchHybrid } = build({ spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless' }),
+    });
+    expect(textsOf(classify)).toEqual(['homless', 'homeless']);
+    expect(searchedOf(searchHybrid)).toBe('homeless');
+    expect(searchHybrid.mock.calls[0][0].early).toBeUndefined();
+    expect(res.corrected_query).toBe('homeless');
+    expect(res.intent.query).toBe('homless');
+  });
+
+  it('leaves a text with no correction as today', async () => {
+    const { service, classify, searchHybrid } = build({});
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'food' }),
+    });
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(searchedOf(searchHybrid)).toBe('food');
+    expect(res).not.toHaveProperty('corrected_query');
+  });
+
+  it('searches the typed words when autocorrect is off', async () => {
+    const { service, searchHybrid } = build({ spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless', autocorrect: 'off' }),
+    });
+    expect(searchedOf(searchHybrid)).toBe('homless');
+    expect(res).not.toHaveProperty('corrected_query');
+  });
+
+  it('keeps the typed classify result when the second classify fails', async () => {
+    const classify = jest
+      .fn()
+      .mockResolvedValueOnce(okResult({}, { modelVersion: 'typed' }))
+      .mockResolvedValueOnce(errorResult());
+    const { service } = build({ classify, spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless' }),
+    });
+    expect(res.model_version).toBe('typed');
+    expect(res.corrected_query).toBe('homeless');
+  });
+
+  it('never lowers the danger the typed text showed', async () => {
+    const danger = okResult({});
+    danger.signals.emergency = { status: 'ok', score: 0.99, floor_hit: true };
+    const classify = jest
+      .fn()
+      .mockResolvedValueOnce(danger)
+      .mockResolvedValueOnce(okResult({}));
+    const { service } = build({ classify, spelling });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'homless' }),
+    });
+    expect(res.clarification.questions.map((q) => q.type)).toContain(
+      'emergency',
+    );
+  });
+});
+
+describe('V2SearchService need tabs (tabs=need)', () => {
+  const page = (name: string, total = 1) =>
+    ({
+      ...hybridResponse({ value: total }),
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: {
+          total: { value: total },
+          hits: [{ _source: { name, organization: { name: 'An Org' } } }],
+        },
+      },
+    }) as unknown as SearchResponse;
+  const classify = () =>
+    jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.9, 'N-HOU': 0.8 }));
+  const tabCalls = (searchHybrid: jest.Mock) =>
+    searchHybrid.mock.calls.slice(1).map((c) => c[0]);
+
+  it('a weak match with no pick sends no tab call and no need_tabs', async () => {
+    const weak = jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
+    const search = jest.fn().mockResolvedValue({
+      ...hybridResponse({ value: 3 }),
+      judges: { keyword_top: 0.4, vector_top: 0.3 },
+    });
+    const { service, searchHybrid } = build({ classify: weak, search });
+    const res = await service.search({
+      headers,
+      query: dto({ query: 'blorptastic zzz', tabs: 'need' } as never),
+    });
+    expect(res.weak_match).toBe(true);
+    expect(tabCalls(searchHybrid).filter((c) => c.memberNeeds)).toHaveLength(0);
+    expect(res).not.toHaveProperty('need_tabs');
+  });
+
+  it('sends no tab call and no need_tabs without tabs=need', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('all')),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', needs: ['N-FOD', 'N-HOU'] } as never),
+    });
+    expect(searchHybrid).toHaveBeenCalledTimes(1);
+    expect(response).not.toHaveProperty('need_tabs');
+  });
+
+  it('runs one more search per area and one for every area, each with its own need list', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        tabs: 'need',
+      } as never),
+    });
+    const calls = tabCalls(searchHybrid);
+    expect(calls).toHaveLength(3);
+    const every = calls[0];
+    expect(every.memberNeeds).toEqual([['N-FOD'], ['N-HOU-02']]);
+    const food = calls[1];
+    expect(food.memberNeeds).toEqual([['N-FOD']]);
+    expect(food.memberStrong).toBe(true);
+    expect(food.memberStrong).toBe(true);
+    expect(food.selectedNeeds).toEqual(['N-FOD']);
+    expect(food.needScores.map((n: { code: string }) => n.code)).toEqual([
+      'N-FOD',
+    ]);
+    const mainEarly = searchHybrid.mock.calls[0][0].early;
+    for (const call of calls) {
+      expect(call.early).toBe(mainEarly);
+      expect(call.withPins).toBe(false);
+      expect(call.countCodes).toBeUndefined();
+      expect(call.query).not.toHaveProperty('tabs');
+    }
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberNeeds');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberStrong');
+    expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('memberStrong');
+    expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
+      ['all_results', false],
+      ['all_needs', true],
+      ['N-FOD', false],
+      ['N-HOU', false],
+    ]);
+    expect(response.need_tabs?.map((t) => t.areas)).toEqual([
+      [],
+      ['N-FOD', 'N-HOU'],
+      ['N-FOD'],
+      ['N-HOU'],
+    ]);
+    expect(response.need_tabs?.[2].count).toBe(4);
+  });
+
+  it('sends every card of every tab once in hits.hits and lists each tab by ids', async () => {
+    const cards = (...ids: [string, string[]][]) =>
+      ({
+        ...hybridResponse({ value: ids.length }),
+        search: {
+          took: 1,
+          timed_out: false,
+          _shards: {},
+          hits: {
+            total: { value: ids.length },
+            hits: ids.map(([_id, matched_needs]) => ({
+              _id,
+              matched_needs,
+              _source: { name: _id, organization: { name: 'An Org' } },
+            })),
+          },
+        },
+      }) as unknown as SearchResponse;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(cards(['both', ['N-FOD', 'N-HOU']], ['main', []]))
+      .mockResolvedValueOnce(cards(['both', ['N-FOD', 'N-HOU']]))
+      .mockResolvedValueOnce(cards(['food', ['N-FOD']], ['both', ['N-FOD']]))
+      .mockResolvedValueOnce(cards(['food', ['N-HOU']], ['home', ['N-HOU']]));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => [t.key, t.ids])).toEqual([
+      ['all_results', ['both', 'main']],
+      ['all_needs', ['both']],
+      ['N-FOD', ['food', 'both']],
+      ['N-HOU', ['food', 'home']],
+    ]);
+    expect(
+      response.search.hits.hits.map((h) => [h._id, h.matched_needs]),
+    ).toEqual([
+      ['both', ['N-FOD', 'N-HOU']],
+      ['main', []],
+      ['food', ['N-FOD', 'N-HOU']],
+      ['home', ['N-HOU']],
+    ]);
+  });
+
+  it('asks for one shared batch of the main and tab searches', async () => {
+    const { service, searchHybrid, createTabBatch } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    createTabBatch.mockReturnValue({ id: 'batch' });
+    await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(createTabBatch).toHaveBeenCalledWith(4);
+    expect(searchHybrid.mock.calls.map((c) => c[0].batch.party)).toEqual([
+      0, 1, 2, 3,
+    ]);
+  });
+
+  it('counts a tab in services: a folded follower adds an id, not a count', async () => {
+    const folded = {
+      ...page('x'),
+      serviceTotal: 1,
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: {
+          total: { value: 2 },
+          hits: ['lead', 'follower'].map((_id) => ({
+            _id,
+            group_key: 'g',
+            _source: { name: _id, organization: { name: 'An Org' } },
+          })),
+        },
+      },
+    } as unknown as SearchResponse;
+    const { service } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(folded),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
+    });
+    expect(response.need_tabs?.[1]).toMatchObject({
+      key: 'N-FOD',
+      count: 1,
+      ids: ['lead', 'follower'],
+    });
+  });
+
+  it('need_tab reads one tab only and pages inside it', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 40)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        need_tab: 'N-HOU',
+        page: 2,
+      } as never),
+    });
+    const calls = tabCalls(searchHybrid);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].memberNeeds).toEqual([['N-HOU-02']]);
+    expect(calls[0].memberStrong).toBe(true);
+    expect(calls[0].query.page).toBe(2);
+    expect(response.need_tabs?.map((t) => t.key)).toEqual(['N-HOU']);
+    expect(response.need_tabs?.[0].count).toBe(40);
+  });
+
+  it('need_tab=all_results makes no tab call and returns the all count', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        need_tab: 'all_results',
+      } as never),
+    });
+    expect(tabCalls(searchHybrid)).toHaveLength(0);
+    expect(response.need_tabs?.map((t) => t.key)).toEqual(['all_results']);
+  });
+
+  it('need_tab with a key that names no tab returns no need_tabs', async () => {
+    const { service } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x', 4)),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        need_tab: 'N-WRK',
+      } as never),
+    });
+    expect(response).not.toHaveProperty('need_tabs');
+  });
+
+  it('one picked area: one area tab that covers all picks', async () => {
+    const { service, searchHybrid } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(page('x')),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
+    });
+    expect(searchHybrid).toHaveBeenCalledTimes(2);
+    expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
+      ['all_results', true],
+      ['N-FOD', false],
+    ]);
+  });
+
+  it('keeps a tab with a total and an empty page (page 2 past the last hit)', async () => {
+    const past = page('x', 40);
+    (past.search.hits.hits as unknown[]).length = 0;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all', 40))
+      .mockResolvedValue(past);
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+        page: 2,
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => [t.key, t.count])).toEqual([
+      ['all_results', 40],
+      ['all_needs', 40],
+      ['N-FOD', 40],
+      ['N-HOU', 40],
+    ]);
+    expect(response.need_tabs?.[2].ids).toEqual([]);
+  });
+
+  it('starts the tab searches before the main search returns', async () => {
+    let release: (value: SearchResponse) => void = () => undefined;
+    const main = new Promise<SearchResponse>((resolve) => {
+      release = resolve;
+    });
+    const search = jest
+      .fn()
+      .mockReturnValueOnce(main)
+      .mockResolvedValue(page('x', 4));
+    const { service, searchHybrid } = build({ classify: classify(), search });
+    const running = service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(searchHybrid).toHaveBeenCalledTimes(4);
+    release(page('all', 9));
+    const response = await running;
+    expect(response.need_tabs?.[0]).toMatchObject({
+      key: 'all_results',
+      count: 9,
+    });
+  });
+
+  it('leaves out a tab with no service', async () => {
+    const empty = page('x', 0);
+    (empty.search.hits.hits as unknown[]).length = 0;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => [t.key, t.default])).toEqual([
+      ['all_results', true],
+      ['N-FOD', false],
+      ['N-HOU', false],
+    ]);
+    expect(response.need_tabs_failed).toBeUndefined();
+  });
+
+  it('a tab whose total cannot be read is a failed tab, never a tab with no count', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockResolvedValueOnce({ ...page('x'), totalCounted: false })
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.every((t) => t.count !== null)).toBe(true);
+    expect(response.need_tabs_failed).toBe(true);
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+
+  it('a tab whose need list failed is a failed tab, never an empty one', async () => {
+    const empty = page('x', 0);
+    (empty.search.hits.hits as unknown[]).length = 0;
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockResolvedValueOnce({ ...empty, needListFailed: true })
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs_failed).toBe(true);
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+
+  it('drops a failed tab and does not store the answer', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(page('all'))
+      .mockRejectedValueOnce(new Error('es down'))
+      .mockResolvedValue(page('x'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => t.key)).toEqual([
+      'all_results',
+      'N-FOD',
+      'N-HOU',
+    ]);
+    expect(response.need_tabs_failed).toBe(true);
+    expect(isMarkedNotStorable(response)).toBe(true);
+  });
+});
+
+describe('V2SearchService need tabs: which tab opens', () => {
+  const page = (total: number) =>
+    ({
+      ...hybridResponse({ value: total }),
+      search: {
+        took: 1,
+        timed_out: false,
+        _shards: {},
+        hits: {
+          total: { value: total },
+          hits: total > 0 ? [{ _id: 'a', _source: { name: 'A' } }] : [],
+        },
+      },
+    }) as unknown as SearchResponse;
+
+  const opened = async (
+    guesses: Record<string, number>,
+    answers: Record<string, string | string[]>,
+    search = jest.fn().mockResolvedValue(page(4)),
+  ) => {
+    const { service } = build({
+      classify: jest.fn().mockResolvedValue(okResult(guesses)),
+      search,
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food and rent', tabs: 'need', ...answers } as never),
+    });
+    return response.need_tabs?.filter((t) => t.default).map((t) => t.key);
+  };
+
+  const foodAndRent = { 'N-FOD': 0.93, 'N-HOU': 0.99 };
+
+  it.each([
+    ['a pick in one of two likely areas', foodAndRent, ['N-FOD-01']],
+    [
+      'a pick in one of rent and depression',
+      { 'N-HOU': 0.99, 'N-MHS': 0.9 },
+      ['N-MHS-01'],
+    ],
+  ])('stays on All results for %s', async (_, guesses, needs) => {
+    expect(await opened(guesses, { needs })).toEqual(['all_results']);
+  });
+
+  it('stays on All results while the other area is only skipped', async () => {
+    expect(
+      await opened(foodAndRent, {
+        needs: ['N-FOD-01'],
+        unanswered: ['N-HOU-02'],
+      }),
+    ).toEqual(['all_results']);
+  });
+
+  it.each([
+    ['area', 'not_needed', 'N-HOU'],
+    ['kind inside the area', 'not_needed', 'N-HOU-02'],
+    ['kind passed over', 'passed_needs', 'N-HOU-02'],
+  ])(
+    'opens the picked area once the other %s is denied (%s %s)',
+    async (_, parameter, code) => {
+      expect(
+        await opened(foodAndRent, {
+          needs: ['N-FOD-01'],
+          [parameter]: [code],
+        }),
+      ).toEqual(['N-FOD']);
+    },
+  );
+
+  it('opens the only likely area after one pick', async () => {
+    expect(await opened({ 'N-FOD': 0.93 }, { needs: ['N-FOD-01'] })).toEqual([
+      'N-FOD',
+    ]);
+  });
+
+  it('a read of one need tab keeps that tab as the default while another area is unanswered', async () => {
+    expect(
+      await opened(foodAndRent, { needs: ['N-FOD-01'], need_tab: 'N-FOD' }),
+    ).toEqual(['N-FOD']);
+  });
+
+  it('opens Matches all needs when both areas are picked and share a service', async () => {
+    expect(
+      await opened(foodAndRent, { needs: ['N-FOD-01', 'N-HOU-02'] }),
+    ).toEqual(['all_needs']);
+  });
+
+  it('stays on All results when both areas are picked but share no service', async () => {
+    const search = jest
+      .fn()
+      .mockImplementation((call) =>
+        Promise.resolve(page(call.memberNeeds?.length === 2 ? 0 : 4)),
+      );
+    expect(
+      await opened(foodAndRent, { needs: ['N-FOD-01', 'N-HOU-02'] }, search),
+    ).toEqual(['all_results']);
+  });
+
+  it('waits for a third likely area before Matches all needs', async () => {
+    expect(
+      await opened(
+        { ...foodAndRent, 'N-MHS': 0.9 },
+        { needs: ['N-FOD-01', 'N-HOU-02'] },
+      ),
+    ).toEqual(['all_results']);
   });
 });

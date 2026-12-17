@@ -36,6 +36,8 @@ import {
 } from '../../metrics/usage-metrics.service';
 import { SearchEventService } from '../../analytics/v2/events/search-event.service';
 import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
+import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
+import { V2SearchQueryPipe } from './v2-search-query.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
 import { V2ErrorDto, V2SearchResponseDto } from './dto/v2-search-response.dto';
@@ -88,7 +90,12 @@ export class V2SearchController {
 
   @Get()
   @Version('2')
-  @UseGuards(V2SearchEnabledGuard, V2UrlMirrorsGuard, ArcjetGuard)
+  @UseGuards(
+    V2SearchEnabledGuard,
+    V2UrlMirrorsGuard,
+    ArcjetGuard,
+    V2RepeatedParamsGuard,
+  )
   @SetCdnCacheTTL(V2_SEARCH_CDN_TTL)
   @RequireCdnUrlMirrors()
   @ApiOperation({
@@ -123,7 +130,7 @@ export class V2SearchController {
   @ApiSearchNavigationHeaders()
   async getResources(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
-    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
     @Req() req: Request,
   ): Promise<V2SearchResponseDto> {

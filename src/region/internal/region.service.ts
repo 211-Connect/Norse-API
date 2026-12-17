@@ -32,6 +32,14 @@ import {
   PlaceListDto,
   PlaceListQueryDto,
 } from './dto/place.dto';
+import { PinCheckRequestDto, PinCheckResponseDto } from './dto/pin-check.dto';
+import {
+  NearHit,
+  TownSource,
+  buildPinCheckNearRequest,
+  buildPinCheckTownRequest,
+  readPinCheck,
+} from './pin-check';
 import {
   encodePlaceCursor,
   placeDetail,
@@ -140,6 +148,9 @@ export class RegionService {
         },
       }),
     );
+    if (result.timed_out || (result._shards?.failed ?? 0) > 0) {
+      throw new Error('Region named in: partial reply');
+    }
     return result.hits.hits.map((hit) => {
       const source = hit._source ?? {};
       return {
@@ -149,6 +160,40 @@ export class RegionService {
         ),
       };
     });
+  }
+
+  /**
+   * For each pin: the places its address names and whether one is within
+   * `town_within_m`, and whether the pin is within `zip_within_m` of its ZIP
+   * (ISS-3043). Two searches per batch, none when no pin has a town or a ZIP.
+   */
+  async checkPins(body: PinCheckRequestDto): Promise<PinCheckResponseDto> {
+    const pins = body.pins;
+    const townRequest = buildPinCheckTownRequest(pins);
+    const townHits = townRequest
+      ? (
+          await this.call('pin check towns', () =>
+            this.elasticsearch.search<TownSource>(townRequest),
+          )
+        ).hits.hits.map((hit) => hit._source ?? {})
+      : [];
+    const towns = readPinCheck.towns(pins, townHits);
+
+    const nearRequest = buildPinCheckNearRequest(pins, towns, {
+      townWithinM: body.town_within_m,
+      zipWithinM: body.zip_within_m,
+    });
+    const nearHits: NearHit[] = nearRequest
+      ? (
+          await this.call('pin check', () =>
+            this.elasticsearch.search<{ id?: string }>(nearRequest),
+          )
+        ).hits.hits.map((hit) => ({
+          id: hit._source?.id ?? '',
+          matched: (hit.matched_queries as string[] | undefined) ?? [],
+        }))
+      : [];
+    return { results: readPinCheck.results(pins, towns, nearHits) };
   }
 
   async listPlaces(query: PlaceListQueryDto): Promise<PlaceListDto> {

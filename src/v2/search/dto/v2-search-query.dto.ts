@@ -9,6 +9,7 @@ import {
   Min,
   IsOptional,
   IsString,
+  Matches,
   Validate,
   ValidationArguments,
   ValidatorConstraint,
@@ -33,11 +34,21 @@ export const V2_URGENCY_CODES = [
   'U-4',
   'U-X',
 ] as const;
+export const V2_CRISIS_VALUES = [
+  'yes',
+  'no',
+  'unanswered',
+  'declined',
+] as const;
+
 export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
+export const V2_AUTOCORRECT_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
+export const V2_TABS_VALUES = ['need'] as const;
+export const V2_INCLUDE_PINS_VALUES = ['true', 'false'] as const;
 export const V2_GROUP_BY_VALUES = ['location', 'service'] as const;
 
 /** Codes that are neither SUNE Tier 1, Tier 2 nor N-X, in request order. */
@@ -46,6 +57,13 @@ function unknownCodes(value: unknown): string[] {
   return value.filter(
     (v): v is string => typeof v === 'string' && !isKnownCode(v),
   );
+}
+
+function withUpperCaseHint(code: string): string {
+  const upper = code.toUpperCase();
+  return upper !== code && isKnownCode(upper)
+    ? `${code} (codes are upper case: ${upper})`
+    : code;
 }
 
 /** `"lon,lat"` to `[lon, lat]`; anything else is left as is for the validator. */
@@ -89,7 +107,7 @@ class IsSelectableNeedCodeConstraint implements ValidatorConstraintInterface {
     const unknown = unknownCodes(args.value);
     const parts = [
       ...(unknown.length > 0
-        ? [`unknown need code(s): ${unknown.join(', ')}`]
+        ? [`unknown need code(s): ${unknown.map(withUpperCaseHint).join(', ')}`]
         : []),
       ...(Array.isArray(args.value) && args.value.includes(NX)
         ? ['N-X ("need not yet known") is internal and not accepted']
@@ -99,6 +117,42 @@ class IsSelectableNeedCodeConstraint implements ValidatorConstraintInterface {
       '$property must hold only SUNE Tier 1 or Tier 2 need codes',
       ...parts,
     ].join('; ');
+  }
+}
+
+const MARK_LISTS = ['needs', 'not_needed', 'unanswered'] as const;
+
+/** A need code carries one mark. The old `passed_needs` counts as `not_needed`. */
+@ValidatorConstraint({ name: 'needsHaveOneMark', async: false })
+class NeedsHaveOneMarkConstraint implements ValidatorConstraintInterface {
+  private overlap(object: unknown): string | undefined {
+    const o = object as Record<string, unknown>;
+    const codes = (key: string): string[] => {
+      const v = o[key];
+      return Array.isArray(v) ? (v as string[]) : [];
+    };
+    const lists = MARK_LISTS.map((name) => ({
+      name,
+      codes: new Set([
+        ...codes(name),
+        ...(name === 'not_needed' ? codes('passed_needs') : []),
+      ]),
+    }));
+    for (let i = 0; i < lists.length; i++) {
+      for (let j = i + 1; j < lists.length; j++) {
+        const code = [...lists[i].codes].find((c) => lists[j].codes.has(c));
+        if (code) {
+          return `${code} is in ${lists[i].name} and ${lists[j].name}; send each need code in one list`;
+        }
+      }
+    }
+    return undefined;
+  }
+  validate(_value: unknown, args: ValidationArguments): boolean {
+    return this.overlap(args.object) === undefined;
+  }
+  defaultMessage(args: ValidationArguments): string {
+    return this.overlap(args.object) ?? 'a need code is in two lists';
   }
 }
 
@@ -185,6 +239,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   // prefix query over 1000 characters, and a cap keeps a pasted transcript out
   // of the logs and the embedding call. Classify still cuts to 512.
   @Validate(IsQueryWithinMaxLengthConstraint)
+  @Validate(NeedsHaveOneMarkConstraint)
   query: string = '';
 
   @ApiPropertyOptional({
@@ -203,8 +258,31 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     type: [String],
     description:
-      'Need codes the caller already declined. They are never offered again. ' +
-      'Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it.',
+      'Need codes the person said they do not need. They get no boost and are never offered in a question. ' +
+      'Same formats and codes as `needs`: an unknown code or N-X is a 400 that names it. A code sent in two of `needs`, `not_needed` and `unanswered` is a 400 that names it.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => toCodeList(value))
+  @IsArray()
+  @Validate(IsSelectableNeedCodeConstraint)
+  not_needed?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Need codes the person passed over (skipped). A model guess for one of them keeps its boost. A question whose options all carry a mark (`needs`, `not_needed` or `unanswered`) is not sent.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => toCodeList(value))
+  @IsArray()
+  @Validate(IsSelectableNeedCodeConstraint)
+  unanswered?: string[];
+
+  @ApiPropertyOptional({
+    type: [String],
+    deprecated: true,
+    description:
+      'Old name of `not_needed`. Read for one release; the two lists merge.',
   })
   @IsOptional()
   @Transform(({ value }) => toCodeList(value))
@@ -215,11 +293,20 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_URGENCY_CODES,
     description:
-      'Urgency the caller confirmed. `U-X` means the time is not yet known and counts as absent. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit.',
+      'Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.',
   })
   @IsOptional()
   @IsIn(V2_URGENCY_CODES)
   urgency?: (typeof V2_URGENCY_CODES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_CRISIS_VALUES,
+    description:
+      '`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.',
+  })
+  @IsOptional()
+  @IsIn(V2_CRISIS_VALUES)
+  crisis?: (typeof V2_CRISIS_VALUES)[number];
 
   @ApiPropertyOptional({
     enum: V2_CLARIFY_VALUES,
@@ -240,6 +327,16 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_TOWN_VALUES)
   town?: (typeof V2_TOWN_VALUES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_AUTOCORRECT_VALUES,
+    default: 'auto',
+    description:
+      '`off` searches the words as typed. `auto` may put a rare word right (`corrected_query` in the response).',
+  })
+  @IsOptional()
+  @IsIn(V2_AUTOCORRECT_VALUES)
+  autocorrect?: (typeof V2_AUTOCORRECT_VALUES)[number];
 
   @ApiPropertyOptional({
     enum: V2_GROUP_BY_VALUES,
@@ -264,4 +361,32 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @Min(0)
   @Max(10)
   followers_per_service?: number;
+
+  @ApiPropertyOptional({
+    enum: V2_INCLUDE_PINS_VALUES,
+    default: 'false',
+    description:
+      'With `true`, the response holds `pins`: one compact entry for every located location of the kept results, after the relevance cut and the filters and before paging, so a map can draw the whole result set from this one response. The pins come from the same request as the page, so the two share one membership. With `group_by=service` a service holds up to 11 locations. Same search, so `/v2/search/pins` is not needed. Absent or `false`: no `pins` and no extra read. A value other than `true` or `false` is a 400. Ignored by `/v2/search/pins`, which always returns pins.',
+  })
+  @IsOptional()
+  @IsIn(V2_INCLUDE_PINS_VALUES)
+  include_pins?: (typeof V2_INCLUDE_PINS_VALUES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_TABS_VALUES,
+    description:
+      "With `need`, the response holds `need_tabs`: one list per picked need area, plus one for services that serve every picked area when two or more areas are picked. Each tab runs the same search with only that area's need list. Absent: no `need_tabs` and no extra reads. Any other value is a 400.",
+  })
+  @IsOptional()
+  @IsIn(V2_TABS_VALUES)
+  tabs?: (typeof V2_TABS_VALUES)[number];
+
+  @ApiPropertyOptional({
+    example: 'N-HOU',
+    description:
+      'Implies `tabs=need`: read one tab only. The value is a tab key (`all_results`, `all_needs` or an area code such as `N-HOU`); `page` and `limit` then page inside that tab. `need_tabs` holds that one tab. A key that names no tab of this search returns no `need_tabs`.',
+  })
+  @IsOptional()
+  @Matches(/^(all_results|all_needs|N-[A-Z]{2,4})$/)
+  need_tab?: string;
 }

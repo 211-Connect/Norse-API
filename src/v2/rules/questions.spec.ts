@@ -1,15 +1,16 @@
-import { placementOf } from './contract';
+import { placementOf, toContractClarification } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
-import {
-  mentalHealthPlacement,
-  noMatchQuestion,
-  withMentalHealthOption,
-} from './questions';
+import { isBroadenId, dangerOn, noMatchQuestion } from './questions';
 import { TIER1_CODES } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 
-const ids = (d: ReturnType<typeof decide>) => d.candidates.map((q) => q.id);
+const ids = (d: ReturnType<typeof decide>) =>
+  d.candidates
+    .map((q) => q.id)
+    .filter((id) => !isBroadenId(id) && !id.startsWith('urgency_'));
+const needQs = (d: ReturnType<typeof decide>) =>
+  d.candidates.filter((q) => q.type !== 'confirm_urgency');
 const opts = (d: ReturnType<typeof decide>, id: string) =>
   d.candidates.find((q) => q.id === id).options.map((o) => o.value);
 
@@ -115,11 +116,12 @@ describe('emergency question', () => {
       urgency: { level: 'U-1', score: 0.85 },
       emergency: { status: 'ok', score: 0.001 },
     });
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
+    const q = d.candidates.find((c) => c.id === 'urgency_ask');
     expect(q.options.map((o) => o.label)).toEqual([
       'Today',
-      'A deadline is coming',
-      'Not urgent',
+      'This week',
+      'Later',
+      'Planning ahead',
     ]);
   });
   it('only the emergency question offers U-0 (Lucas 2026-11-13: "in danger -> u0")', () => {
@@ -364,7 +366,7 @@ describe('option shape (Decision 55)', () => {
     const q = d.candidates.find((c) => c.type === 'find_need');
     expect(q).toBeDefined();
     for (const o of q.options) {
-      expect(Object.keys(o)).toEqual([
+      expect(Object.keys(o).filter((k) => k !== 'urgency')).toEqual([
         'label',
         'description',
         'parameter',
@@ -381,11 +383,12 @@ describe('option shape (Decision 55)', () => {
       urgency: { level: 'U-1', score: 0.85 },
       emergency: { status: 'ok', score: 0.001 },
     });
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
+    const q = d.candidates.find((c) => c.id === 'urgency_ask');
     expect(q.options[0]).toEqual({
       label: 'Today',
       parameter: 'urgency',
       value: 'U-1',
+      preselected: true,
     });
   });
 });
@@ -399,27 +402,19 @@ describe('time questions', () => {
     urgency: { level, score: 0.85 },
     emergency: { status: 'ok' as const, score: 0.001 },
   });
-  it('today question for level U-1', () => {
-    const d = decide(req(), askU('U-1'));
-    const q = d.candidates.find((c) => c.id === 'urgency_today');
-    expect(q.step).toBe(1);
-    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-3']);
-  });
-  it('time question for other level', () => {
+  it('unsure model: a before-results ask with the guess ticked and four options', () => {
     const q = decide(req(), askU('U-2')).candidates.find(
-      (c) => c.id === 'urgency_time',
+      (c) => c.id === 'urgency_ask',
     );
-    expect(q.step).toBe(5);
-    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-4', 'U-3']);
+    expect(q.importance).toBe('high');
+    expect(q.options.map((o) => o.value)).toEqual(['U-1', 'U-2', 'U-3', 'U-4']);
+    expect(q.options.filter((o) => o.preselected).map((o) => o.value)).toEqual([
+      'U-2',
+    ]);
   });
-  it('caller urgency=U-X means time not known: the time question still shows (ISS-2499)', () => {
+  it('caller urgency=U-X means the person skipped the time question: it is not sent again', () => {
     const d = decide(req({ urgency: 'U-X' }), askU('U-1'));
-    expect(d.urgency).toEqual({
-      value: 'U-X',
-      source: 'default',
-      state: 'ask',
-    });
-    expect(ids(d)).toContain('urgency_today');
+    expect(d.candidates.map((q) => q.id)).not.toContain('urgency_ask');
   });
   it('caller urgency=U-X: the model urgency guess is still used (ISS-2499)', () => {
     const s = askU('U-2');
@@ -501,8 +496,8 @@ describe('one-word Tier 1 query: food (Lucas 2026-11-17)', () => {
     );
     expect(d.needs.map((n) => [n.code, n.state])).toEqual([['N-FOD', 'use']]);
     expect(ids(d)).toEqual(['area:N-FOD']);
-    expect(d.candidates[0].stem).toBe('What kind of help with Food & Water?');
-    expect(d.candidates[0].reason).toBe('area_only');
+    expect(needQs(d)[0].stem).toBe('What kind of help with Food & Water?');
+    expect(needQs(d)[0].reason).toBe('area_only');
   });
   it('a clear Tier 1 below the new gate (0.79) asks no area question', () => {
     const d = decide(req(), sig({ 'N-FOD': 0.79 }));
@@ -515,7 +510,9 @@ describe('two Tier 1 needs in the text: one which-kind question each, the most u
   const fin = (r: ReturnType<typeof req>, s: ReturnType<typeof sig>, by = {}) =>
     finalize(decide(r, s), {
       counts: { total: 10, by_code: by },
-    }).questions.map((q) => q.id);
+    })
+      .questions.map((q) => q.id)
+      .filter((id) => !id.startsWith('urgency_'));
   it('decide builds a question for each need, best score first', () => {
     expect(ids(decide(req(), sig(both)))).toEqual(['area:N-FOD', 'area:N-HOU']);
   });
@@ -553,9 +550,9 @@ describe('two Tier 1 needs in the text: one which-kind question each, the most u
     });
     expect(fin(req(), s)).toEqual(['area:N-HOU', 'area:N-FOD']);
   });
-  it('live "baby formula and somewhere to live": housing has a kind in use, so food is asked', () => {
+  it('live "baby formula and somewhere to live": housing has a kind in use, so food is asked, then the housing guess is shown', () => {
     const s = sig({ 'N-HOU': 0.98, 'N-HOU-04': 0.97, 'N-FOD': 0.9 });
-    expect(fin(req(), s)).toEqual(['area:N-FOD']);
+    expect(fin(req(), s)).toEqual(['area:N-FOD', 'broaden:N-HOU-04']);
   });
   it('after the caller answers (needs set), the next need is asked', () => {
     expect(ids(decide(req({ needs: ['N-FOD-01'] }), sig(both)))).toEqual([
@@ -591,9 +588,9 @@ describe('area questions', () => {
       'N-HOU-02',
       'N-HOU-03',
     ]);
-    expect(d.candidates[0].reason).toBe('area_confirmed');
-    expect(d.candidates[0].stem).toBe('What kind of help with Housing?');
-    expect(d.candidates[0].stem).toContain(needText('N-HOU').display);
+    expect(needQs(d)[0].reason).toBe('area_confirmed');
+    expect(needQs(d)[0].stem).toBe('What kind of help with Housing?');
+    expect(needQs(d)[0].stem).toContain(needText('N-HOU').display);
   });
   it('confirmed Tier 1 + unsure needs elsewhere: only the area question (no narrow)', () => {
     const d = decide(
@@ -607,7 +604,9 @@ describe('area questions', () => {
       req({ needs: ['N-HOU-02'] }),
       sig({ 'N-HOU-01': 0.5, 'N-HOU-03': 0.5, 'N-FOD-01': 0.4 }),
     );
-    const all = d.candidates.flatMap((q) => q.options.map((o) => o.value));
+    const all = d.candidates
+      .filter((q) => !isBroadenId(q.id))
+      .flatMap((q) => q.options.map((o) => o.value));
     expect(all.filter((c) => c.startsWith('N-HOU'))).toEqual([]);
   });
   it('confirmed Tier 1 plus confirmed child -> no area question', () => {
@@ -635,7 +634,7 @@ describe('area questions', () => {
       sig({ 'N-MHS': 0.98, 'N-MHS-01': 0.38, 'N-FOD-01': 0.3 }),
     );
     expect(ids(d)).toEqual(['area:N-MHS']);
-    expect(d.candidates[0].reason).toBe('area_only');
+    expect(needQs(d)[0].reason).toBe('area_only');
   });
 });
 
@@ -691,8 +690,8 @@ describe('importance per question type', () => {
     );
     expect(imp(d, 'emergency')).toBe('critical');
   });
-  it('urgency_today and start are high', () => {
-    expect(imp(decide(req(), askU('U-1')), 'urgency_today')).toBe('high');
+  it('urgency_ask and start are high', () => {
+    expect(imp(decide(req(), askU('U-1')), 'urgency_ask')).toBe('high');
     expect(imp(decide(req(), sig({})), 'start')).toBe('high');
   });
   it('area questions are high, both reasons', () => {
@@ -704,8 +703,10 @@ describe('importance per question type', () => {
     const rule = decide(req(), sig({ 'N-MHS': 0.98, 'N-MHS-01': 0.38 }));
     expect(imp(rule, 'area:N-MHS')).toBe('high');
   });
-  it('urgency_time is low', () => {
-    expect(imp(decide(req(), askU('U-2')), 'urgency_time')).toBe('low');
+  it('urgency_confirm (a sure guess) is medium, beside the results', () => {
+    const sure = askU('U-2');
+    sure.urgency.score = 0.95;
+    expect(imp(decide(req(), sure), 'urgency_confirm')).toBe('medium');
   });
 });
 
@@ -942,7 +943,8 @@ describe('need name: option label and area stem read needText', () => {
         sig({ [`${t1}-01`]: 0.3, [`${t1}-02`]: 0.2 }),
       );
       const q = d.candidates.find((c) => c.id === `area:${t1}`);
-      if (q) expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
+      if (q)
+        expect(q.stem).toBe(`What kind of help with ${needText(t1).display}?`);
     }
   });
   it('an unknown code falls back to the code', () => {
@@ -950,41 +952,91 @@ describe('need name: option label and area stem read needText', () => {
   });
 });
 
-describe('Mental Health Support option in the need questions (ISS-2890)', () => {
+describe('danger signal orders crisis areas first, injects nothing (Lucas 2026-12-11)', () => {
   const MHS = 'N-MHS-01';
   const popup = { status: 'ok' as const, score: 0.9, floor_hit: false };
   const soft = { status: 'ok' as const, score: 0.3, floor_hit: false };
   const none = { status: 'ok' as const, score: 0.001, floor_hit: false };
-  const rival = { 'N-FOD': 1000, 'N-HOU': 900, 'N-HEA': 800, [MHS]: 1 };
-  const counts = { total: 5000, by_code: rival };
-  const needQuestions = (d: ReturnType<typeof decide>) =>
-    d.candidates.filter((q) => q.type === 'find_need');
+  const counts = {
+    total: 5000,
+    by_code: null as Record<string, number> | null,
+  };
   const finalOptions = (
     d: ReturnType<typeof decide>,
     id: string,
-    by_code: Record<string, number> | null = counts.by_code,
+    weak = false,
   ) =>
-    finalize(d, { counts: { total: 5000, by_code } })
+    finalize(d, { counts, weak })
       .questions.find((q) => q.id === id)
       ?.options.map((o) => o.value);
+  const needQuestions = (d: ReturnType<typeof decide>) =>
+    d.candidates.filter((q) => q.type === 'find_need' && !isBroadenId(q.id));
 
-  it('placement: popup and U-0 first, soft visible, none and unknown nothing', () => {
-    expect(mentalHealthPlacement('popup', req())).toBe('first');
-    expect(mentalHealthPlacement('none', req({ urgency: 'U-0' }))).toBe(
-      'first',
+  it('dangerOn: popup, soft and U-0 are on; none and unknown are off', () => {
+    expect(dangerOn('popup', req())).toBe(true);
+    expect(dangerOn('soft', req())).toBe(true);
+    expect(dangerOn('none', req({ urgency: 'U-0' }))).toBe(true);
+    expect(dangerOn('none', req())).toBe(false);
+    expect(dangerOn('unknown', req())).toBe(false);
+  });
+
+  it('a Food kinds question has no N-MHS-01 in any band, with or without danger', () => {
+    for (const emergency of [popup, soft, none]) {
+      const d = decide(
+        req(),
+        sig({ 'N-FOD': 0.98, 'N-FOD-01': 0.5 }, { emergency }),
+      );
+      expect(finalOptions(d, 'area:N-FOD')).not.toContain(MHS);
+    }
+  });
+
+  it('the Food kinds list under danger equals the list with band none', () => {
+    const scores = { 'N-FOD': 0.98, 'N-FOD-01': 0.5, 'N-FOD-02': 0.4 };
+    const base = finalOptions(
+      decide(req(), sig(scores, { emergency: none })),
+      'area:N-FOD',
     );
-    expect(mentalHealthPlacement('soft', req())).toBe('visible');
-    expect(mentalHealthPlacement('none', req())).toBeNull();
-    expect(mentalHealthPlacement('unknown', req())).toBeNull();
+    for (const emergency of [popup, soft]) {
+      expect(
+        finalOptions(decide(req(), sig(scores, { emergency })), 'area:N-FOD'),
+      ).toEqual(base);
+    }
   });
 
-  it('popup band: the start question offers N-MHS-01 first after finalize, despite a low score and a high-count rival', () => {
-    const d = decide(req(), sig({}, { emergency: popup }));
-    expect(finalOptions(d, 'start')?.[0]).toBe(MHS);
-    expect(finalOptions(d, 'start')?.filter((v) => v === MHS)).toHaveLength(1);
+  it('popup and soft: the start question puts N-MHS then N-SAF first, tier 1 only', () => {
+    for (const emergency of [popup, soft]) {
+      const values =
+        finalOptions(decide(req(), sig({}, { emergency })), 'start') ?? [];
+      expect(values.slice(0, 2)).toEqual(['N-MHS', 'N-SAF']);
+      expect(values).not.toContain(MHS);
+    }
   });
 
-  it('popup band: N-MHS-01 already present but low moves first, once', () => {
+  it('band none: the start question has no crisis order', () => {
+    const values =
+      finalOptions(decide(req(), sig({}, { emergency: none })), 'start') ?? [];
+    expect(values.slice(0, 2)).not.toEqual(['N-MHS', 'N-SAF']);
+  });
+
+  it('caller U-0 with band none orders the start question crisis first', () => {
+    const d = decide(req({ urgency: 'U-0' }), sig({}, { emergency: none }));
+    expect(finalOptions(d, 'start')?.slice(0, 2)).toEqual(['N-MHS', 'N-SAF']);
+  });
+
+  it('inside area:N-SAF under danger the crisis kinds come first, nothing is added', () => {
+    const d = decide(
+      req(),
+      sig(
+        { 'N-SAF': 0.98, 'N-SAF-01': 0.4, 'N-SAF-02': 0.3 },
+        { emergency: popup },
+      ),
+    );
+    const values = finalOptions(d, 'area:N-SAF') ?? [];
+    expect(values).not.toContain(MHS);
+    expect(values.every((v) => v.startsWith('N-SAF'))).toBe(true);
+  });
+
+  it('inside area:N-MHS under danger N-MHS-01 comes first', () => {
     const d = decide(
       req(),
       sig(
@@ -992,71 +1044,40 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
         { emergency: popup },
       ),
     );
-    const values = finalOptions(d, 'area:N-MHS', null);
-    expect(values?.[0]).toBe(MHS);
-    expect(values?.filter((v) => v === MHS)).toHaveLength(1);
+    const values = finalOptions(d, 'area:N-MHS') ?? [];
+    expect(values.slice(0, 3)).toEqual([MHS, 'N-MHS-02', 'N-MHS-03']);
   });
 
-  it('soft band: N-MHS-01 sits among the first 3 options', () => {
-    const d = decide(req(), sig({}, { emergency: soft }));
-    const values = finalOptions(d, 'start') ?? [];
-    expect(values.indexOf(MHS)).toBeGreaterThanOrEqual(0);
-    expect(values.indexOf(MHS)).toBeLessThan(3);
-  });
-
-  it('soft band: a present N-MHS-01 beyond the third place moves to the third place', () => {
-    const d = decide(
-      req(),
-      sig(
-        {
-          'N-MHS': 0.98,
-          [MHS]: 0.01,
-          'N-MHS-02': 0.9,
-          'N-MHS-03': 0.8,
-          'N-MHS-04': 0.7,
-        },
-        { emergency: soft },
-      ),
-    );
-    const values = finalOptions(d, 'area:N-MHS', null) ?? [];
-    expect(values.indexOf(MHS)).toBe(2);
-  });
-
-  it('band none: no question offers N-MHS-01 and count_codes lacks it', () => {
-    const d = decide(req(), sig({}, { emergency: none }));
-    expect(finalOptions(d, 'start')).not.toContain(MHS);
-    expect(d.count_codes).not.toContain(MHS);
-  });
-
-  it('caller U-0 with band none: N-MHS-01 comes first', () => {
-    const d = decide(req({ urgency: 'U-0' }), sig({}, { emergency: none }));
-    expect(opts(d, 'start')[0]).toBe(MHS);
-  });
-
-  it('N-MHS-01 confirmed: it is not offered again', () => {
-    const d = decide(req({ needs: [MHS] }), sig({}, { emergency: popup }));
-    for (const q of needQuestions(d)) {
-      expect(q.options.map((o) => o.value)).not.toContain(MHS);
+  it('the no_match question under danger lists N-MHS, N-SAF first; no injected kind', () => {
+    for (const band of ['popup', 'soft'] as const) {
+      const values = finalOptions(
+        weakMatchDecision(
+          decide(
+            req(),
+            sig({}, { emergency: band === 'popup' ? popup : soft }),
+          ),
+          req(),
+          {},
+        ),
+        'no_match',
+        true,
+      );
+      expect(values).toBeDefined();
+      expect(values).not.toContain(MHS);
+      expect(values.slice(0, 2)).toEqual(['N-MHS', 'N-SAF']);
     }
+    expect(
+      noMatchQuestion(req(), {}, 'popup')?.options.map((o) => o.value),
+    ).not.toContain(MHS);
   });
 
-  it('N-MHS-01 passed: it is not offered', () => {
-    const d = decide(
-      req({ passed_needs: [MHS] }),
-      sig({}, { emergency: popup }),
-    );
-    for (const q of needQuestions(d)) {
-      expect(q.options.map((o) => o.value)).not.toContain(MHS);
-    }
-  });
-
-  it('another confirmed N-MHS kind locks the area: N-MHS-01 is not added', () => {
-    const d = decide(
-      req({ needs: ['N-MHS-02'] }),
-      sig({}, { emergency: popup }),
-    );
-    for (const q of needQuestions(d)) {
-      expect(q.options.map((o) => o.value)).not.toContain(MHS);
+  it('no question injects N-MHS-01 and count_codes lacks it unless a shown question carries it', () => {
+    for (const emergency of [popup, soft]) {
+      const d = decide(req(), sig({}, { emergency }));
+      for (const q of needQuestions(d)) {
+        expect(q.options.map((o) => o.value)).not.toContain(MHS);
+      }
+      expect(d.count_codes).not.toContain(MHS);
     }
   });
 
@@ -1065,74 +1086,9 @@ describe('Mental Health Support option in the need questions (ISS-2890)', () => 
     expect(ids(d)).toEqual(['emergency']);
   });
 
-  it('popup band: count_codes holds N-MHS-01', () => {
-    const d = decide(req(), sig({}, { emergency: popup }));
-    expect(d.count_codes).toContain(MHS);
-  });
-
-  it('the no_match question of a weak match gets the option first in a popup band and visible in a soft band', () => {
-    const first = noMatchQuestion(req(), {}, 'popup');
-    expect(first?.options[0].value).toBe(MHS);
-    const visible = noMatchQuestion(req(), {}, 'soft');
-    expect(visible?.options.map((o) => o.value).indexOf(MHS)).toBe(2);
-    expect(
-      noMatchQuestion(req(), {}, 'none')?.options.map((o) => o.value),
-    ).not.toContain(MHS);
-  });
-
-  it('weakMatchDecision counts N-MHS-01 in a soft band', () => {
+  it('weakMatchDecision does not count N-MHS-01 in a soft band', () => {
     const d = decide(req(), sig({}, { emergency: soft }));
-    expect(weakMatchDecision(d, req(), {}).count_codes).toContain(MHS);
-  });
-
-  describe('withMentalHealthOption', () => {
-    const option = (value: string) => ({
-      label: value,
-      parameter: 'needs' as const,
-      value,
-      score: 0,
-    });
-    const questionOf = (values: string[]) =>
-      ({ options: values.map(option) }) as never;
-    const mhs = option(MHS);
-
-    it('inserts at the third place for visible', () => {
-      const q = withMentalHealthOption(
-        questionOf(['N-A', 'N-B', 'N-C', 'N-D']),
-        'visible',
-        mhs,
-      );
-      expect(q.options.map((o) => o.value)).toEqual([
-        'N-A',
-        'N-B',
-        MHS,
-        'N-C',
-        'N-D',
-      ]);
-    });
-
-    it('appends when fewer than 2 options exist', () => {
-      const q = withMentalHealthOption(questionOf(['N-A']), 'visible', mhs);
-      expect(q.options.map((o) => o.value)).toEqual(['N-A', MHS]);
-    });
-
-    it('leaves a present option in the first 3 places alone for visible', () => {
-      const q = withMentalHealthOption(
-        questionOf(['N-A', MHS, 'N-C']),
-        'visible',
-        mhs,
-      );
-      expect(q.options.map((o) => o.value)).toEqual(['N-A', MHS, 'N-C']);
-    });
-
-    it('does nothing without an eligible option', () => {
-      const q = withMentalHealthOption(
-        questionOf(['N-A', 'N-B']),
-        'first',
-        null,
-      );
-      expect(q.options.map((o) => o.value)).toEqual(['N-A', 'N-B']);
-    });
+    expect(weakMatchDecision(d, req(), {}).count_codes).not.toContain(MHS);
   });
 });
 
@@ -1144,16 +1100,89 @@ describe('placement follows the need bands (D1 = C + D)', () => {
     );
     const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
     const c = finalize(d, { counts: { total: 100, by_code } });
-    return c.questions.map((q) => [q.id, placementOf(q)]);
+    return c.questions
+      .filter((q) => q.type !== 'confirm_urgency')
+      .map((q) => [q.id, placementOf(q)]);
   };
 
-  it('a likely kind asks which kind beside the results', () => {
+  it('a likely kind with no pre-tick asks which kind before the results (C3)', () => {
     expect(asked({ 'N-FOD': 0.9, 'N-FOD-01': 0.8 })).toEqual([
-      ['area:N-FOD', 'with_results'],
+      ['area:N-FOD', 'before_results'],
     ]);
+  });
+
+  it("B5 'food and rent': the food question has no pre-tick and comes before the results", () => {
+    const d = decide(
+      req({ query: 'food and rent', content_words: ['food', 'rent'] }),
+      sig({
+        'N-HOU': 0.995,
+        'N-HOU-02': 0.995,
+        'N-FOD': 0.93,
+        'N-FOD-01': 0.588,
+      }),
+    );
+    const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
+    const c = finalize(d, { counts: { total: 100, by_code } });
+    const food = c.questions.find((q) => q.id === 'area:N-FOD');
+    expect(food?.options.some((o) => o.preselected)).toBe(false);
+    expect(placementOf(food!)).toBe('before_results');
+    for (const q of c.questions.filter((q) => q.id.startsWith('broaden:')))
+      expect(placementOf(q)).toBe('with_results');
   });
 
   it('no kind score asks which kind before the results', () => {
     expect(asked({ 'N-FOD': 0.9 })).toEqual([['area:N-FOD', 'before_results']]);
+  });
+});
+
+describe('a crisis signal never lets a question block the results', () => {
+  const needs = {
+    'N-HOU': 0.995,
+    'N-HOU-02': 0.995,
+    'N-FOD': 0.93,
+    'N-FOD-01': 0.588,
+  };
+  const placements = (
+    score: number | undefined,
+    extra: { crisis_declined?: boolean } = {},
+  ) => {
+    const d = decide(
+      req({
+        query: 'food and rent',
+        content_words: ['food', 'rent'],
+        ...extra,
+      }),
+      sig(
+        needs,
+        score === undefined
+          ? {}
+          : { emergency: { status: 'ok', score, floor_hit: false } },
+      ),
+    );
+    const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
+    const c = finalize(d, { counts: { total: 100, by_code } });
+    return Object.fromEntries(
+      toContractClarification(c).questions.map((q) => [q.id, q.placement]),
+    );
+  };
+
+  it('soft band: the soft card and the food question sit beside the results', () => {
+    const p = placements(0.3);
+    expect(p.emergency).toBe('with_results');
+    expect(p['area:N-FOD']).toBe('with_results');
+    expect(Object.values(p)).not.toContain('before_results');
+  });
+
+  it('strong band: only the inline crisis card is above, all else beside', () => {
+    const p = placements(0.9);
+    expect(p.emergency).toBe('popup');
+    expect(p['area:N-FOD']).toBe('with_results');
+    expect(Object.values(p)).not.toContain('before_results');
+  });
+
+  it("after 'I'm okay' the food question blocks again", () => {
+    const p = placements(0.3, { crisis_declined: true });
+    expect(p.emergency).toBeUndefined();
+    expect(p['area:N-FOD']).toBe('before_results');
   });
 });

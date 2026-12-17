@@ -46,7 +46,11 @@ const mainResponse = {
   aggregations: {},
 };
 
-type NeedHit = { id: string; source?: Record<string, unknown> };
+type NeedHit = {
+  id: string;
+  score?: number;
+  source?: Record<string, unknown>;
+};
 
 type Mode =
   | 'ok'
@@ -75,8 +79,13 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let service: HybridSearchService;
   let requests: any[];
   let mode: Mode;
+  let fusedCutoffFlag = false;
+  let narrowKeeps: string[] = [];
+  let narrowFails = false;
+  let facetFails = false;
   let enabled: string | undefined;
-  let proximityMeters: Record<string, number> | undefined;
+  let fusionHybrid: string | undefined;
+  let proximityMeters: Record<string, number | string> | undefined;
   let taxonomyGate: Promise<void> | undefined;
   let searchConfig: Record<string, unknown>;
   let overrides: {
@@ -101,6 +110,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
   const isEligibilityRead = (r: any) =>
     Array.isArray(r._source) && r._source.includes('elig_restrictions');
+  const isNarrow = (r: any) =>
+    r._source === false &&
+    r.track_total_hits === false &&
+    r.size !== 100 &&
+    r.query?.bool?.filter?.some?.((f: any) => f.ids);
   const isProximity = (r: any) =>
     r._source === false &&
     Array.isArray(r.sort) &&
@@ -164,6 +178,15 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           },
         });
       }
+      if (isNarrow(req)) {
+        if (narrowFails) return Promise.reject(new Error('es down'));
+        return Promise.resolve({
+          hits: { hits: narrowKeeps.map((id) => ({ _id: id })) },
+        });
+      }
+      if (facetFails && req.size === 0 && req.aggs?.scope_focus_population) {
+        return Promise.reject(new Error('es down'));
+      }
       if (isList(req)) {
         const kind = kindOf(req);
         if (mode === 'reject-all') {
@@ -195,6 +218,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
             hits: {
               hits: (overrides.need ?? NEED_HITS).map((h) => ({
                 _id: h.id,
+                ...(h.score !== undefined && { _score: h.score }),
                 ...(h.source && { _source: h.source }),
               })),
             },
@@ -299,6 +323,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
               if (key === 'EMBEDDING_MODEL') return 'model-x';
               if (key === 'RUNPOD_API_KEY') return 'key';
               if (key === 'NEED_BOOST_ENABLED') return enabled;
+              if (key === 'V2_FUSION_HYBRID') return fusionHybrid;
               return undefined;
             }),
           },
@@ -330,7 +355,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
       .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
+        stage({ ...o, fusedCutoff: fusedCutoffFlag }, r),
       );
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
@@ -360,10 +385,15 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
   beforeEach(async () => {
     mode = 'ok';
+    fusedCutoffFlag = false;
+    narrowKeeps = [];
+    narrowFails = false;
+    facetFails = false;
     overrides = {};
     eligibilityDocs = {};
     eligibilityFails = false;
     enabled = 'false';
+    fusionHybrid = 'false';
     proximityMeters = undefined;
     taxonomyGate = undefined;
     searchConfig = {};
@@ -432,6 +462,27 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   const COORDS_Q = { coords: [-93.1, 44.9], distance: 25 };
   const proximityRequests = () => requests.filter(isProximity);
 
+  it('T1h. fusion hybrid: a far top result drops below a near one of close relevance', async () => {
+    fusionHybrid = 'true';
+    proximityMeters = { b: 80_000, a: 1_609, c: 3_218, d: 4_827 };
+    await build();
+    await run({ ...COORDS_Q, sort: 'relevance' });
+    expect(proximityRequests()).toHaveLength(1);
+    const hybrid = mainRequest().query.pinned.ids;
+    expect([...hybrid].sort()).toEqual([...FUSED].sort());
+    expect(hybrid.indexOf('b')).toBeGreaterThan(hybrid.indexOf('a'));
+  });
+
+  it('T1n. fusion hybrid: a search without coords orders the same with the flag on and off', async () => {
+    await run({ sort: 'relevance' });
+    const off = mainRequest().query.pinned.ids;
+    fusionHybrid = 'true';
+    await build();
+    await run({ sort: 'relevance' });
+    expect(proximityRequests()).toHaveLength(0);
+    expect(mainRequest().query.pinned.ids).toEqual(off);
+  });
+
   it('T1. v2 text + coords + sort relevance: fusion runs, a proximity list is sent, the main request has the ids filter', async () => {
     const response = await run({ ...COORDS_Q, sort: 'relevance' });
 
@@ -497,6 +548,26 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     it('NF10. distance sort, an unreadable distance value: no nearby, never none', async () => {
       proximityMeters = { a: NaN, b: NaN, c: NaN, d: NaN };
       expect((await nearest()).nearby).toBeUndefined();
+    });
+
+    it('NF13. distance sort, a service with no point (sort value "Infinity"): nearby from the others', async () => {
+      proximityMeters = {
+        a: 2 * MILE,
+        b: 'Infinity',
+        c: 3 * MILE,
+        d: 4 * MILE,
+      };
+      expect((await nearest()).nearby).toBe('some');
+    });
+
+    it('NF14. distance sort, no kept service has a point: nearby is none', async () => {
+      proximityMeters = {
+        a: 'Infinity',
+        b: 'Infinity',
+        c: 'Infinity',
+        d: 'Infinity',
+      };
+      expect((await nearest()).nearby).toBe('none');
     });
 
     const HEALTHY_DEGRADED_NOTES = 1;
@@ -888,6 +959,46 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         );
         expect(fusedIds().indexOf('e')).toBeLessThan(3);
       });
+
+      describe('the name lift filter with a clear need', () => {
+        const nameOnly = (needWeights: Record<string, number>) => {
+          eligibilityDocs = {};
+          overrides = {
+            keyword: ['x1', 'x2', 'e'],
+            vector: ['x1', 'x2'],
+            taxonomy: [],
+            need: [],
+            keywordSource: { e: { ...bailey, sune_need_weights: needWeights } },
+          };
+        };
+        const searchWith = (needScores: unknown[]) =>
+          run(
+            { query: 'boushay house' },
+            {
+              needScores,
+              eligibility: { values: [] },
+              nameWords: ['boushay', 'house'],
+            },
+          );
+
+        it('a service tagged with another need loses the lift', async () => {
+          nameOnly({ 'N-HOU-01': 0.95 });
+          await searchWith(FOD_NEED);
+          expect(fusedIds().indexOf('e')).toBe(2);
+        });
+
+        it('a service tagged with the clear need keeps the lift', async () => {
+          nameOnly({ 'N-FOD-01': 0.95 });
+          await searchWith(FOD_NEED);
+          expect(fusedIds()[0]).toBe('e');
+        });
+
+        it('after a pick the filter is off: the service tagged with another need keeps the lift', async () => {
+          nameOnly({ 'N-HOU-01': 0.95 });
+          await searchWith([{ ...FOD_NEED[0], picked: true }]);
+          expect(fusedIds()[0]).toBe('e');
+        });
+      });
     });
 
     it("a failed field read keeps today's order, warns and marks degraded", async () => {
@@ -1059,6 +1170,89 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(fusedIds()).toEqual(['n1', ...FUSED]);
     });
 
+    const planWith = (needWeight: number) =>
+      jest.fn().mockReturnValue({ textWeight: 1, needWeight, cut: 'always' });
+
+    it('a plan needWeight of 2 keeps the picked service first', async () => {
+      await run({}, { needScores: PICK, fusionPlanFor: planWith(2) });
+      expect(fusedIds()[0]).toBe('n1');
+    });
+
+    it('a plan needWeight of 0.5 lets text agreement lead', async () => {
+      await run({}, { needScores: PICK, fusionPlanFor: planWith(0.5) });
+      expect(fusedIds()[0]).toBe('b');
+    });
+
+    it('equal need scores take equal ranks in the near-you order: the nearer service leads', async () => {
+      overrides = {
+        need: [
+          { ...taggedHit, score: 3 },
+          { ...taggedHit, id: 'n2', score: 3 },
+        ],
+        keyword: [],
+        vector: [],
+        taxonomy: [],
+      };
+      proximityMeters = { n1: 5000, n2: 1000 };
+      await run(
+        { coords: [-93.1, 44.9], distance: 25, sort: 'relevance' },
+        {
+          needScores: PICK,
+          fusionPlanFor: jest.fn().mockReturnValue({
+            textWeight: 1,
+            needWeight: 1,
+            tieAwareNeeds: true,
+            cut: 'always',
+          }),
+        },
+      );
+      const ids = mainRequest().query.pinned.ids;
+      expect(ids.slice(0, 2)).toEqual(['n2', 'n1']);
+    });
+
+    it('a name lift keeps tied need ranks in the Nearest first floor', async () => {
+      (service as any).runClassifyIndependentStage.mockRestore();
+      const tied = Array.from({ length: 80 }, (_, i) => ({
+        ...taggedHit,
+        id: `n${i + 1}`,
+        score: 3,
+      }));
+      overrides = {
+        need: tied,
+        keyword: ['e'],
+        vector: [],
+        taxonomy: [],
+        keywordSource: {
+          e: {
+            name: 'HIV Housing',
+            organization: { id: 'o1', name: 'Bailey Boushay House' },
+          },
+        },
+      };
+      await run(
+        {
+          coords: [-93.1, 44.9],
+          distance: 25,
+          sort: 'distance',
+          relevance_cutoff: 'on',
+        },
+        {
+          needScores: PICK,
+          nameWords: ['bailey', 'boushay', 'house'],
+          fusionPlanFor: jest.fn().mockReturnValue({
+            textWeight: 1,
+            needWeight: 10,
+            tieAwareNeeds: true,
+            cut: 'always',
+          }),
+        },
+      );
+      expect(
+        (mainRequest().query.bool.filter as any[]).find((f) => f.ids).ids
+          .values,
+      ).toContain('n80');
+    });
+
     it('the plan reads the judges and whether crisis pins lead', async () => {
       const fusionPlanFor = planOf(1, 'always');
       await run({}, { fusionPlanFor });
@@ -1072,6 +1266,64 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     it('no plan: full text weight, a guess does not outrank strong text', async () => {
       await run({}, { needScores: [{ ...PICK[0], picked: false }] });
       expect(fusedIds()[0]).toBe('b');
+    });
+
+    it('cut never with sort=distance and a point: the strong-match floor does not apply', async () => {
+      overrides = {};
+      await run(
+        { coords: [-93.1, 44.9], distance: 25, sort: 'distance' },
+        { fusionPlanFor: planOf(0.25, 'never') },
+      );
+      const ids = mainRequest().query.bool.filter.find((f: any) => f.ids).ids
+        .values;
+      expect([...ids].sort()).toEqual([...FUSED].sort());
+    });
+
+    describe('sort=distance with a point: the strong-match floor follows the relevance cut', () => {
+      const NEAREST = { coords: [-93.1, 44.9], distance: 25, sort: 'distance' };
+      const keptIds = () =>
+        mainRequest().query.bool.filter.find((f: any) => f.ids).ids.values;
+
+      beforeEach(() => {
+        (service as any).runClassifyIndependentStage.mockRestore();
+        overrides = {
+          keyword: ['b', 'a', 'c', 'd'],
+          vector: ['b', 'a'],
+          taxonomy: ['b'],
+        };
+      });
+
+      it('cut on: a service far below the top fused score drops out', async () => {
+        await run({ ...NEAREST, relevance_cutoff: 'on' });
+        expect(keptIds()).not.toContain('d');
+      });
+
+      it('cut off: the floor does not apply and the weak service stays', async () => {
+        await run(NEAREST);
+        expect([...keptIds()].sort()).toEqual([...FUSED].sort());
+      });
+
+      it('one strong name match does not lift the floor over the other results', async () => {
+        overrides = {
+          keyword: ['x1', 'e', 'x2'],
+          vector: ['x1', 'e', 'x2'],
+          taxonomy: ['e'],
+          keywordSource: {
+            e: {
+              name: 'HIV Housing',
+              organization: { id: 'o1', name: 'Bailey Boushay House' },
+            },
+          },
+        };
+        const response = await run(
+          { ...NEAREST, relevance_cutoff: 'on' },
+          { nameWords: ['bailey', 'boushay', 'house'] },
+        );
+        expect([...keptIds()].sort()).toEqual(
+          expect.arrayContaining(['e', 'x1', 'x2']),
+        );
+        expect(response.relevance_cutoff.kept).toBe(keptIds().length);
+      });
     });
 
     it('cut never: no cut is applied or reported', async () => {
@@ -1119,6 +1371,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       );
       expect(tiered).toHaveLength(1);
       expect(tiered[0]).not.toBe(page());
+    });
+
+    it('C1: a browse sends the need list only, no keyword, vector or taxonomy list', async () => {
+      await run(browse, extra);
+      expect(lists().map(kindOf).sort()).toEqual(['need']);
     });
 
     it('a browse with no picks does not fuse', async () => {
@@ -1210,6 +1467,137 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       ).toHaveLength(1);
       expect(filter.find((f: any) => f.ids).ids.values).not.toEqual(FUSED);
     }
+  });
+
+  it('9. v2 fused cut with a facet filter: lists run without it, the fused ids are narrowed after', async () => {
+    fusedCutoffFlag = true;
+    narrowKeeps = ['a', 'c'];
+    const facet = { focus_population: 'Single Women' };
+
+    const res = await run({ relevance_cutoff: 'on', filters: facet });
+
+    const facetOf = (r: any) => JSON.stringify(r).includes('Single Women');
+    expect(lists().length).toBeGreaterThan(0);
+    expect(lists().some(facetOf)).toBe(false);
+    const narrow = requests.filter(isNarrow);
+    expect(narrow).toHaveLength(1);
+    expect(facetOf(narrow[0])).toBe(true);
+    expect(res.search.hits.hits.length).toBeGreaterThanOrEqual(0);
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(mainIds.ids.values).toEqual(['a', 'c']);
+  });
+
+  it('9c. v2 fused cut with a facet filter: the facet counts run over the cut ids, not narrowed by the facet', async () => {
+    fusedCutoffFlag = true;
+    narrowKeeps = ['a'];
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    const res = await run({
+      relevance_cutoff: 'on',
+      filters: { focus_population: 'Single Women' },
+    });
+
+    const facetRequest = requests.find(
+      (r) => r.size === 0 && r.aggs?.scope_focus_population,
+    );
+    const ids = facetRequest.query.bool.filter.find((f: any) => f.ids);
+    expect(ids.ids.values).toEqual(['b', 'a', 'c', 'd']);
+    expect(JSON.stringify(facetRequest.query)).not.toContain('Single Women');
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(mainIds.ids.values).toEqual(['a']);
+    expect(res.facets).toEqual([]);
+  });
+
+  it('9d. v2 fused search with no cut and a facet filter: the facet counts run over the page ids', async () => {
+    fusedCutoffFlag = false;
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    await run({
+      relevance_cutoff: 'off',
+      filters: { focus_population: 'Single Women' },
+    });
+
+    const facetRequest = requests.find(
+      (r) => r.size === 0 && r.aggs?.scope_focus_population,
+    );
+    const ids = facetRequest.query.bool.filter.find((f: any) => f.ids);
+    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+    expect(ids.ids.values).toEqual(mainIds.ids.values);
+    expect(requests.filter(isNarrow)).toHaveLength(0);
+  });
+
+  it('9e. v2 fused cut: a failed narrowing call marks the response degraded and keeps the facet filter', async () => {
+    fusedCutoffFlag = true;
+    narrowFails = true;
+
+    const { result, degraded } = await degradedScope.runTrackingDegraded(() =>
+      run({
+        relevance_cutoff: 'on',
+        filters: { focus_population: 'Single Women' },
+      }),
+    );
+
+    expect(degraded).toBe(true);
+    expect(result.search.hits).toBeDefined();
+    expect(JSON.stringify(mainRequest().query)).toContain('Single Women');
+    expect(mainRequest().query.pinned).toBeUndefined();
+  });
+
+  it('9f. v2 fused search: a failed facet call marks the response degraded, the page still returns', async () => {
+    facetFails = true;
+    jest
+      .spyOn((service as any).tenantConfigService, 'getFacets')
+      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
+
+    const { result, degraded } = await degradedScope.runTrackingDegraded(() =>
+      run({
+        relevance_cutoff: 'off',
+        filters: { focus_population: 'Single Women' },
+      }),
+    );
+
+    expect(degraded).toBe(true);
+    expect(result.search.hits.hits.length).toBeGreaterThan(0);
+  });
+
+  it('9g. the narrowing call never asks for 10000 hits or more', async () => {
+    const ids = Array.from({ length: 12000 }, (_, i) => `id-${i}`);
+    const esSearch = (service as any).elasticsearchService.search as jest.Mock;
+    esSearch.mockClear();
+    esSearch.mockImplementation((req: any) =>
+      Promise.resolve({
+        hits: {
+          hits: req.query.bool.filter
+            .find((f: any) => f.ids)
+            .ids.values.slice(0, 2)
+            .map((id: string) => ({ _id: id })),
+        },
+      }),
+    );
+
+    const kept: Set<string> = await (service as any).matchingIds({
+      index: 'i',
+      preference: 'p',
+      ids,
+      filters: [],
+    });
+
+    const sizes = esSearch.mock.calls.map(([r]: any[]) => r.size);
+    expect(Math.max(...sizes)).toBeLessThan(10000);
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(kept.size).toBe(sizes.length * 2);
+  });
+
+  it('9b. v2 fused cut without a facet filter: no narrowing call', async () => {
+    fusedCutoffFlag = true;
+
+    await run({ relevance_cutoff: 'on' });
+
+    expect(requests.filter(isNarrow)).toHaveLength(0);
   });
 
   it('10. empty query, v2: no fusion and no ids filter; distance with coords, name without', async () => {

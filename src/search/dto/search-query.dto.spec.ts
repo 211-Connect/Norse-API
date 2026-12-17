@@ -173,6 +173,19 @@ describe('SearchResourcesQueryDto default sort (v1)', () => {
     },
   );
 
+  it('names the allowed sort and geo_type values in the message', () => {
+    const errors = validateSync(
+      plainToInstance(SearchResourcesQueryDto, {
+        query: 'food',
+        sort: 'nearest',
+        geo_type: 'x',
+      }),
+    );
+    const text = JSON.stringify(errors);
+    expect(text).toContain('relevance, distance, name, organization');
+    expect(text).toContain('boundary, proximity');
+  });
+
   it('rejects an unknown sort', () => {
     const errors = validateSync(
       plainToInstance(SearchResourcesQueryDto, {

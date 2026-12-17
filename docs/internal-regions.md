@@ -12,6 +12,7 @@ INTEG-024.
 | `GET /internal/regions/:id`          | —                                                               | `{ id, type, name, state, centroid?, fips?, zip?, geometry, attribution? }`         |
 | `GET /internal/regions/places`       | `state`, `limit` (default 25, max 100), `cursor`                | `{ items: [{ id, name, state, slug, place_type }], next_cursor }`                   |
 | `GET /internal/regions/places/:slug` | —                                                               | `{ id, type, name, state, fips, slug, lsad, place_type, centroid, bbox, geometry }` |
+| `POST /internal/regions/pin-check`   | body: `town_within_m`, `zip_within_m`, `pins` (1 to 200)        | `{ results: [{ key, town: { ids, within }, zip: { id, found, within } }] }`         |
 
 `centroid` is `{ lat, lng }` from the seed's `[lon, lat]`, present for counties and ZIPs (the seed has none for states). ServiceNet biases address search toward it (ISS-1875).
 
@@ -163,6 +164,50 @@ curl -H "x-internal-api-key: $INTERNAL_API_KEY" \
 
 Configure the API's `ELASTIC_NODE`, `ELASTIC_API_KEY` and `INTERNAL_API_KEY`
 for the local environment. The API also needs its normal startup dependencies.
+
+## Pin check
+
+`POST /internal/regions/pin-check` (ISS-3043) is for the geocoding pipeline in
+Dagster. For each pin it reports facts, and the caller applies its own rule.
+Dagster turns a pin that is far from both its named town and its ZIP into an
+area pin.
+
+```json
+{
+  "town_within_m": 10000,
+  "zip_within_m": 1000,
+  "pins": [
+    {
+      "key": "loc-1",
+      "lat": 40.3641,
+      "lng": -111.7385,
+      "city": "Manila",
+      "state": "UT",
+      "zip": "84046"
+    }
+  ]
+}
+```
+
+- **town.ids**: every place in the pin's state whose name or alias matches the
+  town given, after folding case, accents, apostrophes, periods and hyphens, and
+  spelling out St, Ste, Mt and Ft ("St George" is "St. George"). It checks every
+  match, not just the first: Wyoming has two Mountain Views. The list is empty
+  when the index has no such place, because the place is missing from the index
+  or the name is a hamlet or postal name.
+- **town.within**: whether any of those places lies within `town_within_m`
+  metres of the pin. `null` when `ids` is empty.
+- **zip.found / zip.within**: whether the index has the ZIP's shape, and whether
+  the pin is within `zip_within_m` metres of it. `within` is `null` when the
+  ZIP is not found. Some PO box and single-building ZIPs have no shape.
+
+There are two searches per request, and none when no pin has a town or a ZIP:
+one finds the named places, and one answers every pin through named clauses
+(`matched_queries`). It is not `_msearch`, because the read-only guard rejects
+that. Distances use Elasticsearch's `geo_distance` on the boundary shapes.
+
+Dagster's 2026-12-14 values were 10 km and 1 km. Run over 6,086 production pins,
+the route flagged the same 17 pins as the volume check on ISS-3043.
 
 ## Errors
 
