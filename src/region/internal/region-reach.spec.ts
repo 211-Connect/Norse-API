@@ -143,7 +143,7 @@ describe('coreGeometry (ISS-2954)', () => {
     expect(coreGeometry(undefined)).toBeNull();
   });
 
-  it('pulls a Region of 200 km² or more in by 750 m', () => {
+  it('pulls a county-sized Region in by 750 m', () => {
     // `square`: about 15 × 22 km.
     const core = coreGeometry(square)!;
     expect(inside(inFromWest(square, 0.7), core)).toBe(false);
@@ -151,11 +151,16 @@ describe('coreGeometry (ISS-2954)', () => {
     expect(inside([LON, LAT], core)).toBe(true);
   });
 
-  it('pulls a smaller Region (a ZIP) in by 250 m', () => {
+  it('pulls a ZIP-sized Region in by the same 750 m', () => {
     const zip = box(LON, LAT, 0.03); // about 4.6 × 6.7 km
     const core = coreGeometry(zip)!;
-    expect(inside(inFromWest(zip, 0.2), core)).toBe(false);
-    expect(inside(inFromWest(zip, 0.3), core)).toBe(true);
+    expect(inside(inFromWest(zip, 0.7), core)).toBe(false);
+    expect(inside(inFromWest(zip, 0.8), core)).toBe(true);
+  });
+
+  it('keeps a downtown ZIP narrower than 1.5 km whole', () => {
+    const zip = box(LON, LAT, 0.006); // about 0.9 × 1.3 km
+    expect(coreGeometry(zip)).toEqual(zip);
   });
 
   it('keeps a part too narrow to survive whole', () => {
@@ -175,7 +180,7 @@ describe('coreGeometry (ISS-2954)', () => {
     expect(inside([LON + 0.05, LAT + 0.0015], core)).toBe(true);
   });
 
-  it('gives each part of a MultiPolygon its own inset; a vanishing island stays whole', () => {
+  it('shrinks each part of a MultiPolygon on its own; a vanishing island stays whole', () => {
     const island = box(LON + 0.5, LAT, 0.001); // about 150 m across
     const core = coreGeometry({
       type: 'MultiPolygon',
@@ -188,7 +193,10 @@ describe('coreGeometry (ISS-2954)', () => {
     expect(core.type).toBe('MultiPolygon');
     expect(core.coordinates).toHaveLength(3);
     expect(inside(inFromWest(square, 0.7), core)).toBe(false);
-    expect(inside(inFromWest(box(LON + 0.3, LAT, 0.03), 0.3), core)).toBe(true);
+    expect(inside(inFromWest(box(LON + 0.3, LAT, 0.03), 0.7), core)).toBe(
+      false,
+    );
+    expect(inside(inFromWest(box(LON + 0.3, LAT, 0.03), 0.8), core)).toBe(true);
     expect(inside([LON + 0.5, LAT], core)).toBe(true);
   });
 

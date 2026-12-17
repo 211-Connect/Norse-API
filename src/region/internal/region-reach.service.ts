@@ -4,6 +4,7 @@ import { Cache } from 'cache-manager';
 import { LRUCache } from 'lru-cache';
 import { noteDegraded } from '../../common/degraded/degraded-scope';
 import {
+  CORE_INSET_KM,
   coreGeometry,
   isUsableOutline,
   OutlineGeometry,
@@ -20,7 +21,10 @@ const REDIS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const OUTLINE_FAILED = Symbol('outline read failed');
 
-/** Shapes are a few KB (tens for a state), so 500 stay well under 10 MB. */
+/**
+ * Grown outlines are a few KB (tens for a state), cores up to about three
+ * times that (a county 3–30 KB, Washington 57 KB), so 500 stay around 10 MB.
+ */
 const memory = new LRUCache<string, { geometry: OutlineGeometry | null }>({
   max: 500,
   ttl: 60 * 60 * 1000,
@@ -86,13 +90,15 @@ export class RegionReachService {
   }
 
   /**
-   * The Region's core (`coreGeometry`: pulled in by 750 m, 250 m for a small
-   * part), for the "Area only" service-area test — see docs/area-search.md.
-   * `null` when it cannot be built (logged; the caller matches the full
-   * outline, as before ISS-2954). Never throws.
+   * The Region's core (`coreGeometry`: pulled in by 750 m), for the "Area
+   * only" service-area test — see docs/area-search.md. `null` when it cannot
+   * be built (logged; the caller matches the full outline, as before
+   * ISS-2954). Never throws. The key carries the inset, so changing
+   * `CORE_INSET_KM` never serves a core built with the old one.
    */
   async core(id: string): Promise<OutlineGeometry | null> {
-    const key = `region_core:${KEY_VERSION}:${id}`;
+    const insetM = Math.round(CORE_INSET_KM * 1000);
+    const key = `region_core:${KEY_VERSION}:${insetM}:${id}`;
     const remembered = memory.get(key);
     if (remembered) return remembered.geometry;
 

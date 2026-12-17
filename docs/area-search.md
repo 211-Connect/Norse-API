@@ -32,9 +32,9 @@ area the miles and sets the query's own `distance` to 0).
 Every search path uses the same filter: keyword, taxonomy, more-like-this,
 hybrid, `/v2/search`, `GET /search/pins`, `GET /v2/search/pins` and printable
 directories. `resolveArea` settles the area once per request (it checks the
-ids exist, fills the defaults and loads the Region cores and grown outlines), then the builders
-pass it to `buildFilters`. The internal services geography filter
-(`/internal/services/search`) has its own model
+ids exist, fills the defaults and loads the Region cores and grown outlines),
+then the builders pass it to `buildFilters`. The internal services geography
+filter (`/internal/services/search`) has its own model
 ([geography-filter.md](geography-filter.md)).
 
 ## The rule
@@ -107,81 +107,99 @@ whose service area stops at the county line, and in county searches of six
 211s 12–56 % of the service-area matches were only strips (ISS-2954).
 
 So the service-area test matches the Region's **core**: its outline pulled in
-from every edge by **750 m, or 250 m for a part under 200 km²** (a ZIP, a small
-town, an island): a service area is listed when it intersects the core, that
-is, when it reaches more than the inset into the Region. A service area wholly
-inside the Region always does (no match in the validation below came only
-from `within`, which cost 200–600 ms per uncached count, so it is not tested).
+from every edge by **750 m**. A service area is listed when it intersects the
+core, that is, when it reaches more than 750 m into the Region. A part of a
+Region narrower than 1.5 km (a downtown ZIP, an island) would vanish and is
+kept whole, so a small Region is matched on its full outline. A service area
+wholly inside the Region always reaches the core (no match in the validation
+below came only from `within`, which cost 200–600 ms per uncached count, so
+it is not tested).
 
 Unchanged, on the full outline: locations (an office on the border is still
 inside), the radius (it grows the full outline), address searches
 (`service_area contains point`, see [location-search.md](location-search.md)),
 and the Region drawn on the map.
 
-How the core is built (`coreGeometry`, Turf `@turf/simplify`, `@turf/buffer`,
-`@turf/area`):
+How the core is built (`coreGeometry`, Turf `@turf/simplify` and
+`@turf/buffer`):
 
 1. Simplify the outline with the finest tolerance (0.0001°, about 11 m, then
    0.0005°, 0.001°, 0.005°) that leaves at most 4,000 points. An inward buffer
    of a very detailed edge is costly, so a coastline is simplified further.
-2. Buffer each polygon part inward by its own inset (by the part's area). A
-   part too narrow to survive is kept whole, so a service area inside it
-   still matches. Holes grow by the same inset.
+2. Buffer each polygon part inward by 750 m on its own. A part too narrow to
+   survive is kept whole, so a service area inside it still matches. Holes
+   grow by the same inset.
 3. If the core has more than 2,000 points, start again with the next
    tolerance.
 
 `RegionReachService.core` builds it once per Region and keeps it in memory
 (shared with the grown outlines: 500 entries, 1 h) and Redis
-(`region_core:v1:<id>`, 7 days). A Region with no usable outline is
+(`region_core:v1:<inset m>:<id>`, 7 days; the inset in the key means a new
+`CORE_INSET_KM` never reads a core built with the old one). A Region with no usable outline is
 remembered as having no core. A Region whose core cannot be built (the
 `regions` read fails, Turf throws) uses its full outline, as before, with a
 warning in the log; it is tried again on the next search.
 
-Real outlines (Washington data): a county core has 85–410 points (3–17 KB,
+Real outlines (Washington data, measured with a 1 km inset; 750 m is
+similar): a county core has 85–410 points (3–17 KB,
 1–17 ms on a cache miss), Washington State 1,430 points (57 KB, 24 ms). The
 core is sent inline (`geo_shape` with `shape`). The request a client sends
 does not change.
 
 ### Validation (2026-12-17)
 
-Production `resources_en`, read-only, 13 Regions (Yakima, King, Franklin OH,
-DuPage IL, Dauphin PA, Polk IA and Hennepin MN counties; Tacoma, Seattle and
-Spokane; ZIPs 98948, 99403, 98101): 120,896 resources whose service area
+Production `resources_en`, read-only, 43 Regions in six 211s (WA, OH, IL, PA,
+IA, MN): 16 counties (Yakima, King, Pierce, Spokane, Kitsap, Clark, San Juan,
+Franklin OH, Cuyahoga, Delaware OH, DuPage, Dauphin, Lebanon, Polk IA, Story,
+Hennepin), 15 cities (Tacoma, Seattle, Spokane, Bellevue, Everett, Kent,
+Vancouver, Yakima, Columbus, Minneapolis, Des Moines, Harrisburg, Naperville,
+Aurora, Bloomington) and 12 ZIPs: 385,232 resources whose service area
 intersects the outline. A match is judged real when the overlap is at least
 0.5 % of the service area or 1 % of the Region (Dagster's ISS-2908 rule).
+Elasticsearch, with the cores this code builds, returned the same counts
+the offline measurement predicted on the 16 Regions checked.
 
-|                       | Resources |
-| --------------------- | --------: |
-| Slivers today         |    32,651 |
-| Slivers still listed  |        53 |
-| Real overlaps dropped |        46 |
-| Right                 |   99.92 % |
+|                       | All 43 Regions | Without Columbus |
+| --------------------- | -------------: | ---------------: |
+| Resources             |        385,232 |          374,346 |
+| Slivers today         |         71,872 |           69,795 |
+| Slivers still listed  |          1,060 |              147 |
+| Real overlaps dropped |            245 |              245 |
+| Right                 |        99.66 % |          99.90 % |
 
-The new filter never lists a resource the old one did not. Still-listed
-slivers are statewide shapes with a strip just past the inset (Tacoma 16).
-Dropped real overlaps are small service areas (a ZIP or a town) straddling
-the line with a band under 750 m deep (DuPage 23, Polk 15); the query cannot
-tell a small service area from a large one, so no Region inset keeps them.
+The new filter never lists a resource the old one did not. Columbus keeps
+913 "slivers" at every inset tried: service areas made of many small pieces
+that touch the city with one piece far inside it, not border strips, so no
+inset changes them. Dropped real overlaps are small service areas (a ZIP or a
+town) straddling the line by less than 750 m (Naperville ZIP 60540 34,
+DuPage 23, Polk 15); the query cannot tell a small service area from a large
+one, so no Region inset keeps them.
 
-How the inset was chosen: 15 rules swept over the same matches and three
-hold-out counties (Pierce, Spokane, Cuyahoga; 24,299 matches).
+How the inset was chosen: insets of 150 m–1.25 km, and rules with two or
+three Region-size tiers (thresholds 50–3,000 km², a tier may skip the shrink)
+scored on the same matches. Wrong, without Columbus:
 
-| Large-part inset | Small-part inset | Wrong (13 Regions) | Wrong (hold-out) |
-| ---------------- | ---------------- | -----------------: | ---------------: |
-| 1 km             | 250 m            |                150 |                9 |
-| **750 m**        | **250 m**        |             **99** |           **10** |
-| 600 m            | 250 m            |                 99 |               10 |
-| 500 m            | 250 m            |              1,113 |               11 |
-| 400 m            | 250 m            |              2,720 |               20 |
+| Rule                       | Wrong |
+| -------------------------- | ----: |
+| 400 m                      | 4,770 |
+| 500 m                      | 1,849 |
+| 600 m                      |   839 |
+| **750 m**                  |   392 |
+| 1 km                       |   424 |
+| 1.25 km                    |   840 |
+| 750 m, 250 m under 200 km² |   830 |
 
-Below 600 m border strips come back by the thousand; 750 m keeps a margin
-above that edge. The small-part inset and threshold barely matter (500 m or
-375 m small, 500 or 1,000 km² threshold: within a few of these). A `within`
-test (a service area wholly inside the Region) was tried as a second clause:
-it listed nothing the core missed and cost 200–600 ms per uncached count.
+The best tiered rule was one error better than 750 m on all 43 Regions, and
+worse on Regions it was not chosen on (50 random half splits: choose on one
+half, score on the other; flat inset 669 wrong on average, two tiers 869,
+three tiers 918). A small-Region tier hurts: shrinking a downtown ZIP by
+250–600 m leaves a small core that neighbouring ZIP-sized service areas miss
+(Harrisburg ZIP 17101: 448 dropped at 600 m, none at 750 m, where it is kept
+whole). Below 600 m border strips come back by the thousand.
 
 Latency (Elasticsearch `took`, median of 8, request cache off; two runs a
-day apart, production load varied by up to 50 % between them): with a text
+day apart with 1 km and 750 m / 250 m cores, production load varied by up to
+50 % between them): with a text
 query −4 to +17 ms; a filter-only count +2 to +33 ms for most counties and
 cities, up to +122 ms for Hennepin County (48,000 matches) and +72 ms for
 Washington in one run, faster in the other.

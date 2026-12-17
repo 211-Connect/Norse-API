@@ -51,7 +51,6 @@
     "@opentelemetry/sdk-trace": "3.0.0",
     "@opentelemetry/semantic-conventions": "^1.43.0",
     "@prometheus-io/client": "0.16.1",
-    "@turf/area": "^7.5.1",
     "@turf/buffer": "^7.4.0",
     "@turf/helpers": "^7.4.0",
     "@turf/simplify": "^7.4.0",

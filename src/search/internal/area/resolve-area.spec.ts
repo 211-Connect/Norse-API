@@ -175,6 +175,16 @@ describe('resolveArea cores (ISS-2954)', () => {
     expect(out.area?.cores).toBeUndefined();
   });
 
+  it('an unknown Region is a 400 before any core is loaded', async () => {
+    regionService.getSummaries.mockRejectedValueOnce(
+      new Error('Unknown region zip:00000'),
+    );
+    await expect(run({}, { region: ['zip:00000'] })).rejects.toThrow(
+      /Unknown region/,
+    );
+    expect(coreFor).not.toHaveBeenCalled();
+  });
+
   it('cores are not reported in resolved_location', async () => {
     const out = await run({});
     expect(out.resolved).not.toHaveProperty('cores');

@@ -42,21 +42,21 @@ export async function resolveArea(
   }
 
   const withOutlines = opts.rankingVersion === 'v2' && opts.regionDistance;
-  const [regions, config, outlines, cores] = await Promise.all([
+  const [regions, config, outlines] = await Promise.all([
     regionService.getSummaries(query.region),
     searchConfig(),
     withOutlines
       ? Promise.all(query.region.map((id) => regionReach.outline(id)))
       : undefined,
+  ]);
+  // After getSummaries: an unknown id is a 400 before any outline is grown
+  // or shrunk.
+  const [reach, cores] = await Promise.all([
+    distance > 0
+      ? Promise.all(query.region.map((id) => regionReach.reach(id, distance)))
+      : undefined,
     Promise.all(query.region.map((id) => regionReach.core(id))),
   ]);
-  // After getSummaries: an unknown id is a 400 before any outline is grown.
-  const reach =
-    distance > 0
-      ? await Promise.all(
-          query.region.map((id) => regionReach.reach(id, distance)),
-        )
-      : undefined;
   const area: AreaFilter = {
     regionIds: query.region,
     distance,

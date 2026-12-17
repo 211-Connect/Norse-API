@@ -1,4 +1,3 @@
-import area from '@turf/area';
 import buffer from '@turf/buffer';
 import simplify from '@turf/simplify';
 import type { Feature, MultiPolygon, Polygon } from 'geojson';
@@ -109,18 +108,14 @@ export function reachGeometry(
  */
 
 /**
- * Inset of a Region part of at least `CORE_SMALL_PART_KM2`, in km. Chosen by
- * sweeping 400 m–1 km over 145,000 production matches (docs/area-search.md):
- * at 500 m and less border strips come back by the thousand; 600–750 m drop
- * the fewest real overlaps, and 750 m keeps a margin above that edge.
+ * How far a Region is pulled in, in km. Chosen by sweeping 150 m–1.25 km, with
+ * one to three size tiers, over 385,000 production matches in 43 Regions
+ * (docs/area-search.md): below 600 m border strips come back by the thousand,
+ * 750 m keeps a margin above that edge, and size tiers did no better on
+ * Regions they were not chosen on. A part narrower than twice this is kept
+ * whole, which is what a tiny Region (a downtown ZIP) needs.
  */
 export const CORE_INSET_KM = 0.75;
-
-/** Inset of a smaller part (a ZIP, a small town, an island), in km. */
-export const CORE_SMALL_INSET_KM = 0.25;
-
-/** Parts smaller than this get the small inset. */
-export const CORE_SMALL_PART_KM2 = 200;
 
 /**
  * Tolerances tried in order until the core is small enough, in degrees. Far
@@ -140,12 +135,6 @@ export const CORE_MAX_POINTS = 2000;
  * coastline of tens of thousands of points is simplified further first.
  */
 export const CORE_MAX_INPUT_POINTS = 4000;
-
-/** The inset of one polygon part (outer ring and holes), in km. */
-export function coreInsetKm(part: Polygon): number {
-  const km2 = area(part) / 1e6;
-  return km2 < CORE_SMALL_PART_KM2 ? CORE_SMALL_INSET_KM : CORE_INSET_KM;
-}
 
 const partsOf = (outline: OutlineGeometry): Polygon[] =>
   outline.type === 'Polygon'
@@ -169,7 +158,7 @@ function simplified(
 }
 
 function shrinkPart(part: Polygon): Polygon[] {
-  const shrunk = buffer(part, -coreInsetKm(part), {
+  const shrunk = buffer(part, -CORE_INSET_KM, {
     units: 'kilometers',
     steps: STEPS,
   })?.geometry;
@@ -190,10 +179,9 @@ function shrink(outline: OutlineGeometry): OutlineGeometry {
 }
 
 /**
- * The Region's core: each part pulled in by `coreInsetKm` (750 m, or 250 m
- * for a part under 200 km²), a part too narrow to survive kept whole. `null`
- * for a geometry that is not a Polygon/MultiPolygon. Throws when Turf cannot
- * buffer it.
+ * The Region's core: each part pulled in by `CORE_INSET_KM` (750 m), a part
+ * too narrow to survive kept whole. `null` for a geometry that is not a
+ * Polygon/MultiPolygon. Throws when Turf cannot buffer it.
  *
  * The outline is simplified first, with the finest tolerance that leaves at
  * most `CORE_MAX_INPUT_POINTS`, so the core's edge sits within that

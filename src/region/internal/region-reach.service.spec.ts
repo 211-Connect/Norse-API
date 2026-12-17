@@ -187,7 +187,7 @@ describe('RegionReachService', () => {
       expect(c).toBe(a);
       expect(get).toHaveBeenCalledTimes(1);
       expect(cache.set).toHaveBeenCalledWith(
-        'region_core:v1:county:90001',
+        'region_core:v1:750:county:90001',
         a,
         expect.any(Number),
       );
@@ -197,7 +197,7 @@ describe('RegionReachService', () => {
       const stored = { ...outline };
       const { service, get, cache } = build({ stored });
       expect(await service.core('county:90002')).toBe(stored);
-      expect(cache.get).toHaveBeenCalledWith('region_core:v1:county:90002');
+      expect(cache.get).toHaveBeenCalledWith('region_core:v1:750:county:90002');
       expect(get).not.toHaveBeenCalled();
     });
 
