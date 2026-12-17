@@ -95,8 +95,11 @@ export class SearchEventService {
             userCoords ? this.places.userPlace(userCoords) : null,
           ]);
           const event = build({ ...base, place, userPlace });
-          logAnalyticsEvent(this.logger, SearchFromApiEventDto, event);
-          this.queue.enqueue(event);
+          if (logAnalyticsEvent(this.logger, SearchFromApiEventDto, event)) {
+            this.queue.enqueue(event);
+          } else {
+            this.queue.rejectInvalid();
+          }
         } catch (error) {
           this.failed(error);
         }

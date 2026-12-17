@@ -1,6 +1,6 @@
 # Analytics event contract (`src/analytics/contract/`)
 
-One contract for every analytics event payload. Norse-API (and Norse, for its cache-hit searches) produces the payloads; the Python writer reads them from the BullMQ `analytics-events` queue. The contract is defined by `class-validator` / `class-transformer` DTO classes in Norse-API and checked with `class-validator`. Ticket: ISS-2912. Design: "Search analytics pipeline: architecture and event model" (claude.ai artifact).
+One contract for every analytics event payload. Norse-API (and Norse, for its cache-hit searches) produces the payloads; the writer (`src/analytics/v2/writer/`) reads them from the BullMQ `analytics-events` queue. The contract is defined by `class-validator` / `class-transformer` DTO classes in Norse-API and checked with `class-validator`. Ticket: ISS-2912. Design: "Search analytics pipeline: architecture and event model" (claude.ai artifact).
 
 M1 has two events: `search` and `resource_fetch`. Browser events (`resource_viewed`, clicks, `search_step`, `visit_link`) come in M2.
 
@@ -50,7 +50,7 @@ const errors = validateSync(event, {
 npx jest src/analytics/contract
 ```
 
-`src/analytics/contract/contract.spec.ts` holds the design's example payloads (`FIXTURES`, completed with the fields the design's shortened examples leave out), checks that every one passes, and checks a set of invalid payloads.
+`src/analytics/contract/testing/contract-fixtures.ts` holds the design's example payloads (`FIXTURES`, completed with the fields the design's shortened examples leave out); `contract.spec.ts` checks that every one passes, and checks a set of invalid payloads.
 
 ## Producers in Norse-API
 
@@ -94,13 +94,13 @@ npx jest src/analytics/v2/ingest
 
 ## The queue: `analytics-events`
 
-`AnalyticsEventQueue` (`src/analytics/v2/queue/`, ISS-2920) puts every event the three producers make on the BullMQ queue `analytics-events` in `analytics-redis` (`ANALYTICS_REDIS_URL`, not the cache Redis). The Python writer reads it.
+`AnalyticsEventQueue` (`src/analytics/v2/queue/`, ISS-2920) puts every event the three producers make on the BullMQ queue `analytics-events` in `analytics-redis` (`ANALYTICS_REDIS_URL`, not the cache Redis). The writer (`src/analytics/v2/writer/`) reads it.
 
-- Every event is queued, also one that broke its contract (logged with a warning): the writer sends it to `analytics-events-dead`.
+- Only events that pass their contract are queued. A server-built event that breaks it is logged with a warning and dropped (`norse_analytics_events_total{outcome="invalid"}`); the ingest endpoint answers 400. The writer does not check the contract again: the database's constraints refuse what still breaks it, and such an event goes to `analytics-events-dead`.
 - Batches: one job per batch, name `events`, data `{ "events": [ ... ] }`. A batch is sent at 50 events or 1 s after its first event, whichever comes first, and on shutdown. One batch can mix event types, tenants and sessions.
 - Job options: 5 attempts with exponential backoff from 1 s, safe because the writer inserts with `ON CONFLICT DO NOTHING` on the primary key `(event_id, ts)` and the daily aggregates count only rows really inserted. A job keeps its events as they are, so a retry repeats the same `eventId` and `ts`. A finished job is removed; a job that failed every attempt stays in the failed list (the last 10 000).
 - Never in the request's way: events are queued after the response, and `enqueue` only adds to an in-memory batch. The Redis client has no offline queue and a 1 s command timeout.
-- A batch is dropped, never retried by Norse-API, when `ANALYTICS_REDIS_URL` is empty (a warning at start-up), when Redis is not connected (dropped at once, not waited for) or when Redis refuses the job. Counted in `norse_analytics_events_total{outcome="dropped"}`; queued events count as `outcome="queued"`.
+- A batch is dropped, never retried by Norse-API, when `ANALYTICS_REDIS_URL` is empty (a warning at start-up), when Redis is not connected (dropped at once, not waited for) or when Redis refuses the job. Counted in `norse_analytics_events_total{outcome="dropped"}`; queued events count as `outcome="queued"`, events that broke their contract as `outcome="invalid"`.
 - Kill switch: `ANALYTICS_V2_ENABLED`, on by default; `false` turns it off. Off: no Redis client, nothing queued or counted. Events are still logged at debug level either way.
 
 See the jobs on the local Redis from `compose.yaml` (`docker compose up -d`) (`ANALYTICS_V2_IT=true` also runs the queue's integration test against it):
@@ -110,9 +110,9 @@ docker compose exec analytics-redis valkey-cli LLEN bull:analytics-events:wait
 ANALYTICS_V2_IT=true npx jest src/analytics/v2
 ```
 
-## Python writer
+## Writer
 
-The writer (`analytics-writer/`, ISS-2923) has no copy of these DTOs. It checks events with its own Pydantic model, `analytics-writer/src/analytics_writer/contract.py`, which mirrors them and adds the limits the database enforces. An unknown event name or a broken payload goes to `analytics-events-dead`. Its tests use the payloads of `FIXTURES` in `contract.spec.ts`, copied with `node scripts/export-fixtures.mjs` (from `analytics-writer/`). A change here needs the matching change in the writer's model and a new copy of the fixtures. See [analytics-writer/README.md](../analytics-writer/README.md).
+The writer (`src/analytics/v2/writer/`, ISS-2923) does not check events against these DTOs: Norse-API queues only events that pass them (a server-built event that fails is logged and dropped, the ingest endpoint answers 400), and the database's types, NOT NULL and CHECK constraints refuse what still breaks the contract. The writer picks each event's table by `event` and `servedFrom`, ignores unknown fields, and sends an event the database refuses to `analytics-events-dead`. Its tests use `FIXTURES` from `src/analytics/contract/testing/contract-fixtures.ts`. See [src/analytics/v2/writer/README.md](../src/analytics/v2/writer/README.md).
 
 ## Norse
 
@@ -121,7 +121,7 @@ Norse (a separate repo) sends the cache-hit `search` event and, in M2, browser e
 ## Add an event or change one
 
 1. A new event: a `<event>-event.dto.ts` class extending `AnalyticsEventPayloadDto`, with `event` pinned by `@Equals`. Add its name to `ANALYTICS_EVENT_NAMES`.
-2. Add a payload for each shape of the event to `FIXTURES` in `contract.spec.ts`.
-3. `npx jest src/analytics/contract`; update the Python writer (`contract.py`, `node scripts/export-fixtures.mjs`) and Norse.
+2. Add a payload for each shape of the event to `FIXTURES` in `src/analytics/contract/testing/contract-fixtures.ts`.
+3. `npx jest src/analytics/contract`; a new field or event needs its column or table in `analytics-db/migrations` and its mapping in the writer's `rows.ts` (`npx jest src/analytics/v2/writer` checks every column is filled); update Norse.
 
 Changes that old events still pass (a new optional field, a new event, a new value in a closed list) keep `eventVersion`; deploy the writer before the producer starts sending them. A change that old events would fail (a renamed or removed field, a new required field, a narrower type) raises `eventVersion` (add the new number to `ANALYTICS_EVENT_VERSIONS`): keep the old version's class, pick the class by `eventVersion`, deploy the writer before the producer, and drop the old class once no queued or stored event uses it.

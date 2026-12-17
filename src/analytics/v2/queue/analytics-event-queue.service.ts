@@ -52,6 +52,11 @@ export class AnalyticsEventQueue implements OnModuleDestroy {
     }
   }
 
+  /** Counts an event that broke its contract and was not queued. */
+  rejectInvalid(): void {
+    if (this.enabled) this.metrics.recordAnalyticsEvents('invalid', 1);
+  }
+
   async flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;

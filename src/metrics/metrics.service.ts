@@ -152,13 +152,16 @@ export class MetricsService {
 
     this.analyticsEventsCounter = this.createOrGetCounter({
       name: 'norse_analytics_events_total',
-      help: 'Analytics V2 events queued on analytics-events, or dropped (Redis not configured, down or failing)',
+      help: 'Analytics V2 events queued on analytics-events, dropped (Redis not configured, down or failing) or invalid (broke the contract, not queued)',
       labelNames: ['outcome'],
       registers: [register],
     });
   }
 
-  recordAnalyticsEvents(outcome: 'queued' | 'dropped', count: number): void {
+  recordAnalyticsEvents(
+    outcome: 'queued' | 'dropped' | 'invalid',
+    count: number,
+  ): void {
     this.analyticsEventsCounter.inc({ outcome }, count);
   }
 

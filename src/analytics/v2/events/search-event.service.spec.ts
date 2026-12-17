@@ -106,7 +106,7 @@ const queued = (queue: { enqueue: jest.Mock }) =>
 describe('SearchEventService', () => {
   let places: { place: jest.Mock; userPlace: jest.Mock };
   let service: SearchEventService;
-  let queue: { enqueue: jest.Mock };
+  let queue: { enqueue: jest.Mock; rejectInvalid: jest.Mock };
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
@@ -115,7 +115,7 @@ describe('SearchEventService', () => {
       place: jest.fn().mockResolvedValue(null),
       userPlace: jest.fn().mockResolvedValue(null),
     };
-    queue = { enqueue: jest.fn() };
+    queue = { enqueue: jest.fn(), rejectInvalid: jest.fn() };
     service = new SearchEventService(
       places as unknown as SearchPlaceService,
       queue as unknown as AnalyticsEventQueue,
@@ -452,7 +452,7 @@ describe('SearchEventService', () => {
     expect(loggedEvents(debug)).toHaveLength(1);
   });
 
-  it('warns with the failing fields when the event breaks the contract', async () => {
+  it('warns with the failing fields and does not queue an event that breaks the contract', async () => {
     const { req, finish } = pendingRequest();
     (req as { tenantId: string }).tenantId = 'not-a-uuid';
 
@@ -462,9 +462,12 @@ describe('SearchEventService', () => {
 
     expect(loggedEvents(debug)).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('search breaks the contract: tenantId'),
+      expect.stringContaining(
+        'search breaks the contract, not queued: tenantId',
+      ),
     );
-    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(queue.rejectInvalid).toHaveBeenCalledTimes(1);
   });
 
   it('without x-user-coords no userPlace is looked up', async () => {

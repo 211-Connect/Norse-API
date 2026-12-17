@@ -70,12 +70,12 @@ const queued = (queue: { enqueue: jest.Mock }) =>
 
 describe('ResourceFetchEventService', () => {
   let service: ResourceFetchEventService;
-  let queue: { enqueue: jest.Mock };
+  let queue: { enqueue: jest.Mock; rejectInvalid: jest.Mock };
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
   beforeEach(() => {
-    queue = { enqueue: jest.fn() };
+    queue = { enqueue: jest.fn(), rejectInvalid: jest.fn() };
     service = new ResourceFetchEventService(
       queue as unknown as AnalyticsEventQueue,
     );
@@ -184,6 +184,23 @@ describe('ResourceFetchEventService', () => {
     await flush();
     expect(loggedEvents(debug)).toHaveLength(1);
     expect(queued(queue)).toEqual(loggedEvents(debug));
+  });
+
+  it('does not queue an event that breaks the contract', async () => {
+    const { req, finish } = pendingRequest(NORSE_CONTEXT);
+    (req as { tenantId: string }).tenantId = 'not-a-uuid';
+
+    service.record(req, SAL_ID, 'found');
+    finish();
+    await flush();
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'resource_fetch breaks the contract, not queued: tenantId',
+      ),
+    );
+    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(queue.rejectInvalid).toHaveBeenCalledTimes(1);
   });
 
   it("Norse's own jobs (norse-web without x-surface) give no event", async () => {
