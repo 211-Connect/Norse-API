@@ -1,13 +1,17 @@
 /**
- * Against the local analytics Redis and database (compose.yaml, migrated with dbmate):
- *   ANALYTICS_WRITER_IT=true npx jest src/analytics/v2/writer/writer.integration
- * Each test uses a new tenant and deletes its rows at the end.
+ * Against the local analytics Redis and database; how to run them is in the README (Tests).
+ * Each test uses a new tenant and its own queue, and deletes what it wrote.
  */
-import { createNodeRedisClient, Queue, QueueEvents, Worker } from 'bullmq';
+import {
+  createNodeRedisClient,
+  Queue,
+  QueueEvents,
+  UnrecoverableError,
+  Worker,
+} from 'bullmq';
 import { Client, Pool } from 'pg';
 import { createClient } from 'redis';
-import { DEAD_QUEUE } from '../main';
-import { batch, uuid7 } from '../testing/events';
+import { sampleBatch, uuid7 } from '../testing/events';
 import { Writer } from '../writer';
 
 const IT = process.env.ANALYTICS_WRITER_IT === 'true';
@@ -20,10 +24,12 @@ const ADMIN_URL =
   process.env.ANALYTICS_WRITER_IT_ADMIN_URL ??
   'postgresql://analytics_admin:analytics@localhost:5433/analytics';
 
-const TABLES = [
+const EVENT_TABLES = [
   'search_event_needs',
   'search_events',
   'resource_fetch_events',
+];
+const DAILY_TABLES = [
   'search_daily',
   'search_daily_sessions',
   'search_daily_queries',
@@ -32,42 +38,63 @@ const TABLES = [
   'search_daily_urgency',
   'resource_daily_fetches',
 ];
-const DAILY = TABLES.filter((t) => t.includes('daily'));
+/** The sample batch, stored for the first time: four events, all new. */
+const ALL_NEW = { inserted: 4, duplicates: 0 };
 
 (IT ? describe : describe.skip)('Writer against Redis and PostgreSQL', () => {
   let admin: Client;
   let pool: Pool;
   let redis: ReturnType<typeof createClient>;
-  let deadQueue: Queue;
   const tenants: string[] = [];
-  const deadIds: string[] = [];
 
-  const count = async (table: string, tenant: string) =>
-    Number(
-      (
-        await admin.query(
-          `SELECT count(*) FROM analytics.${table} WHERE tenant_id = $1`,
-          [tenant],
-        )
-      ).rows[0].count,
+  const count = async (table: string, tenant: string) => {
+    const { rows } = await admin.query(
+      `SELECT count(*) FROM analytics.${table} WHERE tenant_id = $1`,
+      [tenant],
     );
-  const daily = async (tenant: string) => {
-    const out: Record<string, unknown[]> = {};
-    for (const t of DAILY) {
-      out[t] = (
-        await admin.query(
-          `SELECT * FROM analytics.${t} WHERE tenant_id = $1 ORDER BY 1, 2, 3, 4`,
-          [tenant],
-        )
-      ).rows;
+    return Number(rows[0].count);
+  };
+  const dailyRows = async (tenant: string) => {
+    const byTable: Record<string, unknown[]> = {};
+    for (const table of DAILY_TABLES) {
+      const { rows } = await admin.query(
+        `SELECT * FROM analytics.${table} WHERE tenant_id = $1 ORDER BY 1, 2, 3, 4`,
+        [tenant],
+      );
+      byTable[table] = rows;
     }
-    return out;
+    return byTable;
   };
-  const newBatch = () => {
-    const b = batch();
-    tenants.push(b.tenant);
-    return b;
+  const newTenantBatch = () => {
+    const sample = sampleBatch();
+    tenants.push(sample.tenant);
+    return sample;
   };
+
+  /** Runs `run` with a real queue and a worker on it, then removes both. */
+  async function withWorker(
+    writer: Writer,
+    run: (queue: Queue, events: QueueEvents) => Promise<void>,
+  ): Promise<void> {
+    const name = `analytics-writer-it-${uuid7()}`;
+    const connection = createNodeRedisClient(redis);
+    const queue = new Queue(name, { connection });
+    const events = new QueueEvents(name, { connection });
+    const worker = new Worker(name, (job) => writer.process(job), {
+      connection,
+      concurrency: 1,
+      settings: { backoffStrategy: () => 100 },
+    });
+    try {
+      await events.waitUntilReady();
+      await run(queue, events);
+    } finally {
+      await worker.close();
+      await events.close();
+      await queue.obliterate({ force: true });
+      await queue.close();
+    }
+  }
 
   beforeAll(async () => {
     admin = new Client({ connectionString: ADMIN_URL });
@@ -75,23 +102,18 @@ const DAILY = TABLES.filter((t) => t.includes('daily'));
     pool = new Pool({ connectionString: WRITER_URL, max: 1 });
     redis = createClient({ url: REDIS_URL });
     await redis.connect();
-    deadQueue = new Queue(DEAD_QUEUE, {
-      connection: createNodeRedisClient(redis),
-    });
-    jest.spyOn(console, 'warn').mockImplementation();
     jest.spyOn(console, 'error').mockImplementation();
   });
 
   afterAll(async () => {
     for (const tenant of tenants) {
-      for (const t of TABLES) {
-        await admin.query(`DELETE FROM analytics.${t} WHERE tenant_id = $1`, [
-          tenant,
-        ]);
+      for (const table of [...EVENT_TABLES, ...DAILY_TABLES]) {
+        await admin.query(
+          `DELETE FROM analytics.${table} WHERE tenant_id = $1`,
+          [tenant],
+        );
       }
     }
-    for (const id of deadIds) await deadQueue.remove(id);
-    await deadQueue.close();
     await redis.quit();
     await pool.end();
     await admin.end();
@@ -99,36 +121,26 @@ const DAILY = TABLES.filter((t) => t.includes('daily'));
   });
 
   it('stores a batch once; a retry changes no aggregate', async () => {
-    const b = newBatch();
-    const writer = new Writer(pool, deadQueue, {
-      rateLimit: () => Promise.resolve(),
-    });
+    const sample = newTenantBatch();
+    const writer = new Writer(pool);
+    const job = { id: 'it-1', data: { events: sample.events } };
 
-    expect(
-      await writer.process({ id: 'it-1', data: { events: b.events } }),
-    ).toEqual({
-      inserted: 4,
-      duplicates: 0,
-      dead: 0,
-    });
-    expect(await count('search_events', b.tenant)).toBe(3);
-    expect(await count('search_event_needs', b.tenant)).toBe(b.needs);
-    expect(await count('resource_fetch_events', b.tenant)).toBe(1);
-    const before = await daily(b.tenant);
+    expect(await writer.process(job)).toEqual(ALL_NEW);
+    expect(await count('search_events', sample.tenant)).toBe(3);
+    expect(await count('search_event_needs', sample.tenant)).toBe(
+      sample.needCount,
+    );
+    expect(await count('resource_fetch_events', sample.tenant)).toBe(1);
+    const before = await dailyRows(sample.tenant);
 
-    expect(
-      await writer.process({ id: 'it-1', data: { events: b.events } }),
-    ).toEqual({
-      inserted: 0,
-      duplicates: 4,
-      dead: 0,
-    });
-    expect(await daily(b.tenant)).toEqual(before);
+    expect(await writer.process(job)).toEqual({ inserted: 0, duplicates: 4 });
+    expect(await dailyRows(sample.tenant)).toEqual(before);
   });
 
-  it('an event the database refuses goes to the dead-letter queue, the rest is stored', async () => {
-    const b = newBatch();
-    const oldCache = { ...b.events[2] };
+  it('a job with an event the database refuses fails, nothing of it is stored', async () => {
+    const sample = newTenantBatch();
+    // A cache hit without the fields Norse adds since ISS-3068: the database refuses it.
+    const oldCacheHit = { ...sample.events[2] };
     for (const key of [
       'query',
       'locale',
@@ -137,108 +149,43 @@ const DAILY = TABLES.filter((t) => t.includes('daily'));
       'apiVersion',
       'questions',
     ]) {
-      delete oldCache[key];
+      delete oldCacheHit[key];
     }
-    oldCache.eventId = oldCache.searchId = uuid7();
-    const jobId = `it-${uuid7()}`;
-    deadIds.push(`${jobId}-0`);
-    const writer = new Writer(pool, deadQueue, {
-      rateLimit: () => Promise.resolve(),
-    });
+    oldCacheHit.eventId = oldCacheHit.searchId = uuid7();
+    const job = {
+      id: 'it-2',
+      data: { events: [sample.events[0], oldCacheHit] },
+    };
 
-    const result = await writer.process({
-      id: jobId,
-      data: { events: [b.events[0], oldCache, b.events[3]] },
-    });
+    const error = await new Writer(pool).process(job).catch((e) => e);
 
-    expect(result).toEqual({ inserted: 2, duplicates: 0, dead: 1 });
-    const dead = await deadQueue.getJob(`${jobId}-0`);
-    expect(dead?.data.reason).toMatch(/^database 23514: .*search_from_cache/);
-
-    // A retry replaces the dead letter instead of adding another.
-    const waiting = await deadQueue.getWaitingCount();
-    await writer.process({
-      id: jobId,
-      data: { events: [b.events[0], oldCache, b.events[3]] },
-    });
-    expect(await deadQueue.getWaitingCount()).toBe(waiting);
+    expect(error).toBeInstanceOf(UnrecoverableError);
+    expect(error.message).toMatch(
+      /^events refused: database 23514: .*search_from_cache/,
+    );
+    expect(await count('search_events', sample.tenant)).toBe(0);
   });
 
-  it('an outage gives the job back to the queue without using an attempt', async () => {
-    const b = newBatch();
-    const name = `analytics-writer-it-${uuid7()}`;
-    const connection = createNodeRedisClient(redis);
-    const queue = new Queue(name, { connection });
-    const events = new QueueEvents(name, { connection });
+  it('an outage is retried with backoff until the job is stored', async () => {
+    const sample = newTenantBatch();
     // The first connect fails, as when the database is down.
     let down = true;
-    const flaky = {
+    const flakyPool = {
       connect: () => {
         if (!down) return pool.connect();
         down = false;
         return Promise.reject(new Error('connect ECONNREFUSED'));
       },
     } as unknown as Pool;
-    const writer = new Writer(
-      flaky,
-      deadQueue,
-      { rateLimit: (ms) => worker.rateLimit(ms) },
-      200,
-    );
-    const worker = new Worker(name, (job) => writer.process(job), {
-      connection,
-      concurrency: 1,
-    });
-    try {
-      await events.waitUntilReady();
+
+    await withWorker(new Writer(flakyPool), async (queue, events) => {
       const job = await queue.add(
         'events',
-        { events: b.events },
-        { attempts: 1 },
+        { events: sample.events },
+        { attempts: 2, backoff: { type: 'analytics-writer' } },
       );
-      expect(await job.waitUntilFinished(events, 10_000)).toEqual({
-        inserted: 4,
-        duplicates: 0,
-        dead: 0,
-      });
-      // With one attempt allowed, the job is stored only if the outage did not use it;
-      // BullMQ counts the try that completed.
-      expect((await queue.getJob(job.id!))?.attemptsMade).toBe(1);
-    } finally {
-      await worker.close();
-      await events.close();
-      await queue.obliterate({ force: true });
-      await queue.close();
-    }
-  });
-
-  it('takes jobs off the real queue', async () => {
-    const b = newBatch();
-    const name = `analytics-writer-it-${uuid7()}`;
-    const connection = createNodeRedisClient(redis);
-    const queue = new Queue(name, { connection });
-    const events = new QueueEvents(name, { connection });
-    const writer = new Writer(pool, deadQueue, {
-      rateLimit: () => Promise.resolve(),
+      expect(await job.waitUntilFinished(events, 10_000)).toEqual(ALL_NEW);
+      expect((await queue.getJob(job.id!))?.attemptsMade).toBe(2);
     });
-    const worker = new Worker(name, (job) => writer.process(job), {
-      connection,
-      concurrency: 1,
-    });
-    try {
-      await events.waitUntilReady();
-      const job = await queue.add('events', { events: b.events });
-      expect(await job.waitUntilFinished(events, 10_000)).toEqual({
-        inserted: 4,
-        duplicates: 0,
-        dead: 0,
-      });
-      expect(await count('search_events', b.tenant)).toBe(3);
-    } finally {
-      await worker.close();
-      await events.close();
-      await queue.obliterate({ force: true });
-      await queue.close();
-    }
   });
 });

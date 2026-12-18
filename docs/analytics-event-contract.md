@@ -96,7 +96,7 @@ npx jest src/analytics/v2/ingest
 
 `AnalyticsEventQueue` (`src/analytics/v2/queue/`, ISS-2920) puts every event the three producers make on the BullMQ queue `analytics-events` in `analytics-redis` (`ANALYTICS_REDIS_URL`, not the cache Redis). The writer (`src/analytics/v2/writer/`) reads it.
 
-- Only events that pass their contract are queued. A server-built event goes through `AnalyticsEventQueue.enqueueIfValid`, which drops one that breaks it with a warning (`norse_analytics_events_total{outcome="invalid"}`); the ingest endpoint answers 400. The writer does not check the contract again: the database's constraints refuse what still breaks it, and such an event goes to `analytics-events-dead`.
+- Only events that pass their contract are queued. A server-built event goes through `AnalyticsEventQueue.enqueueIfValid`, which drops one that breaks it with a warning (`norse_analytics_events_total{outcome="invalid"}`); the ingest endpoint answers 400. The writer does not check the contract again: the database's constraints refuse what still breaks it, and the job with such an event fails without retries (the writer README).
 - Batches: one job per batch, name `events`, data `{ "events": [ ... ] }`. A batch is sent at 50 events or 1 s after its first event, whichever comes first, and on shutdown. One batch can mix event types, tenants and sessions.
 - Job options: 5 attempts with exponential backoff from 1 s, safe because the writer inserts with `ON CONFLICT DO NOTHING` on the primary key `(event_id, ts)` and the daily aggregates count only rows really inserted. A job keeps its events as they are, so a retry repeats the same `eventId` and `ts`. A finished job is removed; a job that failed every attempt stays in the failed list (the last 10 000). The writer does not use these attempts for an outage: it pauses the queue with BullMQ's rate limit and gives the job back without using one (see the writer's README).
 - Never in the request's way: events are queued after the response, and `enqueue` only adds to an in-memory batch. The Redis client has no offline queue and a 1 s command timeout.
@@ -112,7 +112,7 @@ ANALYTICS_V2_IT=true npx jest src/analytics/v2
 
 ## Writer
 
-The writer (`src/analytics/v2/writer/`, ISS-2923) does not check events against these DTOs: Norse-API queues only events that pass them (a server-built event that fails is logged and dropped, the ingest endpoint answers 400), and the database's types, NOT NULL and CHECK constraints refuse what still breaks the contract. The writer picks each event's table by `event` and `servedFrom`, ignores unknown fields, and sends an event the database refuses to `analytics-events-dead`. Its tests use `FIXTURES` from `src/analytics/contract/testing/contract-fixtures.ts`. See [src/analytics/v2/writer/README.md](../src/analytics/v2/writer/README.md).
+The writer (`src/analytics/v2/writer/`, ISS-2923) does not check events against these DTOs: Norse-API queues only events that pass them (a server-built event that fails is logged and dropped, the ingest endpoint answers 400), and the database's types, NOT NULL and CHECK constraints refuse what still breaks the contract. The writer picks each event's table by `event` and `servedFrom`, ignores unknown fields, and fails a job with an event the database refuses, without retries. Its tests use `FIXTURES` from `src/analytics/contract/testing/contract-fixtures.ts`. See [src/analytics/v2/writer/README.md](../src/analytics/v2/writer/README.md).
 
 ## Norse
 

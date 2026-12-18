@@ -1,8 +1,8 @@
 import type { PoolClient } from 'pg';
-import { Event } from './contract';
+import { Event } from './event';
 import { Row, tableRows } from './rows';
 
-export interface Stored {
+export interface InsertCounts {
   inserted: number;
   duplicates: number;
 }
@@ -16,34 +16,35 @@ export interface Stored {
 export async function storeEvents(
   client: PoolClient,
   events: Event[],
-): Promise<Stored> {
-  const stored: Stored = { inserted: 0, duplicates: 0 };
-  if (events.length === 0) return stored;
+): Promise<InsertCounts> {
+  const counts: InsertCounts = { inserted: 0, duplicates: 0 };
+  if (events.length === 0) return counts;
   await client.query('BEGIN');
   try {
-    for (const [table, rows] of tableRows(events)) {
+    for (const { table, rows, countsEvents } of tableRows(events)) {
       if (rows.length === 0) continue;
-      const added = await insert(client, table, rows);
-      if (table !== 'search_event_needs') {
-        stored.inserted += added;
-        stored.duplicates += rows.length - added;
+      const inserted = await insert(client, table, rows);
+      if (countsEvents) {
+        counts.inserted += inserted;
+        counts.duplicates += rows.length - inserted;
       }
     }
     await client.query('COMMIT');
-    return stored;
+    return counts;
   } catch (error) {
     try {
       await client.query('ROLLBACK');
-    } catch (rollback) {
-      // Not a DatabaseError: the writer drops this connection and tries again on a new one.
+    } catch (rollbackError) {
+      // A plain Error, not a DatabaseError: the writer drops this connection and tries again.
       throw new Error(
-        `ROLLBACK failed (${String(rollback)}) after: ${String(error)}`,
+        `ROLLBACK failed (${String(rollbackError)}) after: ${String(error)}`,
       );
     }
     throw error;
   }
 }
 
+/** One multi-row INSERT; returns how many rows were new. */
 async function insert(
   client: PoolClient,
   table: string,
@@ -52,11 +53,11 @@ async function insert(
   const columns = Object.keys(rows[0]);
   const values: unknown[] = [];
   const tuples = rows.map((row) => {
-    const marks = columns.map((column) => {
+    const placeholders = columns.map((column) => {
       values.push(row[column]);
       return `$${values.length}`;
     });
-    return `(${marks.join(', ')})`;
+    return `(${placeholders.join(', ')})`;
   });
   const result = await client.query(
     `INSERT INTO analytics.${table} (${columns.join(', ')}) VALUES ${tuples.join(', ')} ON CONFLICT DO NOTHING`,

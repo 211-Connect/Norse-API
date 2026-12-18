@@ -8,59 +8,44 @@ Norse-API but loading none of its Nest modules; the API does not run it. Ticket:
 
 A job is one batch, `{"events": [...]}`, of up to 50 events.
 
-1. Picks each event's table by `event` and, on a search, `servedFrom`. It does not check the
-   contract: Norse-API queues only events that pass it (`AnalyticsEventQueue.enqueueIfValid`, the ingest
-   endpoint), and the database's types, NOT NULL and CHECK constraints refuse what still breaks
-   it. Unknown fields are ignored, so a producer with a newer contract loses nothing. An event
-   without a known `event` or `servedFrom` goes to `analytics-events-dead`.
+1. Routes each event to its table by `event` and, on a search, `servedFrom`. It does not check
+   the contract: Norse-API queues only events that pass it (`AnalyticsEventQueue.enqueueIfValid`,
+   the ingest endpoint), and the database's types, NOT NULL and CHECK constraints refuse what
+   still breaks it. Unknown fields are ignored, so a producer with a newer contract loses
+   nothing.
 2. Stores the events in one transaction, tables in a fixed order: `search_events`,
    `search_event_needs`, `resource_fetch_events`. `INSERT ... ON CONFLICT DO NOTHING` with no
-   conflict target (the writer role may only INSERT), so a retried job adds nothing twice. The
-   daily aggregates are filled by triggers in the database, not here.
-3. If the database refuses the batch for its data (SQLSTATE classes 22, 23 and 54), stores the
-   events one by one: the good ones are stored, the refused one goes to `analytics-events-dead`
-   with the database's message (never its detail, which would show the row).
-4. Any other error (database or Redis down, a missing grant) pauses the whole queue with
-   BullMQ's rate limit (`worker.rateLimit`, then `Worker.RateLimitError`): the job goes back to
-   the queue without using one of its attempts and is tried again after the pause, 1 s doubling
-   to 60 s, back to 1 s after a stored job. This lasts as long as the outage; meanwhile
-   `analytics_writer_queue_lag_seconds` grows, which is what to alert on. A retry is safe:
-   stored events come back as duplicates and dead letters keep their ids.
-5. A job without an `events` list fails at once (BullMQ's `UnrecoverableError`) and stays in
-   the failed list.
+   conflict target (the writer role may only INSERT), so a job stored again adds nothing twice.
+   The daily aggregates are filled by triggers in the database, not here.
 
 One job at a time (`concurrency: 1`) and one replica: the fixed table order keeps the aggregate
 triggers from deadlocking.
 
-A cache-hit search must carry the fields of the search it shows (ISS-3068). Until Norse sends
-them, the database refuses cache hits and they go to `analytics-events-dead`: deploy the writer
-after ISS-3068.
+## When a job fails
 
-## Dead letters and failed jobs
+- **The data is wrong**: no `events` list, an event without a known `event` or `servedFrom`, or
+  the database refuses a value (SQLSTATE classes 22, 23 and 54). No retry can fix that, so the
+  job fails at once (BullMQ's `UnrecoverableError`) and nothing of it is stored.
+- **Anything else** (database or Redis down, a missing grant): BullMQ tries the job again after
+  1 s, doubling up to 60 s (the worker's `backoffStrategy`, `retryDelayMs`). Norse-API allows 60
+  attempts, about an hour; after that the job fails. Trying again is safe: stored events come
+  back as duplicates.
+- **The writer is killed while storing a job** (SIGKILL): BullMQ finds the job stalled, about
+  30 s later, and gives it back; after 10 stalls the job fails (`maxStalledCount`).
 
-`analytics-events-dead` is a BullMQ queue nobody consumes: each job is
-`{"event": ..., "reason": "...", "jobId": "<the original job>"}`, with the id
-`<original job id>-<n>`. Look at them with `valkey-cli` or any BullMQ UI. The writer removes
-dead letters older than 30 days (BullMQ's `clean`); `analytics_writer_dead_letter_jobs` shows
-how many wait.
-
-A job in the failed list of `analytics-events` (a job without events, or an error BullMQ itself
-raised) is kept there by Norse-API's `removeOnFail` (last 10 000). Move it back with BullMQ's
-`retryJobs({ state: 'failed' })` on that queue; storing it again is safe.
+Failed jobs stay in the failed list of `analytics-events` (Norse-API's `removeOnFail` keeps the
+last 10 000) and every failure is logged. Nothing takes them back by itself: after fixing the
+cause, BullMQ's `retryJobs({ state: 'failed' })` puts them back to waiting.
 
 ## HTTP
 
 On `ANALYTICS_WRITER_PORT` (default 9464):
 
-- `/healthz`: 200 when the worker loop runs and Redis and the database answer, else 503. It uses
-  its own database connection, so a job waiting on a lock does not make it fail.
-- `/metrics`: Prometheus. The writer's own: `analytics_writer_events_total{outcome=inserted|duplicate|dead}`,
-  `analytics_writer_jobs_total{outcome=stored|split|retried}`,
-  `analytics_writer_queue_lag_seconds` (age of the oldest job not stored yet: waiting, active
-  or delayed), `analytics_writer_dead_letter_jobs`,
-  `analytics_writer_last_job_timestamp_seconds`. Then BullMQ's for `analytics-events`
-  (`Queue.exportPrometheusMetrics`): `bullmq_job_count{state=...}`,
-  `bullmq_job_completed_total`, `bullmq_job_failed_total`.
+- `/healthz`: 200 while the worker loop runs, else 503.
+- `/metrics`, Prometheus: `analytics_writer_events_total{outcome=inserted|duplicate}`, then
+  BullMQ's for `analytics-events` (`Queue.exportPrometheusMetrics`): `bullmq_job_count{state=...}`,
+  `bullmq_job_completed_total`, `bullmq_job_failed_total`. Alert on a growing
+  `bullmq_job_count{state="waiting"}` (the writer is behind or down) and on any failed job.
 
 ## Local run
 
@@ -79,17 +64,28 @@ whatever Norse-API queued is stored.
 ## Tests
 
 ```sh
-npx jest src/analytics/v2/writer                                  # unit tests
-ANALYTICS_WRITER_IT=true npx jest src/analytics/v2/writer         # also against local Redis and database
+npx jest src/analytics/v2/writer                            # unit tests
+ANALYTICS_WRITER_IT=true npx jest src/analytics/v2/writer   # also against local Redis and database
 ```
 
-The tests live in `__tests__/` (unlike the rest of the repo, where specs sit next to the code), their helpers in `testing/`. The integration tests use a new tenant and their own queue, and delete what they wrote.
+The tests live in `__tests__/` (unlike the rest of the repo, where specs sit next to the code),
+their helpers in `testing/`. The integration tests use a new tenant and their own queue, and
+delete what they wrote.
 
 ## Deployment
 
-The Norse-API image with another command: `node dist/analytics/v2/writer/main.js`.
+The Norse-API image with another command: `node dist/analytics/v2/writer/main.js`, one replica.
 Configuration by environment: `ANALYTICS_REDIS_URL`, `ANALYTICS_WRITER_DATABASE_URL` (role
-`analytics_writer`), `ANALYTICS_WRITER_PORT`. Database calls time out (connect 10 s, statement
-30 s), so a hung connection or a long lock wait is retried instead of stalling the queue.
-On SIGTERM it finishes the current job and stops; a job that fails meanwhile goes back to the
-queue when BullMQ finds it stalled (about 30 s).
+`analytics_writer`), `ANALYTICS_WRITER_PORT`.
+
+- **Redis.** Waiting and failed jobs live in `analytics-redis`, so it must keep its data:
+  persistence on (`appendonly yes`) and no eviction (`maxmemory-policy noeviction`, which BullMQ
+  requires anyway), as in `compose.yaml`.
+- **Timeouts.** Database calls time out (connect 10 s, statement 30 s, query 35 s), so a hung
+  connection or a long lock wait fails the try instead of stalling the queue.
+- **Stopping.** On SIGTERM it finishes the current try and stops. One try takes at most about
+  80 s (connect, query, ROLLBACK), so give the container a longer stop grace period (Kubernetes
+  `terminationGracePeriodSeconds: 90`).
+- **Order.** A cache-hit search must carry the fields of the search it shows (ISS-3068). Until
+  Norse sends them, the database refuses cache hits and the jobs holding one fail: deploy the
+  writer after ISS-3068.

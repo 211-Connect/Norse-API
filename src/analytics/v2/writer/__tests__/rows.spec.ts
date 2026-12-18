@@ -1,14 +1,18 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Event } from '../contract';
+import { Event } from '../event';
 import { fetchRow, needRows, searchRow, tableRows } from '../rows';
-import { batch } from '../testing/events';
+import { sampleBatch } from '../testing/events';
 
-const MIGRATIONS = join(__dirname, '../../../../../analytics-db/migrations');
-const MIGRATION = readFileSync(
+const MIGRATIONS_DIR = join(
+  __dirname,
+  '../../../../../analytics-db/migrations',
+);
+// The schema itself: the column test below fails when the migration and rows.ts drift apart.
+const SCHEMA_SQL = readFileSync(
   join(
-    MIGRATIONS,
-    readdirSync(MIGRATIONS).find((f) =>
+    MIGRATIONS_DIR,
+    readdirSync(MIGRATIONS_DIR).find((f) =>
       f.endsWith('_create_analytics_schema.sql'),
     )!,
   ),
@@ -18,7 +22,7 @@ const MIGRATION = readFileSync(
 function tableColumns(table: string): string[] {
   const body = new RegExp(
     `CREATE TABLE analytics\\.${table} \\(([\\s\\S]*?)\\n\\) PARTITION BY`,
-  ).exec(MIGRATION)![1];
+  ).exec(SCHEMA_SQL)![1];
   // Columns with a DEFAULT (inserted_at) are filled by the database.
   return [...body.matchAll(/^\s+([a-z_]+)\s+[a-z].*$/gm)]
     .filter((m) => !m[0].includes('DEFAULT'))
@@ -29,8 +33,8 @@ function tableColumns(table: string): string[] {
 }
 
 describe('writer rows', () => {
-  const { events } = batch();
-  const [v2, v1, cache, fetch] = events as Event[];
+  const { events } = sampleBatch();
+  const [v2, v1, cacheHit, resourceFetch] = events as Event[];
 
   it('maps nested fields of a search', () => {
     const row = searchRow(v2);
@@ -44,7 +48,7 @@ describe('writer rows', () => {
   });
 
   it('a cache hit has no call fields', () => {
-    const row = searchRow(cache);
+    const row = searchRow(cacheHit);
     expect(row.request_id).toBeNull();
     expect(row.latency_ms).toBeNull();
     expect(row.cache_classify).toBeNull();
@@ -58,10 +62,20 @@ describe('writer rows', () => {
   });
 
   it('writes the tables in a fixed order', () => {
-    expect(tableRows([fetch, v2]).map(([table]) => table)).toEqual([
+    expect(tableRows([resourceFetch, v2]).map(({ table }) => table)).toEqual([
       'search_events',
       'search_event_needs',
       'resource_fetch_events',
+    ]);
+  });
+
+  it('counts only rows of event tables as events, not needs', () => {
+    expect(
+      tableRows([v2]).map(({ table, countsEvents }) => [table, countsEvents]),
+    ).toEqual([
+      ['search_events', true],
+      ['search_event_needs', false],
+      ['resource_fetch_events', true],
     ]);
   });
 
@@ -72,7 +86,7 @@ describe('writer rows', () => {
     expect(Object.keys(needRows(v2)[0]).sort()).toEqual(
       tableColumns('search_event_needs').sort(),
     );
-    expect(Object.keys(fetchRow(fetch)).sort()).toEqual(
+    expect(Object.keys(fetchRow(resourceFetch)).sort()).toEqual(
       tableColumns('resource_fetch_events').sort(),
     );
   });

@@ -1,6 +1,9 @@
 import type { LoggerService } from '@nestjs/common';
 
-/** Logs `event` on one line at debug level. Never throws. */
+/**
+ * Logs `event` on one line at debug level. Never throws (JSON.stringify can), since it runs
+ * after the response, where an error would reach no one.
+ */
 export function logAnalyticsEvent(
   logger: LoggerService,
   event: Record<string, unknown>,

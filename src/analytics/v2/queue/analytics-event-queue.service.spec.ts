@@ -14,6 +14,7 @@ import {
   AnalyticsEventQueue,
   BATCH_MAX_EVENTS,
   BATCH_MAX_WAIT_MS,
+  INVALID_WARN_EVERY_MS,
 } from './analytics-event-queue.service';
 
 const add = jest.fn();
@@ -103,6 +104,24 @@ describe('AnalyticsEventQueue', () => {
         expect.stringContaining(
           'resource_fetch breaks the contract, not queued: tenantId',
         ),
+      );
+    });
+
+    it('warns once a minute per event name, counts every event', async () => {
+      const { queue, metrics } = setup();
+      const warn = Logger.prototype.warn as jest.Mock;
+      const bad = () => ({ ...valid(), tenantId: 'not-a-uuid' });
+
+      for (let i = 0; i < 3; i++)
+        queue.enqueueIfValid(bad(), ResourceFetchEventDto);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(metrics.recordAnalyticsEvents).toHaveBeenCalledTimes(3);
+
+      await jest.advanceTimersByTimeAsync(INVALID_WARN_EVERY_MS);
+      queue.enqueueIfValid(bad(), ResourceFetchEventDto);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenLastCalledWith(
+        expect.stringContaining('(2 more since the last warning)'),
       );
     });
 
@@ -255,7 +274,7 @@ it_('AnalyticsEventQueue, local compose (integration)', () => {
       BATCH_MAX_EVENTS,
     ]);
     expect(mine[0].name).toBe(ANALYTICS_EVENTS_JOB);
-    expect(mine[0].opts.attempts).toBe(5);
+    expect(mine[0].opts.attempts).toBe(60);
     await Promise.all(mine.map((job) => job.remove()));
   });
 

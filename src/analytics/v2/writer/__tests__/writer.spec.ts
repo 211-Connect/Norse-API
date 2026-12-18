@@ -1,161 +1,127 @@
 import { UnrecoverableError } from 'bullmq';
 import { DatabaseError, Pool } from 'pg';
-import * as metrics from '../metrics';
 import * as store from '../store';
+import { errorMessage, isEventError, retryDelayMs, Writer } from '../writer';
 
-import { describe as describeError, isEventError, Writer } from '../writer';
-
-const RATE_LIMIT_ERROR = 'bullmq:rateLimitExceeded';
-
-function dbError(code: string, message = 'refused'): DatabaseError {
+function databaseError(code: string, message = 'refused'): DatabaseError {
   const error = new DatabaseError(message, 0, 'error');
   error.code = code;
   return error;
 }
 
-const fetchEvent = (i = 0) => ({ event: 'resource_fetch', n: i });
+/** A routable event; `n` only tells events apart. */
+const resourceFetch = (n = 0) => ({ event: 'resource_fetch', n });
+const connectionLost = () => new Error('Connection terminated');
 
 describe('isEventError', () => {
   it('data, integrity and limit errors are the events’ fault', () => {
     for (const code of ['22P02', '22003', '23502', '23514', '54000']) {
-      expect(isEventError(dbError(code))).toBe(true);
+      expect(isEventError(databaseError(code))).toBe(true);
     }
     expect(isEventError(new TypeError('bad value'))).toBe(true);
   });
 
   it('connection, shutdown and grant errors may pass on a retry', () => {
     for (const code of ['08006', '57P01', '42501', '40P01']) {
-      expect(isEventError(dbError(code))).toBe(false);
+      expect(isEventError(databaseError(code))).toBe(false);
     }
-    expect(isEventError(new Error('Connection terminated'))).toBe(false);
+    expect(isEventError(connectionLost())).toBe(false);
   });
+});
 
-  it('the reason keeps the database message, not its detail', () => {
-    const error = dbError(
+describe('errorMessage', () => {
+  it('keeps the database message, not its detail', () => {
+    const error = databaseError(
       '23514',
       'violates check constraint "search_from_cache"',
     );
     error.detail = 'Failing row contains (secret query)';
-    expect(describeError(error)).toBe(
+    expect(errorMessage(error)).toBe(
       'database 23514: violates check constraint "search_from_cache"',
     );
   });
 });
 
+describe('retryDelayMs', () => {
+  it('doubles from 1 s up to 60 s', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 59].map(retryDelayMs)).toEqual([
+      1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000,
+    ]);
+  });
+});
+
 describe('Writer', () => {
   let release: jest.Mock;
-  let deadLetters: { add: jest.Mock };
-  let limiter: { rateLimit: jest.Mock };
   let writer: Writer;
   let storeEvents: jest.SpyInstance;
 
   beforeEach(() => {
     release = jest.fn();
-    deadLetters = { add: jest.fn().mockResolvedValue(undefined) };
-    limiter = { rateLimit: jest.fn().mockResolvedValue(undefined) };
     const pool = { connect: jest.fn().mockResolvedValue({ release }) };
-    writer = new Writer(pool as unknown as Pool, deadLetters, limiter, 1_000);
+    writer = new Writer(pool as unknown as Pool);
     storeEvents = jest.spyOn(store, 'storeEvents');
     jest.spyOn(console, 'error').mockImplementation();
-    jest.spyOn(console, 'warn').mockImplementation();
   });
 
   afterEach(() => jest.restoreAllMocks());
 
-  const outage = () => new Error('Connection terminated');
-  const rateLimited = (id: string) =>
+  const job = (events: unknown[]) => ({ id: 'job-1', data: { events } });
+
+  it('stores the events and gives the connection back', async () => {
+    storeEvents.mockResolvedValue({ inserted: 1, duplicates: 1 });
+
     expect(
-      writer.process({ id, data: { events: [fetchEvent()] } }),
-    ).rejects.toThrow(RATE_LIMIT_ERROR);
+      await writer.process(job([resourceFetch(1), resourceFetch(2)])),
+    ).toEqual({ inserted: 1, duplicates: 1 });
+    expect(release).toHaveBeenCalledWith();
+  });
 
-  it('a job without an events list fails at once, without retries', async () => {
+  it('a job without an events list fails without retries', async () => {
     await expect(
-      writer.process({ id: '7', data: { nope: 1 } }),
+      writer.process({ id: 'job-1', data: { nope: 1 } }),
     ).rejects.toBeInstanceOf(UnrecoverableError);
-    expect(limiter.rateLimit).not.toHaveBeenCalled();
-    expect(deadLetters.add).not.toHaveBeenCalled();
   });
 
-  it('an unknown event is a dead letter, the rest is stored', async () => {
-    storeEvents.mockResolvedValue({ inserted: 1, duplicates: 0 });
+  it('an unknown event fails the job without retries', async () => {
+    await expect(
+      writer.process(job([resourceFetch(), { event: 'click' }])),
+    ).rejects.toThrow(
+      new UnrecoverableError('event 1: unknown event: "click"'),
+    );
+    expect(storeEvents).not.toHaveBeenCalled();
+  });
 
-    const result = await writer.process({
-      id: '8',
-      data: { events: [fetchEvent(), { event: 'click' }] },
-    });
+  it('events the database refuses fail the job without retries', async () => {
+    storeEvents.mockRejectedValue(
+      databaseError('23514', 'violates check constraint "x"'),
+    );
 
-    expect(result).toEqual({ inserted: 1, duplicates: 0, dead: 1 });
-    expect(deadLetters.add.mock.calls[0][1].reason).toBe(
-      'unknown event: "click"',
+    await expect(writer.process(job([resourceFetch()]))).rejects.toThrow(
+      new UnrecoverableError(
+        'events refused: database 23514: violates check constraint "x"',
+      ),
+    );
+    expect(release).toHaveBeenCalledWith(undefined);
+  });
+
+  it('logs the stack when the driver refuses the events', async () => {
+    storeEvents.mockRejectedValue(new TypeError('bad value'));
+
+    await expect(writer.process(job([resourceFetch()]))).rejects.toBeInstanceOf(
+      UnrecoverableError,
+    );
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('TypeError: bad value\n    at'),
     );
   });
 
-  it('an event the database refuses is split out, the others are stored', async () => {
-    storeEvents
-      .mockRejectedValueOnce(dbError('23514'))
-      .mockResolvedValueOnce({ inserted: 1, duplicates: 0 })
-      .mockRejectedValueOnce(dbError('23514', 'violates check constraint "x"'));
+  it('an outage fails the try, so BullMQ tries the job again', async () => {
+    storeEvents.mockRejectedValue(connectionLost());
 
-    const result = await writer.process({
-      id: '9',
-      data: { events: [fetchEvent(1), fetchEvent(2)] },
-    });
+    const error = await writer.process(job([resourceFetch()])).catch((e) => e);
 
-    expect(result).toEqual({ inserted: 1, duplicates: 0, dead: 1 });
-    expect(deadLetters.add).toHaveBeenCalledWith(
-      'dead',
-      {
-        event: fetchEvent(2),
-        reason: 'database 23514: violates check constraint "x"',
-        jobId: '9',
-      },
-      { jobId: '9-0' },
-    );
-  });
-
-  it('an outage pauses the queue and gives the job back without using an attempt', async () => {
-    storeEvents.mockRejectedValueOnce(outage());
-
-    await rateLimited('10');
-
-    expect(limiter.rateLimit).toHaveBeenCalledWith(1_000);
+    expect(error).not.toBeInstanceOf(UnrecoverableError);
     // The failed connection is dropped, not given back to the pool.
     expect(release.mock.calls[0][0]).toBeInstanceOf(Error);
-  });
-
-  it('the pause doubles up to 60 s and starts again after a stored job', async () => {
-    storeEvents.mockRejectedValue(outage());
-    for (let i = 0; i < 8; i++) await rateLimited(`11-${i}`);
-    expect(limiter.rateLimit.mock.calls.map(([ms]) => ms)).toEqual([
-      1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000,
-    ]);
-
-    storeEvents.mockResolvedValue({ inserted: 1, duplicates: 0 });
-    await writer.process({ id: '12', data: { events: [fetchEvent()] } });
-    storeEvents.mockRejectedValue(outage());
-    await rateLimited('13');
-    expect(limiter.rateLimit).toHaveBeenLastCalledWith(1_000);
-  });
-
-  it('a failure to send a dead letter pauses the queue too', async () => {
-    storeEvents.mockResolvedValue({ inserted: 0, duplicates: 0 });
-    deadLetters.add.mockRejectedValueOnce(new Error('Redis down'));
-
-    await expect(
-      writer.process({ id: '14', data: { events: [{ event: 'click' }] } }),
-    ).rejects.toThrow(RATE_LIMIT_ERROR);
-  });
-
-  it('counts events stored before a failure in a later chunk', async () => {
-    const events = Array.from({ length: 60 }, (_, i) => fetchEvent(i));
-    const inserted = jest.spyOn(metrics.events, 'inc');
-    storeEvents
-      .mockResolvedValueOnce({ inserted: 50, duplicates: 0 })
-      .mockRejectedValueOnce(outage());
-
-    await expect(
-      writer.process({ id: '15', data: { events } }),
-    ).rejects.toThrow(RATE_LIMIT_ERROR);
-    expect(inserted).toHaveBeenCalledWith({ outcome: 'inserted' }, 50);
   });
 });

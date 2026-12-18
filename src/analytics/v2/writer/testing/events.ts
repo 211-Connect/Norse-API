@@ -33,20 +33,21 @@ export function cacheHit(
  * A v2 search with needs, a v1 search, a cache hit of the v1 search and a resource fetch from
  * the v2 search, all for one new tenant.
  */
-export function batch(tenant = randomUUID()) {
+export function sampleBatch(tenant = randomUUID()) {
   const v2 = fixture('search.website-v2');
   const v1 = fixture('search.website-v1');
-  const fetch = fixture('resource_fetch.website');
-  for (const e of [v2, v1, fetch]) {
-    e.tenantId = tenant;
-    e.eventId = e.requestId = uuid7();
+  const resourceFetch = fixture('resource_fetch.website');
+  for (const event of [v2, v1, resourceFetch]) {
+    event.tenantId = tenant;
+    event.eventId = uuid7();
+    event.requestId = event.eventId;
   }
-  for (const e of [v2, v1]) {
-    e.searchId = e.eventId;
-    e.parentRequestId = null;
-    e.refinementType = null;
+  for (const search of [v2, v1]) {
+    search.searchId = search.eventId;
+    search.parentRequestId = null;
+    search.refinementType = null;
   }
-  fetch.searchId = v2.searchId;
-  const events = [v2, v1, cacheHit(v1), fetch];
-  return { tenant, events, needs: (v2.needs as unknown[]).length };
+  resourceFetch.searchId = v2.searchId;
+  const events = [v2, v1, cacheHit(v1), resourceFetch];
+  return { tenant, events, needCount: (v2.needs as unknown[]).length };
 }
