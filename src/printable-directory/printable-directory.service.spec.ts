@@ -13,6 +13,7 @@ import { ResourceService } from 'src/resource/resource.service';
 import { FavoriteListService } from 'src/favorite-list/favorite-list.service';
 import { ConfigService } from '@nestjs/config';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
+import { TenantSearchService } from 'src/v2/search/tenant-search.service';
 import { V2SearchService } from 'src/v2/search/v2-search.service';
 import { PrintableDirectoryService } from './printable-directory.service';
 
@@ -69,6 +70,7 @@ describe('PrintableDirectoryService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PrintableDirectoryService,
+        TenantSearchService,
         {
           provide: getModelToken(PrintableDirectory.name),
           useValue: mockPrintableDirectoryModel,

@@ -71,6 +71,8 @@ import { PrintableDirectoryPublicController } from './printable-directory/printa
 import { PrintableDirectoryDeliveryController } from './printable-directory/printable-directory-delivery.controller';
 import { PrintableDirectoryDeliveryInternalController } from './printable-directory/printable-directory-delivery-internal.controller';
 import { PrintableDirectoryModule } from './printable-directory/printable-directory.module';
+import { PrintableGuidePublicController } from './printable-guide/printable-guide-public.controller';
+import { PrintableGuideModule } from './printable-guide/printable-guide.module';
 import { OrganizationModule } from './organization/organization.module';
 import { ServiceModule } from './service/service.module';
 import { ServiceController } from './service/service.controller';
@@ -136,6 +138,7 @@ const arcjetKey = configuration().ARCJET_KEY;
     AnalyticsIngestModule,
     TaxonomyScorecardModule,
     PrintableDirectoryModule,
+    PrintableGuideModule,
     OrganizationModule,
     ServiceModule,
     ServiceSearchInternalModule,
@@ -188,6 +191,7 @@ export class AppModule implements NestModule {
       SuggestionController,
       PrintableDirectoryController,
       PrintableDirectoryPublicController,
+      PrintableGuidePublicController,
       PrintableDirectoryDeliveryController,
       PrintableDirectoryDeliveryInternalController,
       BlockedTrafficInternalController,
@@ -209,6 +213,7 @@ export class AppModule implements NestModule {
       SuggestionController,
       PrintableDirectoryController,
       PrintableDirectoryPublicController,
+      PrintableGuidePublicController,
       PrintableDirectoryDeliveryInternalController,
       OrganizationController,
       // Checks ?locale= against accept-language on a CDN-cached route that
