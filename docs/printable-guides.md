@@ -42,8 +42,8 @@ Norse's templates are far smaller. Norse also puts the route behind Arcjet.
 
 `PrintableGuideService.preview`:
 
-1. Every source of every section runs as an ordinary `SearchService`
-   search in the area, all in parallel, sorted by distance from the origin
+1. Every source of every section runs as the tenant's own search in the
+   area (`TenantSearchService`, see below), all in parallel, sorted by distance from the origin
    (after the tenant's pinned resources unless its pinned mode is `ignore`), so
    a city's guide lists the city's places before the rest of its county.
    Without an origin (the centroid lookup failed) it falls back to
@@ -63,7 +63,20 @@ Norse's templates are far smaller. Norse also puts the route behind Arcjet.
 
 A section with no resources is returned empty; Norse decides what to show.
 
+## v1 or v2 search
+
+`TenantSearchService` (`src/v2/search/tenant-search.service.ts`) picks the
+search, for guides and printable directories alike, so print lists what the
+tenant's search page does: v2 when the tenant has `enableV2Api` on and
+`V2_SEARCH_ENABLED=true`, else v1. On v2 it asks no questions
+(`clarify=never`), returns one entry per site (`group_by=location`) and sends
+a taxonomy source as a taxonomy scope. A v2 failure fails the request; it is
+not retried on v1.
+
+Guides also send `town=off`: on v2 a place named in a source's text would
+otherwise replace the guide's area.
+
 ## Tests
 
 `printable-guide.service.spec.ts`: picking (duplicates, limits, order) and
-the preview flow with mocked search and resource services.
+the preview flow with mocked search and resource services, on v1 and v2.

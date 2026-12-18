@@ -1,7 +1,11 @@
+import { ConfigService } from '@nestjs/config';
+import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { RegionService } from 'src/region/internal/region.service';
 import { ResourceService } from 'src/resource/resource.service';
 import { SearchService } from 'src/search/search.service';
+import { TenantSearchService } from 'src/v2/search/tenant-search.service';
+import { V2SearchService } from 'src/v2/search/v2-search.service';
 import { GuidePreviewRequestDto } from './dto/guide-preview.request.dto';
 import {
   PrintableGuideService,
@@ -84,9 +88,17 @@ describe('PrintableGuideService.preview', () => {
   });
   const headers = { 'x-tenant-id': 'tenant-1' } as unknown as HeadersDto;
 
-  const make = (byQuery: Record<string, string[]>) => {
+  const make = (
+    byQuery: Record<string, string[]>,
+    { isV2 = false, flag }: { isV2?: boolean; flag?: string } = {},
+  ) => {
     const searchResources = jest.fn(({ query }) =>
       Promise.resolve(hits(byQuery[query.query] ?? [])),
+    );
+    const searchV2 = jest.fn(({ query }) =>
+      Promise.resolve(
+        hits(byQuery[query.query || query.taxonomy.join(',')] ?? []),
+      ),
     );
     const findManyByIds = jest.fn((ids: string[]) =>
       Promise.resolve({
@@ -102,11 +114,24 @@ describe('PrintableGuideService.preview', () => {
       ),
     );
     const service = new PrintableGuideService(
-      { searchResources } as unknown as SearchService,
+      new TenantSearchService(
+        { searchResources } as unknown as SearchService,
+        { search: searchV2 } as unknown as V2SearchService,
+        {
+          isV2Tenant: jest.fn().mockResolvedValue(isV2),
+        } as unknown as TenantConfigService,
+        { get: jest.fn(() => flag) } as unknown as ConfigService,
+      ),
       { findManyByIds } as unknown as ResourceService,
       { getSummaries } as unknown as RegionService,
     );
-    return { service, searchResources, findManyByIds, getSummaries };
+    return {
+      service,
+      searchResources,
+      searchV2,
+      findManyByIds,
+      getSummaries,
+    };
   };
 
   const request = (
@@ -259,5 +284,71 @@ describe('PrintableGuideService.preview', () => {
     );
     expect(findManyByIds).not.toHaveBeenCalled();
     expect(response.sections.every((s) => s.resources.length === 0)).toBe(true);
+  });
+
+  describe('on a v2 tenant', () => {
+    const v2 = { isV2: true, flag: 'true' };
+
+    it('searches v2 in the area, nearest first, one entry per site', async () => {
+      const { service, searchResources, searchV2 } = make(
+        {
+          'BH-3800.7000': ['r1', 'r2'],
+          'BV-8900.9300': ['r2', 'r3'],
+          'utility discounts': ['r4'],
+        },
+        v2,
+      );
+
+      const response = await service.preview(
+        request(),
+        'tenant-1',
+        'es',
+        headers,
+      );
+
+      expect(searchResources).not.toHaveBeenCalled();
+      expect(searchV2).toHaveBeenCalledTimes(3);
+      const shared = {
+        region: ['county:53053'],
+        coords: [-122.44, 47.25],
+        sort: 'distance',
+        limit: 50,
+        clarify: 'never',
+        group_by: 'location',
+        town: 'off',
+      };
+      expect(searchV2.mock.calls[0][0].query).toMatchObject({
+        ...shared,
+        query: '',
+        taxonomy: ['BH-3800.7000'],
+      });
+      expect(searchV2.mock.calls[2][0].query).toMatchObject({
+        ...shared,
+        query: 'utility discounts',
+        taxonomy: [],
+      });
+      expect(searchV2.mock.calls[0][0].headers).toMatchObject({
+        'x-tenant-id': 'tenant-1',
+        'accept-language': 'es',
+      });
+      expect(
+        response.sections.map((s) => s.resources.map((r) => r.id)),
+      ).toEqual([
+        ['r1', 'r2'],
+        ['r3', 'r4'],
+      ]);
+    });
+
+    it.each([
+      ['V2_SEARCH_ENABLED is unset', { isV2: true, flag: undefined }],
+      ['the tenant is not v2', { isV2: false, flag: 'true' }],
+    ])('stays on v1 when %s', async (_name, options) => {
+      const { service, searchResources, searchV2 } = make({}, options);
+      await service.preview(request(), 'tenant-1', 'en', headers);
+      expect(searchV2).not.toHaveBeenCalled();
+      const { query } = searchResources.mock.calls[0][0];
+      expect(query).not.toHaveProperty('town');
+      expect(query).not.toHaveProperty('group_by');
+    });
   });
 });

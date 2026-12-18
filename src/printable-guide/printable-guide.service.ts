@@ -1,12 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { plainToInstance } from 'class-transformer';
-import { validateSync } from 'class-validator';
+import { Injectable, Logger } from '@nestjs/common';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { PrintableDirectoryPreviewSectionResourceDto } from 'src/printable-directory/dto';
 import { RegionService } from 'src/region/internal/region.service';
 import { ResourceService } from 'src/resource/resource.service';
-import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
-import { SearchService } from 'src/search/search.service';
+import { TenantSearchService } from 'src/v2/search/tenant-search.service';
 import {
   GuidePreviewRequestDto,
   GuidePreviewSourceDto,
@@ -28,7 +25,7 @@ const UNLOADABLE_HEADROOM = 10;
 /** Rounds of refilling slots whose hit failed to load. */
 const MAX_LOAD_ROUNDS = 3;
 
-type SearchHits = Awaited<ReturnType<SearchService['searchResources']>>;
+type SearchHits = Awaited<ReturnType<TenantSearchService['search']>>;
 
 /** The resource ids of a search response, in relevance order. */
 export function hitResourceIds(response: SearchHits): string[] {
@@ -71,8 +68,8 @@ type LngLat = [number, number];
 
 /**
  * Resolves a printable guide (docs/printable-guides.md): every source of
- * every section is an ordinary search in the guide's area, run in parallel,
- * nearest first; sections are then filled in order, removing duplicates
+ * every section is the tenant's own search (v1 or v2) in the guide's area,
+ * run in parallel, nearest first; sections are then filled in order, removing duplicates
  * across sections when asked, and the kept resources are loaded in one
  * batch.
  */
@@ -81,7 +78,7 @@ export class PrintableGuideService {
   private readonly logger = new Logger(PrintableGuideService.name);
 
   constructor(
-    private readonly searchService: SearchService,
+    private readonly tenantSearch: TenantSearchService,
     private readonly resourceService: ResourceService,
     private readonly regionService: RegionService,
   ) {}
@@ -208,27 +205,21 @@ export class PrintableGuideService {
     limit: number,
     headers: HeadersDto,
   ): Promise<string[]> {
-    const query = plainToInstance(SearchResourcesQueryDto, {
-      query: source.query,
-      query_type: source.queryType,
-      region: request.region,
-      ...(origin && { coords: origin, sort: 'distance' }),
-      // With a region the area's shape is searched; a radius only without.
-      distance: request.region ? undefined : request.distance,
-      limit,
-    });
-    const errors = validateSync(query, {
-      whitelist: true,
-      forbidNonWhitelisted: false,
-    });
-    if (errors.length > 0) {
-      throw new BadRequestException(
-        `Invalid guide source search: ${source.queryType} "${source.query}"`,
-      );
-    }
-    const response = await this.searchService.searchResources({
+    const response = await this.tenantSearch.search({
+      tenantId: headers['x-tenant-id'],
       headers,
-      query,
+      params: {
+        query: source.query,
+        query_type: source.queryType,
+        region: request.region,
+        ...(origin && { coords: origin, sort: 'distance' }),
+        // With a region the area's shape is searched; a radius only without.
+        distance: request.region ? undefined : request.distance,
+        limit,
+        // v2 only: a place named in the text must not replace the guide's area.
+        town: 'off',
+      },
+      invalidMessage: `Invalid guide source search: ${source.queryType} "${source.query}"`,
     });
     return hitResourceIds(response);
   }
