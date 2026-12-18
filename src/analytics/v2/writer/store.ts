@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { Event } from './event';
+import { Event } from './rows';
 import { Row, tableRows } from './rows';
 
 export interface InsertCounts {

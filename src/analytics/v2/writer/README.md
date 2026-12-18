@@ -8,11 +8,11 @@ Norse-API but loading none of its Nest modules; the API does not run it. Ticket:
 
 A job is one batch, `{"events": [...]}`, of up to 50 events.
 
-1. Routes each event to its table by `event` and, on a search, `servedFrom`. It does not check
-   the contract: the ingest endpoint checks Norse's events, producers' tests check the
-   server-built ones, and the database's types, NOT NULL and CHECK constraints refuse what still
-   breaks it. Unknown fields are ignored, so a producer with a newer contract loses
-   nothing.
+1. Puts each event in its table by `event`; an unknown `event` fails the job, since it would go
+   to no table and be lost without a trace. It does not check the contract: the ingest endpoint
+   checks Norse's events, producers' tests check the server-built ones, and the database's
+   types, NOT NULL and CHECK constraints refuse what still breaks it. Unknown fields are
+   ignored, so a producer with a newer contract loses nothing.
 2. Stores the events in one transaction, tables in a fixed order: `search_events`,
    `search_event_needs`, `resource_fetch_events`. `INSERT ... ON CONFLICT DO NOTHING` with no
    conflict target (the writer role may only INSERT), so a job stored again adds nothing twice.
@@ -23,7 +23,7 @@ triggers from deadlocking.
 
 ## When a job fails
 
-- **The data is wrong**: no `events` list, an event without a known `event` or `servedFrom`, or
+- **The data is wrong**: no `events` list, an event with an unknown `event`, or
   the database refuses a value (SQLSTATE classes 22, 23 and 54). No retry can fix that, so the
   job fails at once (BullMQ's `UnrecoverableError`) and nothing of it is stored.
 - **Anything else** (database or Redis down, a missing grant): BullMQ tries the job again after

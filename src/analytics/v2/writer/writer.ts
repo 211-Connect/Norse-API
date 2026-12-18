@@ -1,8 +1,8 @@
 import { Job, UnrecoverableError } from 'bullmq';
 import { DatabaseError, Pool } from 'pg';
-import { Event, routeEvent, UnknownEvent } from './event';
 import { log } from './log';
 import * as metrics from './metrics';
+import { Event } from './rows';
 import { InsertCounts, storeEvents } from './store';
 
 /** Events per transaction; Norse-API sends at most 50 per job. */
@@ -51,7 +51,7 @@ export class Writer {
 
   /** BullMQ processor. One call is one try of the job. */
   async process(job: WriterJob): Promise<InsertCounts> {
-    const events = routeEvents(job.data);
+    const events = jobEvents(job.data);
     const total: InsertCounts = { inserted: 0, duplicates: 0 };
     const client = await this.pool.connect();
     try {
@@ -82,18 +82,23 @@ export class Writer {
   }
 }
 
-/** The job's events; one the writer has no table for fails the job. */
-function routeEvents(data: unknown): Event[] {
-  const items = (data as { events?: unknown } | null)?.events;
-  if (!Array.isArray(items)) {
+const KNOWN_EVENTS: unknown[] = ['search', 'resource_fetch'];
+
+/**
+ * The job's events. One with an unknown `event` would go to no table and be lost without a
+ * trace, so it fails the job instead.
+ */
+function jobEvents(data: unknown): Event[] {
+  const events = (data as { events?: unknown } | null)?.events;
+  if (!Array.isArray(events)) {
     throw new UnrecoverableError('job data has no events list');
   }
-  return items.map((item, i) => {
-    try {
-      return routeEvent(item);
-    } catch (error) {
-      if (!(error instanceof UnknownEvent)) throw error;
-      throw new UnrecoverableError(`event ${i}: ${error.reason}`);
-    }
-  });
+  const i = events.findIndex(
+    (event) => !KNOWN_EVENTS.includes((event as Event | null)?.event),
+  );
+  if (i >= 0) {
+    const name = String((events[i] as Event | null)?.event).slice(0, 50);
+    throw new UnrecoverableError(`event ${i}: unknown event: "${name}"`);
+  }
+  return events as Event[];
 }

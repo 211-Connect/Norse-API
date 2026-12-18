@@ -112,7 +112,7 @@ ANALYTICS_V2_IT=true npx jest src/analytics/v2
 
 ## Writer
 
-The writer (`src/analytics/v2/writer/`, ISS-2923) does not check events against these DTOs: the ingest endpoint checks Norse's events, producers' tests check the server-built ones, and the database's types, NOT NULL and CHECK constraints refuse what still breaks the contract. The writer picks each event's table by `event` and `servedFrom`, ignores unknown fields, and fails a job with an event the database refuses, without retries. Its tests use `FIXTURES` from `src/analytics/contract/testing/contract-fixtures.ts`. See [src/analytics/v2/writer/README.md](../src/analytics/v2/writer/README.md).
+The writer (`src/analytics/v2/writer/`, ISS-2923) does not check events against these DTOs: the ingest endpoint checks Norse's events, producers' tests check the server-built ones, and the database's types, NOT NULL and CHECK constraints refuse what still breaks the contract. The writer picks each event's table by `event`, ignores unknown fields, and fails a job with an event the database refuses, without retries. Its tests use `FIXTURES` from `src/analytics/contract/testing/contract-fixtures.ts`. See [src/analytics/v2/writer/README.md](../src/analytics/v2/writer/README.md).
 
 ## Norse
 

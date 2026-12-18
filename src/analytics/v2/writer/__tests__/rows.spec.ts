@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Event } from '../event';
-import { fetchRow, needRows, searchRow, tableRows } from '../rows';
+import { Event, fetchRow, needRows, searchRow, tableRows } from '../rows';
 import { sampleBatch } from '../testing/events';
 
 const MIGRATIONS_DIR = join(

@@ -1,4 +1,7 @@
-import { Event } from './event';
+/** An event as queued by Norse-API; `event` names its table. */
+export interface Event extends Record<string, unknown> {
+  event: 'search' | 'resource_fetch';
+}
 
 /** Column name to value. Column names follow analytics-db/migrations. */
 export type Row = Record<string, unknown>;
