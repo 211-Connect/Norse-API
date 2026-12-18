@@ -36,6 +36,13 @@ export class FieldLineageColumnDto {
   })
   sources!: string[];
   @ApiProperty({ type: String, nullable: true }) transformation!: string | null;
+  @ApiProperty({
+    type: [String],
+    nullable: true,
+    description:
+      'A fallback column\'s sources, first-read first ("TABLE.COLUMN"): the writer publishes the first non-empty. Null when the column is not a fallback. Record Push places a new record\'s value in the first (ISS-3096).',
+  })
+  fallback!: string[] | null;
 }
 
 export class FieldLineageBindingDto {
