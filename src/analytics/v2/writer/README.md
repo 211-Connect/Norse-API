@@ -49,8 +49,12 @@ On `ANALYTICS_WRITER_PORT` (default 9464):
 
 ## Local run
 
-Needs `analytics-redis` and `analytics-db` from the repo's `compose.yaml` (`docker compose up -d`),
-migrated (`analytics-db/README.md`).
+`docker compose up -d --build` from the repo root starts it with `analytics-redis` and
+`analytics-db`. The database must be migrated (`analytics-db/README.md`); until then the jobs
+are retried. It consumes the real `analytics-events` queue: whatever Norse-API queued is stored.
+
+To run it from the source instead, stop the container first (`docker compose stop
+analytics-writer`): there must be one writer, and both use port 9464.
 
 ```sh
 cp src/analytics/v2/writer/.env.example src/analytics/v2/writer/.env   # once; git ignores .env
@@ -58,8 +62,7 @@ npm run build
 npm run analytics-writer
 ```
 
-It reads only its own `.env`, not the app's. It consumes the real `analytics-events` queue:
-whatever Norse-API queued is stored.
+It reads only its own `.env`, not the app's.
 
 ## Tests
 
@@ -76,7 +79,9 @@ the contract classes and the database schema fails a test; known gaps are listed
 
 ## Deployment
 
-The Norse-API image with another command: `node dist/analytics/v2/writer/main.js`, one replica.
+The Norse-API image with another command, one replica: `node dist/analytics/v2/writer/main.js`
+(as `analytics-writer` in `compose.yaml`), so the writer is always the API's version. The image
+has no health check of its own: probe `/healthz` (the compose file does it with `node -e fetch`).
 Configuration by environment: `ANALYTICS_REDIS_URL`, `ANALYTICS_WRITER_DATABASE_URL` (role
 `analytics_writer`), `ANALYTICS_WRITER_PORT`.
 

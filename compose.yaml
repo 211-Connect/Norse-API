@@ -1,5 +1,5 @@
-# Local Analytics V2 infrastructure: the BullMQ Redis and the analytics PostgreSQL.
-# `docker compose up -d` from the repo root. Not used on staging or production.
+# Local Analytics V2: the BullMQ Redis, the analytics PostgreSQL and the writer between them.
+# `docker compose up -d --build` from the repo root. Not used on staging or production.
 name: norse-api-analytics
 
 services:
@@ -41,6 +41,31 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  # Stores the queued events in analytics-db (src/analytics/v2/writer/README.md). The database
+  # must be migrated first (analytics-db/README.md); until then jobs are retried.
+  # The Norse-API image with the writer's command.
+  analytics-writer:
+    build: .
+    command: ["node", "dist/analytics/v2/writer/main.js"]
+    restart: unless-stopped
+    ports:
+      - ${ANALYTICS_WRITER_PORT:-9464}:9464
+    environment:
+      ANALYTICS_REDIS_URL: redis://:${ANALYTICS_REDIS_PASSWORD:-analytics}@analytics-redis:6379
+      ANALYTICS_WRITER_DATABASE_URL: postgresql://analytics_writer:analytics@analytics-db:5432/analytics
+    depends_on:
+      analytics-redis:
+        condition: service_healthy
+      analytics-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9464/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    # One try takes at most about 80 s; SIGTERM lets it finish.
+    stop_grace_period: 90s
 
 volumes:
   analytics_redis_data:

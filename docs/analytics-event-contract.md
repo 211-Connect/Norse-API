@@ -103,9 +103,10 @@ npx jest src/analytics/v2/ingest
 - A batch is dropped, never retried by Norse-API, when `ANALYTICS_REDIS_URL` is empty (a warning at start-up), when Redis is not connected (dropped at once, not waited for) or when Redis refuses the job. Counted in `norse_analytics_events_total{outcome="dropped"}`; queued events count as `outcome="queued"`.
 - Kill switch: `ANALYTICS_V2_ENABLED`, on by default; `false` turns it off. Off: no Redis client, nothing queued or counted. Events are still logged at debug level either way.
 
-See the jobs on the local Redis from `compose.yaml` (`docker compose up -d`) (`ANALYTICS_V2_IT=true` also runs the queue's integration test against it):
+See the jobs on the local Redis from `compose.yaml` (`docker compose up -d`) (`ANALYTICS_V2_IT=true` also runs the queue's integration test against it). The compose file also runs the writer, which takes the jobs at once: stop it to see them waiting, and for the queue's integration test, which reads the waiting jobs.
 
 ```bash
+docker compose stop analytics-writer
 docker compose exec analytics-redis valkey-cli LLEN bull:analytics-events:wait
 ANALYTICS_V2_IT=true npx jest src/analytics/v2
 ```
