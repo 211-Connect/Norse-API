@@ -1,6 +1,5 @@
-import { ConfigService } from '@nestjs/config';
-import { MetricsService } from '../../../metrics/metrics.service';
-import { AnalyticsRedisService } from '../analytics-redis.service';
+import { contractErrors } from '../../contract/contract-errors';
+import { SearchFromApiEventDto } from '../../contract/dto/search-event.dto';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { EventEmitter } from 'events';
 import { Logger } from '@nestjs/common';
@@ -103,15 +102,14 @@ function loggedEvents(debug: jest.SpyInstance): Record<string, any>[] {
     .map((message) => JSON.parse(message.slice('[analytics-event] '.length)));
 }
 
-const queued = (enqueue: jest.SpyInstance) =>
+const queued = (enqueue: jest.Mock) =>
   enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
 
 describe('SearchEventService', () => {
   let places: { place: jest.Mock; userPlace: jest.Mock };
   let service: SearchEventService;
   let queue: AnalyticsEventQueue;
-  let enqueue: jest.SpyInstance;
-  let metrics: { recordAnalyticsEvents: jest.Mock };
+  let enqueue: jest.Mock;
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
@@ -120,14 +118,8 @@ describe('SearchEventService', () => {
       place: jest.fn().mockResolvedValue(null),
       userPlace: jest.fn().mockResolvedValue(null),
     };
-    // The real queue checks the contract; only sending to Redis is replaced.
-    metrics = { recordAnalyticsEvents: jest.fn() };
-    queue = new AnalyticsEventQueue(
-      new ConfigService({ analytics: { v2Enabled: true } }),
-      { client: null } as unknown as AnalyticsRedisService,
-      metrics as unknown as MetricsService,
-    );
-    enqueue = jest.spyOn(queue, 'enqueue').mockImplementation();
+    enqueue = jest.fn();
+    queue = { enqueue } as unknown as AnalyticsEventQueue;
     service = new SearchEventService(
       places as unknown as SearchPlaceService,
       queue,
@@ -165,6 +157,8 @@ describe('SearchEventService', () => {
     await flush();
     const events = loggedEvents(debug);
     expect(events).toHaveLength(1);
+    // Nothing checks the contract at runtime: this test does.
+    expect(contractErrors(SearchFromApiEventDto, events[0])).toEqual([]);
     return events[0];
   }
 
@@ -462,24 +456,6 @@ describe('SearchEventService', () => {
     await flush();
 
     expect(loggedEvents(debug)).toHaveLength(1);
-  });
-
-  it('warns with the failing fields and does not queue an event that breaks the contract', async () => {
-    const { req, finish } = pendingRequest();
-    (req as { tenantId: string }).tenantId = 'not-a-uuid';
-
-    service.recordV1(req, v1());
-    finish();
-    await flush();
-
-    expect(loggedEvents(debug)).toHaveLength(1);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'search breaks the contract, not queued: tenantId',
-      ),
-    );
-    expect(enqueue).not.toHaveBeenCalled();
-    expect(metrics.recordAnalyticsEvents).toHaveBeenCalledWith('invalid', 1);
   });
 
   it('without x-user-coords no userPlace is looked up', async () => {

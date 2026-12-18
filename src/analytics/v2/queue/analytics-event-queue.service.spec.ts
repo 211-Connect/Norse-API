@@ -4,9 +4,6 @@ import { createNodeRedisClient, Queue } from 'bullmq';
 import { createClient, RedisClientType } from 'redis';
 
 import { MetricsService } from '../../../metrics/metrics.service';
-import { ResourceFetchEventDto } from '../../contract/dto/resource-fetch-event.dto';
-import { SearchFromApiEventDto } from '../../contract/dto/search-event.dto';
-import { fixture } from '../../contract/testing/contract-fixtures';
 import { AnalyticsRedisService } from '../analytics-redis.service';
 import {
   ANALYTICS_EVENTS_JOB,
@@ -14,7 +11,6 @@ import {
   AnalyticsEventQueue,
   BATCH_MAX_EVENTS,
   BATCH_MAX_WAIT_MS,
-  INVALID_WARN_EVERY_MS,
 } from './analytics-event-queue.service';
 
 const add = jest.fn();
@@ -71,72 +67,6 @@ describe('AnalyticsEventQueue', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
-  });
-
-  describe('enqueueIfValid', () => {
-    const valid = () => fixture('resource_fetch.website');
-
-    it('queues an event that passes its contract', async () => {
-      const { queue, metrics } = setup();
-
-      expect(queue.enqueueIfValid(valid(), ResourceFetchEventDto)).toBe(true);
-      await jest.advanceTimersByTimeAsync(BATCH_MAX_WAIT_MS);
-
-      expect(add).toHaveBeenCalledWith(ANALYTICS_EVENTS_JOB, {
-        events: [valid()],
-      });
-      expect(metrics.recordAnalyticsEvents).not.toHaveBeenCalledWith(
-        'invalid',
-        1,
-      );
-    });
-
-    it('drops, warns about and counts an event that breaks it', async () => {
-      const { queue, metrics } = setup();
-      const event = { ...valid(), tenantId: 'not-a-uuid' };
-
-      expect(queue.enqueueIfValid(event, ResourceFetchEventDto)).toBe(false);
-      await jest.advanceTimersByTimeAsync(BATCH_MAX_WAIT_MS);
-
-      expect(add).not.toHaveBeenCalled();
-      expect(metrics.recordAnalyticsEvents).toHaveBeenCalledWith('invalid', 1);
-      expect(Logger.prototype.warn).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'resource_fetch breaks the contract, not queued: tenantId',
-        ),
-      );
-    });
-
-    it('warns once a minute per event name, counts every event', async () => {
-      const { queue, metrics } = setup();
-      const warn = Logger.prototype.warn as jest.Mock;
-      const bad = () => ({ ...valid(), tenantId: 'not-a-uuid' });
-
-      for (let i = 0; i < 3; i++)
-        queue.enqueueIfValid(bad(), ResourceFetchEventDto);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(metrics.recordAnalyticsEvents).toHaveBeenCalledTimes(3);
-
-      await jest.advanceTimersByTimeAsync(INVALID_WARN_EVERY_MS);
-      queue.enqueueIfValid(bad(), ResourceFetchEventDto);
-      expect(warn).toHaveBeenCalledTimes(2);
-      expect(warn).toHaveBeenLastCalledWith(
-        expect.stringContaining('(2 more since the last warning)'),
-      );
-    });
-
-    it('checks against the class it is given', () => {
-      const { queue } = setup();
-
-      expect(queue.enqueueIfValid(valid(), SearchFromApiEventDto)).toBe(false);
-    });
-
-    it('does nothing when Analytics V2 is off', () => {
-      const { queue, metrics } = setup({ enabled: false });
-
-      expect(queue.enqueueIfValid(valid(), ResourceFetchEventDto)).toBe(false);
-      expect(metrics.recordAnalyticsEvents).not.toHaveBeenCalled();
-    });
   });
 
   it('sends a full batch at once, as one job', async () => {

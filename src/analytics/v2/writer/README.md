@@ -9,9 +9,9 @@ Norse-API but loading none of its Nest modules; the API does not run it. Ticket:
 A job is one batch, `{"events": [...]}`, of up to 50 events.
 
 1. Routes each event to its table by `event` and, on a search, `servedFrom`. It does not check
-   the contract: Norse-API queues only events that pass it (`AnalyticsEventQueue.enqueueIfValid`,
-   the ingest endpoint), and the database's types, NOT NULL and CHECK constraints refuse what
-   still breaks it. Unknown fields are ignored, so a producer with a newer contract loses
+   the contract: the ingest endpoint checks Norse's events, producers' tests check the
+   server-built ones, and the database's types, NOT NULL and CHECK constraints refuse what still
+   breaks it. Unknown fields are ignored, so a producer with a newer contract loses
    nothing.
 2. Stores the events in one transaction, tables in a fixed order: `search_events`,
    `search_event_needs`, `resource_fetch_events`. `INSERT ... ON CONFLICT DO NOTHING` with no
@@ -70,7 +70,9 @@ ANALYTICS_WRITER_IT=true npx jest src/analytics/v2/writer   # also against local
 
 The tests live in `__tests__/` (unlike the rest of the repo, where specs sit next to the code),
 their helpers in `testing/`. The integration tests use a new tenant and their own queue, and
-delete what they wrote.
+delete what they wrote. They also store every contract fixture (`FIXTURES`), so a gap between
+the contract classes and the database schema fails a test; known gaps are listed in
+`REFUSED_BY_DATABASE`.
 
 ## Deployment
 

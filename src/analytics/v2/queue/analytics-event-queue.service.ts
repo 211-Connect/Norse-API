@@ -9,7 +9,6 @@ import {
 import type { RedisClientType } from 'redis';
 
 import { MetricsService } from '../../../metrics/metrics.service';
-import { contractErrors } from '../../contract/contract-errors';
 import { analyticsConfig } from '../analytics.config';
 import { AnalyticsRedisService } from '../analytics-redis.service';
 
@@ -17,8 +16,6 @@ export const ANALYTICS_EVENTS_QUEUE = 'analytics-events';
 export const ANALYTICS_EVENTS_JOB = 'events';
 export const BATCH_MAX_EVENTS = 50;
 export const BATCH_MAX_WAIT_MS = 1_000;
-/** One contract warning per event name at most this often; the counter counts every one. */
-export const INVALID_WARN_EVERY_MS = 60_000;
 
 const JOB_OPTIONS: JobsOptions = {
   // A failed job (database or Redis down) is tried again after the writer's own delay, 1 s
@@ -38,10 +35,6 @@ export class AnalyticsEventQueue implements OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private queue: Queue | null = null;
   private connection: IRedisClient | null = null;
-  private readonly invalidWarned = new Map<
-    string,
-    { at: number; suppressed: number }
-  >();
 
   constructor(
     config: ConfigService,
@@ -51,6 +44,10 @@ export class AnalyticsEventQueue implements OnModuleDestroy {
     this.enabled = analyticsConfig(config).v2Enabled;
   }
 
+  /**
+   * Adds `event` to the batch. It is not checked against its contract here: producers are
+   * tested against it, and the database refuses what still breaks it (the writer README).
+   */
   enqueue(event: Record<string, unknown>): void {
     if (!this.enabled) return;
     this.batch.push(event);
@@ -60,54 +57,6 @@ export class AnalyticsEventQueue implements OnModuleDestroy {
       this.timer = setTimeout(() => void this.flush(), BATCH_MAX_WAIT_MS);
       this.timer.unref();
     }
-  }
-
-  /**
-   * Queues `event` only if it passes `contractClass`: the writer does not check the contract.
-   * One that breaks it is counted as invalid and logged with the failing fields. Returns
-   * whether it was queued. Never throws.
-   */
-  enqueueIfValid(
-    event: Record<string, unknown>,
-    contractClass: new () => object,
-  ): boolean {
-    if (!this.enabled) return false;
-    const errors = this.violations(event, contractClass);
-    if (errors.length > 0) {
-      this.metrics.recordAnalyticsEvents('invalid', 1);
-      this.warnInvalid(String(event.event), errors);
-      return false;
-    }
-    this.enqueue(event);
-    return true;
-  }
-
-  private violations(
-    event: Record<string, unknown>,
-    contractClass: new () => object,
-  ): string[] {
-    try {
-      return contractErrors(contractClass, event);
-    } catch (error) {
-      return [`could not be checked: ${String(error)}`];
-    }
-  }
-
-  /** A producer that breaks the contract does so for every event: warn once a minute. */
-  private warnInvalid(name: string, errors: string[]): void {
-    const now = Date.now();
-    const last = this.invalidWarned.get(name);
-    if (last && now - last.at < INVALID_WARN_EVERY_MS) {
-      last.suppressed++;
-      return;
-    }
-    const more = last?.suppressed
-      ? ` (${last.suppressed} more since the last warning)`
-      : '';
-    this.logger.warn(
-      `[analytics-event] ${name} breaks the contract, not queued${more}: ${errors.join('; ')}`,
-    );
-    this.invalidWarned.set(name, { at: now, suppressed: 0 });
   }
 
   async flush(): Promise<void> {

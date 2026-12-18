@@ -1,6 +1,6 @@
 /** Allowed values and limits of the analytics event contract. */
 
-/** Event names. Closed: an unknown name breaks the contract and is not queued. */
+/** Event names. Closed: an unknown name breaks the contract. */
 export const ANALYTICS_EVENT_NAMES = ['search', 'resource_fetch'] as const;
 export type AnalyticsEventName = (typeof ANALYTICS_EVENT_NAMES)[number];
 

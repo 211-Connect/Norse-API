@@ -11,6 +11,10 @@ import {
 } from 'bullmq';
 import { Client, Pool } from 'pg';
 import { createClient } from 'redis';
+import { randomUUID } from 'node:crypto';
+import { contractClassFor } from '../../../contract/contract-class';
+import { contractErrors } from '../../../contract/contract-errors';
+import { FIXTURES } from '../../../contract/testing/contract-fixtures';
 import { sampleBatch, uuid7 } from '../testing/events';
 import { Writer } from '../writer';
 
@@ -40,6 +44,14 @@ const DAILY_TABLES = [
 ];
 /** The sample batch, stored for the first time: four events, all new. */
 const ALL_NEW = { inserted: 4, duplicates: 0 };
+/**
+ * Fixtures that pass their contract class but that the database refuses. Each is a gap
+ * between the contract and the schema; close it in the contract, then remove it here.
+ */
+const REFUSED_BY_DATABASE: Record<string, string> = {
+  // search_from_cache needs the fields of the search shown, which the contract leaves optional.
+  'search.norse-cache': 'ISS-3068',
+};
 
 (IT ? describe : describe.skip)('Writer against Redis and PostgreSQL', () => {
   let admin: Client;
@@ -164,6 +176,35 @@ const ALL_NEW = { inserted: 4, duplicates: 0 };
       /^events refused: database 23514: .*search_from_cache/,
     );
     expect(await count('search_events', sample.tenant)).toBe(0);
+  });
+
+  describe('the contract and the schema agree', () => {
+    for (const [name, payload] of Object.entries(FIXTURES)) {
+      it(`${name}: passes its contract class and is stored`, async () => {
+        // A new tenant and event id; the id also replaces where the fixture repeats it.
+        const tenant = randomUUID();
+        tenants.push(tenant);
+        const eventId = uuid7();
+        const event = Object.fromEntries(
+          Object.entries(payload).map(([key, value]) => [
+            key,
+            value === payload.eventId ? eventId : value,
+          ]),
+        );
+        event.tenantId = tenant;
+
+        expect(contractErrors(contractClassFor(event)!, event)).toEqual([]);
+        const stored = new Writer(pool).process({
+          id: `it-${name}`,
+          data: { events: [event] },
+        });
+        if (name in REFUSED_BY_DATABASE) {
+          await expect(stored).rejects.toBeInstanceOf(UnrecoverableError);
+        } else {
+          expect(await stored).toEqual({ inserted: 1, duplicates: 0 });
+        }
+      });
+    }
   });
 
   it('an outage is retried with backoff until the job is stored', async () => {

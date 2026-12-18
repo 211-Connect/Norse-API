@@ -27,7 +27,7 @@ export class AnalyticsEventPayloadDto {
   @ApiProperty({
     enum: ANALYTICS_EVENT_NAMES,
     description:
-      'Event name. Closed list: an unknown name breaks the contract and is not queued.',
+      'Event name. Closed list: an unknown name breaks the contract.',
   })
   @IsIn(ANALYTICS_EVENT_NAMES)
   event: AnalyticsEventName;

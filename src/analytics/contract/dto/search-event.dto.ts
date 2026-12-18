@@ -213,7 +213,7 @@ export class SearchFromApiEventDto extends SearchEventDto {
     nullable: true,
     maxLength: MAX_QUERY_LENGTH,
     description:
-      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept. At most MAX_QUERY_LENGTH, as the search request itself; a longer one breaks the contract and is not queued.',
+      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept. At most MAX_QUERY_LENGTH, as the search request itself.',
   })
   @IsOptional()
   @IsString()
