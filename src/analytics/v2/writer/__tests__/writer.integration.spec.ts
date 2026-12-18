@@ -100,7 +100,9 @@ const DAILY = TABLES.filter((t) => t.includes('daily'));
 
   it('stores a batch once; a retry changes no aggregate', async () => {
     const b = newBatch();
-    const writer = new Writer(pool, deadQueue, 1);
+    const writer = new Writer(pool, deadQueue, {
+      rateLimit: () => Promise.resolve(),
+    });
 
     expect(
       await writer.process({ id: 'it-1', data: { events: b.events } }),
@@ -140,7 +142,9 @@ const DAILY = TABLES.filter((t) => t.includes('daily'));
     oldCache.eventId = oldCache.searchId = uuid7();
     const jobId = `it-${uuid7()}`;
     deadIds.push(`${jobId}-0`);
-    const writer = new Writer(pool, deadQueue, 1);
+    const writer = new Writer(pool, deadQueue, {
+      rateLimit: () => Promise.resolve(),
+    });
 
     const result = await writer.process({
       id: jobId,
@@ -160,13 +164,63 @@ const DAILY = TABLES.filter((t) => t.includes('daily'));
     expect(await deadQueue.getWaitingCount()).toBe(waiting);
   });
 
+  it('an outage gives the job back to the queue without using an attempt', async () => {
+    const b = newBatch();
+    const name = `analytics-writer-it-${uuid7()}`;
+    const connection = createNodeRedisClient(redis);
+    const queue = new Queue(name, { connection });
+    const events = new QueueEvents(name, { connection });
+    // The first connect fails, as when the database is down.
+    let down = true;
+    const flaky = {
+      connect: () => {
+        if (!down) return pool.connect();
+        down = false;
+        return Promise.reject(new Error('connect ECONNREFUSED'));
+      },
+    } as unknown as Pool;
+    const writer = new Writer(
+      flaky,
+      deadQueue,
+      { rateLimit: (ms) => worker.rateLimit(ms) },
+      200,
+    );
+    const worker = new Worker(name, (job) => writer.process(job), {
+      connection,
+      concurrency: 1,
+    });
+    try {
+      await events.waitUntilReady();
+      const job = await queue.add(
+        'events',
+        { events: b.events },
+        { attempts: 1 },
+      );
+      expect(await job.waitUntilFinished(events, 10_000)).toEqual({
+        inserted: 4,
+        duplicates: 0,
+        dead: 0,
+      });
+      // With one attempt allowed, the job is stored only if the outage did not use it;
+      // BullMQ counts the try that completed.
+      expect((await queue.getJob(job.id!))?.attemptsMade).toBe(1);
+    } finally {
+      await worker.close();
+      await events.close();
+      await queue.obliterate({ force: true });
+      await queue.close();
+    }
+  });
+
   it('takes jobs off the real queue', async () => {
     const b = newBatch();
     const name = `analytics-writer-it-${uuid7()}`;
     const connection = createNodeRedisClient(redis);
     const queue = new Queue(name, { connection });
     const events = new QueueEvents(name, { connection });
-    const writer = new Writer(pool, deadQueue, 1);
+    const writer = new Writer(pool, deadQueue, {
+      rateLimit: () => Promise.resolve(),
+    });
     const worker = new Worker(name, (job) => writer.process(job), {
       connection,
       concurrency: 1,

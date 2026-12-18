@@ -1,3 +1,4 @@
+import { UnrecoverableError, Worker } from 'bullmq';
 import { DatabaseError, Pool } from 'pg';
 import { log } from './log';
 import { Event, InvalidEvent, parseEvent } from './contract';
@@ -6,8 +7,7 @@ import { Stored, storeEvents } from './store';
 
 /** Events per transaction; Norse-API sends at most 50 per job. */
 export const CHUNK = 50;
-/** Tries per job inside the writer before BullMQ gets the error. */
-export const TRIES = 8;
+/** The longest pause of the queue after a failed try. */
 export const PAUSE_MAX_MS = 60_000;
 
 export interface JobLike {
@@ -17,6 +17,11 @@ export interface JobLike {
 
 export interface DeadLetters {
   add(name: string, data: unknown, opts: { jobId: string }): Promise<unknown>;
+}
+
+/** Pauses the whole queue: BullMQ's worker.rateLimit. */
+export interface Limiter {
+  rateLimit(ms: number): Promise<void>;
 }
 
 export interface Dead {
@@ -43,63 +48,53 @@ export function isEventError(error: unknown): boolean {
 }
 
 export class Writer {
-  private readonly stop = new AbortController();
+  private pause: number;
 
   constructor(
     private readonly pool: Pool,
     private readonly deadLetters: DeadLetters,
+    private readonly limiter: Limiter,
     private readonly pauseStartMs = 1_000,
-  ) {}
-
-  get stopping(): boolean {
-    return this.stop.signal.aborted;
-  }
-
-  /** Ends the pause between tries at once; the current try still finishes. */
-  stopNow(): void {
-    this.stop.abort();
+  ) {
+    this.pause = pauseStartMs;
   }
 
   /**
    * BullMQ processor.
    *
    * An error in the events' data is handled inside: the batch is split and the refused event
-   * goes to the dead-letter queue. Any other error is retried here up to TRIES times, with
-   * pauses from 1 s to 60 s (about 4 minutes in all), so a short outage does not use up the
-   * job's BullMQ attempts. After that, or when the writer stops, the error goes to BullMQ,
-   * which retries the job with its own attempts and then keeps it in the failed list.
+   * goes to the dead-letter queue. A job without an events list fails at once
+   * (UnrecoverableError). Any other error (database or Redis down, a missing grant) pauses the
+   * whole queue (BullMQ's rate limit), from 1 s doubling to 60 s, and gives the job back to
+   * the queue without using one of its attempts; it is tried again after the pause, for as
+   * long as the outage lasts, while `analytics_writer_queue_lag_seconds` grows.
    * A retry is safe: stored events come back as duplicates, dead letters keep their ids.
    */
   async process(
     job: JobLike,
   ): Promise<{ inserted: number; duplicates: number; dead: number }> {
-    // Across tries, so events stored before a failure are counted.
     const stored: Stored = { inserted: 0, duplicates: 0 };
-    let pause = this.pauseStartMs;
     let outcome: Outcome;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        outcome = await this.handle(job.data, stored);
-        await this.sendDead(job, outcome.dead);
-        break;
-      } catch (error) {
-        metrics.jobs.inc({ outcome: 'retried' });
-        if (attempt === TRIES || this.stopping) {
-          // What earlier tries stored is counted now; BullMQ's retry finds it as duplicates.
-          metrics.events.inc({ outcome: 'inserted' }, stored.inserted);
-          metrics.events.inc({ outcome: 'duplicate' }, stored.duplicates);
-          log.error(
-            `job ${job.id} failed ${attempt} times, leaving it to BullMQ: ${describe(error)}`,
-          );
-          throw error;
-        }
-        log.error(
-          `job ${job.id} failed, try ${attempt} of ${TRIES}, next in ${pause / 1000} s: ${describe(error)}`,
-        );
-        await this.sleep(pause);
-        pause = Math.min(pause * 2, PAUSE_MAX_MS);
+    try {
+      outcome = await this.handle(job.data, stored);
+      await this.sendDead(job, outcome.dead);
+    } catch (error) {
+      if (error instanceof UnrecoverableError) {
+        log.error(`job ${job.id} failed: ${error.message}`);
+        throw error;
       }
+      // What this try stored is counted now; the next try finds it as duplicates.
+      metrics.events.inc({ outcome: 'inserted' }, stored.inserted);
+      metrics.events.inc({ outcome: 'duplicate' }, stored.duplicates);
+      metrics.jobs.inc({ outcome: 'retried' });
+      log.error(
+        `job ${job.id} failed, queue paused for ${this.pause / 1000} s: ${describe(error)}`,
+      );
+      await this.limiter.rateLimit(this.pause);
+      this.pause = Math.min(this.pause * 2, PAUSE_MAX_MS);
+      throw Worker.RateLimitError();
     }
+    this.pause = this.pauseStartMs;
     metrics.events.inc({ outcome: 'inserted' }, stored.inserted);
     metrics.events.inc({ outcome: 'duplicate' }, stored.duplicates);
     metrics.events.inc({ outcome: 'dead' }, outcome.dead.length);
@@ -112,7 +107,7 @@ export class Writer {
     };
   }
 
-  /** Stores the job's events. Adds what this try stored to `stored`. */
+  /** Stores the job's events. Adds what it stored to `stored`. */
   async handle(
     data: unknown,
     stored: Stored = { inserted: 0, duplicates: 0 },
@@ -120,8 +115,7 @@ export class Writer {
     const outcome: Outcome = { stored, dead: [], split: false };
     const raw = (data as { events?: unknown } | null)?.events;
     if (!Array.isArray(raw)) {
-      outcome.dead.push({ event: data, reason: 'job data has no events list' });
-      return outcome;
+      throw new UnrecoverableError('job data has no events list');
     }
     const events: [unknown, Event][] = [];
     for (const item of raw) {
@@ -195,19 +189,6 @@ export class Writer {
         `job ${job.id}: ${dead.length} events sent to the dead-letter queue: ${reasons.join(' | ')}`,
       );
     }
-  }
-
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(done, ms);
-      const signal = this.stop.signal;
-      signal.addEventListener('abort', done, { once: true });
-      function done() {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', done);
-        resolve();
-      }
-    });
   }
 }
 

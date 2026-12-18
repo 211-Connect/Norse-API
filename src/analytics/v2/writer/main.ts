@@ -1,4 +1,4 @@
-import { createNodeRedisClient, Queue, Worker } from 'bullmq';
+import { createNodeRedisClient, MetricsTime, Queue, Worker } from 'bullmq';
 import { createServer } from 'node:http';
 import { Client, Pool } from 'pg';
 import { createClient } from 'redis';
@@ -15,8 +15,8 @@ import { Writer } from './writer';
 /** Kept equal to EVENTS_QUEUE; not imported, so the writer does not load the API's services. */
 export const EVENTS_QUEUE = 'analytics-events';
 export const DEAD_QUEUE = 'analytics-events-dead';
-/** Older dead letters are removed, so Redis cannot fill up with them. */
-export const DEAD_LETTERS_KEPT = 10_000;
+/** Dead letters older than this are removed, so Redis cannot fill up with them. */
+export const DEAD_LETTERS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const HEALTH_CACHE_MS = 5_000;
 const WATCH_EVERY_MS = 15_000;
 const TRIM_PER_RUN = 1_000;
@@ -72,12 +72,17 @@ async function main(): Promise<void> {
     log.error(`dead-letter queue: ${error.message}`),
   );
 
-  const writer = new Writer(pool, deadQueue);
+  // The limiter is BullMQ's: a failed try pauses the whole queue (see Writer.process).
+  const writer = new Writer(pool, deadQueue, {
+    rateLimit: (ms) => worker.rateLimit(ms),
+  });
   // One job at a time: tables are written in a fixed order, so the aggregate triggers
   // cannot deadlock (analytics-db/README.md).
   const worker = new Worker(EVENTS_QUEUE, (job) => writer.process(job), {
     connection,
     concurrency: 1,
+    // Completed and failed counts for bullmq_job_*_total on /metrics.
+    metrics: { maxDataPoints: MetricsTime.ONE_WEEK },
   });
   worker.on('error', (error) => log.error(`worker: ${error.message}`));
 
@@ -122,9 +127,14 @@ async function main(): Promise<void> {
       res.end(body);
     };
     if (path === '/metrics') {
-      metrics.registry
-        .metrics()
-        .then((body) => send(200, metrics.registry.contentType, body))
+      // The writer's own metrics, then BullMQ's for the events queue (bullmq_job_count by state).
+      Promise.all([
+        metrics.registry.metrics(),
+        eventsQueue.exportPrometheusMetrics(),
+      ])
+        .then((parts) =>
+          send(200, metrics.registry.contentType, parts.join('\n')),
+        )
         .catch(() => send(500, 'text/plain', 'error'));
     } else if (path === '/healthz') {
       void healthy().then((ok) =>
@@ -150,7 +160,6 @@ async function main(): Promise<void> {
 
   const stop = async () => {
     log.info('stopping: finishing the current job');
-    writer.stopNow();
     clearInterval(watch);
     server.close();
     for (const close of [
@@ -174,26 +183,20 @@ async function main(): Promise<void> {
   process.once('SIGINT', stopOnce);
 }
 
-// Jobs not stored yet: waiting, being written, or put back by BullMQ to retry after a failure.
+// Jobs not stored yet: waiting, being written, or delayed by BullMQ.
 const PENDING = ['wait', 'active', 'delayed'] as const;
 
 async function watchQueues(queue: Queue, deadQueue: Queue): Promise<void> {
   try {
-    const counts = await queue.getJobCounts(...PENDING, 'failed');
-    metrics.queueWaiting.set(
-      PENDING.reduce((sum, state) => sum + counts[state], 0),
+    const removed = await deadQueue.clean(
+      DEAD_LETTERS_KEPT_MS,
+      TRIM_PER_RUN,
+      'wait',
     );
-    metrics.queueFailed.set(counts.failed);
-    let dead = await deadQueue.getWaitingCount();
-    if (dead > DEAD_LETTERS_KEPT) {
-      // Oldest first, at most TRIM_PER_RUN at a time.
-      const extra = Math.min(dead - DEAD_LETTERS_KEPT, TRIM_PER_RUN);
-      for (const job of await deadQueue.getJobs(['wait'], 0, extra - 1, true))
-        await job.remove();
-      log.warn(`removed ${extra} oldest dead letters`);
-      dead -= extra;
+    if (removed.length > 0) {
+      log.warn(`removed ${removed.length} dead letters older than 30 days`);
     }
-    metrics.deadLetters.set(dead);
+    metrics.deadLetters.set(await deadQueue.getWaitingCount());
     let oldest = Infinity;
     for (const state of PENDING) {
       const [job] = await queue.getJobs([state], 0, 0, true);

@@ -12,23 +12,14 @@ export const events = new Counter({
 });
 export const jobs = new Counter({
   name: 'analytics_writer_jobs_total',
-  help: 'Queue jobs, by outcome: stored, split (stored one event at a time after a data error), retried (one failed try; the writer tries again).',
+  help: 'Queue jobs, by outcome: stored, split (stored one event at a time after a data error), retried (a failed try: the queue is paused and the job tried again).',
   labelNames: ['outcome'] as const,
   registers,
 });
-export const queueWaiting = new Gauge({
-  name: 'analytics_writer_queue_waiting_jobs',
-  help: 'Jobs waiting in analytics-events.',
-  registers,
-});
+// Job counts by state come from BullMQ (bullmq_job_count, appended on /metrics).
 export const queueLag = new Gauge({
   name: 'analytics_writer_queue_lag_seconds',
-  help: 'Age of the oldest waiting job in analytics-events; 0 when none waits.',
-  registers,
-});
-export const queueFailed = new Gauge({
-  name: 'analytics_writer_queue_failed_jobs',
-  help: 'Jobs in the failed list of analytics-events.',
+  help: 'Age of the oldest job in analytics-events not stored yet (waiting, active or delayed); 0 when none.',
   registers,
 });
 export const deadLetters = new Gauge({
