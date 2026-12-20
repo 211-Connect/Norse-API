@@ -48,7 +48,7 @@ export class FieldLineageColumnDto {
     nullable: true,
     example: ['AIRTABLE_RESOURCE.PHONES'],
     description:
-      'An id column\'s source link fields, nearest first ("TABLE.FIELD"): how its row came to belong to the record it names, by unpacking that field\'s link list or joining on it. Null for any other column, or for lineage stored before links. Record Push generates a link field from the column whose first link is that field (ISS-3107).',
+      'Source link fields, nearest first ("TABLE.FIELD"). For an id column, how its row came to belong to the record it names, by unpacking that field\'s link list or joining on it (ISS-3107). For a copy column, the link field whose linked record the value was read from (ISS-3117). Null for a transformed or constant column, or for lineage stored before links. Record Push generates a link field from the column whose first link is that field.',
   })
   links!: string[] | null;
 }
