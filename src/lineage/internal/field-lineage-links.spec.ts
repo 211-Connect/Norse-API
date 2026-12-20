@@ -4,6 +4,8 @@ import { columnsOfEvent, linkFields } from './field-lineage';
  * An id column's link fields (dagster ISS-3107): how a row came to belong to the record its id
  * names. Whatcom's phones are unpacked from each owner's Phones list, so phone.service_at_location_id
  * is placed through AIRTABLE_RESOURCE.PHONES. Record Push generates the Resource's Phones from it.
+ * A copy column carries links too (ISS-3117): service.url is read from the URL record that
+ * AIRTABLE_SERVICE.URLS points at, so Record Push generates the Service's URLs from it.
  */
 const isSource = (t: string) => t.startsWith('AIRTABLE_');
 
@@ -50,22 +52,40 @@ describe('Field Lineage links', () => {
     ]);
   });
 
-  it('is null for a trace stored before links, and for a column that is not an id', () => {
-    const cols = columnsOfEvent(
+  it("serves a copy column's stored link fields", () => {
+    const [col] = columnsOfEvent(
       event({
-        service_id: { leaves: [idLeaf] },
-        number: {
+        url: {
           leaves: [
-            { table: 'AIRTABLE_PHONE', field: 'NUMBER', steps: ['copy'] },
+            { table: 'AIRTABLE_URL', field: 'ADDRESS', steps: ['copy'] },
           ],
-          links: ['AIRTABLE_RESOURCE.PHONES'],
+          links: ['AIRTABLE_SERVICE.URLS'],
         },
       }),
       'AIRTABLE_',
     );
-    expect(cols.map((c) => [c.column, c.links])).toEqual([
-      ['number', null],
-      ['service_id', null],
+    expect(col.verdict).toBe('copy');
+    expect(col.links).toEqual(['AIRTABLE_SERVICE.URLS']);
+  });
+
+  it('is null for a trace stored before links, and for a transformed column', () => {
+    const cols = columnsOfEvent(
+      event({
+        service_id: { leaves: [idLeaf] },
+        label: {
+          leaves: [
+            { table: 'AIRTABLE_PHONE', field: 'NUMBER', steps: ['copy'] },
+            { table: 'AIRTABLE_PHONE', field: 'EXT', steps: ['copy'] },
+          ],
+          links: ['AIRTABLE_RESOURCE.PHONES'],
+          transformationDescription: 'CONCAT(...)',
+        },
+      }),
+      'AIRTABLE_',
+    );
+    expect(cols.map((c) => [c.column, c.verdict, c.links])).toEqual([
+      ['label', 'transformed', null],
+      ['service_id', 'id', null],
     ]);
   });
 

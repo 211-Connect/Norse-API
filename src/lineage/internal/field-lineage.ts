@@ -52,7 +52,8 @@ export function fallbackOrder(
 }
 
 /**
- * An id column's link fields as the producer stored them (dagster ISS-3107), "TABLE.FIELD", kept
+ * An id or copy column's link fields as the producer stored them (dagster ISS-3107, ISS-3117),
+ * "TABLE.FIELD", kept
  * only in the writer's source tables. Null when none are stored, so a trace from before links
  * reads as "no links known", never as "no links".
  */
@@ -100,9 +101,10 @@ export interface FieldLineageColumn {
   /** A fallback's sources, first-read first; null when the column is not one (ISS-3096). */
   fallback: string[] | null;
   /**
-   * An id column's source link fields, nearest first ("AIRTABLE_RESOURCE.PHONES"): how its row
-   * came to belong to the record it names (dagster ISS-3107). Null for any other column, or for
-   * a trace written before the producer stored links.
+   * Source link fields, nearest first ("AIRTABLE_RESOURCE.PHONES"). For an id column, how its row
+   * came to belong to the record it names (dagster ISS-3107); for a copy column, the link field
+   * whose linked record the value was read from (ISS-3117). Null for a transformed or constant
+   * column, or for a trace written before the producer stored links.
    */
   links: string[] | null;
 }
@@ -191,7 +193,10 @@ export function columnsOfEvent(
         verdict === 'transformed'
           ? fallbackOrder(entry.leaves as LeafEntry[], isSourceTable)
           : null,
-      links: verdict === 'id' ? linkFields(entry.links, isSourceTable) : null,
+      links:
+        verdict === 'id' || verdict === 'copy'
+          ? linkFields(entry.links, isSourceTable)
+          : null,
     };
   });
 }
