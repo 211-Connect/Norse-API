@@ -2328,6 +2328,11 @@ describe('V2SearchService.pins', () => {
     };
     const needs = ['N-FOD', 'N-HOU-02'];
 
+    it('sends the pins the same text form as the list', async () => {
+      const sent = await sentFor({ query: 'Food  Pantry?' });
+      expect(sent.query.query).toBe('food pantry');
+    });
+
     it('need_tab keeps only the members of that tab, as the list tab does', async () => {
       const sent = await sentFor({ needs, need_tab: 'N-FOD' });
       expect(sent.memberNeeds).toEqual([['N-FOD']]);

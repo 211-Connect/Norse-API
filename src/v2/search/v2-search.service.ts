@@ -920,9 +920,10 @@ export class V2SearchService {
         headers,
         query: {
           ...v1Fields,
-          ...(ranked !== text && { query: ranked }),
+          // The same text form as the list, so the pins keep the same set.
+          ...(text.trim().length > 0 && { query: modelText(ranked) }),
           query_type: 'hybrid',
-          ...(ranked.trim().length === 0 && { relevance_cutoff: 'off' }),
+          ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
         fusedCutoff: tenantCutoffWindow(searchConfig),
