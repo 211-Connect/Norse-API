@@ -1442,6 +1442,43 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('summed'));
     });
 
+    const tab = {
+      needScores: [{ code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true }],
+      memberNeeds: [['N-FOD-01']],
+      memberStrong: true,
+    };
+
+    it('P6. a need tab whose need list fails says so, so empty pins are not read as none', async () => {
+      enabled = 'true';
+      await build();
+      mode = 'reject-all';
+      const built = await service.buildPinsRequest({
+        headers,
+        query: { ...baseQuery },
+        rankingVersion: 'v2',
+        ...tab,
+      } as any);
+      expect(built.needListFailed).toBe(true);
+    });
+
+    it('P7. a need tab with a good need list is not marked failed', async () => {
+      enabled = 'true';
+      await build();
+      overrides = {
+        need: [
+          { id: 'n1', source: { sune_need_weights: { 'N-FOD-01': 0.95 } } },
+        ],
+      };
+      const built = await service.buildPinsRequest({
+        headers,
+        query: { ...baseQuery },
+        rankingVersion: 'v2',
+        ...tab,
+      } as any);
+      expect(built.needListFailed).toBeUndefined();
+      expect(JSON.stringify(built.request.query)).toContain('"sune_needs"');
+    });
+
     it('P5. v1 pins: no lists', async () => {
       await service.buildPinsRequest({
         headers,

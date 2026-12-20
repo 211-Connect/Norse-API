@@ -180,6 +180,31 @@ const needTabDefs = (
   ];
 };
 
+/**
+ * The pins' share of what the list does with picks: they rank and cut the kept
+ * set, and an open need tab keeps only its members, with that tab's need list.
+ */
+const needFilterOf = (
+  dto: V2SearchQueryDto,
+  needScores: NeedScore[] | undefined,
+) => {
+  const sentNeeds = dto.needs ?? [];
+  const picked = withParents(sentNeeds.filter((c) => c !== 'N-X'));
+  if (picked.length === 0) return {};
+  const tab = needTabDefs(picked, sentNeeds, needScores ?? []).find(
+    (def) => def.key === dto.need_tab,
+  );
+  return {
+    selectedNeeds: tab?.picks ?? picked,
+    fusionPlanFor: () => fusionPlanOf(false, true),
+    ...(tab && {
+      needScores: tab.scores,
+      memberNeeds: tab.memberNeeds,
+      memberStrong: true,
+    }),
+  };
+};
+
 /** A likely area the person has neither picked nor denied (Lucas 2026-12-14). */
 const hasUnansweredArea = (
   needs: { code: string; state: string }[],
@@ -870,6 +895,7 @@ export class V2SearchService {
     }
     const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
     const orgWords = this.orgWordsOf(ranked, headers);
+    const needFilter = needFilterOf(dto, needScores);
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
@@ -902,6 +928,7 @@ export class V2SearchService {
         fusedCutoff: tenantCutoffWindow(searchConfig),
         groupBy: dto.group_by,
         ...(needScores && { needScores }),
+        ...needFilter,
         ...(urgencyBoost && { urgencyBoost }),
         ...(orgWords.length > 0 && { nameWords: orgWords }),
       })
