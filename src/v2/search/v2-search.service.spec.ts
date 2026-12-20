@@ -4360,6 +4360,42 @@ describe('V2SearchService typed town (G6)', () => {
       },
     );
 
+    it.each(['99201', ' 99201 '])(
+      'lists the area for a bare ZIP even when its digits raise a soft emergency band: %p',
+      async (text) => {
+        const zip = {
+          id: 'zip:99201',
+          type: 'zip',
+          name: '99201 - Spokane, WA',
+          state: 'WA',
+          centroid: { lat: 47.66, lng: -117.43 },
+        } as RegionSummaryDto;
+        const { service, searchHybrid } = build({
+          classify: jest.fn().mockResolvedValue(
+            okResult(
+              {},
+              {
+                signals: {
+                  needs: { status: 'ok', scores: {} },
+                  emergency: { status: 'ok', score: 0.001, floor_hit: true },
+                },
+              },
+            ),
+          ),
+          typedTown: typed({
+            kind: 'apply',
+            region: zip,
+            matched_text: '99201',
+          }),
+          getSummaries: jest.fn().mockResolvedValue([zip]),
+        });
+        await service.search({ headers, query: dto({ query: text }) });
+        const arg = searchHybrid.mock.calls[0][0];
+        expect(arg.query.query).toBe('');
+        expect(arg.query.region).toEqual(['zip:99201']);
+      },
+    );
+
     it('keeps the text and its soft emergency card when the other words are all function words', async () => {
       const { service, searchHybrid } = build({
         classify: jest.fn().mockResolvedValue(

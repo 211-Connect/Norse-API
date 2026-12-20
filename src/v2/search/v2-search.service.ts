@@ -533,9 +533,11 @@ function withTown(
 }
 
 /**
- * The typed place applied, the text holds nothing else and it reads as no
- * emergency: the area is listed like an empty query. Every word counts here,
- * a single digit or letter too.
+ * The typed place applied and the text holds nothing else: the area is listed
+ * like an empty query. Every word counts here, a single digit or letter too.
+ * A text with no word beside the place has nothing to read for an emergency
+ * (the digits of a ZIP can raise a soft band); filler words beside the place
+ * need the band to be none.
  */
 function isPlaceOnly(
   text: string,
@@ -543,15 +545,17 @@ function isPlaceOnly(
   decision: Pick<Decision, 'emergency_band'> | undefined,
   lang: string,
 ): boolean {
-  if (resolution?.kind !== 'apply') return false;
-  if (decision?.emergency_band !== 'none') return false;
+  if (resolution?.kind !== 'apply' || !decision) return false;
   const rest = withoutTownText(
     text,
     resolution.matched_text,
     resolution.region.state,
   );
+  const words = allWords(rest);
+  if (words.length === 0) return true;
+  if (decision.emergency_band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return allWords(rest).every(
+  return words.every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
