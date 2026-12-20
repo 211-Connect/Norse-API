@@ -52,6 +52,23 @@ export function fallbackOrder(
 }
 
 /**
+ * An id column's link fields as the producer stored them (dagster ISS-3107), "TABLE.FIELD", kept
+ * only in the writer's source tables. Null when none are stored, so a trace from before links
+ * reads as "no links known", never as "no links".
+ */
+export function linkFields(
+  stored: unknown,
+  isSourceTable: (table: string) => boolean,
+): string[] | null {
+  if (!Array.isArray(stored)) return null;
+  const links = stored
+    .filter((l): l is string => typeof l === 'string' && l.includes('.'))
+    .map((l) => l.toUpperCase())
+    .filter((l) => isSourceTable(l.slice(0, l.lastIndexOf('.'))));
+  return links.length > 0 ? links : null;
+}
+
+/**
  * dagster column_verdict: only leaves in the writer's source tables count. None is a constant;
  * a key built from record ids is an id; one source column reached only through value-keeping
  * steps is a copy; anything else is transformed.
@@ -82,6 +99,12 @@ export interface FieldLineageColumn {
   transformation: string | null;
   /** A fallback's sources, first-read first; null when the column is not one (ISS-3096). */
   fallback: string[] | null;
+  /**
+   * An id column's source link fields, nearest first ("AIRTABLE_RESOURCE.PHONES"): how its row
+   * came to belong to the record it names (dagster ISS-3107). Null for any other column, or for
+   * a trace written before the producer stored links.
+   */
+  links: string[] | null;
 }
 
 export interface FieldLineageBinding {
@@ -147,6 +170,7 @@ export function columnsOfEvent(
         sources: [],
         transformation: (description as string) ?? null,
         fallback: null,
+        links: null,
       };
     }
     const { verdict, sources } = columnVerdict(
@@ -167,6 +191,7 @@ export function columnsOfEvent(
         verdict === 'transformed'
           ? fallbackOrder(entry.leaves as LeafEntry[], isSourceTable)
           : null,
+      links: verdict === 'id' ? linkFields(entry.links, isSourceTable) : null,
     };
   });
 }
