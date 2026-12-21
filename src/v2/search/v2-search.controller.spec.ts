@@ -72,6 +72,20 @@ describe('V2SearchController', () => {
     );
   });
 
+  it('passes the sent region and coords to the location block on GET', async () => {
+    const { controller } = build(jest.fn().mockResolvedValue(answer(1)));
+    const query = Object.assign(new V2SearchQueryDto(), {
+      region: ['place:1'],
+      coords: [-88.1, 41.8],
+    });
+    const out = await controller.getResources(headers, query, req);
+    expect(out.location).toMatchObject({
+      source: 'region',
+      lat: 41.8,
+      lng: -88.1,
+    });
+  });
+
   it('writes one search event with the query and the response', async () => {
     const response = answer(1);
     const { controller, recordV2 } = build(

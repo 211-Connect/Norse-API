@@ -167,7 +167,7 @@ export const LOCATION_SOURCES = [
 ] as const;
 
 export class V2LocationAreaDto {
-  @ApiProperty({ enum: ['place', 'county', 'zip'] }) type: string;
+  @ApiProperty({ enum: ['place', 'county', 'zip', 'state'] }) type: string;
   @ApiProperty({ example: 'place:5367000' }) id: string;
 }
 

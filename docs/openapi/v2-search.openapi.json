@@ -1754,7 +1754,8 @@
             "enum": [
               "place",
               "county",
-              "zip"
+              "zip",
+              "state"
             ]
           },
           "id": {

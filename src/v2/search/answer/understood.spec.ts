@@ -191,4 +191,21 @@ describe('toLocation', () => {
       lng: -117.0,
     });
   });
+
+  it('a state region keeps its type in area', () => {
+    const out = toLocation(
+      answer({
+        resolved_location: {
+          regions: [
+            { id: 'state:WA', type: 'state', name: 'Washington', state: 'WA' },
+          ],
+          distance: 0,
+          radius_match: 'located',
+          unlocated: 'none',
+        },
+      }),
+      { region: ['state:WA'] },
+    );
+    expect(out).toMatchObject({ area: { type: 'state', id: 'state:WA' } });
+  });
 });
