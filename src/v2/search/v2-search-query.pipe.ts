@@ -3,6 +3,11 @@ import {
   PipeTransform,
   ValidationPipe,
 } from '@nestjs/common';
+import { ValidationError } from 'class-validator';
+import {
+  ApiErrorItem,
+  ParameterBadRequestException,
+} from '../../common/errors/api-error';
 
 export const V2_LIST_QUERY_PARAMS: readonly string[] = [
   'needs',
@@ -26,17 +31,43 @@ const withoutUrlOnlyParams = (query: unknown): unknown =>
       )
     : query;
 
-export function repeatedSingleValueMessages(
+export function repeatedSingleValueErrors(
   query: unknown,
   listParams: readonly string[] = V2_LIST_QUERY_PARAMS,
-): string[] {
+): ApiErrorItem[] {
   if (typeof query !== 'object' || query === null) return [];
   return Object.entries(query)
     .filter(([key, value]) => Array.isArray(value) && !listParams.includes(key))
-    .map(
-      ([key, value]) =>
-        `${key} was sent ${(value as unknown[]).length} times; send it once`,
+    .map(([key, value]) => ({
+      parameter: key,
+      code: 'repeated',
+      message: `${key} was sent ${(value as unknown[]).length} times; send it once`,
+    }));
+}
+
+const MISSING_CONSTRAINTS = ['isNotEmpty', 'isDefined'];
+
+function codeOf(constraint: string): string {
+  if (constraint === 'whitelistValidation') return 'unknown_parameter';
+  if (MISSING_CONSTRAINTS.includes(constraint)) return 'missing';
+  return 'invalid_value';
+}
+
+export function validationErrorItems(
+  errors: ValidationError[],
+  parent = '',
+): ApiErrorItem[] {
+  return errors.flatMap((error) => {
+    const parameter = parent ? `${parent}.${error.property}` : error.property;
+    const own = Object.entries(error.constraints ?? {}).map(
+      ([constraint, message]) => ({
+        parameter,
+        code: codeOf(constraint),
+        message,
+      }),
     );
+    return [...own, ...validationErrorItems(error.children ?? [], parameter)];
+  });
 }
 
 export class V2SearchQueryPipe implements PipeTransform {
@@ -45,6 +76,13 @@ export class V2SearchQueryPipe implements PipeTransform {
     whitelist: true,
     forbidNonWhitelisted: true,
     stopAtFirstError: true,
+    exceptionFactory: (errors) => {
+      const items = validationErrorItems(errors);
+      return new ParameterBadRequestException(
+        items.map((item) => item.message),
+        items,
+      );
+    },
   });
 
   transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {

@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { apiErrorsOf, ApiErrorItem } from 'src/common/errors/api-error';
 import { requestPathForLog } from 'src/common/lib/request-path';
 
 @Catch()
@@ -70,9 +71,18 @@ export class HttpExceptionFilter implements ExceptionFilter {
       this.logger.warn(`${req?.method} ${path} - ${status} - ${message}`);
     }
 
+    const errors: ApiErrorItem[] =
+      apiErrorsOf(exception) ??
+      [message].flat().map((text) => ({
+        parameter: null,
+        code: (HttpStatus[status] ?? 'error').toLowerCase(),
+        message: String(text),
+      }));
+
     const payload = {
       status,
       message,
+      errors,
       path: req?.originalUrl,
       method: req?.method,
       tenant: req?.tenantId,

@@ -342,6 +342,27 @@ export class V2FacetDto {
   values: V2FacetValueDto[];
 }
 
+export class V2ErrorItemDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'limit',
+    description:
+      'The request parameter at fault. null when no single parameter is at fault.',
+  })
+  parameter: string | null;
+
+  @ApiProperty({
+    example: 'invalid_value',
+    description:
+      'Stable machine code: `invalid_value`, `unknown_parameter`, `missing`, `repeated`, `unsupported_value`, `too_long`; with no parameter, the HTTP status name in lower case (`not_found`, `internal_server_error`).',
+  })
+  code: string;
+
+  @ApiProperty({ example: 'limit must not be less than 25' })
+  message: string;
+}
+
 /** Error body of the global exception filter, as the 400 answers show it. */
 export class V2ErrorDto {
   @ApiProperty({ example: 400 })
@@ -353,6 +374,13 @@ export class V2ErrorDto {
       'One message, or a list when several validators failed (for example `limit must not be less than 25`).',
   })
   message: string | string[];
+
+  @ApiProperty({
+    type: [V2ErrorItemDto],
+    description:
+      'One item per problem, each naming its parameter. `status` and `message` stay as they were.',
+  })
+  errors: V2ErrorItemDto[];
 
   @ApiProperty({ example: '/v2/search?query=food' })
   path: string;

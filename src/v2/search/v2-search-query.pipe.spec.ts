@@ -85,3 +85,43 @@ describe('V2SearchQueryPipe (api-edge-small-fixes)', () => {
     await expect(run(`${BASE}&${param}`)).resolves.toBeDefined();
   });
 });
+
+describe('V2SearchQueryPipe errors[] (api-sw-errors)', () => {
+  const errorsOf = async (queryString: string) => {
+    try {
+      await run(queryString);
+    } catch (e) {
+      return (e as BadRequestException).getResponse() as {
+        errors: { parameter: string; code: string; message: string }[];
+        message: string[];
+      };
+    }
+    throw new Error('expected a 400');
+  };
+
+  it('an invalid value names its parameter and says invalid_value', async () => {
+    const body = await errorsOf(`${BASE}&limit=abc`);
+    expect(body.errors).toHaveLength(1);
+    expect(body.errors[0]).toMatchObject({
+      parameter: 'limit',
+      code: 'invalid_value',
+    });
+    expect(body.errors[0].message).toBe(body.message[0]);
+  });
+
+  it('an unknown parameter says unknown_parameter', async () => {
+    const body = await errorsOf(`${BASE}&bogus=1`);
+    expect(body.errors[0]).toMatchObject({
+      parameter: 'bogus',
+      code: 'unknown_parameter',
+    });
+  });
+
+  it('old message array is unchanged beside errors[]', async () => {
+    const body = await errorsOf(`${BASE}&sort=nearest`);
+    expect(body.message.join(' ')).toContain(
+      'relevance, distance, name, organization',
+    );
+    expect(body.errors[0].parameter).toBe('sort');
+  });
+});

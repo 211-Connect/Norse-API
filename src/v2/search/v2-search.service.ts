@@ -1,5 +1,6 @@
 import { MetricsService } from 'src/metrics/metrics.service';
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
 import { withSpan, withSpanSync } from 'src/common/tracing/with-span';
@@ -474,12 +475,16 @@ function emptyResults<T extends HybridSearchResult>(
  */
 function throwCallerError(error: unknown, headers: HeadersDto): never {
   if (isIndexNotFound(error)) {
-    throw new BadRequestException(
-      `no search index for accept-language ${headers['accept-language']}`,
-    );
+    const message = `no search index for accept-language ${headers['accept-language']}`;
+    throw new ParameterBadRequestException(message, [
+      { parameter: 'locale', code: 'unsupported_value', message },
+    ]);
   }
   if (isQueryTooLarge(error)) {
-    throw new BadRequestException('query is too long for search');
+    const message = 'query is too long for search';
+    throw new ParameterBadRequestException(message, [
+      { parameter: 'query', code: 'too_long', message },
+    ]);
   }
   throw error;
 }
