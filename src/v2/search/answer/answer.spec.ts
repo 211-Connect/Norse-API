@@ -1,0 +1,302 @@
+import Ajv from 'ajv';
+import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { dirname, join } from 'path';
+import {
+  isMarkedNotStorable,
+  markNotStorable,
+} from '../../../common/interceptors/cdn-cache-control.interceptor';
+import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { toSwitchDayAnswer } from './index';
+
+const hit = (n: number, extra: Record<string, unknown> = {}) => ({
+  _index: 'hybrid_search_resources_en_v1',
+  _id: `id-${n}`,
+  _score: null,
+  sort: [1, `id-${n}`],
+  matched_needs: ['N-HOU-02'],
+  also_at_count: 1,
+  group_key: 'g1',
+  group_size: 2,
+  distance_miles: 1.5,
+  _source: {
+    id: `id-${n}`,
+    name: `Service ${n}`,
+    description: null,
+    phone: '555-0100',
+    url: null,
+    email: null,
+    schedule: null,
+    service: {
+      name: `Service ${n}`,
+      eligibility: null,
+      application_process: 'Call',
+    },
+    organization: { name: 'Org' },
+    location: {
+      point: { type: 'Point', coordinates: [-117.4, 47.65] },
+      physical_address: {
+        address_1: '1 Main St',
+        address_2: null,
+        city: 'Spokane',
+        state: 'WA',
+        postal_code: '99201',
+      },
+    },
+  },
+  ...extra,
+});
+
+const internal = (over: Record<string, unknown> = {}) =>
+  ({
+    search: {
+      took: 12,
+      timed_out: false,
+      _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+      hits: {
+        total: { value: 40, relation: 'eq' },
+        max_score: null,
+        hits: [hit(1), hit(2, { crisis_pin: true, folded: true })],
+      },
+    },
+    relevance_cutoff: { kept: 40 },
+    facets: [],
+    grouped_by: 'location',
+    weak_match: false,
+    intent: {
+      query: null,
+      needs: [],
+      urgency: { value: 'U-3', source: 'default', state: 'ask' },
+    },
+    clarification: { rules_version: 'r1', questions: [] },
+    model_version: 'm',
+    rules_version: 'r1',
+    ...over,
+  }) as unknown as V2SearchResponseDto;
+
+const textFields = [
+  'id',
+  'service_name',
+  'organization_name',
+  'phone',
+  'url',
+  'email',
+  'schedule',
+  'description',
+  'eligibility',
+  'application_process',
+  'address',
+];
+
+describe('toSwitchDayAnswer', () => {
+  it('gives total_items and flat results[] from the hits', () => {
+    const out = toSwitchDayAnswer(internal(), { debug: false });
+    expect(out.total_items).toBe(40);
+    expect(out.results).toHaveLength(2);
+    expect(out.results[0]).toMatchObject({
+      id: 'id-1',
+      service_name: 'Service 1',
+      organization_name: 'Org',
+      phone: '555-0100',
+      application_process: 'Call',
+      address: '1 Main St, Spokane, WA 99201',
+      lat: 47.65,
+      lng: -117.4,
+      distance_miles: 1.5,
+      matched_needs: ['N-HOU-02'],
+      group_key: 'g1',
+      group_size: 2,
+    });
+    expect(out.results[1]).toMatchObject({ crisis_pin: true, folded: true });
+    expect(out).not.toHaveProperty('search');
+    expect(out.results[0]).not.toHaveProperty('also_at_count');
+    expect(out.results[0]).not.toHaveProperty('_source');
+  });
+
+  it('sends every text field of every result as a string, never null', () => {
+    const out = toSwitchDayAnswer(internal(), { debug: false });
+    for (const r of out.results) {
+      for (const f of textFields) {
+        expect(typeof (r as unknown as Record<string, unknown>)[f]).toBe(
+          'string',
+        );
+      }
+    }
+    expect(out.results[0].email).toBe('');
+    expect(out.results[0].eligibility).toBe('');
+  });
+
+  it('keeps a result with no source or no point whole', () => {
+    const bare = { _index: 'i', _id: 'x', _source: { id: 'x' } };
+    const out = toSwitchDayAnswer(
+      internal({
+        search: {
+          ...internal().search,
+          hits: { total: 1, hits: [bare] },
+        },
+      }),
+      { debug: false },
+    );
+    expect(out.total_items).toBe(1);
+    expect(out.results[0]).toMatchObject({
+      id: 'x',
+      address: '',
+      lat: null,
+      lng: null,
+    });
+  });
+
+  it('has no debug block without debug=true', () => {
+    const out = toSwitchDayAnswer(internal(), { debug: false });
+    expect(out).not.toHaveProperty('debug');
+    for (const key of ['took', 'timed_out', '_shards', 'relevance_cutoff']) {
+      expect(JSON.stringify(out)).not.toContain(`"${key}"`);
+    }
+  });
+
+  it('has the debug block with debug=true', () => {
+    const out = toSwitchDayAnswer(internal(), { debug: true });
+    expect(out.debug).toMatchObject({
+      took: 12,
+      timed_out: false,
+      relevance_cutoff: { kept: 40 },
+    });
+    expect(out.debug?._shards).toEqual({
+      total: 1,
+      successful: 1,
+      skipped: 0,
+      failed: 0,
+    });
+    expect(out.debug?.hits).toEqual([
+      {
+        id: 'id-1',
+        index: 'hybrid_search_resources_en_v1',
+        score: null,
+        sort: [1, 'id-1'],
+      },
+      {
+        id: 'id-2',
+        index: 'hybrid_search_resources_en_v1',
+        score: null,
+        sort: [1, 'id-2'],
+      },
+    ]);
+  });
+
+  it('adds the partial notice whenever the answer is partial, with or without debug', () => {
+    const partial = internal({ partial: true });
+    for (const debug of [false, true]) {
+      const out = toSwitchDayAnswer(partial, { debug });
+      expect(out.notices).toEqual([
+        { code: 'partial_results', text: expect.any(String) },
+      ]);
+      expect(out).not.toHaveProperty('partial');
+    }
+  });
+
+  it('has no notices on a complete answer', () => {
+    expect(toSwitchDayAnswer(internal(), { debug: false })).not.toHaveProperty(
+      'notices',
+    );
+  });
+
+  it('drops clarification.rules_version and keeps the top-level one', () => {
+    const out = toSwitchDayAnswer(internal(), { debug: false });
+    expect(out.clarification).not.toHaveProperty('rules_version');
+    expect(out.clarification.questions).toEqual([]);
+    expect(out.rules_version).toBe('r1');
+  });
+
+  it('keeps the not-storable mark of the answer it maps', () => {
+    expect(
+      isMarkedNotStorable(toSwitchDayAnswer(internal(), { debug: false })),
+    ).toBe(false);
+    expect(
+      isMarkedNotStorable(
+        toSwitchDayAnswer(markNotStorable(internal()), { debug: false }),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not change the answer it maps (the cache holds it)', () => {
+    const answer = internal({ partial: true });
+    const before = JSON.stringify(answer);
+    toSwitchDayAnswer(answer, { debug: true });
+    expect(JSON.stringify(answer)).toBe(before);
+  });
+
+  it('keeps the largest default page under 64 kB', () => {
+    const hits = Array.from({ length: 25 }, (_, i) =>
+      hit(i, {
+        _source: {
+          ...hit(i)._source,
+          description: 'd'.repeat(600),
+          schedule: 's'.repeat(200),
+        },
+      }),
+    );
+    const out = toSwitchDayAnswer(
+      internal({
+        search: { ...internal().search, hits: { total: 25, hits } },
+      }),
+      { debug: false },
+    );
+    expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThan(64 * 1024);
+  });
+});
+
+describe('contract: the answer matches the OpenAPI document', () => {
+  const doc = JSON.parse(
+    readFileSync(
+      join(__dirname, '../../../../docs/openapi/v2-search.openapi.json'),
+      'utf8',
+    ),
+  );
+  const withoutBareNullable = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(withoutBareNullable);
+    if (node && typeof node === 'object') {
+      const entries = Object.entries(node).filter(
+        ([key]) => key !== 'nullable' || 'type' in node,
+      );
+      return Object.fromEntries(
+        entries.map(([key, value]) => [key, withoutBareNullable(value)]),
+      );
+    }
+    return node;
+  };
+  const ajv = new Ajv({ strict: false, allErrors: true });
+  ajv.addSchema({ $id: 'doc', ...(withoutBareNullable(doc) as object) });
+  const validate = ajv.compile({
+    $ref: 'doc#/components/schemas/V2SearchAnswerDto',
+  });
+
+  it.each([
+    ['complete', internal(), false],
+    ['partial with debug', internal({ partial: true }), true],
+  ])('%s answer is valid', (_name, answer, debug) => {
+    const out = toSwitchDayAnswer(answer, { debug });
+    expect({ valid: validate(out), errors: validate.errors }).toEqual({
+      valid: true,
+      errors: null,
+    });
+  });
+
+  it.each([
+    ['default', internal(), false],
+    ['debug-partial', internal({ partial: true }), true],
+  ])(
+    'matches the saved switch-day-answer.%s.json fixture',
+    (name, answer, debug) => {
+      const file = join(
+        __dirname,
+        '__fixtures__',
+        `switch-day-answer.${name}.json`,
+      );
+      const actual = `${JSON.stringify(toSwitchDayAnswer(answer, { debug }), null, 2)}\n`;
+      if (process.env.UPDATE_FIXTURES === '1') {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, actual);
+      }
+      expect(actual).toBe(readFileSync(file, 'utf8'));
+    },
+  );
+});

@@ -49,6 +49,7 @@ const toCount = (value: unknown): unknown =>
 
 export const V2_TABS_VALUES = ['need'] as const;
 export const V2_INCLUDE_PINS_VALUES = ['true', 'false'] as const;
+export const V2_DEBUG_VALUES = ['true', 'false'] as const;
 export const V2_GROUP_BY_VALUES = ['location', 'service'] as const;
 
 /** Codes that are neither SUNE Tier 1, Tier 2 nor N-X, in request order. */
@@ -371,6 +372,16 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsIn(V2_INCLUDE_PINS_VALUES)
   include_pins?: (typeof V2_INCLUDE_PINS_VALUES)[number];
+
+  @ApiPropertyOptional({
+    enum: V2_DEBUG_VALUES,
+    default: 'false',
+    description:
+      'With `true`, the answer holds a `debug` block with search engine internals (time, shards, relevance cut, per-result scores). Absent or `false`: no `debug`. It does not change the search or the cached answer.',
+  })
+  @IsOptional()
+  @IsIn(V2_DEBUG_VALUES)
+  debug?: (typeof V2_DEBUG_VALUES)[number];
 
   @ApiPropertyOptional({
     enum: V2_TABS_VALUES,

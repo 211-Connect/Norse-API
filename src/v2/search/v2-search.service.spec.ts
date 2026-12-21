@@ -3339,9 +3339,20 @@ describe('V2SearchService name match (question rule v1)', () => {
           query: dto({ query: 'compass housing' }),
         });
         expect(isMarkedNotStorable(res)).toBe(notStored);
+        expect('partial' in res).toBe(notStored);
       }
     },
   );
+
+  it('an unreadable total sets partial, so the answer carries the notice', async () => {
+    const r = page({ nameClaim: claim(), totalCounted: false });
+    const b = build({ search: jest.fn().mockResolvedValue(r) });
+    const res = await b.service.search({
+      headers,
+      query: dto({ query: 'compass housing' }),
+    });
+    expect((res as { partial?: true }).partial).toBe(true);
+  });
 
   it('an unreadable total (%s): not stored', async () => {
     const r = page({ nameClaim: claim(), totalCounted: false });
