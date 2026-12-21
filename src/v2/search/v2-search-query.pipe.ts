@@ -8,7 +8,7 @@ import {
   ApiErrorItem,
   ParameterBadRequestException,
 } from '../../common/errors/api-error';
-import { translateOldNames } from './old-request-names';
+import { isEmptyValue, translateOldNames } from './old-request-names';
 
 export const V2_LIST_QUERY_PARAMS: readonly string[] = [
   'needs',
@@ -34,9 +34,7 @@ const withoutUrlOnlyParams = (query: unknown): unknown =>
 const withoutEmptyValues = (query: unknown): unknown =>
   typeof query === 'object' && query !== null
     ? Object.fromEntries(
-        Object.entries(query).filter(
-          ([, value]) => !(typeof value === 'string' && value.trim() === ''),
-        ),
+        Object.entries(query).filter(([, value]) => !isEmptyValue(value)),
       )
     : query;
 

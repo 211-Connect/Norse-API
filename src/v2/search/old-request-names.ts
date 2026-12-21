@@ -32,8 +32,12 @@ const isQuery = (value: unknown): value is Query =>
 const sameValue = (a: unknown, b: unknown): boolean =>
   JSON.stringify([a].flat().join(',')) === JSON.stringify([b].flat().join(','));
 
+export const isEmptyValue = (value: unknown): boolean =>
+  typeof value === 'string' && value.trim() === '';
+
 const isSent = (query: Query, row: OldRequestName): boolean =>
   row.old in query &&
+  !isEmptyValue(query[row.old]) &&
   (row.oldValue === undefined || query[row.old] === row.oldValue);
 
 export function oldNamesSent(query: unknown): OldRequestName[] {

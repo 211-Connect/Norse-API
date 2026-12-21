@@ -134,6 +134,24 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
       },
     );
 
+    it('empty old names give no notice and no conflict with the new name', async () => {
+      const first = await call(
+        method,
+        path,
+        `${BASE}&passed_needs=&area_match=&crisis=`,
+      );
+      expect(first.status).toBe(200);
+      expect(first.body.notices).toBeUndefined();
+      const second = await call(
+        method,
+        path,
+        `${BASE}&passed_needs=&not_needed=N-HOU-01`,
+      );
+      expect(second.status).toBe(200);
+      const [[sent]] = (path ? pins : search).mock.calls.slice(-1);
+      expect(sent.query.not_needed).toEqual(['N-HOU-01']);
+    });
+
     it('passed_needs gives the service not_needed and one old_parameter notice', async () => {
       const { status, body } = await call(
         method,

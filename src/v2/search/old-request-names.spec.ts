@@ -54,9 +54,11 @@ describe('translateOldNames', () => {
     }
   });
 
-  it('keeps an empty value as an empty value', () => {
-    expect(translateOldNames({ passed_needs: '' })).toEqual({ not_needed: '' });
-    expect(translateOldNames({ not_needed: '' })).toEqual({ not_needed: '' });
+  it('treats an empty old name as not sent', () => {
+    expect(translateOldNames({ passed_needs: '' })).toEqual({
+      passed_needs: '',
+    });
+    expect(oldNamesSent({ passed_needs: '', area_match: '' })).toEqual([]);
   });
 
   it('does not change its input', () => {
