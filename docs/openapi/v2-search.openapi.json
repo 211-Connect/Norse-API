@@ -2928,6 +2928,31 @@
           "clarification"
         ]
       },
+      "V2ErrorItemDto": {
+        "type": "object",
+        "properties": {
+          "parameter": {
+            "type": "string",
+            "nullable": true,
+            "example": "limit",
+            "description": "The request parameter at fault. null when no single parameter is at fault."
+          },
+          "code": {
+            "type": "string",
+            "example": "invalid_value",
+            "description": "Stable machine code: `invalid_value`, `unknown_parameter`, `missing`, `repeated`, `unsupported_value`, `too_long`; with no parameter, the HTTP status name in lower case (`not_found`, `internal_server_error`)."
+          },
+          "message": {
+            "type": "string",
+            "example": "limit must not be less than 25"
+          }
+        },
+        "required": [
+          "parameter",
+          "code",
+          "message"
+        ]
+      },
       "V2ErrorDto": {
         "type": "object",
         "properties": {
@@ -2949,6 +2974,13 @@
             ],
             "description": "One message, or a list when several validators failed (for example `limit must not be less than 25`)."
           },
+          "errors": {
+            "description": "One item per problem, each naming its parameter. `status` and `message` stay as they were.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2ErrorItemDto"
+            }
+          },
           "path": {
             "type": "string",
             "example": "/v2/search?query=food"
@@ -2965,6 +2997,7 @@
         "required": [
           "status",
           "message",
+          "errors",
           "path",
           "method"
         ]

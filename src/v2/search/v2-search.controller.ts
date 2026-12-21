@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -37,6 +36,7 @@ import {
 import { SearchEventService } from '../../analytics/v2/events/search-event.service';
 import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
+import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
@@ -244,7 +244,10 @@ export class V2SearchController {
   ): Promise<V2SearchAnswerDto> {
     const contentType = req.headers['content-type'];
     if (!contentType || !contentType.includes('application/json')) {
-      throw new BadRequestException('Content-Type must be application/json');
+      const message = 'Content-Type must be application/json';
+      throw new ParameterBadRequestException(message, [
+        { parameter: 'content-type', code: 'unsupported_value', message },
+      ]);
     }
     setSearchIdHeader(req);
     const { debug, ...search } = query;

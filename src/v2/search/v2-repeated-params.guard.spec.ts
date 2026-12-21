@@ -75,6 +75,19 @@ describe('V2RepeatedParamsGuard behind the global ValidationPipe of main.ts', ()
     );
   });
 
+  it('names the repeated parameter in errors[] and keeps message', async () => {
+    const res = await fetch(`${base}?${BASE}&limit=1&limit=5`);
+    const body = await res.json();
+    expect(body.errors).toEqual([
+      {
+        parameter: 'limit',
+        code: 'repeated',
+        message: 'limit was sent 2 times; send it once',
+      },
+    ]);
+    expect(body.message).toEqual(['limit was sent 2 times; send it once']);
+  });
+
   it('lets list params repeat', async () => {
     const res = await fetch(`${base}?${BASE}&region=state:WA&region=state:VA`);
     expect(res.status).toBe(200);
