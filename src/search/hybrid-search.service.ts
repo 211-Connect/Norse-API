@@ -282,21 +282,26 @@ export const hasLabelWeight = (
 const topNeedAreaOf = (code: string): string =>
   code.split('-').slice(0, 2).join('-');
 
-/** True when each need area of a tab holds a tag at label weight, so an all-needs service serves every area, not only one. No areas: any area is enough. */
+/**
+ * True when each need area of a tab holds a tag at label weight, so an
+ * all-needs service serves every area, not only one. An area with no term
+ * cannot be judged and is skipped; no area left: any area is enough.
+ */
 export const hasLabelWeightInEachArea = (
   source: NeedTagSource,
   terms: NeedScore[],
   areas: string[][],
-): boolean =>
-  areas.length === 0
+): boolean => {
+  const termsByArea = areas
+    .map((codes) => {
+      const area = new Set(codes.map(topNeedAreaOf));
+      return terms.filter((term) => area.has(topNeedAreaOf(term.code)));
+    })
+    .filter((areaTerms) => areaTerms.length > 0);
+  return termsByArea.length === 0
     ? hasLabelWeight(source, terms)
-    : areas.every((codes) => {
-        const area = new Set(codes.map(topNeedAreaOf));
-        return hasLabelWeight(
-          source,
-          terms.filter((term) => area.has(topNeedAreaOf(term.code))),
-        );
-      });
+    : termsByArea.every((areaTerms) => hasLabelWeight(source, areaTerms));
+};
 
 const PICK_WEIGHT = 4;
 const termWeight = (term: NeedScore): number =>
@@ -897,14 +902,16 @@ export const needListCacheKey = (
   query: QueryDslQueryContainer,
   dedupe: boolean,
   needTerms: NeedScore[],
+  strongAreas: string[][] = [],
 ): string =>
-  `needlist:v2:${createHash('sha256')
+  `needlist:v3:${createHash('sha256')
     .update(
       JSON.stringify([
         index,
         RRF_LIST_SIZE,
         dedupe,
         query,
+        strongAreas,
         needTerms.map(({ code, tier, picked, score }) => [
           code,
           tier,
@@ -3386,6 +3393,7 @@ export class HybridSearchService {
       query,
       args.dedupe === true,
       needTerms,
+      args.strongAreas,
     );
     const [stored] = await this.requestCacheService.getMany<unknown>([key]);
     const hit = unpackNeedList(stored);
