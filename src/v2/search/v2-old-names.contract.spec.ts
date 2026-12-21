@@ -1,0 +1,191 @@
+jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { HttpExceptionFilter } from '../../common/filters/global-exception.filter';
+import { ArcjetGuard } from '../../common/guards/arcjet.guard';
+import { SearchEventService } from '../../analytics/v2/events/search-event.service';
+import { UsageMetricsService } from '../../metrics/usage-metrics.service';
+import { V2SearchController } from './v2-search.controller';
+import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
+import { V2SearchService } from './v2-search.service';
+import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
+import { answerCacheKey } from './answer-cache-key';
+import { CRISIS_POOL } from './crisis-pool';
+import { HeadersDto } from '../../common/dto/headers.dto';
+
+const TENANT = '7c5a0e1e-0000-4000-8000-000000000000';
+const BASE = `tenant_id=${TENANT}&locale=en`;
+const HEADERS = { 'x-tenant-id': TENANT, 'accept-language': 'en' };
+
+const storedAnswer = () => ({
+  search: {
+    took: 1,
+    timed_out: false,
+    _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+    hits: { total: 0, hits: [] },
+  },
+  clarification: { rules_version: 'r', questions: [] },
+});
+
+describe('old request names, all three routes (api-sw-old-names)', () => {
+  let app: INestApplication;
+  let url: string;
+  const search = jest.fn();
+  const pins = jest.fn();
+
+  beforeAll(async () => {
+    const pass = { canActivate: () => true };
+    const moduleRef = await Test.createTestingModule({
+      controllers: [V2SearchController],
+      providers: [
+        { provide: V2SearchService, useValue: { search, pins } },
+        {
+          provide: UsageMetricsService,
+          useValue: { recordSearchRequest: jest.fn() },
+        },
+        { provide: SearchEventService, useValue: { recordV2: jest.fn() } },
+      ],
+    })
+      .overrideGuard(V2SearchEnabledGuard)
+      .useValue(pass)
+      .overrideGuard(V2UrlMirrorsGuard)
+      .useValue(pass)
+      .overrideGuard(ArcjetGuard)
+      .useValue(pass)
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.listen(0, '127.0.0.1');
+    url = await app.getUrl();
+  });
+  afterAll(() => app.close());
+  beforeEach(() => {
+    search.mockReset().mockResolvedValue(storedAnswer());
+    pins.mockReset().mockResolvedValue({ pins: [] });
+  });
+
+  const call = async (
+    method: 'GET' | 'POST',
+    path: string,
+    qs: string,
+  ): Promise<{ status: number; body: any }> => {
+    const res = await fetch(`${url}/search${path}?${qs}`, {
+      method,
+      headers: { ...HEADERS, 'content-type': 'application/json' },
+      ...(method === 'POST' && { body: '{}' }),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+
+  const ROUTES = [
+    ['GET /search', 'GET', ''],
+    ['GET /search/pins', 'GET', '/pins'],
+    ['POST /search', 'POST', ''],
+  ] as const;
+
+  describe.each(ROUTES)('%s', (_name, method, path) => {
+    it('limt=5 is a 400 that names limt', async () => {
+      const { status, body } = await call(method, path, `${BASE}&limt=5`);
+      expect(status).toBe(400);
+      expect(body.errors[0]).toMatchObject({
+        parameter: 'limt',
+        code: 'unknown_parameter',
+      });
+    });
+
+    it('empty text and need-list slots are a 200 (a fixed-URL chatbot sends empty slots)', async () => {
+      const { status } = await call(
+        method,
+        path,
+        `${BASE}&query=&needs=&not_needed=&passed_needs=`,
+      );
+      expect(status).toBe(200);
+    });
+
+    it('passed_needs gives the service not_needed and one old_parameter notice', async () => {
+      const { status, body } = await call(
+        method,
+        path,
+        `${BASE}&passed_needs=N-FOD-01`,
+      );
+      expect(status).toBe(200);
+      const [{ query }] = (path ? pins : search).mock.calls[0];
+      expect(query.not_needed).toEqual(['N-FOD-01']);
+      expect(query).not.toHaveProperty('passed_needs');
+      if (!path) {
+        expect(body.notices).toEqual([
+          expect.objectContaining({
+            code: 'old_parameter',
+            parameter: 'passed_needs',
+            replaced_by: ['not_needed'],
+          }),
+        ]);
+      }
+    });
+  });
+
+  it('the new forms give no old_parameter notice', async () => {
+    const { body } = await call(
+      'GET',
+      '',
+      `${BASE}&not_needed=N-FOD-01&crisis=no`,
+    );
+    expect(body.notices).toBeUndefined();
+  });
+
+  it('crisis=declined and area_match are accepted with one notice each', async () => {
+    const { status, body } = await call(
+      'GET',
+      '',
+      `${BASE}&crisis=declined&area_match=any`,
+    );
+    expect(status).toBe(200);
+    expect(search.mock.calls[0][0].query.crisis).toBe('no');
+    expect(search.mock.calls[0][0].query).not.toHaveProperty('area_match');
+    expect(body.notices.map((n: any) => n.parameter)).toEqual([
+      'crisis',
+      'area_match',
+    ]);
+  });
+
+  it('old and new name with different values is a 400 that names both', async () => {
+    const { status, body } = await call(
+      'GET',
+      '',
+      `${BASE}&passed_needs=N-FOD-01&not_needed=N-HOU-01`,
+    );
+    expect(status).toBe(400);
+    expect(body.message.toString()).toContain('not_needed');
+    expect(body.message.toString()).toContain('passed_needs');
+  });
+
+  it('the old and the new form give one cache key, and the notice is not in the cached answer', async () => {
+    const keyOf = () => {
+      const { query } = search.mock.calls[search.mock.calls.length - 1][0];
+      return answerCacheKey({
+        headers: HEADERS as HeadersDto,
+        query,
+        cutoffWindow: false,
+        crisisPool: CRISIS_POOL,
+      });
+    };
+    const stored = storedAnswer();
+    search.mockResolvedValue(stored);
+    const old = await call(
+      'GET',
+      '',
+      `${BASE}&query=rent&passed_needs=N-FOD-01&crisis=declined`,
+    );
+    const oldKey = keyOf();
+    const fresh = await call(
+      'GET',
+      '',
+      `${BASE}&query=rent&not_needed=N-FOD-01&crisis=no`,
+    );
+    expect(keyOf()).toBe(oldKey);
+    expect(old.body.notices).toHaveLength(2);
+    expect(fresh.body.notices).toBeUndefined();
+    expect(stored).not.toHaveProperty('notices');
+    expect(JSON.stringify(stored)).not.toContain('old_parameter');
+  });
+});

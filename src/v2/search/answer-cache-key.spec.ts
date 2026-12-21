@@ -63,7 +63,7 @@ describe('answerCacheKey', () => {
     ['coords', { coords: [-120.7, 47.8] }],
     ['distance', { distance: 11 }],
     ['needs', { needs: ['N-HOU-03'] }],
-    ['passed_needs', { passed_needs: ['N-HOU-02'] }],
+    ['not_needed', { not_needed: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
     ['clarify', { clarify: 'never' }],
     ['group_by', { group_by: 'location' }],

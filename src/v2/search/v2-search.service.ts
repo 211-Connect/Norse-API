@@ -904,7 +904,6 @@ export class V2SearchService {
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
-      passed_needs,
       not_needed,
       unanswered,
       crisis,
@@ -1202,7 +1201,6 @@ export class V2SearchService {
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const {
         needs,
-        passed_needs,
         not_needed,
         unanswered,
         crisis,

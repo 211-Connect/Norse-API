@@ -34,12 +34,7 @@ export const V2_URGENCY_CODES = [
   'U-4',
   'U-X',
 ] as const;
-export const V2_CRISIS_VALUES = [
-  'yes',
-  'no',
-  'unanswered',
-  'declined',
-] as const;
+export const V2_CRISIS_VALUES = ['yes', 'no', 'unanswered'] as const;
 
 export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
@@ -123,7 +118,7 @@ class IsSelectableNeedCodeConstraint implements ValidatorConstraintInterface {
 
 const MARK_LISTS = ['needs', 'not_needed', 'unanswered'] as const;
 
-/** A need code carries one mark. The old `passed_needs` counts as `not_needed`. */
+/** A need code carries one mark. */
 @ValidatorConstraint({ name: 'needsHaveOneMark', async: false })
 class NeedsHaveOneMarkConstraint implements ValidatorConstraintInterface {
   private overlap(object: unknown): string | undefined {
@@ -134,10 +129,7 @@ class NeedsHaveOneMarkConstraint implements ValidatorConstraintInterface {
     };
     const lists = MARK_LISTS.map((name) => ({
       name,
-      codes: new Set([
-        ...codes(name),
-        ...(name === 'not_needed' ? codes('passed_needs') : []),
-      ]),
+      codes: new Set(codes(name)),
     }));
     for (let i = 0; i < lists.length; i++) {
       for (let j = i + 1; j < lists.length; j++) {
@@ -280,18 +272,6 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   unanswered?: string[];
 
   @ApiPropertyOptional({
-    type: [String],
-    deprecated: true,
-    description:
-      'Old name of `not_needed`. Read for one release; the two lists merge.',
-  })
-  @IsOptional()
-  @Transform(({ value }) => toCodeList(value))
-  @IsArray()
-  @Validate(IsSelectableNeedCodeConstraint)
-  passed_needs?: string[];
-
-  @ApiPropertyOptional({
     enum: V2_URGENCY_CODES,
     description:
       'Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.',
@@ -303,7 +283,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_CRISIS_VALUES,
     description:
-      '`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.',
+      '`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.',
   })
   @IsOptional()
   @IsIn(V2_CRISIS_VALUES)

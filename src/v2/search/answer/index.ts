@@ -5,6 +5,7 @@ import {
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
+import { OldRequestName } from '../old-request-names';
 import { noticesOf } from './notices';
 import { toResult } from './results';
 
@@ -25,7 +26,7 @@ const totalOf = (answer: V2SearchResponseDto): number => {
  */
 export function toSwitchDayAnswer(
   answer: InternalAnswer,
-  options: { debug: boolean },
+  options: { debug: boolean; oldNames?: OldRequestName[] },
 ): V2SearchAnswerDto {
   const {
     search: _search,
@@ -39,7 +40,7 @@ export function toSwitchDayAnswer(
   void _partial;
   const { rules_version: _clarificationRules, ...questions } = clarification;
   void _clarificationRules;
-  const notices = noticesOf(answer);
+  const notices = noticesOf(answer, options.oldNames);
   const out: V2SearchAnswerDto = {
     ...rest,
     total_items: totalOf(answer),

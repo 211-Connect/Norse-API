@@ -79,6 +79,21 @@ export class V2ResultDto {
 export class V2AnswerNoticeDto {
   @ApiProperty({ example: 'partial_results' }) code: string;
   @ApiProperty() text: string;
+  @ApiPropertyOptional({
+    description: '`old_parameter` only: the request name that was sent.',
+  })
+  parameter?: string;
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      '`old_parameter` only: the new name or names. Empty when the old name is simply ignored.',
+  })
+  replaced_by?: string[];
+  @ApiPropertyOptional({
+    description:
+      '`old_parameter` only: the last day the old name works. Absent while no date is set.',
+  })
+  until?: string;
 }
 
 export class V2DebugHitDto {
@@ -134,7 +149,7 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2AnswerNoticeDto],
     description:
-      'Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. Absent when there is nothing to say.',
+      'Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.',
   })
   notices?: V2AnswerNoticeDto[];
 

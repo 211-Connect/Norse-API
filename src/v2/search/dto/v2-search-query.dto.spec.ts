@@ -19,7 +19,7 @@ describe('V2SearchQueryDto', () => {
     expect(errors).toEqual([]);
     expect(dto.clarify).toBe('auto');
     expect(dto.needs).toBeUndefined();
-    expect(dto.passed_needs).toBeUndefined();
+    expect(dto.not_needed).toBeUndefined();
     expect(dto.urgency).toBeUndefined();
     expect(dto.page).toBe(1);
     expect(dto.limit).toBe(25);
@@ -75,7 +75,7 @@ describe('V2SearchQueryDto', () => {
 
   it('rejects an unknown need code', () => {
     expect(parse({ needs: 'N-HOU,N-NOPE' }).props).toContain('needs');
-    expect(parse({ passed_needs: ['N-NOPE'] }).props).toContain('passed_needs');
+    expect(parse({ not_needed: ['N-NOPE'] }).props).toContain('not_needed');
   });
 
   it('names each unknown need code in the reason (Lucas 2026-11-12, answer 7)', () => {
@@ -86,8 +86,8 @@ describe('V2SearchQueryDto', () => {
     expect(reason).not.toContain('N-X');
   });
 
-  it('names an unknown passed_needs code in the reason', () => {
-    const r = parse({ passed_needs: ['N-NOPE'] });
+  it('names an unknown not_needed code in the reason', () => {
+    const r = parse({ not_needed: ['N-NOPE'] });
     expect(JSON.stringify(r.errors[0].constraints)).toContain(
       'unknown need code(s): N-NOPE',
     );
@@ -102,14 +102,14 @@ describe('V2SearchQueryDto', () => {
     expect(parse({ needs: 'N-HOU,N-X' }).props).toContain('needs');
   });
 
-  it('rejects N-X in passed_needs and names it (ADR 0039 Decision 57)', () => {
-    const r = parse({ passed_needs: 'N-HOU,N-X' });
-    expect(r.props).toContain('passed_needs');
+  it('rejects N-X in not_needed and names it (ADR 0039 Decision 57)', () => {
+    const r = parse({ not_needed: 'N-HOU,N-X' });
+    expect(r.props).toContain('not_needed');
     expect(JSON.stringify(r.errors[0].constraints)).toContain('N-X');
   });
 
-  it('accepts crisis yes, no, unanswered and the old declined; rejects other values', () => {
-    for (const crisis of ['yes', 'no', 'unanswered', 'declined']) {
+  it('accepts crisis yes, no, unanswered ; rejects other values', () => {
+    for (const crisis of ['yes', 'no', 'unanswered']) {
       const ok = parse({ crisis });
       expect(ok.errors).toEqual([]);
       expect(ok.dto.crisis).toBe(crisis);
@@ -141,14 +141,6 @@ describe('V2SearchQueryDto', () => {
         { not_needed: 'N-HOU', unanswered: 'N-HOU' },
         'N-HOU is in not_needed and unanswered',
       ],
-      [
-        { needs: 'N-FOD-01', passed_needs: 'N-FOD-01' },
-        'N-FOD-01 is in needs and not_needed',
-      ],
-      [
-        { passed_needs: 'N-HOU', unanswered: 'N-HOU' },
-        'N-HOU is in not_needed and unanswered',
-      ],
     ];
     for (const [raw, message] of cases) {
       const r = parse({ query: 'x', ...raw });
@@ -163,11 +155,6 @@ describe('V2SearchQueryDto', () => {
     expect(JSON.stringify(r.errors.map((e) => e.constraints))).toContain(
       'N-FOD is in needs and not_needed',
     );
-  });
-
-  it('the old passed_needs and the new not_needed together merge without a 400', () => {
-    const r = parse({ passed_needs: 'N-HOU', not_needed: 'N-FOD-01,N-HOU' });
-    expect(r.errors).toEqual([]);
   });
 
   it('different codes in different mark lists are fine', () => {
@@ -198,9 +185,9 @@ describe('V2SearchQueryDto', () => {
     const repeated = parse({ needs: ['N-HOU', 'N-FOD-01'] }).dto.needs;
     expect(comma).toEqual(['N-HOU', 'N-FOD-01']);
     expect(repeated).toEqual(comma);
-    const mixed = parse({ passed_needs: ['N-HOU,N-FOD-01', 'N-MON'] });
+    const mixed = parse({ not_needed: ['N-HOU,N-FOD-01', 'N-MON'] });
     expect(mixed.errors).toEqual([]);
-    expect(mixed.dto.passed_needs).toEqual(['N-HOU', 'N-FOD-01', 'N-MON']);
+    expect(mixed.dto.not_needed).toEqual(['N-HOU', 'N-FOD-01', 'N-MON']);
   });
 
   it('drops empty segments and duplicates', () => {

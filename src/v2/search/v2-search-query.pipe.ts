@@ -8,10 +8,10 @@ import {
   ApiErrorItem,
   ParameterBadRequestException,
 } from '../../common/errors/api-error';
+import { translateOldNames } from './old-request-names';
 
 export const V2_LIST_QUERY_PARAMS: readonly string[] = [
   'needs',
-  'passed_needs',
   'taxonomy',
   'region',
 ];
@@ -86,6 +86,9 @@ export class V2SearchQueryPipe implements PipeTransform {
   });
 
   transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
-    return this.validation.transform(withoutUrlOnlyParams(value), metadata);
+    return this.validation.transform(
+      translateOldNames(withoutUrlOnlyParams(value)),
+      metadata,
+    );
   }
 }

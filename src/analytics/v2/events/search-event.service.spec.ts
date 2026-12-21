@@ -319,8 +319,7 @@ describe('SearchEventService', () => {
           acceptLanguage: 'en',
           query: {
             ...V2_QUERY,
-            not_needed: ['N-FOD'],
-            passed_needs: ['N-MON-01'],
+            not_needed: ['N-FOD', 'N-MON-01'],
             crisis: 'yes',
           },
           response,
@@ -337,7 +336,6 @@ describe('SearchEventService', () => {
     it.each([
       [{ crisis: 'yes', urgency: 'U-2' }, 'U-0'],
       [{ crisis: 'no', urgency: 'U-2' }, 'U-2'],
-      [{ crisis: 'declined', urgency: 'U-2' }, 'U-2'],
       [{ crisis: 'unanswered' }, null],
     ] as const)('crisis %j records urgency %s', async (answer, urgency) => {
       const event = await logged((req) =>
@@ -358,7 +356,7 @@ describe('SearchEventService', () => {
           query: {
             ...V2_QUERY,
             needs: ['N-HOU-05'],
-            passed_needs: ['N-MON-01'],
+            not_needed: ['N-MON-01'],
             urgency: 'U-1',
           },
           response,

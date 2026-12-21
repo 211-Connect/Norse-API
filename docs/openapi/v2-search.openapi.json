@@ -32,7 +32,7 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "description": "Ignored. Still accepted: the answer carries an `old_parameter` notice.",
             "deprecated": true,
             "schema": {
               "enum": [
@@ -242,19 +242,6 @@
             }
           },
           {
-            "name": "passed_needs",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
             "name": "urgency",
             "required": false,
             "in": "query",
@@ -275,13 +262,12 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
                 "no",
-                "unanswered",
-                "declined"
+                "unanswered"
               ],
               "type": "string"
             }
@@ -429,6 +415,14 @@
             }
           },
           {
+            "name": "passed_needs",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -520,7 +514,7 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "description": "Ignored. Still accepted: the answer carries an `old_parameter` notice.",
             "deprecated": true,
             "schema": {
               "enum": [
@@ -730,19 +724,6 @@
             }
           },
           {
-            "name": "passed_needs",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
             "name": "urgency",
             "required": false,
             "in": "query",
@@ -763,13 +744,12 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
                 "no",
-                "unanswered",
-                "declined"
+                "unanswered"
               ],
               "type": "string"
             }
@@ -890,6 +870,14 @@
               "example": "N-HOU",
               "type": "string"
             }
+          },
+          {
+            "name": "passed_needs",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
           },
           {
             "name": "locale",
@@ -1001,7 +989,7 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "description": "Ignored. Still accepted: the answer carries an `old_parameter` notice.",
             "deprecated": true,
             "schema": {
               "enum": [
@@ -1211,19 +1199,6 @@
             }
           },
           {
-            "name": "passed_needs",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
             "name": "urgency",
             "required": false,
             "in": "query",
@@ -1244,13 +1219,12 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
                 "no",
-                "unanswered",
-                "declined"
+                "unanswered"
               ],
               "type": "string"
             }
@@ -1371,6 +1345,14 @@
               "example": "N-HOU",
               "type": "string"
             }
+          },
+          {
+            "name": "passed_needs",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
           },
           {
             "name": "locale",
@@ -2267,6 +2249,21 @@
           },
           "text": {
             "type": "string"
+          },
+          "parameter": {
+            "type": "string",
+            "description": "`old_parameter` only: the request name that was sent."
+          },
+          "replaced_by": {
+            "description": "`old_parameter` only: the new name or names. Empty when the old name is simply ignored.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "until": {
+            "type": "string",
+            "description": "`old_parameter` only: the last day the old name works. Absent while no date is set."
           }
         },
         "required": [
@@ -2460,7 +2457,7 @@
             "$ref": "#/components/schemas/V2AnswerClarificationDto"
           },
           "notices": {
-            "description": "Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. Absent when there is nothing to say.",
+            "description": "Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2AnswerNoticeDto"

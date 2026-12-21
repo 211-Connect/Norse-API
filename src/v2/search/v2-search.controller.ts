@@ -38,6 +38,7 @@ import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
+import { ApiOldRequestNames, oldNamesSent } from './old-request-names';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
 import { V2ErrorDto, V2SearchResponseDto } from './dto/v2-search-response.dto';
@@ -129,6 +130,7 @@ export class V2SearchController {
     description:
       'Required. Exactly one supported language code, for example `en` or `es`; a region tag (`en-US`) or a weighted list is a 400. v2 reads it from the URL only; the accept-language header is not read.',
   })
+  @ApiOldRequestNames()
   @ApiSearchNavigationHeaders()
   async getResources(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
@@ -151,7 +153,10 @@ export class V2SearchController {
       response,
       startedAt,
     });
-    return toSwitchDayAnswer(response, { debug: debug === 'true' });
+    return toSwitchDayAnswer(response, {
+      debug: debug === 'true',
+      oldNames: oldNamesSent(req.query),
+    });
   }
 
   @Get('pins')
@@ -186,9 +191,10 @@ export class V2SearchController {
     description:
       'Required. Exactly one supported language code, for example `en` or `es`; a region tag (`en-US`) or a weighted list is a 400. v2 reads it from the URL only; the accept-language header is not read.',
   })
+  @ApiOldRequestNames()
   getPins(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
-    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
   ): Promise<SearchPinsResponseDto> {
     return this.v2SearchService.pins({ headers, query });
@@ -234,9 +240,10 @@ export class V2SearchController {
       },
     },
   })
+  @ApiOldRequestNames()
   async getResourcesPost(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
-    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
     @Body(new ValidationPipe({ transform: true, whitelist: true }))
     body: SearchResourcesBodyDto,
@@ -258,7 +265,10 @@ export class V2SearchController {
         body,
       }),
     );
-    return toSwitchDayAnswer(response, { debug: debug === 'true' });
+    return toSwitchDayAnswer(response, {
+      debug: debug === 'true',
+      oldNames: oldNamesSent(req.query),
+    });
   }
 
   // Same usage counter as v1's SearchController.trackSearch: once per request.

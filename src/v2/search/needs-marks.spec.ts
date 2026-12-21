@@ -1,23 +1,13 @@
 import { marksOf } from './needs-marks';
 
 describe('marksOf', () => {
-  it('merges the old passed_needs into not_needed once', () => {
-    expect(
-      marksOf({
-        passed_needs: ['N-HOU', 'N-FOD'],
-        not_needed: ['N-FOD', 'N-MON'],
-      }).notNeeded,
-    ).toEqual(['N-FOD', 'N-MON', 'N-HOU']);
-  });
-
   it('reads unanswered and needs as sent', () => {
     const m = marksOf({ needs: ['N-HOU'], unanswered: ['N-FOD'] });
     expect(m.needs).toEqual(['N-HOU']);
     expect(m.unanswered).toEqual(['N-FOD']);
   });
 
-  it('maps the old crisis=declined to no', () => {
-    expect(marksOf({ crisis: 'declined' }).crisis).toBe('no');
+  it('reads crisis as sent', () => {
     expect(marksOf({ crisis: 'no' }).crisis).toBe('no');
     expect(marksOf({ crisis: 'unanswered' }).crisis).toBe('unanswered');
     expect(marksOf({}).crisis).toBeUndefined();
