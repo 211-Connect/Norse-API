@@ -102,6 +102,38 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
       expect(status).toBe(200);
     });
 
+    it.each([
+      'coords',
+      'limit',
+      'relevance_cutoff',
+      'query',
+      'needs',
+      'not_needed',
+      'unanswered',
+      'urgency',
+      'crisis',
+      'clarify',
+      'town',
+      'autocorrect',
+      'group_by',
+      'followers_per_service',
+      'include_pins',
+      'debug',
+      'tabs',
+      'need_tab',
+    ])(
+      '%s sent empty is a 200 and equals the answer without it',
+      async (name) => {
+        const sent = path ? pins : search;
+        await call(method, path, BASE);
+        const [[absent]] = sent.mock.calls.slice(-1);
+        const { status } = await call(method, path, `${BASE}&${name}=`);
+        expect(status).toBe(200);
+        const [[empty]] = sent.mock.calls.slice(-1);
+        expect(empty.query).toEqual(absent.query);
+      },
+    );
+
     it('passed_needs gives the service not_needed and one old_parameter notice', async () => {
       const { status, body } = await call(
         method,

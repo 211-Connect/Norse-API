@@ -31,6 +31,15 @@ const withoutUrlOnlyParams = (query: unknown): unknown =>
       )
     : query;
 
+const withoutEmptyValues = (query: unknown): unknown =>
+  typeof query === 'object' && query !== null
+    ? Object.fromEntries(
+        Object.entries(query).filter(
+          ([, value]) => !(typeof value === 'string' && value.trim() === ''),
+        ),
+      )
+    : query;
+
 export function repeatedSingleValueErrors(
   query: unknown,
   listParams: readonly string[] = V2_LIST_QUERY_PARAMS,
@@ -87,7 +96,7 @@ export class V2SearchQueryPipe implements PipeTransform {
 
   transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
     return this.validation.transform(
-      translateOldNames(withoutUrlOnlyParams(value)),
+      translateOldNames(withoutEmptyValues(withoutUrlOnlyParams(value))),
       metadata,
     );
   }
