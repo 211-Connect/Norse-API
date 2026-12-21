@@ -17,6 +17,7 @@ import {
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 
+import { afterResponse } from '../../../common/http/after-response';
 import { NotTenantScoped } from '../../../auth/gateway/gateway-principal';
 import { AnalyticsIngestService } from './analytics-ingest.service';
 import { IngestEventsDto } from './dto/ingest-events.dto';
@@ -56,6 +57,8 @@ export class AnalyticsIngestController {
       req.tenantId,
       req.analyticsContext?.consumerId ?? null,
       body.events,
+      // Resolving `place` (geocoding) never holds the 202.
+      (task) => afterResponse(req, task),
     );
   }
 }
