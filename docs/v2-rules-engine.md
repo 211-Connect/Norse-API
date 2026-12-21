@@ -98,6 +98,7 @@ A question is `{id, type, placement, stem, options, multi_select, allow_other, n
 
 In an `area:*` question an option with `secondary: true` belongs behind "Show more". An option is secondary when its model score is below 0.12 and it is not in the top 2. When no option reaches 0.12, only the options after the fourth are secondary. While a danger signal is on, no option is secondary. A client that ignores the flag shows the list as before.
 
+- The response has no question `id`. `kind` and `about` name a question: `emergency`, `urgency_ask`, `urgency_confirm`, `start`, `spread`, `no_match` (`about` null); `area` (`about` = the Tier 1 code); `broaden` (`about` = the Tier 1 code of the guessed area, or null for the list of every area). The internal `id` stays in the engine and in the trace.
 - `importance`, `priority`, `value`, `uncertainty`, `reason`, `step` and option `score` are not sent. The trace attribute `v2.questions` holds `id|importance|reason|value|uncertainty`, comma-separated.
 - `hotlines` are on the danger question only; with U-1 to U-4 that question is gone. Pages with no search response keep the client's default line.
 - `none_of_these` is a flag. The Norse UI draws no button for it.

@@ -138,6 +138,8 @@ const bandEmergencyQuestion = (
 ): Question =>
   question({
     id: 'emergency',
+    kind: 'emergency',
+    about: null,
     type: 'emergency',
     importance: band === 'popup' ? 'critical' : 'high',
     reason: 'emergency_band',
@@ -156,6 +158,8 @@ const bandEmergencyQuestion = (
 export const callerU0EmergencyQuestion = (tenant: TenantContext): Question =>
   question({
     id: 'emergency',
+    kind: 'emergency',
+    about: null,
     type: 'emergency',
     importance: 'critical',
     reason: 'emergency_band',
@@ -180,11 +184,15 @@ const urgencyFlags = {
 /** A candidate question; the scoring loop in buildCandidates sets value, priority and uncertainty. */
 const question = ({
   id,
+  kind,
+  about,
   type,
   importance,
   ...rest
 }: Omit<Question, 'value' | 'priority' | 'uncertainty'>): Question => ({
   id,
+  kind,
+  about,
   type,
   importance,
   value: 0,
@@ -221,6 +229,8 @@ export function noMatchQuestion(
   if (picks.every((c) => skipped.has(c))) return null;
   const q = question({
     id: 'no_match',
+    kind: 'no_match',
+    about: null,
     type: 'find_need',
     importance: 'high',
     reason: 'weak_match',
@@ -252,6 +262,8 @@ function urgencyQuestion(
   const ask = mode === 'ask';
   return question({
     id: ask ? 'urgency_ask' : 'urgency_confirm',
+    kind: ask ? 'urgency_ask' : 'urgency_confirm',
+    about: null,
     type: 'confirm_urgency',
     importance: ask ? 'high' : 'medium',
     guess_used: !ask,
@@ -343,6 +355,8 @@ export function buildCandidates(
       if (options.length < MIN_OPTIONS) return null;
       return question({
         id: `area:${t1}`,
+        kind: 'area',
+        about: t1,
         type: 'find_need',
         importance,
         reason,
@@ -385,6 +399,8 @@ export function buildCandidates(
         out.push(
           question({
             id: 'spread',
+            kind: 'spread',
+            about: null,
             type: 'find_need',
             importance: 'high',
             reason: 'several_areas',
@@ -415,6 +431,8 @@ export function buildCandidates(
         out.push(
           question({
             id: 'start',
+            kind: 'start',
+            about: null,
             type: 'find_need',
             importance: 'high',
             reason: 'no_need',
@@ -499,6 +517,8 @@ function broadenQuestions(
     out.push(
       question({
         id: `broaden:${g.kinds[0]}`,
+        kind: 'broaden',
+        about: tier1Of(g.kinds[0]),
         type: 'find_need',
         importance: 'low',
         guess_used: true,
@@ -534,6 +554,8 @@ function broadenQuestions(
       out.push(
         question({
           id: `broaden:${areas[0].code}`,
+          kind: 'broaden',
+          about: null,
           type: 'find_need',
           importance: 'low',
           guess_used: true,

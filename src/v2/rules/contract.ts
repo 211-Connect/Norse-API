@@ -2,6 +2,7 @@ import type {
   Clarification,
   Hotline,
   Question,
+  QuestionKind,
   QuestionOption,
   QuestionType,
 } from './types';
@@ -17,12 +18,23 @@ import type {
  */
 export const CONTRACT_TYPES = ['emergency', 'urgency', 'need'] as const;
 export const PLACEMENTS = ['popup', 'before_results', 'with_results'] as const;
+export const QUESTION_KINDS = [
+  'emergency',
+  'urgency_ask',
+  'urgency_confirm',
+  'start',
+  'spread',
+  'no_match',
+  'area',
+  'broaden',
+] as const satisfies readonly QuestionKind[];
 export type ContractType = (typeof CONTRACT_TYPES)[number];
 export type Placement = (typeof PLACEMENTS)[number];
 
 export type ContractOption = Omit<QuestionOption, 'score'>;
 export interface ContractQuestion {
-  id: string;
+  kind: QuestionKind;
+  about: string | null;
   type: ContractType;
   placement: Placement;
   stem: string;
@@ -79,7 +91,8 @@ const toContractQuestion = (
   q: Question,
   crisisSignal: boolean,
 ): ContractQuestion => ({
-  id: q.id,
+  kind: q.kind,
+  about: q.about,
   type: TYPE_OF[q.type],
   placement: placementOf(q, crisisSignal),
   stem: q.stem,

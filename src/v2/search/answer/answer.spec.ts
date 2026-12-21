@@ -89,10 +89,9 @@ const textFields = [
 
 describe('toSwitchDayAnswer', () => {
   it('maps crisis_more to the flat result shape', () => {
-    const out = toSwitchDayAnswer(
-      internal({ crisis_more: [hit(9)] }),
-      { debug: false },
-    );
+    const out = toSwitchDayAnswer(internal({ crisis_more: [hit(9)] }), {
+      debug: false,
+    });
     expect(out.crisis_more).toHaveLength(1);
     expect(out.crisis_more?.[0]).toMatchObject({
       id: 'id-9',
@@ -302,6 +301,45 @@ describe('contract: the answer matches the OpenAPI document', () => {
   ajv.addSchema({ $id: 'doc', ...(withoutBareNullable(doc) as object) });
   const validate = ajv.compile({
     $ref: 'doc#/components/schemas/V2SearchAnswerDto',
+  });
+
+  const askedQuestion = {
+    kind: 'area',
+    about: 'N-FOD',
+    type: 'need',
+    placement: 'before_results',
+    stem: 'Which kind of food help?',
+    options: [
+      {
+        label: 'Food Pantry',
+        parameter: 'needs',
+        value: 'N-FOD-02',
+        results_count: 3,
+      },
+    ],
+    multi_select: true,
+    allow_other: true,
+    none_of_these: true,
+  };
+  const withQuestion = (question: object) =>
+    internal({ clarification: { rules_version: 'r1', questions: [question] } });
+
+  it('an answer with a question is valid: kind and about, no id', () => {
+    const out = toSwitchDayAnswer(withQuestion(askedQuestion), {
+      debug: false,
+    });
+    expect(out.clarification.questions[0]).not.toHaveProperty('id');
+    expect(validate(out)).toBe(true);
+  });
+
+  it.each(['kind', 'about'])('a question without %s is not valid', (field) => {
+    const { [field]: _gone, ...rest } = askedQuestion as Record<
+      string,
+      unknown
+    >;
+    void _gone;
+    const out = toSwitchDayAnswer(withQuestion(rest), { debug: false });
+    expect(validate(out)).toBe(false);
   });
 
   it.each([
