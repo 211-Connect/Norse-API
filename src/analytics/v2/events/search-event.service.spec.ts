@@ -43,6 +43,7 @@ const NORSE_CONTEXT: AnalyticsRequestContext = {
   referrerHost: 'www.google.com',
   botVerdict: 'allow',
   userCoords: [-122.33, 47.61],
+  entry: null,
   searchId: null,
   rank: null,
   parentRequestId: '01934d8e-0000-7000-8000-000000000001',

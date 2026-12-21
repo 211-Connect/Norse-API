@@ -13,6 +13,7 @@ export const FIXTURES: Record<string, Record<string, unknown>> = {
     consumerId: 'norse-web',
     surface: 'website',
     serviceAtLocationId: 'sal-8821',
+    entry: 'search_card',
     outcome: 'found',
   },
   'search.norse-cache': {

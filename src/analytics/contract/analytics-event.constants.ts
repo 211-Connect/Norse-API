@@ -54,6 +54,17 @@ export type RefinementType = (typeof REFINEMENT_TYPES)[number];
 export const RESOURCE_FETCH_OUTCOMES = ['found', 'not_found', 'error'] as const;
 export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];
 
+/**
+ * How the visitor reached a listing on a Norse page (x-entry): a search results
+ * card, a topic card on the home page, or a deep link. Closed.
+ */
+export const RESOURCE_ENTRIES = [
+  'search_card',
+  'topic_card',
+  'deep_link',
+] as const;
+export type ResourceEntry = (typeof RESOURCE_ENTRIES)[number];
+
 /** Ids that are not UUIDs: sessionId, consumerId, serviceAtLocationId, result ids. */
 export const ID_MAX_LENGTH = 128;
 export const NEED_CODE_MAX_LENGTH = 64;

@@ -11,7 +11,9 @@ import {
 } from 'class-validator';
 import {
   ID_MAX_LENGTH,
+  RESOURCE_ENTRIES,
   RESOURCE_FETCH_OUTCOMES,
+  ResourceEntry,
   ResourceFetchOutcome,
 } from '../analytics-event.constants';
 import { AnalyticsEventPayloadDto } from './analytics-event-payload.dto';
@@ -60,6 +62,16 @@ export class ResourceFetchEventDto extends AnalyticsEventPayloadDto {
   @IsString()
   @Length(1, ID_MAX_LENGTH)
   serviceAtLocationId: string;
+
+  @ApiPropertyOptional({
+    enum: RESOURCE_ENTRIES,
+    nullable: true,
+    description:
+      'How the visitor reached the listing on a Norse page (x-entry): search_card, topic_card or deep_link; null for calls with no Norse page behind them (surface api).',
+  })
+  @IsOptional()
+  @IsIn(RESOURCE_ENTRIES)
+  entry?: ResourceEntry | null;
 
   @ApiProperty({
     enum: RESOURCE_FETCH_OUTCOMES,
