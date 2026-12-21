@@ -74,6 +74,7 @@ export class ResourceFetchEventService {
       searchId,
       rank: searchId ? (context?.rank ?? null) : null,
       serviceAtLocationId,
+      entry: context?.entry ?? null,
       outcome,
     };
   }

@@ -234,9 +234,13 @@ describe('analytics event contract (class-validator)', () => {
       expect(isValid(API, { ...v2(), surface: 'api' })).toBe(true);
     });
 
-    it('a refinementType or botVerdict outside its list', () => {
+    it('a refinementType, botVerdict or entry outside its list', () => {
       expect(isValid(API, { ...v2(), refinementType: 'sort' })).toBe(false);
       expect(isValid(API, { ...v2(), botVerdict: 'maybe' })).toBe(false);
+      expect(isValid(FETCH, { ...fetch(), entry: 'search' })).toBe(false);
+      for (const entry of ['search_card', 'topic_card', 'deep_link', null]) {
+        expect(isValid(FETCH, { ...fetch(), entry })).toBe(true);
+      }
     });
 
     it('a malformed zip, county FIPS or state', () => {

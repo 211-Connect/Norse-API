@@ -19,6 +19,7 @@ const NORSE_HEADERS: Record<string, string> = {
   'x-referrer-host': 'www.google.com',
   'x-bot-verdict': 'allow',
   'x-user-coords': '-120.5059,46.6021',
+  'x-entry': 'topic_card',
   'x-search-id': SEARCH_ID,
   'x-rank': '3',
   'x-parent-request-id': PARENT_ID,
@@ -55,6 +56,7 @@ describe('readAnalyticsContext', () => {
       referrerHost: 'www.google.com',
       botVerdict: 'allow',
       userCoords: [-120.51, 46.6],
+      entry: 'topic_card',
       searchId: SEARCH_ID,
       rank: 3,
       parentRequestId: PARENT_ID,
@@ -77,6 +79,7 @@ describe('readAnalyticsContext', () => {
       referrerHost: null,
       botVerdict: null,
       userCoords: null,
+      entry: null,
     });
   });
 
@@ -136,6 +139,7 @@ describe('readAnalyticsContext', () => {
       referrerHost: null,
       botVerdict: null,
       userCoords: null,
+      entry: null,
       searchId: null,
       rank: null,
       parentRequestId: null,
@@ -173,6 +177,8 @@ describe('readAnalyticsContext', () => {
       ['x-rank', '3abc'],
       ['x-rank', '2147483648'],
       ['x-refinement-type', 'sort'],
+      ['x-entry', 'search'],
+      ['x-entry', 'Search_Card'],
     ];
     it.each(cases)('%s: %s', (name, value) => {
       const { context, invalid } = read({
@@ -187,6 +193,16 @@ describe('readAnalyticsContext', () => {
         expect(values).not.toContain(value);
       }
     });
+  });
+
+  it('reads every entry point', () => {
+    for (const entry of ['search_card', 'topic_card', 'deep_link']) {
+      const { context } = read({
+        'x-connect211-consumer': 'norse-web',
+        'x-entry': entry,
+      });
+      expect(context.entry).toBe(entry);
+    }
   });
 
   it('decodes utm_source the way Norse encodes it', () => {

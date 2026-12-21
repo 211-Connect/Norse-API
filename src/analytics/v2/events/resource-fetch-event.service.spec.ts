@@ -24,6 +24,7 @@ const NORSE_CONTEXT: AnalyticsRequestContext = {
   referrerHost: null,
   botVerdict: 'allow',
   userCoords: null,
+  entry: 'search_card',
   searchId: SEARCH_ID,
   rank: 3,
   parentRequestId: null,
@@ -39,6 +40,7 @@ const PARTNER_CONTEXT: AnalyticsRequestContext = {
   sessionId: null,
   websiteId: null,
   botVerdict: null,
+  entry: null,
 };
 
 /** A request whose response has not been sent yet; `finish()` sends it. */
@@ -122,6 +124,7 @@ describe('ResourceFetchEventService', () => {
       searchId: SEARCH_ID,
       rank: 3,
       serviceAtLocationId: SAL_ID,
+      entry: 'search_card',
       outcome: 'found',
     });
   });
@@ -129,12 +132,28 @@ describe('ResourceFetchEventService', () => {
   it('a deep link has no searchId and no rank', async () => {
     const event = await logged({
       ...NORSE_CONTEXT,
+      entry: 'deep_link',
       searchId: null,
       rank: null,
     });
 
     expect(warn).not.toHaveBeenCalled();
-    expect(event).toMatchObject({ searchId: null, rank: null });
+    expect(event).toMatchObject({
+      entry: 'deep_link',
+      searchId: null,
+      rank: null,
+    });
+  });
+
+  it('a topic card keeps its search and rank', async () => {
+    const event = await logged({ ...NORSE_CONTEXT, entry: 'topic_card' });
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(event).toMatchObject({
+      entry: 'topic_card',
+      searchId: SEARCH_ID,
+      rank: 3,
+    });
   });
 
   it('drops a rank sent without a searchId', async () => {
@@ -158,6 +177,7 @@ describe('ResourceFetchEventService', () => {
       surface: 'api',
       consumerId: 'partner-app',
       sessionId: null,
+      entry: null,
       searchId: SEARCH_ID,
       rank: 3,
     });
@@ -171,6 +191,7 @@ describe('ResourceFetchEventService', () => {
       surface: 'api',
       consumerId: null,
       sessionId: null,
+      entry: null,
       searchId: null,
       rank: null,
     });
