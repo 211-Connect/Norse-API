@@ -10,6 +10,7 @@ import {
   cacheHitSearchEvent as cacheHit,
   INGEST_TEST_TENANT as TENANT,
 } from '../../../common/testing/analytics-events';
+import { SearchPlaceService } from '../events/search-place.service';
 import { AnalyticsIngestService } from './analytics-ingest.service';
 
 /** Events logged by logAnalyticsEvent, parsed back. */
@@ -41,12 +42,30 @@ describe('AnalyticsIngestService', () => {
   let queue: { enqueue: jest.Mock };
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
+  let place: jest.Mock;
+  /** Work the service deferred to after the response. */
+  let deferred: Promise<void>[];
+
+  /** ingest(), then the work it deferred. */
+  const ingest = async (
+    tenantId: string,
+    consumerId: string | null,
+    events: Record<string, unknown>[],
+  ) => {
+    service.ingest(tenantId, consumerId, events, (task) => {
+      deferred.push(task());
+    });
+    await Promise.all(deferred);
+  };
 
   beforeEach(async () => {
     queue = { enqueue: jest.fn() };
+    deferred = [];
+    place = jest.fn().mockResolvedValue(null);
     const moduleRef = await Test.createTestingModule({
       providers: [
         AnalyticsIngestService,
+        { provide: SearchPlaceService, useValue: { place } },
         { provide: AnalyticsEventQueue, useFactory: () => queue },
       ],
     }).compile();
@@ -57,9 +76,9 @@ describe('AnalyticsIngestService', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('logs every event of a valid batch, with ts and consumerId set by the server', () => {
+  it('logs every event of a valid batch, with ts and consumerId set by the server', async () => {
     const before = Date.now();
-    service.ingest(TENANT, 'norse-web', [
+    await ingest(TENANT, 'norse-web', [
       cacheHit({ ts: '2020-01-01T00:00:00.000Z', consumerId: 'spoofed' }),
       cacheHit({ eventId: '01a2ee42-cddc-7dde-a1dd-0ba00ab4946c' }),
     ]);
@@ -74,8 +93,180 @@ describe('AnalyticsIngestService', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('compares the tenant case-insensitively and logs the x-tenant-id value', () => {
-    service.ingest(TENANT.toUpperCase(), 'norse-web', [cacheHit()]);
+  it('records nothing before the response: the work is deferred', () => {
+    const later: (() => Promise<void>)[] = [];
+    service.ingest(TENANT, 'norse-web', [cacheHit()], (task) => {
+      later.push(task);
+    });
+    expect(later).toHaveLength(1);
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('stores the place, never the raw coordinates, region or distance', async () => {
+    place.mockResolvedValue({
+      mode: 'radius',
+      distance: 10,
+      cell: '46.60,-120.51',
+      zip: '98901',
+      city: 'Yakima',
+      county: 'Yakima County',
+      state: 'WA',
+    });
+    await ingest(TENANT, 'norse-web', [cacheHit()]);
+
+    expect(place).toHaveBeenCalledWith({
+      coords: [-120.5059, 46.6021],
+      region: undefined,
+      distance: 10,
+    });
+    const [event] = queued(queue);
+    expect(event.place).toEqual(expect.objectContaining({ zip: '98901' }));
+    expect(event).not.toHaveProperty('coordinates');
+    expect(event).not.toHaveProperty('region');
+    expect(event).not.toHaveProperty('distance');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('stores the search fields as Norse sent them, with only place added', async () => {
+    await ingest(TENANT, 'norse-web', [cacheHit()]);
+
+    const { coordinates, region, distance, ...sent } = cacheHit();
+    void coordinates;
+    void region;
+    void distance;
+    const [event] = queued(queue);
+    expect(event).toEqual({
+      ...sent,
+      tenantId: TENANT,
+      ts: expect.any(String),
+      consumerId: 'norse-web',
+      place: null,
+    });
+  });
+
+  it('stores a cache hit of a v2 search with its v2 fields', async () => {
+    const v2 = {
+      apiVersion: 'v2',
+      engine: 'v2',
+      modelVersion: 'm-2026.11',
+      rulesVersion: 'r-14',
+      limitedLocale: false,
+      request: { needs: [], passedNeeds: [], urgency: null },
+      needs: [
+        {
+          code: 'N-FOD-01',
+          state: 'use',
+          source: 'inferred',
+          confidence: 0.99,
+        },
+        {
+          code: 'N-MON-01',
+          state: 'ask',
+          source: 'inferred',
+          confidence: 0.41,
+        },
+      ],
+      urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
+      questions: ['confirm_urgency', 'find_need'],
+      weakMatch: false,
+    };
+    await ingest(TENANT, 'norse-web', [cacheHit(v2)]);
+
+    const [event] = queued(queue);
+    expect(event).toEqual(expect.objectContaining(v2));
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('records a batch in one task after the response, in order', async () => {
+    const later: (() => Promise<void>)[] = [];
+    const ids = Array.from(
+      { length: 12 },
+      (_, i) =>
+        `01a2ee42-cddc-7dde-a1dd-0ba00ab49${String(i).padStart(3, '0')}`,
+    );
+    service.ingest(
+      TENANT,
+      'norse-web',
+      ids.map((eventId) => cacheHit({ eventId })),
+      (task) => {
+        later.push(task);
+      },
+    );
+    expect(later).toHaveLength(1);
+    await later[0]();
+    expect(queued(queue).map((event) => event.eventId)).toEqual(ids);
+  });
+
+  it('keeps recording the rest of a batch when one event fails', async () => {
+    queue.enqueue.mockImplementationOnce(() => {
+      throw new Error('queue down');
+    });
+    await ingest(TENANT, 'norse-web', [
+      cacheHit(),
+      cacheHit({ eventId: '01a2ee42-cddc-7dde-a1dd-0ba00ab4946c' }),
+    ]);
+    expect(queue.enqueue).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a left-out distance as 0, as GET /search does', async () => {
+    await ingest(TENANT, 'norse-web', [
+      cacheHit({
+        coordinates: undefined,
+        region: 'region-1',
+        distance: undefined,
+      }),
+    ]);
+    expect(place).toHaveBeenCalledWith({
+      coords: undefined,
+      region: 'region-1',
+      distance: 0,
+    });
+  });
+
+  it('never throws after the response: a failure is only logged', async () => {
+    queue.enqueue.mockImplementation(() => {
+      throw new Error('queue down');
+    });
+    await expect(
+      ingest(TENANT, 'norse-web', [cacheHit()]),
+    ).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('cache-hit search event failed'),
+    );
+  });
+
+  it.each([
+    ['coordinates that are not a pair', { coordinates: [1] }],
+    ['a non-finite distance', { distance: 'far' }],
+    ['an unknown apiVersion', { apiVersion: 'v9' }],
+    [
+      'a resolved place (Norse-API resolves it)',
+      { place: { mode: 'region', distance: 0 } },
+    ],
+    ['no locale', { locale: undefined }],
+    ['no results', { results: undefined }],
+    ['a need that breaks NeedStateDto', { needs: [{ code: 1 }] }],
+    [
+      'an unknown field in a need',
+      {
+        needs: [
+          { code: 'N-FOD-01', state: 'use', source: 'inferred', extra: 1 },
+        ],
+      },
+    ],
+    [
+      'an urgency that breaks UrgencyStateDto',
+      { urgency: { value: 'U-9', source: 'inferred', state: 'ask' } },
+    ],
+  ])('rejects %s with 400', (_name, overrides) => {
+    expect(() =>
+      service.ingest(TENANT, 'norse-web', [cacheHit(overrides)]),
+    ).toThrow(BadRequestException);
+  });
+
+  it('compares the tenant case-insensitively and logs the x-tenant-id value', async () => {
+    await ingest(TENANT.toUpperCase(), 'norse-web', [cacheHit()]);
     const events = loggedEvents(debug);
     expect(events).toHaveLength(1);
     expect(events[0].tenantId).toBe(TENANT.toUpperCase());
@@ -109,13 +300,13 @@ describe('AnalyticsIngestService', () => {
     const messages = messagesOf(() =>
       service.ingest(TENANT, 'norse-web', [
         cacheHit(),
-        cacheHit({ query: 'food' }),
+        cacheHit({ requestId: '01a2ee42-cddc-7dde-a1dd-0ba00ab4946b' }),
         cacheHit({ page: '1' }),
       ]),
     );
     expect(messages).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(/^events\[1\]\.query: /),
+        expect.stringMatching(/^events\[1\]\.requestId: /),
         expect.stringMatching(/^events\[2\]\.page: /),
       ]),
     );

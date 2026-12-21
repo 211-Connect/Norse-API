@@ -65,7 +65,11 @@ describe('analytics event contract (class-validator)', () => {
   });
 
   it('accepts nullable fields as null or left out', () => {
-    for (const name of ['search.website-v1', 'resource_fetch.website']) {
+    for (const name of [
+      'search.website-v1',
+      'search.norse-cache',
+      'resource_fetch.website',
+    ]) {
       const payload = fixture(name);
       for (const [field, value] of Object.entries(payload)) {
         if (value === null) delete payload[field];
@@ -176,10 +180,40 @@ describe('analytics event contract (class-validator)', () => {
       ]);
     });
 
-    it('copied query, results or locale on a cache-hit search', () => {
-      expect(isValid(CACHE, { ...cache(), query: 'food' })).toBe(false);
-      expect(isValid(CACHE, { ...cache(), results: ['sal-1'] })).toBe(false);
-      expect(isValid(CACHE, { ...cache(), locale: 'en' })).toBe(false);
+    it('fields about a Norse-API call on a cache-hit search', () => {
+      expect(
+        isValid(CACHE, {
+          ...cache(),
+          requestId: '01a2ee42-cddc-7dde-a1dd-0ba00ab4946b',
+        }),
+      ).toBe(false);
+      expect(isValid(CACHE, { ...cache(), latencyMs: 12 })).toBe(false);
+      expect(
+        isValid(CACHE, { ...cache(), cacheHits: { classify: true } }),
+      ).toBe(false);
+    });
+
+    it.each([
+      'apiVersion',
+      'locale',
+      'questions',
+      'resultCount',
+      'results',
+      'needs',
+    ])(
+      'a cache-hit search without %s (the search_from_cache CHECK needs it)',
+      (field) => {
+        const payload = cache();
+        delete payload[field];
+        expect(isValid(CACHE, payload)).toBe(false);
+      },
+    );
+
+    it('raw place input on a stored cache-hit search', () => {
+      expect(isValid(CACHE, { ...cache(), coordinates: [-120.5, 46.6] })).toBe(
+        false,
+      );
+      expect(isValid(CACHE, { ...cache(), region: 'region-1' })).toBe(false);
     });
 
     it('a cache-hit search without resultsFromSearchId', () => {
