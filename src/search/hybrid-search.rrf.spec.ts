@@ -1479,6 +1479,41 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(JSON.stringify(built.request.query)).toContain('"sune_needs"');
     });
 
+    it('P8. an all-needs tab keeps only services with a label-weight tag in every area', async () => {
+      enabled = 'true';
+      await build();
+      overrides = {
+        need: [
+          {
+            id: 'food-only',
+            source: {
+              sune_need_weights: { 'N-FOD-01': 0.95, 'N-HOU-02': 0.5 },
+            },
+          },
+          {
+            id: 'both',
+            source: {
+              sune_need_weights: { 'N-FOD-01': 0.95, 'N-HOU-02': 0.9 },
+            },
+          },
+        ],
+      };
+      const built = await service.buildPinsRequest({
+        headers,
+        query: { ...baseQuery },
+        rankingVersion: 'v2',
+        needScores: [
+          { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
+          { code: 'N-HOU-02', tier: 'tier2', score: 1, picked: true },
+        ],
+        memberNeeds: [['N-FOD-01'], ['N-HOU-02']],
+        memberStrong: true,
+      } as any);
+      const sent = JSON.stringify(built.request.query);
+      expect(sent).toContain('"ids":{"values":["both"]}');
+      expect(sent).not.toContain('food-only');
+    });
+
     it('P5. v1 pins: no lists', async () => {
       await service.buildPinsRequest({
         headers,

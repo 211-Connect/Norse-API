@@ -279,6 +279,25 @@ export const hasLabelWeight = (
     );
   });
 
+const topNeedAreaOf = (code: string): string =>
+  code.split('-').slice(0, 2).join('-');
+
+/** True when each need area of a tab holds a tag at label weight, so an all-needs service serves every area, not only one. No areas: any area is enough. */
+export const hasLabelWeightInEachArea = (
+  source: NeedTagSource,
+  terms: NeedScore[],
+  areas: string[][],
+): boolean =>
+  areas.length === 0
+    ? hasLabelWeight(source, terms)
+    : areas.every((codes) => {
+        const area = new Set(codes.map(topNeedAreaOf));
+        return hasLabelWeight(
+          source,
+          terms.filter((term) => area.has(topNeedAreaOf(term.code))),
+        );
+      });
+
 const PICK_WEIGHT = 4;
 const termWeight = (term: NeedScore): number =>
   term.picked ? PICK_WEIGHT : term.score;
@@ -2240,7 +2259,11 @@ export class HybridSearchService {
           strictDistance: nearestStrict,
           fusionPlanFor: options.fusionPlanFor,
           crisisRequested: crisisPins !== undefined && crisisPins.count > 0,
-          ...(options.memberStrong && { strongOut, cacheNeedList: true }),
+          ...(options.memberStrong && {
+            strongOut,
+            cacheNeedList: true,
+            strongAreas: options.memberNeeds,
+          }),
           batch: options.batch,
           narrowFilters: () => {
             const strong = strongOut.ids
@@ -2413,7 +2436,12 @@ export class HybridSearchService {
       let needList: RankedList | undefined;
       try {
         needList = await this.fetchNeedList(
-          { index, preference, cacheNeedList: true },
+          {
+            index,
+            preference,
+            cacheNeedList: true,
+            strongAreas: options.memberNeeds,
+          },
           baseFilters,
           boostTerms,
         );
@@ -3295,6 +3323,7 @@ export class HybridSearchService {
       preference: string;
       dedupe?: boolean;
       cacheNeedList?: boolean;
+      strongAreas?: string[][];
     },
     filters: QueryDslQueryContainer[],
     needs: NeedScore[],
@@ -3320,6 +3349,7 @@ export class HybridSearchService {
       preference: string;
       dedupe?: boolean;
       cacheNeedList?: boolean;
+      strongAreas?: string[][];
     },
     name: string,
     query: QueryDslQueryContainer,
@@ -3341,7 +3371,12 @@ export class HybridSearchService {
    * is a miss.
    */
   private async cachedNeedList(
-    args: { index: string; preference: string; dedupe?: boolean },
+    args: {
+      index: string;
+      preference: string;
+      dedupe?: boolean;
+      strongAreas?: string[][];
+    },
     name: string,
     query: QueryDslQueryContainer,
     needTerms: NeedScore[],
@@ -3372,7 +3407,12 @@ export class HybridSearchService {
   }
 
   private fetchRankedList(
-    args: { index: string; preference: string; dedupe?: boolean },
+    args: {
+      index: string;
+      preference: string;
+      dedupe?: boolean;
+      strongAreas?: string[][];
+    },
     name: string,
     query: QueryDslQueryContainer,
     names = false,
@@ -3415,7 +3455,13 @@ export class HybridSearchService {
             needTerms,
           );
           if (multiplier > 0) itemWeights.set(h._id, multiplier);
-          if (hasLabelWeight(h._source as NeedTagSource, needTerms)) {
+          if (
+            hasLabelWeightInEachArea(
+              h._source as NeedTagSource,
+              needTerms,
+              args.strongAreas ?? [],
+            )
+          ) {
             strong.push(h._id);
           }
           return multiplier > 0;
@@ -3511,6 +3557,7 @@ export class HybridSearchService {
     browse?: { query: QueryDslQueryContainer; sort: Sort };
     strongOut?: { ids?: string[]; failed?: true };
     cacheNeedList?: boolean;
+    strongAreas?: string[][];
     batch?: BatchSeat;
     narrowFilters?: () => QueryDslQueryContainer[] | undefined;
   }): Promise<{
