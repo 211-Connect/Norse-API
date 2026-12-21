@@ -271,12 +271,15 @@ describe('question contract v2: kind and about replace the id', () => {
     for (const x of out) expect(x).not.toHaveProperty('id');
   });
 
-  it('every question has a kind and an about (a code or null)', () => {
+  it('every question has a kind and an about that is always a string, "" when it has no subject', () => {
     for (const x of out) {
       expect(typeof x.kind).toBe('string');
-      expect(x).toHaveProperty('about');
-      expect(x.about === null || typeof x.about === 'string').toBe(true);
+      expect(typeof x.about).toBe('string');
     }
+    expect(out.filter((x) => x.about === '').map((x) => x.kind)).toContain(
+      'emergency',
+    );
+    expect(out.find((x) => x.kind === 'area').about).toBe('N-FOD');
   });
 
   it('kind and about alone tell every question apart', () => {
@@ -309,7 +312,7 @@ describe('question contract v2: kind and about from the real engine', () => {
     for (const x of all) {
       expect(x).not.toHaveProperty('id');
       expect(QUESTION_KINDS).toContain(x.kind);
-      expect(x.about === null || /^N-[A-Z]{3}$/.test(x.about)).toBe(true);
+      expect(x.about).toMatch(/^(N-[A-Z]{3})?$/);
     }
   });
 

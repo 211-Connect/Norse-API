@@ -1768,7 +1768,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
     jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
   const text = 'blorptastic zzz';
   const questionIds = (r: {
-    clarification: { questions: { kind: string; about: string | null }[] };
+    clarification: { questions: { kind: string; about: string }[] };
   }) => r.clarification.questions.map(questionKey);
 
   describe('(a) weak, no needs', () => {
@@ -2677,7 +2677,7 @@ describe('question contract v2 in the service', () => {
     });
     expect(res.clarification.questions[0]).toMatchObject({
       kind: 'emergency',
-      about: null,
+      about: '',
       type: 'emergency',
       placement: 'popup',
       stem: '¿Está en peligro en este momento?',
@@ -2721,7 +2721,7 @@ describe('question contract v2 in the service', () => {
     expect(res.clarification.questions).toEqual([
       expect.objectContaining({
         kind: 'no_match',
-        about: null,
+        about: '',
         type: 'need',
         placement: 'before_results',
         none_of_these: true,
@@ -2906,7 +2906,7 @@ describe('V2SearchService limited locales (full v2 only for en and es)', () => {
   const inLang = (lang: string) =>
     ({ ...headers, 'accept-language': lang }) as HeadersDto;
   const ids = (res: {
-    clarification: { questions: { kind: string; about: string | null }[] };
+    clarification: { questions: { kind: string; about: string }[] };
   }) => res.clarification.questions.map(questionKey);
 
   it('ko "I need food": no danger question, no needs, no need chips', async () => {

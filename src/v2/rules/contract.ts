@@ -34,7 +34,7 @@ export type Placement = (typeof PLACEMENTS)[number];
 export type ContractOption = Omit<QuestionOption, 'score'>;
 export interface ContractQuestion {
   kind: QuestionKind;
-  about: string | null;
+  about: string;
   type: ContractType;
   placement: Placement;
   stem: string;
@@ -92,7 +92,7 @@ const toContractQuestion = (
   crisisSignal: boolean,
 ): ContractQuestion => ({
   kind: q.kind,
-  about: q.about,
+  about: q.about ?? '',
   type: TYPE_OF[q.type],
   placement: placementOf(q, crisisSignal),
   stem: q.stem,
