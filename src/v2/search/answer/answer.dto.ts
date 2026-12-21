@@ -1,0 +1,147 @@
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
+import {
+  V2ClarificationDto,
+  V2SearchResponseDto,
+} from '../dto/v2-search-response.dto';
+
+export class V2ResultDto {
+  @ApiProperty() id: string;
+  @ApiProperty({ description: 'Empty string when the service has no name.' })
+  service_name: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  organization_name: string;
+  @ApiProperty({ description: 'Empty string when unknown.' }) phone: string;
+  @ApiProperty({ description: 'Empty string when unknown.' }) url: string;
+  @ApiProperty({ description: 'Empty string when unknown.' }) email: string;
+  @ApiProperty({ description: 'Empty string when unknown.' }) schedule: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  description: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  eligibility: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  application_process: string;
+  @ApiProperty({
+    description:
+      'Street, city, state and postal code on one line. Empty string when the location has no address.',
+  })
+  address: string;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: 'Latitude. null when the location has no map point.',
+  })
+  lat: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: 'Longitude. null when the location has no map point.',
+  })
+  lng: number | null;
+  @ApiPropertyOptional({
+    description:
+      "Miles from the result's map point to the searched area's outline. Only on an area search.",
+  })
+  distance_miles?: number;
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Need codes sent in `needs` that this service matches, in sent order. Only when the request sent `needs`.',
+  })
+  matched_needs?: string[];
+  @ApiPropertyOptional({
+    description:
+      'Opaque id, the same on every result of one service when `grouped_by` is `service`.',
+  })
+  group_key?: string;
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'Always true when present: another location of the service of the leader before it.',
+  })
+  folded?: true;
+  @ApiPropertyOptional({
+    description:
+      'Leaders only: locations of the group in this answer. Absent when the other locations could not be read.',
+  })
+  group_size?: number;
+  @ApiPropertyOptional({
+    description:
+      'Leaders only: locations of the group that passed the follower rules, when the cap cut some.',
+  })
+  group_total?: number;
+  @ApiPropertyOptional({
+    type: Boolean,
+    description: 'Always true when present: the result is a crisis pin.',
+  })
+  crisis_pin?: true;
+}
+
+export class V2AnswerNoticeDto {
+  @ApiProperty({ example: 'partial_results' }) code: string;
+  @ApiProperty() text: string;
+}
+
+export class V2DebugHitDto {
+  @ApiProperty() id: string;
+  @ApiProperty() index: string;
+  @ApiProperty({ type: Number, nullable: true }) score: number | null;
+  @ApiProperty({
+    type: 'array',
+    nullable: true,
+    items: { oneOf: [{ type: 'number' }, { type: 'string' }] },
+  })
+  sort: (number | string)[] | null;
+}
+
+export class V2DebugDto {
+  @ApiProperty({ description: 'Elasticsearch time in ms.' }) took: number;
+  @ApiProperty() timed_out: boolean;
+  @ApiProperty({ type: 'object', additionalProperties: true })
+  _shards: Record<string, unknown>;
+  @ApiProperty({ type: Number, nullable: true }) max_score: number | null;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
+  relevance_cutoff?: unknown;
+  @ApiProperty({ type: [V2DebugHitDto] }) hits: V2DebugHitDto[];
+}
+
+export class V2AnswerClarificationDto extends OmitType(V2ClarificationDto, [
+  'rules_version',
+] as const) {}
+
+export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
+  'search',
+  'clarification',
+  'crisis_more',
+] as const) {
+  @ApiProperty({
+    description:
+      'Services or locations the search found (see `grouped_by`). Can be larger than `results`: a page holds a part.',
+  })
+  total_items: number;
+
+  @ApiProperty({ type: [V2ResultDto] }) results: V2ResultDto[];
+
+  @ApiPropertyOptional({
+    type: [V2ResultDto],
+    description:
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `results` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+  })
+  crisis_more?: V2ResultDto[];
+
+  @ApiProperty({ type: V2AnswerClarificationDto })
+  clarification: V2AnswerClarificationDto;
+
+  @ApiPropertyOptional({
+    type: [V2AnswerNoticeDto],
+    description:
+      'Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. Absent when there is nothing to say.',
+  })
+  notices?: V2AnswerNoticeDto[];
+
+  @ApiPropertyOptional({
+    type: V2DebugDto,
+    description:
+      'Search engine internals. Only when the request sends `debug=true`.',
+  })
+  debug?: V2DebugDto;
+}

@@ -41,6 +41,8 @@ import { V2SearchQueryPipe } from './v2-search-query.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
 import { V2ErrorDto, V2SearchResponseDto } from './dto/v2-search-response.dto';
+import { toSwitchDayAnswer } from './answer';
+import { V2SearchAnswerDto } from './answer/answer.dto';
 import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
@@ -108,7 +110,7 @@ export class V2SearchController {
   })
   @ApiResponse({
     status: 200,
-    type: V2SearchResponseDto,
+    type: V2SearchAnswerDto,
     description: OK_DESCRIPTION,
     headers: SEARCH_RESPONSE_HEADERS,
   })
@@ -133,22 +135,23 @@ export class V2SearchController {
     @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
     @Req() req: Request,
-  ): Promise<V2SearchResponseDto> {
+  ): Promise<V2SearchAnswerDto> {
     setSearchIdHeader(req);
     const startedAt = Date.now();
+    const { debug, ...search } = query;
     const response = await this.trackSearch(req, () =>
       this.v2SearchService.search({
         headers,
-        query,
+        query: search as V2SearchQueryDto,
       }),
     );
     this.searchEvents.recordV2(req, {
       acceptLanguage: headers['accept-language'],
-      query,
+      query: search as V2SearchQueryDto,
       response,
       startedAt,
     });
-    return response;
+    return toSwitchDayAnswer(response, { debug: debug === 'true' });
   }
 
   @Get('pins')
@@ -204,7 +207,7 @@ export class V2SearchController {
   })
   @ApiResponse({
     status: 200,
-    type: V2SearchResponseDto,
+    type: V2SearchAnswerDto,
     description: OK_DESCRIPTION,
     headers: SEARCH_RESPONSE_HEADERS,
   })
@@ -238,7 +241,7 @@ export class V2SearchController {
     @Body(new ValidationPipe({ transform: true, whitelist: true }))
     body: SearchResourcesBodyDto,
     @Req() req: Request,
-  ): Promise<V2SearchResponseDto> {
+  ): Promise<V2SearchAnswerDto> {
     const contentType = req.headers['content-type'];
     if (!contentType || !contentType.includes('application/json')) {
       const message = 'Content-Type must be application/json';
@@ -247,13 +250,15 @@ export class V2SearchController {
       ]);
     }
     setSearchIdHeader(req);
-    return this.trackSearch(req, () =>
+    const { debug, ...search } = query;
+    const response = await this.trackSearch(req, () =>
       this.v2SearchService.search({
         headers,
-        query,
+        query: search as V2SearchQueryDto,
         body,
       }),
     );
+    return toSwitchDayAnswer(response, { debug: debug === 'true' });
   }
 
   // Same usage counter as v1's SearchController.trackSearch: once per request.

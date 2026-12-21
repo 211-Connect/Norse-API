@@ -16,6 +16,16 @@ const req = {
   headers: { 'accept-language': 'en' },
 } as unknown as Request;
 
+const answer = (total = 3) => ({
+  search: {
+    took: 1,
+    timed_out: false,
+    _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+    hits: { total, hits: [] },
+  },
+  clarification: { rules_version: 'r', questions: [] },
+});
+
 describe('V2SearchController', () => {
   it('declares a 30 minute CDN TTL (s-maxage=1800) on GET', () => {
     const ttl = Reflect.getMetadata(
@@ -37,14 +47,14 @@ describe('V2SearchController', () => {
   };
 
   it('delegates to the service and records one v2 usage metric', async () => {
-    const response = { search: { hits: { total: 3, hits: [] } } };
+    const response = answer(3);
     const search = jest.fn().mockResolvedValue(response);
     const { controller, recordSearchRequest } = build(search);
     const query = new V2SearchQueryDto();
 
-    await expect(controller.getResources(headers, query, req)).resolves.toBe(
-      response,
-    );
+    await expect(
+      controller.getResources(headers, query, req),
+    ).resolves.toMatchObject({ total_items: 3, results: [] });
     expect(search).toHaveBeenCalledWith({
       headers,
       query,
@@ -58,7 +68,7 @@ describe('V2SearchController', () => {
   });
 
   it('writes one search event with the query and the response', async () => {
-    const response = { search: { hits: { total: 1, hits: [] } } };
+    const response = answer(1);
     const { controller, recordV2 } = build(
       jest.fn().mockResolvedValue(response),
     );
@@ -88,7 +98,7 @@ describe('V2SearchController', () => {
 
   it('records zero_results for an empty hit list', async () => {
     const { controller, recordSearchRequest } = build(
-      jest.fn().mockResolvedValue({ search: { hits: { total: 0, hits: [] } } }),
+      jest.fn().mockResolvedValue(answer(0)),
     );
     await controller.getResources(headers, new V2SearchQueryDto(), req);
     expect(recordSearchRequest.mock.calls[0][2]).toBe('zero_results');
@@ -106,6 +116,53 @@ describe('V2SearchController', () => {
     expect(recordSearchRequest.mock.calls[0][2]).toBe('error');
   });
 
+  describe('debug', () => {
+    const withDebug = (value?: 'true' | 'false') =>
+      Object.assign(new V2SearchQueryDto(), value && { debug: value });
+
+    it.each([
+      ['GET', undefined, false],
+      ['GET', 'false', false],
+      ['GET', 'true', true],
+    ] as const)(
+      '%s with debug=%s gives a debug block: %s',
+      async (_m, value, shown) => {
+        const { controller } = build(jest.fn().mockResolvedValue(answer()));
+        const out = await controller.getResources(
+          headers,
+          withDebug(value),
+          req,
+        );
+        expect('debug' in out).toBe(shown);
+      },
+    );
+
+    it('POST gives the debug block only with debug=true', async () => {
+      const postReq = {
+        tenantId: 't',
+        headers: { 'content-type': 'application/json' },
+      } as unknown as Request;
+      const { controller } = build(jest.fn().mockResolvedValue(answer()));
+      const call = (value?: 'true') =>
+        controller.getResourcesPost(
+          headers,
+          withDebug(value),
+          {} as never,
+          postReq,
+        );
+      expect('debug' in (await call())).toBe(false);
+      expect('debug' in (await call('true'))).toBe(true);
+    });
+
+    it('keeps debug out of the query the service and the cache key see', async () => {
+      const search = jest.fn().mockResolvedValue(answer());
+      const { controller, recordV2 } = build(search);
+      await controller.getResources(headers, withDebug('true'), req);
+      expect(search.mock.calls[0][0].query).not.toHaveProperty('debug');
+      expect(recordV2.mock.calls[0][1].query).not.toHaveProperty('debug');
+    });
+  });
+
   describe('getResourcesPost', () => {
     const postReq = {
       tenantId: 't',
@@ -114,14 +171,14 @@ describe('V2SearchController', () => {
     const body = { geometry: { type: 'Point', coordinates: [1, 2] } };
 
     it('delegates with the body and records one v2 usage metric', async () => {
-      const response = { search: { hits: { total: 3, hits: [] } } };
+      const response = answer(3);
       const search = jest.fn().mockResolvedValue(response);
       const { controller, recordSearchRequest } = build(search);
       const query = new V2SearchQueryDto();
 
       await expect(
         controller.getResourcesPost(headers, query, body as never, postReq),
-      ).resolves.toBe(response);
+      ).resolves.toMatchObject({ total_items: 3, results: [] });
       expect(search).toHaveBeenCalledWith({
         headers,
         query,

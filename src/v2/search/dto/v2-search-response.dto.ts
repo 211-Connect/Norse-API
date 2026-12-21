@@ -719,7 +719,7 @@ export class V2NeedTabDto {
   @ApiProperty({
     type: [String],
     description:
-      'The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `search.hits.hits`.',
+      'The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `results`, where its `id` is the same value.',
   })
   ids: string[];
 
@@ -782,7 +782,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2NeedTabDto],
     description:
-      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `search.hits.hits` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `results` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
   })
   need_tabs?: V2NeedTabDto[];
   @ApiPropertyOptional({
@@ -804,7 +804,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2SearchHitDto],
     description:
-      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in the results at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
   })
   crisis_more?: V2SearchHitDto[];
 

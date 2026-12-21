@@ -368,6 +368,20 @@
             }
           },
           {
+            "name": "debug",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the answer holds a `debug` block with search engine internals (time, shards, relevance cut, per-result scores). Absent or `false`: no `debug`. It does not change the search or the cached answer.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "tabs",
             "required": false,
             "in": "query",
@@ -453,7 +467,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/V2SearchResponseDto"
+                  "$ref": "#/components/schemas/V2SearchAnswerDto"
                 }
               }
             }
@@ -842,6 +856,20 @@
             }
           },
           {
+            "name": "debug",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the answer holds a `debug` block with search engine internals (time, shards, relevance cut, per-result scores). Absent or `false`: no `debug`. It does not change the search or the cached answer.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "tabs",
             "required": false,
             "in": "query",
@@ -918,7 +946,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/V2SearchResponseDto"
+                  "$ref": "#/components/schemas/V2SearchAnswerDto"
                 }
               }
             }
@@ -1309,6 +1337,20 @@
             }
           },
           {
+            "name": "debug",
+            "required": false,
+            "in": "query",
+            "description": "With `true`, the answer holds a `debug` block with search engine internals (time, shards, relevance cut, per-result scores). Absent or `false`: no `debug`. It does not change the search or the cached answer.",
+            "schema": {
+              "default": "false",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "tabs",
             "required": false,
             "in": "query",
@@ -1530,517 +1572,6 @@
           "unlocated"
         ]
       },
-      "V2HitsTotalDto": {
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "number",
-            "example": 29127
-          },
-          "relation": {
-            "type": "string",
-            "enum": [
-              "eq",
-              "gte"
-            ]
-          }
-        },
-        "required": [
-          "value",
-          "relation"
-        ]
-      },
-      "ServiceDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "alert": {
-            "type": "string",
-            "nullable": true
-          },
-          "alert_start_date": {
-            "type": "string",
-            "nullable": true,
-            "description": "The alert's post date (the service's alert_start custom attribute), ISO YYYY-MM-DD.",
-            "example": "2026-09-08"
-          },
-          "alternate_name": {
-            "type": "string",
-            "nullable": true
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "summary": {
-            "type": "string",
-            "nullable": true
-          },
-          "eligibility": {
-            "type": "string",
-            "nullable": true
-          },
-          "application_process": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "name",
-          "alert",
-          "alert_start_date",
-          "alternate_name",
-          "description",
-          "summary",
-          "eligibility",
-          "application_process"
-        ]
-      },
-      "V2PointDto": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "Point"
-            ]
-          },
-          "coordinates": {
-            "minItems": 2,
-            "maxItems": 2,
-            "description": "Longitude, then latitude.",
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          }
-        },
-        "required": [
-          "type",
-          "coordinates"
-        ]
-      },
-      "V2PhysicalAddressDto": {
-        "type": "object",
-        "properties": {
-          "address_1": {
-            "type": "string",
-            "nullable": true
-          },
-          "address_2": {
-            "type": "string",
-            "nullable": true
-          },
-          "city": {
-            "type": "string",
-            "nullable": true
-          },
-          "state": {
-            "type": "string",
-            "nullable": true
-          },
-          "country": {
-            "type": "string",
-            "nullable": true
-          },
-          "postal_code": {
-            "type": "string",
-            "nullable": true
-          },
-          "type": {
-            "type": "string",
-            "example": "physical"
-          }
-        },
-        "required": [
-          "address_1",
-          "address_2",
-          "city",
-          "state",
-          "country",
-          "postal_code"
-        ]
-      },
-      "V2LocationDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "alternate_name": {
-            "type": "string",
-            "nullable": true
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "summary": {
-            "type": "string",
-            "nullable": true
-          },
-          "point": {
-            "nullable": true,
-            "description": "GeoJSON point.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2PointDto"
-              }
-            ]
-          },
-          "physical_address": {
-            "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2PhysicalAddressDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "name",
-          "alternate_name",
-          "description",
-          "summary",
-          "point",
-          "physical_address"
-        ]
-      },
-      "OrganizationDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "nullable": true
-          },
-          "name": {
-            "type": "string"
-          },
-          "alternate_name": {
-            "type": "string",
-            "nullable": true
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "summary": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "alternate_name",
-          "description",
-          "summary"
-        ]
-      },
-      "V2TaxonomyDto": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "old_codes": {
-            "description": "Earlier AIRS/211 codes.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "use_references": {
-            "description": "Other names for the term.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "see_also_references": {
-            "type": "array",
-            "description": "Related terms: a code and a name each.",
-            "items": {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "required": [
-          "code",
-          "name",
-          "description",
-          "old_codes"
-        ]
-      },
-      "V2SearchSourceDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "service_at_location_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "service_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "service_area_id": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "tenant_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "summary": {
-            "type": "string",
-            "nullable": true
-          },
-          "phone": {
-            "type": "string",
-            "nullable": true
-          },
-          "url": {
-            "type": "string",
-            "nullable": true
-          },
-          "email": {
-            "type": "string",
-            "nullable": true
-          },
-          "schedule": {
-            "type": "string",
-            "nullable": true
-          },
-          "service": {
-            "$ref": "#/components/schemas/ServiceDto"
-          },
-          "location": {
-            "$ref": "#/components/schemas/V2LocationDto"
-          },
-          "organization": {
-            "$ref": "#/components/schemas/OrganizationDto"
-          },
-          "taxonomies": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/V2TaxonomyDto"
-            }
-          },
-          "facets": {
-            "type": "object",
-            "additionalProperties": true,
-            "description": "Per-document facet values. Often empty."
-          },
-          "taxonomy_names": {
-            "type": "object",
-            "additionalProperties": true,
-            "description": "Taxonomy code to display names, per language. Often empty."
-          },
-          "attribute_values": {
-            "type": "object",
-            "additionalProperties": true,
-            "description": "Tenant attribute values. Often empty."
-          },
-          "minimum_age": {
-            "type": "number",
-            "nullable": true
-          },
-          "maximum_age": {
-            "type": "number",
-            "nullable": true
-          },
-          "priority": {
-            "type": "number"
-          },
-          "pinned": {
-            "type": "boolean"
-          },
-          "attribution": {
-            "type": "string",
-            "description": "Source of the listing, for example a 211 name."
-          }
-        },
-        "required": [
-          "id",
-          "service_at_location_id",
-          "service_id",
-          "service_area_id",
-          "tenant_id",
-          "name",
-          "description",
-          "summary",
-          "phone",
-          "url",
-          "email",
-          "schedule",
-          "service",
-          "location",
-          "organization",
-          "taxonomies",
-          "facets",
-          "taxonomy_names",
-          "attribute_values",
-          "minimum_age",
-          "maximum_age",
-          "priority",
-          "pinned",
-          "attribution"
-        ]
-      },
-      "V2SearchHitDto": {
-        "type": "object",
-        "properties": {
-          "_index": {
-            "type": "string",
-            "example": "hybrid_search_resources_en_v1"
-          },
-          "_id": {
-            "type": "string"
-          },
-          "_score": {
-            "type": "number",
-            "nullable": true,
-            "description": "Relevance score. null on a text search (the hybrid ranking sorts on a script). A number on a browse (no text)."
-          },
-          "_source": {
-            "$ref": "#/components/schemas/V2SearchSourceDto"
-          },
-          "sort": {
-            "type": "array",
-            "items": {
-              "oneOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "string"
-                }
-              ]
-            },
-            "description": "Sort values. Present on a browse (no text): a number, then the result id."
-          },
-          "matched_needs": {
-            "description": "Need codes sent in `needs` that this service matches, in sent order. Present only when the request sent `needs`.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "also_at_count": {
-            "type": "number",
-            "deprecated": true,
-            "description": "Equal to `group_size` - 1. Use `group_size`. When the other locations could not be read, it counts the copies seen in the ranking and no followers come back."
-          },
-          "group_key": {
-            "type": "string",
-            "description": "Opaque id, the same on every hit of one service in a folded response. Present when `grouped_by` is `service`. Never holds names. One group can hold hits with different `service_id`s: copies with the same service name, organization and summary fold together. Do not group by `service_id` and expect the same groups."
-          },
-          "folded": {
-            "type": "boolean",
-            "description": "Followers only: always true when present: another location of the service of the leader hit before it. Absent on a leader."
-          },
-          "crisis_pin": {
-            "type": "boolean",
-            "description": "Always true when present: the hit is one of the crisis pins, pinned to the top because the search shows the crisis popup or the caller sent urgency U-0. Absent on every other hit and on every search without crisis pins."
-          },
-          "distance_miles": {
-            "type": "number",
-            "description": "Miles from the hit's map point to the searched area's outline (0 inside it), one decimal. Present only on an area search (`region`) and only when the hit has a map point."
-          },
-          "group_size": {
-            "type": "number",
-            "description": "Leaders only: locations of the group in this response (the leader and its followers). Absent when the other locations could not be read (the answer is then marked partial); absent never means 1."
-          },
-          "group_total": {
-            "type": "number",
-            "description": "Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules, the leader included. Larger than `group_size`. So the service is also offered at `group_total - 1` other locations; with `followers_per_service=0` none of them is in the response. It is not every location of the service: with `coords` and no `distance`, only locations within 50 miles of `coords` (and locations with no map point) count, and every request filter applies. Absent with `group_size` present: every location that passed is in the response, and `group_size` counts them (with `followers_per_service=0`, `group_size` 1 means no other location passed). Absent with the answer marked partial: the other locations could not be read, which never means none."
-          }
-        },
-        "required": [
-          "_index",
-          "_id",
-          "_score",
-          "_source"
-        ]
-      },
-      "V2SearchHitsDto": {
-        "type": "object",
-        "properties": {
-          "total": {
-            "$ref": "#/components/schemas/V2HitsTotalDto"
-          },
-          "max_score": {
-            "type": "number",
-            "nullable": true,
-            "description": "null on a text search; the top score on a browse."
-          },
-          "hits": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/V2SearchHitDto"
-            }
-          }
-        },
-        "required": [
-          "total",
-          "max_score",
-          "hits"
-        ]
-      },
-      "V2SearchBodyDto": {
-        "type": "object",
-        "properties": {
-          "took": {
-            "type": "number",
-            "description": "Elasticsearch time in ms."
-          },
-          "timed_out": {
-            "type": "boolean"
-          },
-          "_shards": {
-            "type": "object",
-            "additionalProperties": true,
-            "description": "Elasticsearch shard counts."
-          },
-          "hits": {
-            "$ref": "#/components/schemas/V2SearchHitsDto"
-          }
-        },
-        "required": [
-          "took",
-          "timed_out",
-          "_shards",
-          "hits"
-        ]
-      },
       "V2FacetNameDto": {
         "type": "object",
         "properties": {
@@ -2163,7 +1694,7 @@
             }
           },
           "ids": {
-            "description": "The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `search.hits.hits`.",
+            "description": "The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `results`, where its `id` is the same value.",
             "type": "array",
             "items": {
               "type": "string"
@@ -2315,6 +1846,232 @@
           "query",
           "needs",
           "urgency"
+        ]
+      },
+      "V2RegionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "place:5367000"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "place",
+              "county",
+              "zip"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "example": "Spokane"
+          },
+          "state": {
+            "type": "string",
+            "example": "WA",
+            "description": "Postal code of the state."
+          },
+          "centroid": {
+            "description": "A representative point. The search does not use it as `coords`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LatLngDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name",
+          "state"
+        ]
+      },
+      "V2LocationUsedDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "query",
+              "request",
+              "none"
+            ],
+            "description": "`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither."
+          },
+          "region": {
+            "description": "The Region applied. Only with source `query`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2RegionDto"
+              }
+            ]
+          },
+          "matched_text": {
+            "type": "string",
+            "description": "The words of the query that named the place."
+          },
+          "town_lookup_failed": {
+            "type": "number",
+            "enum": [
+              true
+            ],
+            "description": "Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran."
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "V2LocationOptionDto": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "$ref": "#/components/schemas/V2RegionDto"
+          },
+          "matched_text": {
+            "type": "string",
+            "description": "The words of the query that named it."
+          }
+        },
+        "required": [
+          "region",
+          "matched_text"
+        ]
+      },
+      "V2LocationNoteDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "offer"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "weak_match",
+              "several_places"
+            ],
+            "description": "`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2LocationOptionDto"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "reason",
+          "options"
+        ]
+      },
+      "V2ResultDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Empty string when the service has no name."
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "url": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "email": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "schedule": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "description": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "eligibility": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "application_process": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "address": {
+            "type": "string",
+            "description": "Street, city, state and postal code on one line. Empty string when the location has no address."
+          },
+          "lat": {
+            "type": "number",
+            "nullable": true,
+            "description": "Latitude. null when the location has no map point."
+          },
+          "lng": {
+            "type": "number",
+            "nullable": true,
+            "description": "Longitude. null when the location has no map point."
+          },
+          "distance_miles": {
+            "type": "number",
+            "description": "Miles from the result's map point to the searched area's outline. Only on an area search."
+          },
+          "matched_needs": {
+            "description": "Need codes sent in `needs` that this service matches, in sent order. Only when the request sent `needs`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Opaque id, the same on every result of one service when `grouped_by` is `service`."
+          },
+          "folded": {
+            "type": "boolean",
+            "description": "Always true when present: another location of the service of the leader before it."
+          },
+          "group_size": {
+            "type": "number",
+            "description": "Leaders only: locations of the group in this answer. Absent when the other locations could not be read."
+          },
+          "group_total": {
+            "type": "number",
+            "description": "Leaders only: locations of the group that passed the follower rules, when the cap cut some."
+          },
+          "crisis_pin": {
+            "type": "boolean",
+            "description": "Always true when present: the result is a crisis pin."
+          }
+        },
+        "required": [
+          "id",
+          "service_name",
+          "organization_name",
+          "phone",
+          "url",
+          "email",
+          "schedule",
+          "description",
+          "eligibility",
+          "application_process",
+          "address",
+          "lat",
+          "lng"
         ]
       },
       "V2QuestionOptionDto": {
@@ -2470,12 +2227,9 @@
           "text"
         ]
       },
-      "V2ClarificationDto": {
+      "V2AnswerClarificationDto": {
         "type": "object",
         "properties": {
-          "rules_version": {
-            "type": "string"
-          },
           "questions": {
             "description": "Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
             "type": "array",
@@ -2501,133 +2255,98 @@
           }
         },
         "required": [
-          "rules_version",
           "questions"
         ]
       },
-      "V2RegionDto": {
+      "V2AnswerNoticeDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "partial_results"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "text"
+        ]
+      },
+      "V2DebugHitDto": {
         "type": "object",
         "properties": {
           "id": {
-            "type": "string",
-            "example": "place:5367000"
+            "type": "string"
           },
-          "type": {
-            "type": "string",
-            "enum": [
-              "place",
-              "county",
-              "zip"
-            ]
+          "index": {
+            "type": "string"
           },
-          "name": {
-            "type": "string",
-            "example": "Spokane"
-          },
-          "state": {
-            "type": "string",
-            "example": "WA",
-            "description": "Postal code of the state."
-          },
-          "centroid": {
-            "description": "A representative point. The search does not use it as `coords`.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/LatLngDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "type",
-          "name",
-          "state"
-        ]
-      },
-      "V2LocationUsedDto": {
-        "type": "object",
-        "properties": {
-          "source": {
-            "type": "string",
-            "enum": [
-              "query",
-              "request",
-              "none"
-            ],
-            "description": "`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither."
-          },
-          "region": {
-            "description": "The Region applied. Only with source `query`.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2RegionDto"
-              }
-            ]
-          },
-          "matched_text": {
-            "type": "string",
-            "description": "The words of the query that named the place."
-          },
-          "town_lookup_failed": {
+          "score": {
             "type": "number",
-            "enum": [
-              true
-            ],
-            "description": "Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran."
-          }
-        },
-        "required": [
-          "source"
-        ]
-      },
-      "V2LocationOptionDto": {
-        "type": "object",
-        "properties": {
-          "region": {
-            "$ref": "#/components/schemas/V2RegionDto"
+            "nullable": true
           },
-          "matched_text": {
-            "type": "string",
-            "description": "The words of the query that named it."
-          }
-        },
-        "required": [
-          "region",
-          "matched_text"
-        ]
-      },
-      "V2LocationNoteDto": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "offer"
-            ]
-          },
-          "reason": {
-            "type": "string",
-            "enum": [
-              "weak_match",
-              "several_places"
-            ],
-            "description": "`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed."
-          },
-          "options": {
+          "sort": {
             "type": "array",
+            "nullable": true,
             "items": {
-              "$ref": "#/components/schemas/V2LocationOptionDto"
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
             }
           }
         },
         "required": [
-          "type",
-          "reason",
-          "options"
+          "id",
+          "index",
+          "score",
+          "sort"
         ]
       },
-      "V2SearchResponseDto": {
+      "V2DebugDto": {
+        "type": "object",
+        "properties": {
+          "took": {
+            "type": "number",
+            "description": "Elasticsearch time in ms."
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "_shards": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "max_score": {
+            "type": "number",
+            "nullable": true
+          },
+          "relevance_cutoff": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2DebugHitDto"
+            }
+          }
+        },
+        "required": [
+          "took",
+          "timed_out",
+          "_shards",
+          "max_score",
+          "hits"
+        ]
+      },
+      "V2SearchAnswerDto": {
         "type": "object",
         "properties": {
           "relevance_cutoff": {
@@ -2640,9 +2359,6 @@
           },
           "resolved_location": {
             "$ref": "#/components/schemas/ResolvedLocationDto"
-          },
-          "search": {
-            "$ref": "#/components/schemas/V2SearchBodyDto"
           },
           "facets": {
             "description": "Empty unless the tenant defines facets.",
@@ -2683,7 +2399,7 @@
             }
           },
           "need_tabs": {
-            "description": "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `search.hits.hits` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+            "description": "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `results` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2NeedTabDto"
@@ -2699,9 +2415,6 @@
           "intent": {
             "$ref": "#/components/schemas/V2IntentDto"
           },
-          "clarification": {
-            "$ref": "#/components/schemas/V2ClarificationDto"
-          },
           "model_version": {
             "type": "string",
             "nullable": true,
@@ -2709,13 +2422,6 @@
           },
           "rules_version": {
             "type": "string"
-          },
-          "crisis_more": {
-            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/V2SearchHitDto"
-            }
           },
           "location_used": {
             "description": "Where the search was placed.",
@@ -2732,17 +2438,53 @@
                 "$ref": "#/components/schemas/V2LocationNoteDto"
               }
             ]
+          },
+          "total_items": {
+            "type": "number",
+            "description": "Services or locations the search found (see `grouped_by`). Can be larger than `results`: a page holds a part."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2ResultDto"
+            }
+          },
+          "crisis_more": {
+            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned and also appear in `results` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2ResultDto"
+            }
+          },
+          "clarification": {
+            "$ref": "#/components/schemas/V2AnswerClarificationDto"
+          },
+          "notices": {
+            "description": "Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. Absent when there is nothing to say.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2AnswerNoticeDto"
+            }
+          },
+          "debug": {
+            "description": "Search engine internals. Only when the request sends `debug=true`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2DebugDto"
+              }
+            ]
           }
         },
         "required": [
-          "search",
           "facets",
           "grouped_by",
           "weak_match",
           "intent",
-          "clarification",
           "model_version",
-          "rules_version"
+          "rules_version",
+          "total_items",
+          "results",
+          "clarification"
         ]
       },
       "V2ErrorItemDto": {
