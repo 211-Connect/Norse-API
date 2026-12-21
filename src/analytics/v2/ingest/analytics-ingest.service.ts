@@ -10,21 +10,14 @@ import {
   contractClassFor,
 } from '../../contract/contract-class';
 import { SearchFromCacheEventDto } from '../../contract/dto/search-event.dto';
-import {
-  contractErrors,
-  logAnalyticsEvent,
-} from '../events/analytics-event-log';
+import { contractErrors } from '../../contract/contract-errors';
+import { logAnalyticsEvent } from '../events/analytics-event-log';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 
 /** Events Norse may send. The others are produced by Norse-API itself. */
 const ACCEPTED_CLASSES: readonly AnalyticsEventClass[] = [
   SearchFromCacheEventDto,
 ];
-
-interface CheckedEvent {
-  cls: AnalyticsEventClass;
-  payload: Record<string, unknown>;
-}
 
 /**
  * Checks a batch of events from Norse (POST /analytics/v2/events) and records
@@ -56,7 +49,7 @@ export class AnalyticsIngestService {
     // A tenantId that passed the check above takes the header's value, as in
     // the events Norse-API makes itself; a missing or non-string one fails the contract.
     const ts = new Date().toISOString();
-    const checked: CheckedEvent[] = [];
+    const checked: Record<string, unknown>[] = [];
     const errors: string[] = [];
     events.forEach((event, i) => {
       const payload = {
@@ -77,14 +70,15 @@ export class AnalyticsIngestService {
         errors.push(...own.map((error) => `events[${i}].${error}`));
         return;
       }
-      checked.push({ cls, payload });
+      checked.push(payload);
     });
     if (errors.length > 0) {
       throw new BadRequestException(errors);
     }
 
-    for (const { cls, payload } of checked) {
-      logAnalyticsEvent(this.logger, cls, payload);
+    // Already checked above, all or nothing.
+    for (const payload of checked) {
+      logAnalyticsEvent(this.logger, payload);
       this.queue.enqueue(payload);
     }
   }

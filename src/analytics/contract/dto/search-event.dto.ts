@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   Equals,
   IsArray,
   IsBoolean,
@@ -12,10 +13,12 @@ import {
   Length,
   Max,
   Min,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import {
+  NEEDS_MAX,
   BOT_VERDICTS,
   BotVerdict,
   HOST_MAX_LENGTH,
@@ -28,6 +31,7 @@ import {
   SearchApiVersion,
   UTM_SOURCE_MAX_LENGTH,
 } from '../analytics-event.constants';
+import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { AnalyticsEventPayloadDto } from './analytics-event-payload.dto';
 import {
   CacheHitsDto,
@@ -207,11 +211,13 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    maxLength: MAX_QUERY_LENGTH,
     description:
-      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept.',
+      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept. At most MAX_QUERY_LENGTH, as the search request itself.',
   })
   @IsOptional()
   @IsString()
+  @MaxLength(MAX_QUERY_LENGTH)
   query?: string | null;
 
   @ApiProperty({
@@ -249,6 +255,7 @@ export class SearchFromApiEventDto extends SearchEventDto {
     description: 'Needs v2 returned (use and ask only), in order; empty on v1.',
   })
   @IsArray()
+  @ArrayMaxSize(NEEDS_MAX)
   @ValidateNested({ each: true })
   @Type(() => NeedStateDto)
   needs: NeedStateDto[];

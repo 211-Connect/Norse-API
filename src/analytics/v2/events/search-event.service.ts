@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { SearchFromApiEventDto } from '../../contract/dto/search-event.dto';
 import { isFullV2Locale } from '../../../v2/rules/localize';
 import { afterResponse } from '../../../common/http/after-response';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
@@ -95,7 +94,7 @@ export class SearchEventService {
             userCoords ? this.places.userPlace(userCoords) : null,
           ]);
           const event = build({ ...base, place, userPlace });
-          logAnalyticsEvent(this.logger, SearchFromApiEventDto, event);
+          logAnalyticsEvent(this.logger, event);
           this.queue.enqueue(event);
         } catch (error) {
           this.failed(error);

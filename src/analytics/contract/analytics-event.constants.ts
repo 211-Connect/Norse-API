@@ -1,6 +1,6 @@
 /** Allowed values and limits of the analytics event contract. */
 
-/** Event names. Closed: an unknown name is rejected (dead-lettered by the writer). */
+/** Event names. Closed: an unknown name breaks the contract. */
 export const ANALYTICS_EVENT_NAMES = ['search', 'resource_fetch'] as const;
 export type AnalyticsEventName = (typeof ANALYTICS_EVENT_NAMES)[number];
 
@@ -57,6 +57,12 @@ export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];
 /** Ids that are not UUIDs: sessionId, consumerId, serviceAtLocationId, result ids. */
 export const ID_MAX_LENGTH = 128;
 export const NEED_CODE_MAX_LENGTH = 64;
+
+/**
+ * At most this many needs in one list of a search event. Keeps the writer's INSERT of a batch
+ * (50 events) within PostgreSQL's 65 535 parameters.
+ */
+export const NEEDS_MAX = 50;
 /** Norse cuts utm_source to 100 characters before encoding it. */
 export const UTM_SOURCE_MAX_LENGTH = 100;
 /** Longest DNS name. */

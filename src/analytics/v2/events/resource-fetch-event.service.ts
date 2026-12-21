@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { ResourceFetchEventDto } from '../../contract/dto/resource-fetch-event.dto';
 import {
   ID_MAX_LENGTH,
   type ResourceFetchOutcome,
@@ -44,7 +43,7 @@ export class ResourceFetchEventService {
       }
       const event = this.build(req, serviceAtLocationId, outcome);
       afterResponse(req, () => {
-        logAnalyticsEvent(this.logger, ResourceFetchEventDto, event);
+        logAnalyticsEvent(this.logger, event);
         this.queue.enqueue(event);
       });
     } catch (error) {
