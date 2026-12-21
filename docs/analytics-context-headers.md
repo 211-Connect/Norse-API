@@ -18,6 +18,7 @@ The Envoy gateway removes any `x-connect211-*` header the caller sent, then sets
 | `x-referrer-host`       | `norse-web` only | `referrerHost`                 |
 | `x-bot-verdict`         | `norse-web` only | `botVerdict`                   |
 | `x-user-coords`         | `norse-web` only | `userPlace` on `search`        |
+| `x-entry`               | `norse-web` only | `entry` on `resource_fetch`    |
 | `x-search-id`           | any caller       | `searchId` on `resource_fetch` |
 | `x-rank`                | any caller       | `rank` (null without a search) |
 | `x-parent-request-id`   | any caller       | `parentRequestId` on `search`  |
@@ -43,6 +44,7 @@ A header that fails its check is stored as `null` and logged at debug level. The
 | `x-user-coords`                         | `longitude,latitude` as plain decimals in range, rounded to 2 decimals (about 1 km); only reverse-geocoded to zip, city, county and state, never stored                                                    |
 | `x-search-id`, `x-parent-request-id`    | a UUIDv7, lower-cased (the event contract requires v7; Norse-API issues only v7)                                                                                                                           |
 | `x-rank`                                | an integer from 1 to 2147483647 (Postgres `int4`)                                                                                                                                                          |
+| `x-entry`                               | `RESOURCE_ENTRIES`: `search_card`, `topic_card`, `deep_link`                                                                                                                                               |
 | `x-refinement-type`                     | `REFINEMENT_TYPES`: `next_page`, `refine`, `widened_distance`, `answered_questions`                                                                                                                        |
 
 The two lists live in the event contract (`src/analytics/contract/analytics-event.constants.ts`), which checks the same values (`@IsIn`). A new verdict or refinement type starts in Norse; add it there in the same change, or Norse-API stores `null`.

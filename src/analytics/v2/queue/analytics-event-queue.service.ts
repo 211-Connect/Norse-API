@@ -18,8 +18,11 @@ export const BATCH_MAX_EVENTS = 50;
 export const BATCH_MAX_WAIT_MS = 1_000;
 
 const JOB_OPTIONS: JobsOptions = {
-  attempts: 5,
-  backoff: { type: 'exponential', delay: 1_000 },
+  // A failed job (database or Redis down) is tried again after the writer's own delay, 1 s
+  // doubling to 60 s: 60 attempts last about an hour before the job is moved to failed.
+  attempts: 60,
+  // Not a BullMQ type, so BullMQ asks the writer's backoffStrategy for the delay.
+  backoff: { type: 'analytics-writer' },
   removeOnComplete: true,
   removeOnFail: { count: 10_000 },
 };
@@ -41,6 +44,10 @@ export class AnalyticsEventQueue implements OnModuleDestroy {
     this.enabled = analyticsConfig(config).v2Enabled;
   }
 
+  /**
+   * Adds `event` to the batch. It is not checked against its contract here: producers are
+   * tested against it, and the database refuses what still breaks it (the writer README).
+   */
   enqueue(event: Record<string, unknown>): void {
     if (!this.enabled) return;
     this.batch.push(event);

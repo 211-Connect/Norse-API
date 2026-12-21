@@ -204,7 +204,7 @@ it_('AnalyticsEventQueue, local compose (integration)', () => {
       BATCH_MAX_EVENTS,
     ]);
     expect(mine[0].name).toBe(ANALYTICS_EVENTS_JOB);
-    expect(mine[0].opts.attempts).toBe(5);
+    expect(mine[0].opts.attempts).toBe(60);
     await Promise.all(mine.map((job) => job.remove()));
   });
 

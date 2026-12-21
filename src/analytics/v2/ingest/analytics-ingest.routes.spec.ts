@@ -22,6 +22,16 @@ import { TenantScopeGuard } from '../../../auth/gateway/tenant-scope.guard';
 import { configureHttp } from '../../../common/http/configure-http';
 import { TenantMiddleware } from '../../../common/middleware/TenantMiddleware';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
+import { SearchPlaceService } from '../events/search-place.service';
+import { GeocodingModule } from '../../../geocoding/geocoding.module';
+import { GeocodingService } from '../../../geocoding/geocoding.service';
+
+/** Stands in for GeocodingModule (OpenCage, Redis cache, regions): place is stubbed below. */
+@Module({
+  providers: [{ provide: GeocodingService, useValue: {} }],
+  exports: [GeocodingService],
+})
+class StubGeocodingModule {}
 import { AnalyticsIngestController } from './analytics-ingest.controller';
 import { AnalyticsIngestModule } from './analytics-ingest.module';
 import { INGEST_BATCH_MAX } from './dto/ingest-events.dto';
@@ -65,6 +75,10 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
     })
       .overrideProvider(AnalyticsEventQueue)
       .useValue({ enqueue: () => undefined })
+      .overrideModule(GeocodingModule)
+      .useModule(StubGeocodingModule)
+      .overrideProvider(SearchPlaceService)
+      .useValue({ place: async () => null })
       .compile();
     app = moduleRef.createNestApplication({ logger: false });
     // As in main.ts.
@@ -79,8 +93,17 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
     await app.init();
   }
 
-  const post = (body: object, headers: Record<string, string>) =>
-    request(app.getHttpServer()).post(PATH).set(headers).send(body);
+  /** Posts, then lets the events recorded after the response settle. */
+  const post = async (body: object, headers: Record<string, string>) => {
+    const res = await request(app.getHttpServer())
+      .post(PATH)
+      .set(headers)
+      .send(body);
+    await settle();
+    return res;
+  };
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
   const fromNorse = {
     'x-connect211-consumer': 'norse-web',
@@ -160,6 +183,8 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
         .set(fromNorse)
         .send({ events: [cacheHit()] });
       expect(res.status).toBe(202);
+      await settle();
+      expect(logged()).toHaveLength(1);
     });
 
     it.each([
@@ -207,7 +232,8 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
         },
       ],
       ['an event that is not an object', { events: ['search'] }],
-      ['an unknown field', { events: [cacheHit({ results: ['sal-1'] })] }],
+      ['an unknown field', { events: [cacheHit({ latencyMs: 12 })] }],
+      ['a resolved place', { events: [cacheHit({ place: { zip: '98901' } })] }],
     ])('rejects %s with 400', async (_name, body) => {
       const res = await post(body, fromNorse);
       expect(res.status).toBe(400);

@@ -69,7 +69,7 @@ in the frontend repo). This means:
 - The global `ValidationPipe` currently has `whitelist: false`. Don't rely on it stripping
   unknown properties — it will be flipped to `true` once Zod is fully removed; write DTOs
   as if whitelisting were already on (declare every field you expect).
-- Analytics event payloads (queued for the Python writer) are DTOs too, checked with
+- Analytics event payloads (queued for the analytics writer) are DTOs too, checked with
   `validateSync` with `whitelist`, `forbidNonWhitelisted` and `forbidUnknownValues` on — see
   [docs/analytics-event-contract.md](docs/analytics-event-contract.md).
 
@@ -238,6 +238,11 @@ Scaffold `<module>/dto/`, `<module>.controller.ts`, `<module>.service.ts`, and
   with dbmate, never by the app — see [analytics-db/README.md](analytics-db/README.md).
   dbmate reads its own `analytics-db/.env`, not the app's `.env`. `compose.yaml` starts the local
   analytics Redis and database (`docker compose up -d`); the app itself needs neither to run.
+- `src/analytics/v2/writer/` is the analytics writer: a plain Node process, apart from the Nest
+  app, that stores the queued analytics events in that database (`npm run analytics-writer`,
+  same image with another command) — see
+  [src/analytics/v2/writer/README.md](src/analytics/v2/writer/README.md). It must not import
+  Nest modules or the contract DTOs, and it reads its own `.env` next to it.
 
 ## Bootstrap & integrations
 

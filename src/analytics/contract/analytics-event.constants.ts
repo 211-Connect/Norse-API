@@ -1,6 +1,6 @@
 /** Allowed values and limits of the analytics event contract. */
 
-/** Event names. Closed: an unknown name is rejected (dead-lettered by the writer). */
+/** Event names. Closed: an unknown name breaks the contract. */
 export const ANALYTICS_EVENT_NAMES = ['search', 'resource_fetch'] as const;
 export type AnalyticsEventName = (typeof ANALYTICS_EVENT_NAMES)[number];
 
@@ -54,9 +54,26 @@ export type RefinementType = (typeof REFINEMENT_TYPES)[number];
 export const RESOURCE_FETCH_OUTCOMES = ['found', 'not_found', 'error'] as const;
 export type ResourceFetchOutcome = (typeof RESOURCE_FETCH_OUTCOMES)[number];
 
+/**
+ * How the visitor reached a listing on a Norse page (x-entry): a search results
+ * card, a topic card on the home page, or a deep link. Closed.
+ */
+export const RESOURCE_ENTRIES = [
+  'search_card',
+  'topic_card',
+  'deep_link',
+] as const;
+export type ResourceEntry = (typeof RESOURCE_ENTRIES)[number];
+
 /** Ids that are not UUIDs: sessionId, consumerId, serviceAtLocationId, result ids. */
 export const ID_MAX_LENGTH = 128;
 export const NEED_CODE_MAX_LENGTH = 64;
+
+/**
+ * At most this many needs in one list of a search event. Keeps the writer's INSERT of a batch
+ * (50 events) within PostgreSQL's 65 535 parameters.
+ */
+export const NEEDS_MAX = 50;
 /** Norse cuts utm_source to 100 characters before encoding it. */
 export const UTM_SOURCE_MAX_LENGTH = 100;
 /** Longest DNS name. */

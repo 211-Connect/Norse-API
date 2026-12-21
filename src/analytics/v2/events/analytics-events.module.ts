@@ -13,6 +13,6 @@ import { SearchPlaceService } from './search-place.service';
     SearchPlaceService,
     ResourceFetchEventService,
   ],
-  exports: [SearchEventService, ResourceFetchEventService],
+  exports: [SearchEventService, SearchPlaceService, ResourceFetchEventService],
 })
 export class AnalyticsEventsModule {}

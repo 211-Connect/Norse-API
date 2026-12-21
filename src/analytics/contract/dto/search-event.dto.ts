@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   Equals,
   IsArray,
   IsBoolean,
@@ -12,10 +13,12 @@ import {
   Length,
   Max,
   Min,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import {
+  NEEDS_MAX,
   BOT_VERDICTS,
   BotVerdict,
   HOST_MAX_LENGTH,
@@ -28,6 +31,7 @@ import {
   SearchApiVersion,
   UTM_SOURCE_MAX_LENGTH,
 } from '../analytics-event.constants';
+import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { AnalyticsEventPayloadDto } from './analytics-event-payload.dto';
 import {
   CacheHitsDto,
@@ -156,22 +160,16 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
 }
 
 /**
- * A search Norse-API answered (v1 and v2, every caller). Keeps the request and
- * what v2 returned, raw: statuses such as offered or confirmed are worked out in reports.
+ * What a search asked for and what it returned: the fields every search row
+ * carries, whether Norse-API answered it or Norse served it from its cache.
+ * Not validated on its own.
  */
-export class SearchFromApiEventDto extends SearchEventDto {
-  @ApiProperty({ enum: ['norse_api'] })
-  @Equals('norse_api')
-  servedFrom: 'norse_api';
-
+export abstract class SearchResultsEventDto extends SearchEventDto {
   @ApiProperty({
-    format: 'uuid',
-    description: 'Norse-API request id (x-request-id).',
+    enum: SEARCH_API_VERSIONS,
+    description:
+      'The API version that produced the results; on a Norse cache hit, that of the cached search (no call was made).',
   })
-  @IsUUID('7')
-  requestId: string;
-
-  @ApiProperty({ enum: SEARCH_API_VERSIONS })
   @IsIn(SEARCH_API_VERSIONS)
   apiVersion: SearchApiVersion;
 
@@ -207,11 +205,13 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    maxLength: MAX_QUERY_LENGTH,
     description:
-      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept.',
+      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept. At most MAX_QUERY_LENGTH, as the search request itself.',
   })
   @IsOptional()
   @IsString()
+  @MaxLength(MAX_QUERY_LENGTH)
   query?: string | null;
 
   @ApiProperty({
@@ -249,6 +249,7 @@ export class SearchFromApiEventDto extends SearchEventDto {
     description: 'Needs v2 returned (use and ask only), in order; empty on v1.',
   })
   @IsArray()
+  @ArrayMaxSize(NEEDS_MAX)
   @ValidateNested({ each: true })
   @Type(() => NeedStateDto)
   needs: NeedStateDto[];
@@ -312,6 +313,23 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @IsString({ each: true })
   @Length(1, ID_MAX_LENGTH, { each: true })
   results: string[];
+}
+
+/**
+ * A search Norse-API answered (v1 and v2, every caller). Keeps the request and
+ * what v2 returned, raw: statuses such as offered or confirmed are worked out in reports.
+ */
+export class SearchFromApiEventDto extends SearchResultsEventDto {
+  @ApiProperty({ enum: ['norse_api'] })
+  @Equals('norse_api')
+  servedFrom: 'norse_api';
+
+  @ApiProperty({
+    format: 'uuid',
+    description: 'Norse-API request id (x-request-id).',
+  })
+  @IsUUID('7')
+  requestId: string;
 
   @ApiPropertyOptional({
     type: CacheHitsDto,
@@ -331,11 +349,15 @@ export class SearchFromApiEventDto extends SearchEventDto {
 }
 
 /**
- * A search Norse answered from its Redis cache; no call reached Norse-API.
- * Query, locale, needs and results are not copied (they are rejected as unknown
- * fields): they come from the search resultsFromSearchId points to.
+ * A search Norse answered from its Redis cache, or by joining another
+ * visitor's identical search in flight; no call of its own reached Norse-API.
+ * Carries the same search fields as a norse_api row (Norse fills them at the
+ * cache hit, Norse-API resolves only `place` at ingest, see
+ * SearchCacheHitInputDto), so reports read one table without a join.
+ * `requestId`, `cacheHits` and `latencyMs` are about a Norse-API call and are
+ * rejected as unknown fields.
  */
-export class SearchFromCacheEventDto extends SearchEventDto {
+export class SearchFromCacheEventDto extends SearchResultsEventDto {
   // Adds to the parent's check: only Norse serves from its cache.
   @ApiProperty({ enum: NORSE_SURFACES })
   @IsIn(NORSE_SURFACES)

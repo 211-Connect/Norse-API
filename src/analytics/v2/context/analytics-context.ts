@@ -10,6 +10,8 @@ import {
   NORSE_SURFACES,
   REFINEMENT_TYPES,
   RefinementType,
+  RESOURCE_ENTRIES,
+  ResourceEntry,
   UTM_SOURCE_MAX_LENGTH,
 } from '../../contract/analytics-event.constants';
 
@@ -34,6 +36,7 @@ export const NORSE_CONTEXT_HEADERS = {
   referrerHost: 'x-referrer-host',
   botVerdict: 'x-bot-verdict',
   userCoords: 'x-user-coords',
+  entry: 'x-entry',
 } as const;
 
 /** Sent by Norse (from the nav-from cookie) or by a partner app; read from any caller. */
@@ -77,6 +80,8 @@ export interface AnalyticsRequestContext {
    * 1 km): only for the userPlace lookup, never stored as such.
    */
   userCoords: [number, number] | null;
+  /** How the visitor reached the listing, on GET /resource/:id; null for other callers. */
+  entry: ResourceEntry | null;
   searchId: string | null;
   rank: number | null;
   parentRequestId: string | null;
@@ -142,6 +147,7 @@ export function readAnalyticsContext(
       parseOneOf(BOT_VERDICTS),
     ),
     userCoords: fromNorse(NORSE_CONTEXT_HEADERS.userCoords, parseUserCoords),
+    entry: fromNorse(NORSE_CONTEXT_HEADERS.entry, parseOneOf(RESOURCE_ENTRIES)),
     searchId: read(NAVIGATION_HEADERS.searchId, parseUuidV7),
     rank: read(NAVIGATION_HEADERS.rank, parseRank),
     parentRequestId: read(NAVIGATION_HEADERS.parentRequestId, parseUuidV7),
