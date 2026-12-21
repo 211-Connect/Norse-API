@@ -4396,6 +4396,40 @@ describe('V2SearchService typed town (G6)', () => {
       },
     );
 
+    it('keeps the text and the emergency card when a soft band has real words beside the ZIP', async () => {
+      const zip = {
+        id: 'zip:98101',
+        type: 'zip',
+        name: '98101 - Seattle, WA',
+        state: 'WA',
+        centroid: { lat: 47.6, lng: -122.33 },
+      } as RegionSummaryDto;
+      const { service, searchHybrid } = build({
+        classify: jest.fn().mockResolvedValue(
+          okResult(
+            {},
+            {
+              signals: {
+                needs: { status: 'ok', scores: {} },
+                emergency: { status: 'ok', score: 0.5, floor_hit: true },
+              },
+            },
+          ),
+        ),
+        typedTown: typed({
+          kind: 'apply',
+          region: zip,
+          matched_text: '98101',
+        }),
+        getSummaries: jest.fn().mockResolvedValue([zip]),
+      });
+      await service.search({
+        headers,
+        query: dto({ query: 'i want to die 98101' }),
+      });
+      expect(searchHybrid.mock.calls[0][0].query.query).not.toBe('');
+    });
+
     it('keeps the text and its soft emergency card when the other words are all function words', async () => {
       const { service, searchHybrid } = build({
         classify: jest.fn().mockResolvedValue(

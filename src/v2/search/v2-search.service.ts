@@ -546,6 +546,12 @@ function isPlaceOnly(
   lang: string,
 ): boolean {
   if (resolution?.kind !== 'apply' || !decision) return false;
+  if (
+    decision.emergency_band === 'popup' ||
+    decision.emergency_band === 'unknown'
+  ) {
+    return false;
+  }
   const rest = withoutTownText(
     text,
     resolution.matched_text,
