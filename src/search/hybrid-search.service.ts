@@ -512,7 +512,7 @@ export type DedupeInfo = {
   degraded: boolean;
 };
 
-type HybridSearchOptions = {
+export type HybridSearchOptions = {
   headers: HeadersDto;
   query: SearchResourcesQueryDto;
   body?: SearchResourcesBodyDto;
@@ -1390,21 +1390,28 @@ export class HybridSearchService {
    * query and running exact cosine over the population would buy only the order
    * of a truncated set. `relevance_cutoff` does read scores, so it keeps them.
    */
-  async buildPinsRequest(
-    options: HybridSearchOptions,
-  ): Promise<{ request: SearchRequest; groupKeyOfDoc?: Map<string, string> }> {
+  async buildPinsRequest(options: HybridSearchOptions): Promise<{
+    request: SearchRequest;
+    groupKeyOfDoc?: Map<string, string>;
+    needListFailed?: true;
+  }> {
     // v2 with text: the pins use the same kept set as the search page, so the
     // map shows what the list shows (plan rule 7). Everything else is unranked.
     const sameKeptSet =
       options.rankingVersion === 'v2' &&
       String(options.query.query ?? '').trim().length > 0;
-    const { request, groupKeyOfDoc } = await this.prepareHybridSearch(options, {
-      rank: sameKeptSet || options.query.relevance_cutoff === 'on',
-      fuse: sameKeptSet,
-      allCopies: true,
-    });
+    const { request, groupKeyOfDoc, needListFailed } =
+      await this.prepareHybridSearch(options, {
+        rank: sameKeptSet || options.query.relevance_cutoff === 'on',
+        fuse: sameKeptSet,
+        allCopies: true,
+      });
 
-    return { request, ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}) };
+    return {
+      request,
+      ...(groupKeyOfDoc ? { groupKeyOfDoc } : {}),
+      ...(needListFailed ? { needListFailed } : {}),
+    };
   }
 
   /**

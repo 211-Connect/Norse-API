@@ -3,6 +3,7 @@ import {
   NotImplementedException,
   Logger,
   BadRequestException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
@@ -30,6 +31,7 @@ import {
   HybridSearchService,
   NeedScore,
   RankingVersion,
+  HybridSearchOptions,
 } from './hybrid-search.service';
 import { FacetConfig } from 'src/cms-config/types/facet-config';
 import { CustomAttribute } from 'src/cms-config/types/custom-attribute';
@@ -72,6 +74,11 @@ type SearchOptions = {
   nameWords?: string[];
   /** Set by the v2 pins route: false when the tenant's cutoff setting is off. Hybrid pins only. */
   fusedCutoff?: boolean;
+  /** Set by the v2 pins route: the picks and the need tab of the list. Hybrid pins only. */
+  selectedNeeds?: string[];
+  memberNeeds?: string[][];
+  memberStrong?: boolean;
+  fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
 };
 
 @Injectable()
@@ -259,6 +266,9 @@ export class SearchService {
     const built = isHybrid
       ? await this.hybridSearchService.buildPinsRequest(pinsOptions)
       : { request: (await this.buildClassicRequest(pinsOptions)).request };
+    if ('needListFailed' in built && built.needListFailed) {
+      throw new ServiceUnavailableException('the need list could not be read');
+    }
     const { request } = built;
     const groupKeyOfDoc =
       'groupKeyOfDoc' in built ? built.groupKeyOfDoc : undefined;

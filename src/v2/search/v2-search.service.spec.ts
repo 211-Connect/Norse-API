@@ -2313,6 +2313,62 @@ describe('V2SearchService.pins', () => {
     expect(startEarlyRetrieval).not.toHaveBeenCalled();
   });
 
+  describe('the need filter (pins = the places of the list)', () => {
+    const sentFor = async (params: Record<string, unknown>) => {
+      const { service, searchPins } = build({
+        classify: jest
+          .fn()
+          .mockResolvedValue(okResult({ 'N-FOD': 0.9, 'N-HOU': 0.8 })),
+      });
+      await service.pins({
+        headers,
+        query: dto({ query: 'food', ...params } as never),
+      });
+      return searchPins.mock.calls[0][0];
+    };
+    const needs = ['N-FOD', 'N-HOU-02'];
+
+    it('sends the pins the same text form as the list', async () => {
+      const sent = await sentFor({ query: 'Food  Pantry?' });
+      expect(sent.query.query).toBe('food pantry');
+    });
+
+    it('need_tab keeps only the members of that tab, as the list tab does', async () => {
+      const sent = await sentFor({ needs, need_tab: 'N-FOD' });
+      expect(sent.memberNeeds).toEqual([['N-FOD']]);
+      expect(sent.memberStrong).toBe(true);
+      expect(sent.selectedNeeds).toEqual(['N-FOD']);
+      expect(sent.needScores.map((n: { code: string }) => n.code)).toEqual([
+        'N-FOD',
+      ]);
+      expect(sent.query).not.toHaveProperty('need_tab');
+    });
+
+    it('all_needs keeps the services that serve every picked area', async () => {
+      const sent = await sentFor({ needs, need_tab: 'all_needs' });
+      expect(sent.memberNeeds).toEqual([['N-FOD'], ['N-HOU-02']]);
+      expect(sent.memberStrong).toBe(true);
+    });
+
+    it.each([undefined, 'all_results', 'N-TRN'])(
+      'need_tab=%s ranks and cuts with the picks but filters nothing',
+      async (need_tab) => {
+        const sent = await sentFor({ needs, need_tab });
+        expect(sent).not.toHaveProperty('memberNeeds');
+        expect(sent).not.toHaveProperty('memberStrong');
+        expect(sent.selectedNeeds).toEqual(['N-FOD', 'N-HOU-02', 'N-HOU']);
+        expect(sent.fusionPlanFor()).toMatchObject({ tieAwareNeeds: true });
+      },
+    );
+
+    it('need_tab with no pick changes nothing', async () => {
+      const sent = await sentFor({ need_tab: 'N-FOD' });
+      expect(sent).not.toHaveProperty('memberNeeds');
+      expect(sent).not.toHaveProperty('selectedNeeds');
+      expect(sent).not.toHaveProperty('fusionPlanFor');
+    });
+  });
+
   it('P9. pins with a failed classify: no need boost, the pins still return', async () => {
     const searchPins = jest.fn().mockResolvedValue(pinsResponse);
     const { service } = build({
