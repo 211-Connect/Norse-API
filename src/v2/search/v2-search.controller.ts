@@ -151,7 +151,10 @@ export class V2SearchController {
       response,
       startedAt,
     });
-    return toSwitchDayAnswer(response, { debug: debug === 'true' });
+    return toSwitchDayAnswer(response, {
+      debug: debug === 'true',
+      place: search,
+    });
   }
 
   @Get('pins')
@@ -258,7 +261,10 @@ export class V2SearchController {
         body,
       }),
     );
-    return toSwitchDayAnswer(response, { debug: debug === 'true' });
+    return toSwitchDayAnswer(response, {
+      debug: debug === 'true',
+      place: search,
+    });
   }
 
   // Same usage counter as v1's SearchController.trackSearch: once per request.

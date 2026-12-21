@@ -1474,104 +1474,6 @@
           "candidates_examined"
         ]
       },
-      "LatLngDto": {
-        "type": "object",
-        "properties": {
-          "lat": {
-            "type": "number",
-            "example": 39.0086
-          },
-          "lng": {
-            "type": "number",
-            "example": -94.3462
-          }
-        },
-        "required": [
-          "lat",
-          "lng"
-        ]
-      },
-      "RegionSummaryDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "example": "county:29095"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "state",
-              "county",
-              "place",
-              "zip"
-            ]
-          },
-          "name": {
-            "type": "string",
-            "example": "Jackson County, MO"
-          },
-          "state": {
-            "type": "string",
-            "example": "MO",
-            "description": "Postal code of the state."
-          },
-          "centroid": {
-            "description": "A representative point, e.g. to bias an address search.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/LatLngDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "type",
-          "name",
-          "state"
-        ]
-      },
-      "ResolvedLocationDto": {
-        "type": "object",
-        "properties": {
-          "regions": {
-            "description": "The Regions searched, in the order asked.",
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RegionSummaryDto"
-            }
-          },
-          "distance": {
-            "type": "number",
-            "description": "Miles past the outline that were searched; 0 for the area only. Draw the grown outline with `GET /regions/:id?distance=`.",
-            "example": 10
-          },
-          "radius_match": {
-            "type": "string",
-            "enum": [
-              "located",
-              "serving"
-            ],
-            "description": "What the radius reached: as sent, else the tenant default. Applies only when `distance` > 0."
-          },
-          "unlocated": {
-            "type": "string",
-            "enum": [
-              "none",
-              "virtual",
-              "all"
-            ],
-            "description": "The `unlocated` applied: as sent, else the tenant default."
-          }
-        },
-        "required": [
-          "regions",
-          "distance",
-          "radius_match",
-          "unlocated"
-        ]
-      },
       "V2FacetNameDto": {
         "type": "object",
         "properties": {
@@ -1733,6 +1635,44 @@
           "source"
         ]
       },
+      "V2UnderstoodNeedDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "N-HOU-02",
+            "description": "SUNE need code."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "caller",
+              "inferred"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "use",
+              "ask"
+            ],
+            "description": "`use` boosts results. `ask` is offered as a question option."
+          },
+          "confidence": {
+            "type": "number",
+            "description": "Model score; inferred needs only."
+          },
+          "description": {
+            "type": "string",
+            "description": "The spoken description of the need, same text as `description` on a question option. Absent when there is no text in the language of the request."
+          }
+        },
+        "required": [
+          "code",
+          "source",
+          "state"
+        ]
+      },
       "V2IntentUrgencyDto": {
         "type": "object",
         "properties": {
@@ -1770,54 +1710,7 @@
           "state"
         ]
       },
-      "V2IntentNeedDto": {
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "string",
-            "example": "N-HOU-02",
-            "description": "SUNE need code."
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "caller",
-              "inferred"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "use",
-              "ask"
-            ],
-            "description": "`use` boosts results. `ask` is offered as a question option."
-          },
-          "confidence": {
-            "type": "number",
-            "description": "Model score; inferred needs only."
-          },
-          "description": {
-            "type": "string",
-            "description": "The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today)."
-          },
-          "urgency": {
-            "description": "How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2IntentUrgencyDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "value",
-          "source",
-          "state",
-          "urgency"
-        ]
-      },
-      "V2IntentDto": {
+      "V2UnderstoodDto": {
         "type": "object",
         "properties": {
           "query": {
@@ -1826,7 +1719,7 @@
             "description": "The typed query when it is a string with text, else null."
           },
           "taxonomy": {
-            "description": "The `taxonomy` codes the request sent, as sent (not expanded to child codes). Absent when none were sent.",
+            "description": "The `taxonomy` codes the request sent, as sent. Absent when none were sent.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2IntentTaxonomyDto"
@@ -1835,17 +1728,60 @@
           "needs": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/V2IntentNeedDto"
+              "$ref": "#/components/schemas/V2UnderstoodNeedDto"
             }
           },
           "urgency": {
-            "$ref": "#/components/schemas/V2IntentUrgencyDto"
+            "description": "The urgency of the request. One value for the whole search.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2IntentUrgencyDto"
+              }
+            ]
           }
         },
         "required": [
           "query",
           "needs",
           "urgency"
+        ]
+      },
+      "V2LocationAreaDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "place",
+              "county",
+              "zip"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "example": "place:5367000"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      "LatLngDto": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "example": 39.0086
+          },
+          "lng": {
+            "type": "number",
+            "example": -94.3462
+          }
+        },
+        "required": [
+          "lat",
+          "lng"
         ]
       },
       "V2RegionDto": {
@@ -1886,42 +1822,6 @@
           "type",
           "name",
           "state"
-        ]
-      },
-      "V2LocationUsedDto": {
-        "type": "object",
-        "properties": {
-          "source": {
-            "type": "string",
-            "enum": [
-              "query",
-              "request",
-              "none"
-            ],
-            "description": "`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither."
-          },
-          "region": {
-            "description": "The Region applied. Only with source `query`.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2RegionDto"
-              }
-            ]
-          },
-          "matched_text": {
-            "type": "string",
-            "description": "The words of the query that named the place."
-          },
-          "town_lookup_failed": {
-            "type": "number",
-            "enum": [
-              true
-            ],
-            "description": "Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran."
-          }
-        },
-        "required": [
-          "source"
         ]
       },
       "V2LocationOptionDto": {
@@ -1968,6 +1868,59 @@
           "type",
           "reason",
           "options"
+        ]
+      },
+      "V2LocationDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the place searched. Empty string when no place was found, and for sent `coords` (a point has no name)."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "typed_in_query",
+              "region",
+              "coords",
+              "none"
+            ],
+            "description": "`typed_in_query`: a place typed in the query set the area, and it wins over a `region` or `coords` the request also sent. `region`: the request sent `region`; `name` and `area` are its first region. `coords`: the request sent only `coords`. `none`: no place."
+          },
+          "lat": {
+            "type": "number",
+            "nullable": true,
+            "description": "Latitude of the point searched: the sent `lat` (or `coords`), else the centre of the area. null when there is no point."
+          },
+          "lng": {
+            "type": "number",
+            "nullable": true,
+            "description": "Longitude of the point searched. null when there is no point."
+          },
+          "area": {
+            "nullable": true,
+            "description": "The area searched. null with source `coords` or `none`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2LocationAreaDto"
+              }
+            ]
+          },
+          "note": {
+            "description": "A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2LocationNoteDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "lat",
+          "lng",
+          "area"
         ]
       },
       "V2ResultDto": {
@@ -2357,9 +2310,6 @@
               }
             ]
           },
-          "resolved_location": {
-            "$ref": "#/components/schemas/ResolvedLocationDto"
-          },
           "facets": {
             "description": "Empty unless the tenant defines facets.",
             "type": "array",
@@ -2412,9 +2362,6 @@
             ],
             "description": "Set when one or more need tabs could not be read: they are left out of `need_tabs`, which never means they are empty. Absent when every tab was read."
           },
-          "intent": {
-            "$ref": "#/components/schemas/V2IntentDto"
-          },
           "model_version": {
             "type": "string",
             "nullable": true,
@@ -2423,21 +2370,11 @@
           "rules_version": {
             "type": "string"
           },
-          "location_used": {
-            "description": "Where the search was placed.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2LocationUsedDto"
-              }
-            ]
+          "understood": {
+            "$ref": "#/components/schemas/V2UnderstoodDto"
           },
-          "location_note": {
-            "description": "A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2LocationNoteDto"
-              }
-            ]
+          "location": {
+            "$ref": "#/components/schemas/V2LocationDto"
           },
           "total_items": {
             "type": "number",
@@ -2479,9 +2416,10 @@
           "facets",
           "grouped_by",
           "weak_match",
-          "intent",
           "model_version",
           "rules_version",
+          "understood",
+          "location",
           "total_items",
           "results",
           "clarification"

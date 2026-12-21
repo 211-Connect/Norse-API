@@ -2,15 +2,6 @@
   "facets": [],
   "grouped_by": "location",
   "weak_match": false,
-  "intent": {
-    "query": null,
-    "needs": [],
-    "urgency": {
-      "value": "U-3",
-      "source": "default",
-      "state": "ask"
-    }
-  },
   "model_version": "m",
   "rules_version": "r1",
   "total_items": 40,
@@ -60,6 +51,22 @@
       "crisis_pin": true
     }
   ],
+  "understood": {
+    "query": null,
+    "needs": [],
+    "urgency": {
+      "value": "U-3",
+      "source": "default",
+      "state": "ask"
+    }
+  },
+  "location": {
+    "name": "",
+    "source": "none",
+    "lat": null,
+    "lng": null,
+    "area": null
+  },
   "clarification": {
     "questions": []
   },

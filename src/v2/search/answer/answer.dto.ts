@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   V2ClarificationDto,
+  V2IntentTaxonomyDto,
+  V2IntentUrgencyDto,
+  V2LocationNoteDto,
   V2SearchResponseDto,
 } from '../dto/v2-search-response.dto';
 
@@ -108,11 +111,124 @@ export class V2AnswerClarificationDto extends OmitType(V2ClarificationDto, [
   'rules_version',
 ] as const) {}
 
+export class V2UnderstoodNeedDto {
+  @ApiProperty({ example: 'N-HOU-02', description: 'SUNE need code.' })
+  code: string;
+
+  @ApiProperty({ enum: ['caller', 'inferred'] })
+  source: 'caller' | 'inferred';
+
+  @ApiProperty({
+    enum: ['use', 'ask'],
+    description: '`use` boosts results. `ask` is offered as a question option.',
+  })
+  state: 'use' | 'ask';
+
+  @ApiPropertyOptional({ description: 'Model score; inferred needs only.' })
+  confidence?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'The spoken description of the need, same text as `description` on a question option. Absent when there is no text in the language of the request.',
+  })
+  description?: string;
+}
+
+export class V2UnderstoodDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The typed query when it is a string with text, else null.',
+  })
+  query: string | null;
+
+  @ApiPropertyOptional({
+    type: [V2IntentTaxonomyDto],
+    description:
+      'The `taxonomy` codes the request sent, as sent. Absent when none were sent.',
+  })
+  taxonomy?: V2IntentTaxonomyDto[];
+
+  @ApiProperty({ type: [V2UnderstoodNeedDto] })
+  needs: V2UnderstoodNeedDto[];
+
+  @ApiProperty({
+    type: V2IntentUrgencyDto,
+    description: 'The urgency of the request. One value for the whole search.',
+  })
+  urgency: V2IntentUrgencyDto;
+}
+
+export const LOCATION_SOURCES = [
+  'typed_in_query',
+  'region',
+  'coords',
+  'none',
+] as const;
+
+export class V2LocationAreaDto {
+  @ApiProperty({ enum: ['place', 'county', 'zip'] }) type: string;
+  @ApiProperty({ example: 'place:5367000' }) id: string;
+}
+
+export class V2LocationDto {
+  @ApiProperty({
+    description:
+      'The name of the place searched. Empty string when no place was found, and for sent `coords` (a point has no name).',
+  })
+  name: string;
+
+  @ApiProperty({
+    enum: LOCATION_SOURCES,
+    description:
+      '`typed_in_query`: a place typed in the query set the area, and it wins over a `region` or `coords` the request also sent. `region`: the request sent `region`; `name` and `area` are its first region. `coords`: the request sent only `coords`. `none`: no place.',
+  })
+  source: (typeof LOCATION_SOURCES)[number];
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Latitude of the point searched: the sent `lat` (or `coords`), else the centre of the area. null when there is no point.',
+  })
+  lat: number | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Longitude of the point searched. null when there is no point.',
+  })
+  lng: number | null;
+
+  @ApiProperty({
+    type: V2LocationAreaDto,
+    nullable: true,
+    description: 'The area searched. null with source `coords` or `none`.',
+  })
+  area: V2LocationAreaDto | null;
+
+  @ApiPropertyOptional({
+    type: V2LocationNoteDto,
+    description:
+      'A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.',
+  })
+  note?: V2LocationNoteDto;
+}
+
 export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   'search',
   'clarification',
   'crisis_more',
+  'intent',
+  'location_used',
+  'location_note',
+  'resolved_location',
 ] as const) {
+  @ApiProperty({ type: V2UnderstoodDto }) understood: V2UnderstoodDto;
+
+  @ApiProperty({ type: V2LocationDto }) location: V2LocationDto;
+
   @ApiProperty({
     description:
       'Services or locations the search found (see `grouped_by`). Can be larger than `results`: a page holds a part.',

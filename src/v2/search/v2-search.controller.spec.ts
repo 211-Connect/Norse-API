@@ -23,6 +23,11 @@ const answer = (total = 3) => ({
     _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
     hits: { total, hits: [] },
   },
+  intent: {
+    query: null,
+    needs: [],
+    urgency: { value: 'U-3', source: 'default', state: 'ask' },
+  },
   clarification: { rules_version: 'r', questions: [] },
 });
 

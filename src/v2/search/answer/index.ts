@@ -5,8 +5,10 @@ import {
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
+import { PlaceRequest, toLocation } from './location';
 import { noticesOf } from './notices';
 import { toResult } from './results';
+import { toUnderstood } from './understood';
 
 export type InternalAnswer = V2SearchResponseDto & {
   partial?: true;
@@ -25,7 +27,7 @@ const totalOf = (answer: V2SearchResponseDto): number => {
  */
 export function toSwitchDayAnswer(
   answer: InternalAnswer,
-  options: { debug: boolean },
+  options: { debug: boolean; place?: PlaceRequest },
 ): V2SearchAnswerDto {
   const {
     search: _search,
@@ -33,10 +35,18 @@ export function toSwitchDayAnswer(
     relevance_cutoff,
     clarification,
     crisis_more,
+    intent: _intent,
+    location_used: _locationUsed,
+    location_note: _locationNote,
+    resolved_location: _resolved,
     ...rest
   } = answer;
   void _search;
   void _partial;
+  void _intent;
+  void _locationUsed;
+  void _locationNote;
+  void _resolved;
   const { rules_version: _clarificationRules, ...questions } = clarification;
   void _clarificationRules;
   const notices = noticesOf(answer);
@@ -45,6 +55,8 @@ export function toSwitchDayAnswer(
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
     ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
+    understood: toUnderstood(answer),
+    location: toLocation(answer, options.place ?? {}),
     clarification: questions,
     ...(notices.length > 0 && { notices }),
     ...(options.debug && { debug: toDebug(answer, relevance_cutoff) }),
