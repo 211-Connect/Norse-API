@@ -156,7 +156,8 @@ describe('v2 search versioning (e2e)', () => {
     searchMock.mockReset();
     searchMock.mockResolvedValue({
       route: 'v2',
-      search: { hits: { total: 0 } },
+      search: { hits: { total: 0, hits: [] } },
+      clarification: { rules_version: 'r' },
     });
     pinsMock.mockReset();
     pinsMock.mockResolvedValue({ route: 'v2-pins' });
@@ -274,11 +275,17 @@ describe('v2 search versioning (e2e)', () => {
 
     it('/v2/search never stores an answer the service marked', async () => {
       searchMock.mockResolvedValue(
-        markNotStorable({ route: 'v2', search: { hits: { total: 0 } } }),
+        markNotStorable({
+          route: 'v2',
+          search: { hits: { total: 0, hits: [] } },
+          clarification: { rules_version: 'r' },
+        }),
       );
       const res = await get(`/v2/search?query=rent&${M}`);
       expect(res.headers['cache-control']).toBe(NO_STORE);
-      expect(res.body).toEqual({ route: 'v2', search: { hits: { total: 0 } } });
+      expect(res.body.route).toBe('v2');
+      expect(res.body.total_items).toBe(0);
+      expect(res.body.search).toBeUndefined();
     });
 
     it.each(['/search?query=rent', '/v1/search?query=rent'])(

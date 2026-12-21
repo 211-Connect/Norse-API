@@ -111,6 +111,7 @@ export class V2AnswerClarificationDto extends OmitType(V2ClarificationDto, [
 export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   'search',
   'clarification',
+  'crisis_more',
 ] as const) {
   @ApiProperty({
     description:
@@ -119,6 +120,13 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   total_items: number;
 
   @ApiProperty({ type: [V2ResultDto] }) results: V2ResultDto[];
+
+  @ApiPropertyOptional({
+    type: [V2ResultDto],
+    description:
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `results` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+  })
+  crisis_more?: V2ResultDto[];
 
   @ApiProperty({ type: V2AnswerClarificationDto })
   clarification: V2AnswerClarificationDto;

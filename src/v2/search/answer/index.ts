@@ -32,6 +32,7 @@ export function toSwitchDayAnswer(
     partial: _partial,
     relevance_cutoff,
     clarification,
+    crisis_more,
     ...rest
   } = answer;
   void _search;
@@ -43,6 +44,7 @@ export function toSwitchDayAnswer(
     ...rest,
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
+    ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
     clarification: questions,
     ...(notices.length > 0 && { notices }),
     ...(options.debug && { debug: toDebug(answer, relevance_cutoff) }),

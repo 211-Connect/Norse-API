@@ -88,6 +88,41 @@ const textFields = [
 ];
 
 describe('toSwitchDayAnswer', () => {
+  it('maps crisis_more to the flat result shape', () => {
+    const out = toSwitchDayAnswer(
+      internal({ crisis_more: [hit(9)] }),
+      { debug: false },
+    );
+    expect(out.crisis_more).toHaveLength(1);
+    expect(out.crisis_more?.[0]).toMatchObject({
+      id: 'id-9',
+      service_name: 'Service 9',
+    });
+    expect(out.crisis_more?.[0]).not.toHaveProperty('_source');
+  });
+
+  it('uses the hit _id as the result id, the same id need_tabs ids carry', () => {
+    const h = hit(3);
+    (h._source as Record<string, unknown>).id = 'other';
+    const out = toSwitchDayAnswer(
+      internal({ search: { hits: { total: 1, hits: [h] } } }),
+      { debug: false },
+    );
+    expect(out.results[0].id).toBe('id-3');
+  });
+
+  it('leaves out a non-finite distance_miles', () => {
+    const out = toSwitchDayAnswer(
+      internal({
+        search: {
+          hits: { total: 1, hits: [hit(4, { distance_miles: NaN })] },
+        },
+      }),
+      { debug: false },
+    );
+    expect(out.results[0]).not.toHaveProperty('distance_miles');
+  });
+
   it('gives total_items and flat results[] from the hits', () => {
     const out = toSwitchDayAnswer(internal(), { debug: false });
     expect(out.total_items).toBe(40);

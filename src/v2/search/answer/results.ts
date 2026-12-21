@@ -54,7 +54,7 @@ export function toResult(hit: V2SearchHitDto): V2ResultDto {
     unknown
   >;
   return {
-    id: firstText(source.id, hit._id),
+    id: firstText(hit._id, source.id),
     service_name: firstText(source.name, service.name),
     organization_name: text(organization.name),
     phone: text(source.phone),
@@ -66,7 +66,7 @@ export function toResult(hit: V2SearchHitDto): V2ResultDto {
     application_process: text(service.application_process),
     address: addressOf(location.physical_address as Loose),
     ...pointOf(location.point),
-    ...(hit.distance_miles !== undefined && {
+    ...(finite(hit.distance_miles) && {
       distance_miles: hit.distance_miles,
     }),
     ...(hit.matched_needs && { matched_needs: hit.matched_needs }),
