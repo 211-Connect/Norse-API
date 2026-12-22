@@ -290,11 +290,12 @@
             "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
+            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the need question with placement `before_results`, else the urgency question; no question means show the results. `never` keeps only the emergency question.",
             "schema": {
               "default": "auto",
               "enum": [
                 "auto",
+                "step",
                 "never"
               ],
               "type": "string"
@@ -2088,11 +2089,12 @@
             "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
+            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the need question with placement `before_results`, else the urgency question; no question means show the results. `never` keeps only the emergency question.",
             "schema": {
               "default": "auto",
               "enum": [
                 "auto",
+                "step",
                 "never"
               ],
               "type": "string"
@@ -3879,11 +3881,12 @@
             "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
+            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the need question with placement `before_results`, else the urgency question; no question means show the results. `never` keeps only the emergency question.",
             "schema": {
               "default": "auto",
               "enum": [
                 "auto",
+                "step",
                 "never"
               ],
               "type": "string"
@@ -4108,7 +4111,7 @@
   },
   "info": {
     "title": "Norse API: v2 search (draft)",
-    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.",
+    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.\n\nAdded 2026-12-22: `clarify=step` returns only the next question.",
     "version": "2.0.0-draft",
     "contact": {}
   },
@@ -4954,7 +4957,7 @@
         "type": "object",
         "properties": {
           "questions": {
-            "description": "A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
+            "description": "A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets. With `clarify=step` the list has at most one question.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2QuestionDto"
