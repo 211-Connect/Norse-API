@@ -23,6 +23,8 @@ const hand = (): Clarification => ({
   questions: [
     {
       id: 'area:N-FOD',
+      kind: 'area',
+      about: 'N-FOD',
       type: 'find_need',
       importance: 'high',
       value: 0,
@@ -44,6 +46,8 @@ const hand = (): Clarification => ({
     },
     {
       id: 'urgency',
+      kind: 'urgency_ask',
+      about: null,
       type: 'confirm_urgency',
       importance: 'high',
       value: 0,
@@ -71,6 +75,8 @@ describe('localizeClarification', () => {
         {
           ...hand().questions[0],
           id: 'spread',
+          kind: 'spread',
+          about: null,
           reason: 'several_areas',
           stem: STEMS.spread.replace('{word}', () => 'co$&mida'),
         },

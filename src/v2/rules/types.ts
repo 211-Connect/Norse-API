@@ -105,8 +105,21 @@ export interface QuestionOption {
   /** Need option only: urgency the pick also sends (additive; absent for most options). */
   urgency?: 'U-1';
 }
+export type QuestionKind =
+  | 'emergency'
+  | 'urgency_ask'
+  | 'urgency_confirm'
+  | 'start'
+  | 'spread'
+  | 'no_match'
+  | 'area'
+  | 'broaden';
 export interface Question {
-  id: string;
+  id: string; // internal key (cache, trace, tests); not in the response
+  /** What the question asks. With `about` it names the question for any client. */
+  kind: QuestionKind;
+  /** The Tier 1 need area the question is about (`area`, and `broaden` of one area's kinds); null otherwise. */
+  about: string | null;
   type: QuestionType;
   importance: QuestionImportance;
   changes_results?: boolean; // internal: false = the answer moves no result, so the question sorts last beside the results

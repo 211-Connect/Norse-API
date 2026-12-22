@@ -1,5 +1,9 @@
-import { placementOf, toContractClarification } from './contract';
-import { req, sig } from '../../common/testing/v2-rules-helpers';
+import {
+  placementOf,
+  QUESTION_KINDS,
+  toContractClarification,
+} from './contract';
+import { questionKey, req, sig } from '../../common/testing/v2-rules-helpers';
 import { DEFAULT_HOTLINES, PHONE_LINE, STEMS } from './config';
 import { decide, finalize } from './engine';
 import type { Clarification, Question, QuestionImportance } from './types';
@@ -7,6 +11,8 @@ import type { Clarification, Question, QuestionImportance } from './types';
 const q = (
   over: Partial<Question> & Pick<Question, 'id' | 'type'>,
 ): Question => ({
+  kind: 'start',
+  about: null,
   importance: 'high',
   value: 0.5,
   priority: 1.5,
@@ -230,10 +236,88 @@ describe('question contract v2: the rest of the clarification', () => {
         match: 'none',
       }),
     );
-    expect(out.questions.map((x) => [x.id, x.placement])).toEqual([
+    expect(out.questions.map((x) => [questionKey(x), x.placement])).toEqual([
       ['start', 'before_results'],
     ]);
     expect(out.notice?.text).toBe(STEMS.notice);
     expect(out.phone_line).toEqual(PHONE_LINE);
+  });
+});
+
+describe('question contract v2: kind and about replace the id', () => {
+  const asked: Question[] = [
+    q({ id: 'emergency', type: 'emergency', kind: 'emergency' }),
+    q({ id: 'urgency_ask', type: 'confirm_urgency', kind: 'urgency_ask' }),
+    q({
+      id: 'urgency_confirm',
+      type: 'confirm_urgency',
+      kind: 'urgency_confirm',
+    }),
+    q({ id: 'start', type: 'find_need', kind: 'start' }),
+    q({ id: 'spread', type: 'find_need', kind: 'spread' }),
+    q({ id: 'no_match', type: 'find_need', kind: 'no_match' }),
+    q({ id: 'area:N-FOD', type: 'find_need', kind: 'area', about: 'N-FOD' }),
+    q({
+      id: 'broaden:N-HOU-02',
+      type: 'find_need',
+      kind: 'broaden',
+      about: 'N-HOU',
+    }),
+    q({ id: 'broaden:N-HOU', type: 'find_need', kind: 'broaden' }),
+  ];
+  const out = toContractClarification(clar(...asked)).questions;
+
+  it('no question in the response has an id', () => {
+    for (const x of out) expect(x).not.toHaveProperty('id');
+  });
+
+  it('every question has a kind and an about that is always a string, "" when it has no subject', () => {
+    for (const x of out) {
+      expect(typeof x.kind).toBe('string');
+      expect(typeof x.about).toBe('string');
+    }
+    expect(out.filter((x) => x.about === '').map((x) => x.kind)).toContain(
+      'emergency',
+    );
+    expect(out.find((x) => x.kind === 'area').about).toBe('N-FOD');
+  });
+
+  it('kind and about alone tell every question apart', () => {
+    const keys = out.map((x) => `${x.kind}|${x.about}`);
+    expect(new Set(keys).size).toBe(asked.length);
+  });
+
+  it('the engine id never reaches the response, even inside another field', () => {
+    expect(JSON.stringify(out)).not.toMatch(/"id"/);
+  });
+});
+
+describe('question contract v2: kind and about from the real engine', () => {
+  const foodBank = { 'N-FOD': 0.99, 'N-FOD-02': 1 };
+  const askedBy = (scores: Record<string, number>, match: 'spread' | 'none') =>
+    toContractClarification(
+      finalize(decide(req(), sig(scores)), {
+        counts: { total: 10, by_code: null },
+        match,
+      }),
+    ).questions;
+  const all = [
+    ...askedBy({}, 'none'),
+    ...askedBy({ 'N-FOD': 0.4, 'N-HOU': 0.4 }, 'spread'),
+    ...askedBy(foodBank, 'spread'),
+  ];
+
+  it('every question the engine asks has no id, a kind and an about', () => {
+    expect(all.length).toBeGreaterThan(0);
+    for (const x of all) {
+      expect(x).not.toHaveProperty('id');
+      expect(QUESTION_KINDS).toContain(x.kind);
+      expect(x.about).toMatch(/^(N-[A-Z]{3})?$/);
+    }
+  });
+
+  it('an area question is about its Tier 1 area', () => {
+    const area = all.filter((x) => x.kind === 'area');
+    for (const x of area) expect(x.about).toMatch(/^N-[A-Z]{3}$/);
   });
 });

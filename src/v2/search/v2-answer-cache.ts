@@ -15,7 +15,7 @@ const isAnswer = (value: unknown): value is V2SearchResponseDto => {
 };
 
 const stemEchoesText = (answer: V2SearchResponseDto): boolean =>
-  answer.clarification.questions.some((q) => q.id === 'spread');
+  answer.clarification.questions.some((q) => q.kind === 'spread');
 
 const withEchoedText = (
   answer: V2SearchResponseDto,

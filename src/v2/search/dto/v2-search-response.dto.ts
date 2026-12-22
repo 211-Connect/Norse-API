@@ -9,7 +9,13 @@ import {
 } from '../../../search/dto/search-response.dto';
 import { ShardsInfo } from '../../../search/types';
 import { LatLngDto } from 'src/region/internal';
-import { CONTRACT_TYPES, Placement, PLACEMENTS } from '../../rules/contract';
+import {
+  CONTRACT_TYPES,
+  Placement,
+  PLACEMENTS,
+  QUESTION_KINDS,
+} from '../../rules/contract';
+import type { QuestionKind } from '../../rules/types';
 
 // The v1 response DTOs describe the v1 document and feed the frontend SDK, so
 // they stay as they are. The classes below describe what /v2/search returns,
@@ -532,10 +538,17 @@ export class V2HotlineDto {
 
 export class V2QuestionDto {
   @ApiProperty({
+    enum: QUESTION_KINDS,
     description:
-      'Names the question. The same kind of question has the same id in every search, so an id remembered for one query must not hide a question of another query. Read `placement` and `type` for the display.',
+      'What the question asks. With `about` it names the question, so a client never reads an id: `emergency`; `urgency_ask` or `urgency_confirm`; `start` (which need area, nothing known yet); `spread` (which need area, for a word with several meanings); `no_match` (which need area, after no good result); `area` (which kind of help inside the area in `about`); `broaden` (more kinds inside the area in `about`, or every need area when `about` is empty). The same kind and about give the same question in every search.',
   })
-  id: string;
+  kind: QuestionKind;
+  @ApiProperty({
+    type: String,
+    description:
+      'The need area (Tier 1 code) that `area` and `broaden` questions are about; an empty string for every other question and for `broaden` of all areas.',
+  })
+  about: string;
   @ApiProperty({
     enum: CONTRACT_TYPES,
     description: 'What it asks about: `emergency`, `urgency` or `need`.',

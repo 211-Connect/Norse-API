@@ -350,6 +350,45 @@ describe('contract: the answer matches the OpenAPI document', () => {
     $ref: 'doc#/components/schemas/V2SearchAnswerDto',
   });
 
+  const askedQuestion = {
+    kind: 'area',
+    about: 'N-FOD',
+    type: 'need',
+    placement: 'before_results',
+    stem: 'Which kind of food help?',
+    options: [
+      {
+        label: 'Food Pantry',
+        parameter: 'needs',
+        value: 'N-FOD-02',
+        results_count: 3,
+      },
+    ],
+    multi_select: true,
+    allow_other: true,
+    none_of_these: true,
+  };
+  const withQuestion = (question: object) =>
+    internal({ clarification: { rules_version: 'r1', questions: [question] } });
+
+  it('an answer with a question is valid: kind and about, no id', () => {
+    const out = toSwitchDayAnswer(withQuestion(askedQuestion), {
+      debug: false,
+    });
+    expect(out.clarification.questions[0]).not.toHaveProperty('id');
+    expect(validate(out)).toBe(true);
+  });
+
+  it.each(['kind', 'about'])('a question without %s is not valid', (field) => {
+    const { [field]: _gone, ...rest } = askedQuestion as Record<
+      string,
+      unknown
+    >;
+    void _gone;
+    const out = toSwitchDayAnswer(withQuestion(rest), { debug: false });
+    expect(validate(out)).toBe(false);
+  });
+
   it.each([
     ['complete', internal(), false],
     ['partial with debug', internal({ partial: true }), true],
