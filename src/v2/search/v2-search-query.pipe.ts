@@ -13,6 +13,9 @@ import { isEmptyValue, translateOldNames } from './old-request-names';
 
 export const V2_LIST_QUERY_PARAMS: readonly string[] = [
   'needs',
+  'not_needed',
+  'unanswered',
+  'passed_needs',
   'taxonomy',
   'region',
 ];
