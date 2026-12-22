@@ -63,11 +63,12 @@ export interface SearchPlaceInput {
   region?: string | readonly string[] | null;
 }
 
-/** Zip, city, county and state of a point: `userPlace`, and part of `place`. */
+/** Zip, city, county, county FIPS and state of a point: `userPlace`, and part of `place`. */
 export interface GeocodedPlace {
   zip: string | null;
   city: string | null;
   county: string | null;
+  countyFips: string | null;
   state: string | null;
 }
 
