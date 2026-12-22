@@ -59,17 +59,17 @@ A client with a body limit (Twilio: 64 kB) sends a smaller `limit`.
 
 Every question has `kind`, `about`, `level`, `stem`, `options[]`, `multi_select`, `allow_other`, `none_of_these`; the danger question also has `hotlines`. An option is `{label, parameter, value, results_count, preselected?, secondary?, description?}`. `results_count` is `null` when the server did not count, and a counted 0 stays.
 
-`about` is `{code, name}` of one need area, with the name in the request `locale`, or `null`. `level` says how important the question is:
+`about` is `{code, name}` of one need area, with the name in the request `locale`, or `null`. `level` alone says where the question goes:
 
-| `level` | Questions                                        | Where a page shows it                     |
-| ------- | ------------------------------------------------ | ----------------------------------------- |
-| 1       | `emergency`, strong danger sign                  | Over everything.                          |
-| 2       | `emergency`, weaker danger sign                  | Above the results.                        |
-| 2       | `urgency`                                        | Beside the results; it never blocks them. |
-| 2       | `narrow`, the one question worth an answer first | Before the results.                       |
-| 3       | any other `narrow`, every `broaden`              | Beside the results.                       |
+| `level` | Where a page shows it                       | Questions                                                                                                                 |
+| ------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 1       | Over everything                             | `emergency`, strong danger sign                                                                                           |
+| 2       | Before the results                          | `narrow`, the one worth an answer first                                                                                   |
+| 3       | Beside the results, which never wait for it | `emergency`, weaker danger sign; `urgency`; any other `narrow`; `broaden`; every other question while a danger sign is on |
 
-The answer has no limit on the number of questions. At most 1 `narrow` question has level 2; the others have level 3. Questions come in the order to show them. A question never has fewer than 2 options (a question that would is left out).
+A question with `hotlines` is always first and never skipped, also at level 3. The Norse pages show it above the results.
+
+The answer has no limit on the number of questions. At most 1 question has level 2. Questions come in the order to show them. A question never has fewer than 2 options (a question that would is left out).
 
 ### Promises to a client
 
@@ -98,7 +98,7 @@ With `clarify=step`, `questions` has at most one question. The order is the same
 
 Step 1 comes in every search, also when `auto` has no urgency question. It ends when the request has an `urgency` or a `crisis` answer. Two cases have no step 1 to 3, only the safety question: a language other than `en` and `es`, and a tenant with AI classification off.
 
-`broaden` questions are never sent. Every answer also holds the results it has, and `kind` and `level` tell where they go. For a `narrow` question of level 2, wait for the answer before you show them. For a question of level 1, show the safety question over everything. For any other question, show the results under it.
+`broaden` questions are never sent. Every answer also holds the results it has, and `level` tells where they go. Level 1: show the safety question over everything. Level 2: wait for the answer before you show them. Level 3: show the results under the question.
 
 After `urgency=U-0` (the person is in danger), the safety question has no options and comes on every call. It asks nothing: show its numbers and the results.
 

@@ -27,27 +27,22 @@ const ANSWER_KIND: Record<QuestionKind, AnswerQuestionKind> = {
   broaden: 'broaden',
 };
 
-const LEVEL: Record<
-  AnswerQuestionKind,
-  (placement: Placement) => QuestionLevel
-> = {
-  emergency: (placement) => (placement === 'popup' ? 1 : 2),
-  urgency: () => 2,
-  narrow: (placement) => (placement === 'before_results' ? 2 : 3),
-  broaden: () => 3,
+const LEVEL: Record<Placement, QuestionLevel> = {
+  popup: 1,
+  before_results: 2,
+  with_results: 3,
 };
 
-/** What a question asks and how much it matters: the part a client branches on. */
+/** What a question asks and where it goes: the part a client branches on. */
 export function questionMeaningOf({ kind, about, placement }: AskedQuestion): {
   kind: AnswerQuestionKind;
   about: string | null;
   level: QuestionLevel;
 } {
-  const answerKind = ANSWER_KIND[kind];
   return {
-    kind: answerKind,
+    kind: ANSWER_KIND[kind],
     about: about || null,
-    level: LEVEL[answerKind](placement),
+    level: LEVEL[placement],
   };
 }
 

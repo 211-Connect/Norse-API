@@ -268,7 +268,7 @@ export class V2AnswerQuestionDto extends OmitType(V2QuestionDto, [
     type: 'integer',
     enum: QUESTION_LEVELS,
     description:
-      'How important the question is. 1: a strong danger sign, show it over everything. 2: important; a `narrow` question of level 2 is worth asking before the results, an `emergency` question of level 2 shows above them, an `urgency` question of level 2 beside them. 3: optional, beside the results.',
+      'Where the question goes, whatever its `kind`. 1: over everything (a strong danger sign). 2: before the results, worth an answer first. 3: beside the results, which never wait for it. A question with `hotlines` is always first and never skipped, also at level 3.',
   })
   level: QuestionLevel;
 }
@@ -347,7 +347,7 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiProperty({
     type: [V2AnswerQuestionDto],
     description:
-      'The questions to ask, in the order to show them; an empty list when there is none. A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. At most 1 `narrow` question per answer has level 2; the other levels have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets. With `clarify=step` the list has at most one question.',
+      'The questions to ask, in the order to show them; an empty list when there is none. A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. At most 1 question per answer has level 2; level 3 has no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets. With `clarify=step` the list has at most one question.',
   })
   questions: V2AnswerQuestionDto[];
 

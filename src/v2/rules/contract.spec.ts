@@ -398,6 +398,10 @@ describe('client promise 1: hotlines mark the safety question, always first', ()
     expect(described('V2AnswerQuestionDto', 'hotlines')).toContain(
       'always `questions[0]`',
     );
+    expect(page).toContain('never skipped, also at level 3');
+    expect(described('V2AnswerQuestionDto', 'level')).toContain(
+      'never skipped, also at level 3',
+    );
   });
 });
 
@@ -417,11 +421,11 @@ describe('level of the questions the engine asks', () => {
     expect(Math.max(...first)).toBe(1);
   });
 
-  it('a strong danger sign is level 1, a weaker one level 2', () => {
+  it('a strong danger sign is level 1, a weaker one level 3', () => {
     const levelAt = (score: number) =>
       answerQuestions({}, sig({}, emergencySignal(score)))[0];
     expect(levelAt(0.9)).toMatchObject({ kind: 'emergency', level: 1 });
-    expect(levelAt(0.3)).toMatchObject({ kind: 'emergency', level: 2 });
+    expect(levelAt(0.3)).toMatchObject({ kind: 'emergency', level: 3 });
   });
 
   it('no question carries type or placement', () => {

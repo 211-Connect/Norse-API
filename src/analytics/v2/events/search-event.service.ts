@@ -187,7 +187,7 @@ export class SearchEventService {
   }
 }
 
-/** `kind:about:level`, always three parts: `narrow:N-FOD:2`, `urgency::2`. */
+/** `kind:about:level`, always three parts: `narrow:N-FOD:2`, `urgency::3`. */
 function eventQuestionOf(
   question: V2SearchEventResponse['clarification']['questions'][number],
 ): string {

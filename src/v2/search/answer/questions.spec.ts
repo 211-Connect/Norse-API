@@ -37,9 +37,9 @@ const asked = (
 describe('kind, about and level of a question', () => {
   it.each<[QuestionKind, string, Placement, string, string | null, number]>([
     ['emergency', '', 'popup', 'emergency', null, 1],
-    ['emergency', '', 'with_results', 'emergency', null, 2],
-    ['urgency_ask', '', 'with_results', 'urgency', null, 2],
-    ['urgency_confirm', '', 'with_results', 'urgency', null, 2],
+    ['emergency', '', 'with_results', 'emergency', null, 3],
+    ['urgency_ask', '', 'with_results', 'urgency', null, 3],
+    ['urgency_confirm', '', 'with_results', 'urgency', null, 3],
     ['start', '', 'before_results', 'narrow', null, 2],
     ['start', '', 'with_results', 'narrow', null, 3],
     ['spread', '', 'before_results', 'narrow', null, 2],

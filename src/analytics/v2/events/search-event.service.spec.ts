@@ -460,7 +460,7 @@ describe('SearchEventService', () => {
           { code: 'N-MON-01', state: 'ask', source: 'inferred' },
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
-        questions: ['urgency::2', 'narrow:N-FOD:2'],
+        questions: ['urgency::3', 'narrow:N-FOD:2'],
         resultCount: 2,
         weakMatch: false,
         results: ['sal-7', 'sal-8'],
