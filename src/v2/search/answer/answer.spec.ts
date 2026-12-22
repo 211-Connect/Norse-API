@@ -73,6 +73,15 @@ const internal = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as V2SearchResponseDto;
 
+const allNotices = () =>
+  internal({
+    partial: true,
+    weak_match: true,
+    nearby: 'none',
+    need_tabs_failed: true,
+    location_used: { source: 'none', town_lookup_failed: true },
+  });
+
 const textFields = [
   'id',
   'service_name',
@@ -89,10 +98,9 @@ const textFields = [
 
 describe('toSwitchDayAnswer', () => {
   it('maps crisis_more to the flat result shape', () => {
-    const out = toSwitchDayAnswer(
-      internal({ crisis_more: [hit(9)] }),
-      { debug: false },
-    );
+    const out = toSwitchDayAnswer(internal({ crisis_more: [hit(9)] }), {
+      debug: false,
+    });
     expect(out.crisis_more).toHaveLength(1);
     expect(out.crisis_more?.[0]).toMatchObject({
       id: 'id-9',
@@ -259,6 +267,43 @@ describe('toSwitchDayAnswer', () => {
     expect(JSON.stringify(answer)).toBe(before);
   });
 
+  it('has a need_names entry for every need code in the answer', () => {
+    const out = toSwitchDayAnswer(
+      internal({
+        search: {
+          ...internal().search,
+          hits: {
+            total: 1,
+            hits: [hit(1, { matched_needs: ['N-HOU-02', 'N-FOD'] })],
+          },
+        },
+        intent: {
+          query: null,
+          needs: [{ value: 'N-LEG-01', source: 'caller', state: 'use' }],
+          urgency: { value: 'U-3', source: 'default', state: 'ask' },
+        },
+      }),
+      { debug: false, locale: 'en' },
+    );
+    expect(out.need_names).toEqual({
+      'N-HOU-02': 'Keeping My Home',
+      'N-FOD': 'Food & Water',
+      'N-LEG-01': expect.any(String),
+    });
+  });
+
+  it('leaves out need_names when the answer holds no need code', () => {
+    const answer = internal({
+      search: {
+        ...internal().search,
+        hits: { total: 1, hits: [hit(1, { matched_needs: undefined })] },
+      },
+    });
+    expect(toSwitchDayAnswer(answer, { debug: false })).not.toHaveProperty(
+      'need_names',
+    );
+  });
+
   it('keeps the largest default page under 64 kB', () => {
     const hits = Array.from({ length: 25 }, (_, i) =>
       hit(i, {
@@ -275,6 +320,7 @@ describe('toSwitchDayAnswer', () => {
       }),
       { debug: false },
     );
+    expect(Object.keys(out.need_names ?? {}).length).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThan(64 * 1024);
   });
 });
@@ -304,9 +350,49 @@ describe('contract: the answer matches the OpenAPI document', () => {
     $ref: 'doc#/components/schemas/V2SearchAnswerDto',
   });
 
+  const askedQuestion = {
+    kind: 'area',
+    about: 'N-FOD',
+    type: 'need',
+    placement: 'before_results',
+    stem: 'Which kind of food help?',
+    options: [
+      {
+        label: 'Food Pantry',
+        parameter: 'needs',
+        value: 'N-FOD-02',
+        results_count: 3,
+      },
+    ],
+    multi_select: true,
+    allow_other: true,
+    none_of_these: true,
+  };
+  const withQuestion = (question: object) =>
+    internal({ clarification: { rules_version: 'r1', questions: [question] } });
+
+  it('an answer with a question is valid: kind and about, no id', () => {
+    const out = toSwitchDayAnswer(withQuestion(askedQuestion), {
+      debug: false,
+    });
+    expect(out.clarification.questions[0]).not.toHaveProperty('id');
+    expect(validate(out)).toBe(true);
+  });
+
+  it.each(['kind', 'about'])('a question without %s is not valid', (field) => {
+    const { [field]: _gone, ...rest } = askedQuestion as Record<
+      string,
+      unknown
+    >;
+    void _gone;
+    const out = toSwitchDayAnswer(withQuestion(rest), { debug: false });
+    expect(validate(out)).toBe(false);
+  });
+
   it.each([
     ['complete', internal(), false],
     ['partial with debug', internal({ partial: true }), true],
+    ['with every notice', allNotices(), false],
   ])('%s answer is valid', (_name, answer, debug) => {
     const out = toSwitchDayAnswer(answer, { debug });
     expect({ valid: validate(out), errors: validate.errors }).toEqual({
@@ -318,6 +404,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
   it.each([
     ['default', internal(), false],
     ['debug-partial', internal({ partial: true }), true],
+    ['all-notices', allNotices(), false],
   ])(
     'matches the saved switch-day-answer.%s.json fixture',
     (name, answer, debug) => {

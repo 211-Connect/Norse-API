@@ -18,6 +18,8 @@ const q = (
   counts: (number | undefined)[] = [],
 ): Question => ({
   id,
+  kind: 'start',
+  about: null,
   type,
   importance: 'high',
   reason: 'no_need',
