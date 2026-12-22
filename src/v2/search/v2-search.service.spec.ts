@@ -5865,6 +5865,56 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     expect(isMarkedNotStorable(response)).toBe(true);
   });
 
+  describe('partial_results flag from need tabs', () => {
+    const tabQuery = () =>
+      dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never);
+    const run = async (second: unknown) => {
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce(page('all'))
+        .mockImplementationOnce(() =>
+          second instanceof Error
+            ? Promise.reject(second)
+            : Promise.resolve(second),
+        )
+        .mockResolvedValue(page('x'));
+      const { service } = build({ classify: classify(), search });
+      return service.search({ headers, query: tabQuery() });
+    };
+
+    it('a rejected tab read is a failed tab, not a cut-short page', async () => {
+      const response = await run(new Error('es down'));
+      expect(response.need_tabs_failed).toBe(true);
+      expect((response as { partial?: true }).partial).toBeUndefined();
+    });
+
+    it('a tab read that Elasticsearch cut short sets partial', async () => {
+      const cut = page('x');
+      cut.search.timed_out = true;
+      const response = await run(cut);
+      expect(response.need_tabs_failed).toBe(true);
+      expect((response as { partial?: true }).partial).toBe(true);
+    });
+
+    it('a tab whose need list failed is a failed tab, not a cut-short page', async () => {
+      const empty = page('x', 0);
+      (empty.search.hits.hits as unknown[]).length = 0;
+      const response = await run({ ...empty, needListFailed: true });
+      expect(response.need_tabs_failed).toBe(true);
+      expect((response as { partial?: true }).partial).toBeUndefined();
+    });
+
+    it('all tabs fulfilled sets neither flag', async () => {
+      const response = await run(page('x'));
+      expect(response.need_tabs_failed).toBeUndefined();
+      expect((response as { partial?: true }).partial).toBeUndefined();
+    });
+  });
+
   it('drops a failed tab and does not store the answer', async () => {
     const search = jest
       .fn()
