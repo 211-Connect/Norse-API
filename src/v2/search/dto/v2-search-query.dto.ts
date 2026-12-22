@@ -36,7 +36,7 @@ export const V2_URGENCY_CODES = [
 ] as const;
 export const V2_CRISIS_VALUES = ['yes', 'no', 'unanswered'] as const;
 
-export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
+export const V2_QUESTIONS_VALUES = ['all', 'emergency_only'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 export const V2_AUTOCORRECT_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
@@ -290,14 +290,14 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   crisis?: (typeof V2_CRISIS_VALUES)[number];
 
   @ApiPropertyOptional({
-    enum: V2_CLARIFY_VALUES,
-    default: 'auto',
+    enum: V2_QUESTIONS_VALUES,
+    default: 'all',
     description:
-      '`auto` returns clarification questions. `never` keeps only the emergency question.',
+      '`all` returns the clarification questions. `emergency_only` keeps only the emergency question. `clarify` is the old name: `auto` is `all`, `never` is `emergency_only`.',
   })
   @IsOptional()
-  @IsIn(V2_CLARIFY_VALUES)
-  clarify: (typeof V2_CLARIFY_VALUES)[number] = 'auto';
+  @IsIn(V2_QUESTIONS_VALUES)
+  questions: (typeof V2_QUESTIONS_VALUES)[number] = 'all';
 
   @ApiPropertyOptional({
     enum: V2_TOWN_VALUES,

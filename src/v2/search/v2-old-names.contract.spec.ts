@@ -112,6 +112,7 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
       'unanswered',
       'urgency',
       'crisis',
+      'questions',
       'clarify',
       'town',
       'autocorrect',
@@ -181,6 +182,32 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
       `${BASE}&not_needed=N-FOD-01&crisis=no`,
     );
     expect(body.notices).toBeUndefined();
+  });
+
+  it('questions=emergency_only and clarify=never give the service the same query; clarify gets one notice', async () => {
+    const fresh = await call('GET', '', `${BASE}&questions=emergency_only`);
+    const old = await call('GET', '', `${BASE}&clarify=never`);
+    expect(fresh.status).toBe(200);
+    expect(old.status).toBe(200);
+    const [[a], [b]] = search.mock.calls;
+    expect(a.query.questions).toBe('emergency_only');
+    expect(b.query).toEqual(a.query);
+    expect(b.query).not.toHaveProperty('clarify');
+    expect(fresh.body.notices).toBeUndefined();
+    expect(old.body.notices).toEqual([
+      expect.objectContaining({
+        code: 'old_parameter',
+        parameter: 'clarify',
+        replaced_by: ['questions'],
+      }),
+    ]);
+  });
+
+  it('clarify=auto is questions=all, and an unknown questions value is a 400', async () => {
+    await call('GET', '', `${BASE}&clarify=auto`);
+    expect(search.mock.calls[0][0].query.questions).toBe('all');
+    const bad = await call('GET', '', `${BASE}&questions=some`);
+    expect(bad.status).toBe(400);
   });
 
   it('crisis=declined and area_match are accepted with one notice each', async () => {

@@ -22,6 +22,20 @@ export const OLD_REQUEST_NAMES: readonly OldRequestName[] = [
     until: null,
   },
   { old: 'area_match', replacedBy: [], until: null },
+  {
+    old: 'clarify',
+    oldValue: 'auto',
+    replacedBy: ['questions'],
+    newValue: 'all',
+    until: null,
+  },
+  {
+    old: 'clarify',
+    oldValue: 'never',
+    replacedBy: ['questions'],
+    newValue: 'emergency_only',
+    until: null,
+  },
 ];
 
 type Query = Record<string, unknown>;
@@ -101,15 +115,18 @@ export function oldNameNotices(rows: OldRequestName[]): V2AnswerNoticeDto[] {
 /** Documents each old request name as a deprecated query parameter. A value row (`crisis=declined`) has no parameter of its own. */
 export const ApiOldRequestNames = () =>
   applyDecorators(
-    ...OLD_REQUEST_NAMES.filter((row) => !row.replacedBy.includes(row.old)).map(
-      (row) =>
-        ApiQuery({
-          name: row.old,
-          required: false,
-          deprecated: true,
-          description: row.replacedBy.length
-            ? `Old name of \`${row.replacedBy.join('` and `')}\`. Still accepted: the answer carries an \`old_parameter\` notice.`
-            : 'Ignored. Still accepted: the answer carries an `old_parameter` notice.',
-        }),
+    ...OLD_REQUEST_NAMES.filter(
+      (row, i, rows) =>
+        !row.replacedBy.includes(row.old) &&
+        rows.findIndex((other) => other.old === row.old) === i,
+    ).map((row) =>
+      ApiQuery({
+        name: row.old,
+        required: false,
+        deprecated: true,
+        description: row.replacedBy.length
+          ? `Old name of \`${row.replacedBy.join('` and `')}\`. Still accepted: the answer carries an \`old_parameter\` notice.`
+          : 'Ignored. Still accepted: the answer carries an `old_parameter` notice.',
+      }),
     ),
   );

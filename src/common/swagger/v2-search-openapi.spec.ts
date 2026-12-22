@@ -12,6 +12,7 @@ describe('v2 search OpenAPI', () => {
   it('holds the v2 search routes, their parameters and their errors', async () => {
     const doc = await createV2SearchOpenApi();
     expect(Object.keys(doc.paths).sort()).toEqual([
+      '/v2/needs',
       '/v2/search',
       '/v2/search/pins',
     ]);
@@ -43,7 +44,7 @@ describe('v2 search OpenAPI', () => {
         'needs',
         'passed_needs',
         'urgency',
-        'clarify',
+        'questions',
         'tenant_id',
         'locale',
       ]),

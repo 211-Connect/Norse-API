@@ -65,7 +65,7 @@ describe('answerCacheKey', () => {
     ['needs', { needs: ['N-HOU-03'] }],
     ['not_needed', { not_needed: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
-    ['clarify', { clarify: 'never' }],
+    ['questions', { questions: 'emergency_only' }],
     ['group_by', { group_by: 'location' }],
     ['followers_per_service', { followers_per_service: 0 }],
     ['page', { page: 2 }],

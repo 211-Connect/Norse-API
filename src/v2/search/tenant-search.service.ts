@@ -78,7 +78,7 @@ export class TenantSearchService {
     return {
       ...params,
       ...taxonomyScope,
-      clarify: 'never',
+      questions: 'emergency_only',
       group_by: 'location',
     };
   }
