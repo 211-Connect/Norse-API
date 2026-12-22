@@ -155,6 +155,7 @@ export class V2SearchController {
     });
     return toSwitchDayAnswer(response, {
       debug: debug === 'true',
+      place: search,
       locale: headers['accept-language'],
       oldNames: oldNamesSent(req.query),
     });
@@ -268,6 +269,7 @@ export class V2SearchController {
     );
     return toSwitchDayAnswer(response, {
       debug: debug === 'true',
+      place: search,
       locale: headers['accept-language'],
       oldNames: oldNamesSent(req.query),
     });

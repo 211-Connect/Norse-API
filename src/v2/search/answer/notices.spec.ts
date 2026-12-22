@@ -103,16 +103,9 @@ describe('the old flags leave the answer', () => {
     expect(out.notices).toHaveLength(4);
   });
 
-  it('keeps the rest of location_used without town_lookup_failed', () => {
-    const out = toSwitchDayAnswer(full, { debug: false });
-    expect(out.location_used).toEqual({ source: 'none' });
-  });
-
-  it('leaves a missing location_used missing', () => {
-    expect(
-      toSwitchDayAnswer(answer() as unknown as V2SearchResponseDto, {
-        debug: false,
-      }),
-    ).not.toHaveProperty('location_used');
+  it('has no location_used field: location and notices carry it', () => {
+    expect(toSwitchDayAnswer(full, { debug: false })).not.toHaveProperty(
+      'location_used',
+    );
   });
 });

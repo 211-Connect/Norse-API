@@ -5,10 +5,12 @@ import {
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
+import { PlaceRequest, toLocation } from './location';
 import { OldRequestName } from '../old-request-names';
 import { needNamesOf } from './need-names';
 import { noticesOf } from './notices';
 import { toResult } from './results';
+import { toUnderstood } from './understood';
 
 export type InternalAnswer = V2SearchResponseDto & {
   partial?: true;
@@ -20,14 +22,6 @@ const totalOf = (answer: V2SearchResponseDto): number => {
   return typeof total === 'number' ? total : (total?.value ?? 0);
 };
 
-const withoutLookupFlag = ({
-  town_lookup_failed: _failed,
-  ...kept
-}: NonNullable<V2SearchResponseDto['location_used']>) => {
-  void _failed;
-  return kept;
-};
-
 /**
  * The one place that turns the internal answer into the switch-day answer.
  * Runs after the answer cache read, so the cache keeps one full answer and a
@@ -35,7 +29,12 @@ const withoutLookupFlag = ({
  */
 export function toSwitchDayAnswer(
   answer: InternalAnswer,
-  options: { debug: boolean; locale?: string; oldNames?: OldRequestName[] },
+  options: {
+    debug: boolean;
+    place?: PlaceRequest;
+    locale?: string;
+    oldNames?: OldRequestName[];
+  },
 ): V2SearchAnswerDto {
   const {
     search: _search,
@@ -46,19 +45,33 @@ export function toSwitchDayAnswer(
     weak_match: _weak,
     nearby: _nearby,
     need_tabs_failed: _tabsFailed,
-    location_used,
+    intent: _intent,
+    location_used: _locationUsed,
+    location_note: _locationNote,
+    resolved_location: _resolved,
     ...rest
   } = answer;
-  void [_search, _partial, _weak, _nearby, _tabsFailed];
+  void [
+    _search,
+    _partial,
+    _weak,
+    _nearby,
+    _tabsFailed,
+    _intent,
+    _locationUsed,
+    _locationNote,
+    _resolved,
+  ];
   const { rules_version: _clarificationRules, ...questions } = clarification;
   void _clarificationRules;
   const notices = noticesOf(answer, options.oldNames);
   const body: V2SearchAnswerDto = {
     ...rest,
-    ...(location_used && { location_used: withoutLookupFlag(location_used) }),
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
     ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
+    understood: toUnderstood(answer),
+    location: toLocation(answer, options.place ?? {}),
     clarification: questions,
     ...(notices.length > 0 && { notices }),
   };

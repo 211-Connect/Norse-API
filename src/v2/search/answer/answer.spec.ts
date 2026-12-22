@@ -73,6 +73,41 @@ const internal = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as V2SearchResponseDto;
 
+const seattle = {
+  id: 'place:5363000',
+  type: 'place',
+  name: 'Seattle',
+  state: 'WA',
+  centroid: { lat: 47.6, lng: -122.33 },
+};
+
+const typedSeattle = () =>
+  internal({
+    intent: {
+      query: 'food in Seattle',
+      needs: [
+        {
+          value: 'N-FOO-01',
+          source: 'inferred',
+          state: 'use',
+          urgency: { value: 'U-3', source: 'default', state: 'ask' },
+        },
+      ],
+      urgency: { value: 'U-3', source: 'default', state: 'ask' },
+    },
+    resolved_location: {
+      regions: [seattle],
+      distance: 0,
+      radius_match: 'any',
+      unlocated: 'exclude',
+    },
+    location_used: {
+      source: 'query',
+      region: seattle,
+      matched_text: 'Seattle',
+    },
+  });
+
 const allNotices = () =>
   internal({
     partial: true,
@@ -335,6 +370,12 @@ describe('contract: the answer matches the OpenAPI document', () => {
   const withoutBareNullable = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(withoutBareNullable);
     if (node && typeof node === 'object') {
+      const { nullable, allOf, ...others } = node as Record<string, unknown>;
+      if (nullable === true && Array.isArray(allOf) && !('type' in node)) {
+        return {
+          anyOf: [withoutBareNullable({ ...others, allOf }), { type: 'null' }],
+        };
+      }
       const entries = Object.entries(node).filter(
         ([key]) => key !== 'nullable' || 'type' in node,
       );
@@ -392,6 +433,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
   it.each([
     ['complete', internal(), false],
     ['partial with debug', internal({ partial: true }), true],
+    ['typed place', typedSeattle(), false],
     ['with every notice', allNotices(), false],
   ])('%s answer is valid', (_name, answer, debug) => {
     const out = toSwitchDayAnswer(answer, { debug });
@@ -404,6 +446,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
   it.each([
     ['default', internal(), false],
     ['debug-partial', internal({ partial: true }), true],
+    ['typed-place', typedSeattle(), false],
     ['all-notices', allNotices(), false],
   ])(
     'matches the saved switch-day-answer.%s.json fixture',
@@ -413,7 +456,9 @@ describe('contract: the answer matches the OpenAPI document', () => {
         '__fixtures__',
         `switch-day-answer.${name}.json`,
       );
-      const actual = `${JSON.stringify(toSwitchDayAnswer(answer, { debug }), null, 2)}\n`;
+      const place =
+        name === 'typed-place' ? { region: ['place:5367000'] } : undefined;
+      const actual = `${JSON.stringify(toSwitchDayAnswer(answer, { debug, place }), null, 2)}\n`;
       if (process.env.UPDATE_FIXTURES === '1') {
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, actual);

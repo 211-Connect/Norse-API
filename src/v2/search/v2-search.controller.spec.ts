@@ -23,6 +23,11 @@ const answer = (total = 3) => ({
     _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
     hits: { total, hits: [] },
   },
+  intent: {
+    query: null,
+    needs: [],
+    urgency: { value: 'U-3', source: 'default', state: 'ask' },
+  },
   clarification: { rules_version: 'r', questions: [] },
 });
 
@@ -65,6 +70,20 @@ describe('V2SearchController', () => {
       'v2',
       'results',
     );
+  });
+
+  it('passes the sent region and coords to the location block on GET', async () => {
+    const { controller } = build(jest.fn().mockResolvedValue(answer(1)));
+    const query = Object.assign(new V2SearchQueryDto(), {
+      region: ['place:1'],
+      coords: [-88.1, 41.8],
+    });
+    const out = await controller.getResources(headers, query, req);
+    expect(out.location).toMatchObject({
+      source: 'region',
+      lat: 41.8,
+      lng: -88.1,
+    });
   });
 
   it('writes one search event with the query and the response', async () => {
