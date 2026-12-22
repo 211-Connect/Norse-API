@@ -8,7 +8,16 @@ export interface OldRequestName {
   oldValue?: string;
   replacedBy: string[];
   newValue?: string;
+  split?: (value: unknown) => Record<string, string> | undefined;
   until: string | null;
+}
+
+/** `coords=lng,lat` into the two new inputs; `undefined` when it is not two non-blank parts. */
+function splitCoords(value: unknown): Record<string, string> | undefined {
+  if (typeof value !== 'string') return undefined;
+  const parts = value.split(',').map((part) => part.trim());
+  if (parts.length !== 2 || parts.some((part) => part === '')) return undefined;
+  return { lng: parts[0], lat: parts[1] };
 }
 
 /** Every old request name the API still accepts. `until` stays null until the switch date is agreed. */
@@ -22,6 +31,12 @@ export const OLD_REQUEST_NAMES: readonly OldRequestName[] = [
     until: null,
   },
   { old: 'area_match', replacedBy: [], until: null },
+  {
+    old: 'coords',
+    replacedBy: ['lat', 'lng'],
+    split: splitCoords,
+    until: null,
+  },
 ];
 
 type Query = Record<string, unknown>;
@@ -29,8 +44,10 @@ type Query = Record<string, unknown>;
 const isQuery = (value: unknown): value is Query =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const sameValue = (a: unknown, b: unknown): boolean =>
-  JSON.stringify([a].flat().join(',')) === JSON.stringify([b].flat().join(','));
+const sameValue = (a: unknown, b: unknown): boolean => {
+  const [x, y] = [a, b].map((v) => [v].flat().join(','));
+  return x === y || (x !== '' && y !== '' && Number(x) === Number(y));
+};
 
 export const isEmptyValue = (value: unknown): boolean =>
   typeof value === 'string' && value.trim() === '';
@@ -46,8 +63,17 @@ export function oldNamesSent(query: unknown): OldRequestName[] {
     : [];
 }
 
-function bothNamesError(row: OldRequestName): ParameterBadRequestException {
-  const [target] = row.replacedBy;
+function badValueError(row: OldRequestName): ParameterBadRequestException {
+  const message = `${row.old} must be longitude,latitude; send ${row.replacedBy.join(' and ')} instead`;
+  return new ParameterBadRequestException(message, [
+    { parameter: row.old, code: 'invalid_value', message },
+  ]);
+}
+
+function bothNamesError(
+  row: OldRequestName,
+  target = row.replacedBy[0],
+): ParameterBadRequestException {
   const message = `${row.old} and ${target} were both sent with different values; send only ${target}`;
   return new ParameterBadRequestException(message, [
     { parameter: row.old, code: 'conflict', message },
@@ -62,7 +88,14 @@ export function translateOldNames(query: unknown): unknown {
     const [target] = row.replacedBy;
     delete out[row.old];
     if (target === undefined) continue;
-    if (row.newValue !== undefined) {
+    if (row.split) {
+      const parts = row.split(query[row.old]);
+      if (!parts) throw badValueError(row);
+      for (const [name, part] of Object.entries(parts)) {
+        if (!(name in out)) out[name] = part;
+        else if (!sameValue(out[name], part)) throw bothNamesError(row, name);
+      }
+    } else if (row.newValue !== undefined) {
       out[target] = row.newValue;
     } else if (!(target in out)) {
       out[target] = query[row.old];

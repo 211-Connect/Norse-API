@@ -124,4 +124,39 @@ describe('V2SearchQueryPipe errors[] (api-sw-errors)', () => {
     );
     expect(body.errors[0].parameter).toBe('sort');
   });
+
+  describe('lat and lng (api-sw-latlng)', () => {
+    const coordsOf = async (queryString: string) =>
+      ((await run(`${BASE}&${queryString}`)) as V2SearchQueryDto).coords;
+
+    it('lat and lng give the same coords as the old coords', async () => {
+      expect(await coordsOf('lat=41.8&lng=-88.1')).toEqual([-88.1, 41.8]);
+      expect(await coordsOf('coords=-88.1,41.8')).toEqual([-88.1, 41.8]);
+    });
+
+    it('coords and lat/lng with the same values are accepted', async () => {
+      expect(await coordsOf('coords=-88.1,41.8&lat=41.80&lng=-88.1')).toEqual([
+        -88.1, 41.8,
+      ]);
+    });
+
+    it('coords and lat/lng with different values give a 400 that names lat', async () => {
+      const msgs = await messages(`${BASE}&coords=-88.1,41.8&lat=40&lng=-88.1`);
+      expect(String(msgs)).toContain('coords and lat were both sent');
+    });
+
+    it.each(['lat=91&lng=0', 'lat=-91&lng=0', 'lat=0&lng=181', 'lat=41.8'])(
+      '%s is a 400',
+      async (qs) => {
+        await messages(`${BASE}&${qs}`);
+      },
+    );
+
+    it.each(['abc,def', '1,2,3', '-87.6', 'Infinity,0', '200,100', ',5'])(
+      'coords=%s is a 400',
+      async (coords) => {
+        await messages(`${BASE}&coords=${coords}`);
+      },
+    );
+  });
 });

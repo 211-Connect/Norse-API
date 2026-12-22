@@ -8,6 +8,7 @@ import {
   ApiErrorItem,
   ParameterBadRequestException,
 } from '../../common/errors/api-error';
+import { withCoords, V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { isEmptyValue, translateOldNames } from './old-request-names';
 
 export const V2_LIST_QUERY_PARAMS: readonly string[] = [
@@ -92,10 +93,14 @@ export class V2SearchQueryPipe implements PipeTransform {
     },
   });
 
-  transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
-    return this.validation.transform(
+  async transform(
+    value: unknown,
+    metadata: ArgumentMetadata,
+  ): Promise<unknown> {
+    const parsed: unknown = await this.validation.transform(
       translateOldNames(withoutEmptyValues(withoutUrlOnlyParams(value))),
       metadata,
     );
+    return parsed instanceof V2SearchQueryDto ? withCoords(parsed) : parsed;
   }
 }
