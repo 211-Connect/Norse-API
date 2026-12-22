@@ -19,6 +19,14 @@ const totalOf = (answer: V2SearchResponseDto): number => {
   return typeof total === 'number' ? total : (total?.value ?? 0);
 };
 
+const withoutLookupFlag = ({
+  town_lookup_failed: _failed,
+  ...kept
+}: NonNullable<V2SearchResponseDto['location_used']>) => {
+  void _failed;
+  return kept;
+};
+
 /**
  * The one place that turns the internal answer into the switch-day answer.
  * Runs after the answer cache read, so the cache keeps one full answer and a
@@ -34,15 +42,19 @@ export function toSwitchDayAnswer(
     relevance_cutoff,
     clarification,
     crisis_more,
+    weak_match: _weak,
+    nearby: _nearby,
+    need_tabs_failed: _tabsFailed,
+    location_used,
     ...rest
   } = answer;
-  void _search;
-  void _partial;
+  void [_search, _partial, _weak, _nearby, _tabsFailed];
   const { rules_version: _clarificationRules, ...questions } = clarification;
   void _clarificationRules;
   const notices = noticesOf(answer);
   const body: V2SearchAnswerDto = {
     ...rest,
+    ...(location_used && { location_used: withoutLookupFlag(location_used) }),
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
     ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
