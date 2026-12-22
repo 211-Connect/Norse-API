@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import {
   placementOf,
   QUESTION_KINDS,
@@ -6,7 +8,15 @@ import {
 import { questionKey, req, sig } from '../../common/testing/v2-rules-helpers';
 import { DEFAULT_HOTLINES, PHONE_LINE, STEMS } from './config';
 import { decide, finalize } from './engine';
-import type { Clarification, Question, QuestionImportance } from './types';
+import { localizeClarification } from './localize';
+import type {
+  Clarification,
+  Question,
+  QuestionImportance,
+  QuestionKind,
+  RulesRequest,
+  RulesSignals,
+} from './types';
 
 const q = (
   over: Partial<Question> & Pick<Question, 'id' | 'type'>,
@@ -319,5 +329,132 @@ describe('question contract v2: kind and about from the real engine', () => {
   it('an area question is about its Tier 1 area', () => {
     const area = all.filter((x) => x.kind === 'area');
     for (const x of area) expect(x.about).toMatch(/^N-[A-Z]{3}$/);
+  });
+});
+
+const emergencySignal = (score: number) => ({
+  emergency: { status: 'ok' as const, score, floor_hit: false },
+});
+const answered = (
+  request: Partial<RulesRequest>,
+  signals: RulesSignals,
+  lang = 'en',
+) => {
+  const counts = { total: 10, by_code: null, urgent: 3 };
+  const decision = decide(req(request), signals);
+  return toContractClarification(
+    localizeClarification(finalize(decision, { counts }), lang),
+  ).questions;
+};
+const engineAnswers = [
+  answered({}, sig()),
+  answered({}, sig({ 'N-FOD': 0.9, 'N-HOU': 0.8 })),
+  answered({ needs: ['N-HOU'] }, sig({ 'N-HOU': 0.9 })),
+  answered({}, sig({}, emergencySignal(0.9))),
+  answered({}, sig({}, emergencySignal(0.3))),
+  answered(
+    { needs: ['N-HOU'] },
+    sig({ 'N-FOD': 0.5, 'N-HOU': 0.9 }, emergencySignal(0.25)),
+  ),
+  answered({}, sig({ 'N-FOD': 0.9 }, emergencySignal(0.3)), 'es'),
+  answered({ urgency: 'U-0' }, sig({ 'N-FOD': 0.9 })),
+];
+const page = readFileSync(
+  join(__dirname, '../../../docs/v2-answer-contract.md'),
+  'utf8',
+);
+const openapi = JSON.parse(
+  readFileSync(
+    join(__dirname, '../../../docs/openapi/v2-search.openapi.json'),
+    'utf8',
+  ),
+);
+const described = (schema: string, property: string): string =>
+  openapi.components.schemas[schema].properties[property].description;
+
+describe('client promise 1: hotlines mark the safety question, always first', () => {
+  it('holds for every engine answer', () => {
+    const withHotlines = engineAnswers.filter((questions) =>
+      questions.some((x) => x.hotlines),
+    );
+    expect(withHotlines.length).toBeGreaterThanOrEqual(4);
+    expect(withHotlines.some((questions) => questions.length > 1)).toBe(true);
+    for (const questions of engineAnswers) {
+      questions.forEach((x, index) => {
+        expect(Boolean(x.hotlines?.length)).toBe(x.type === 'emergency');
+        if (x.hotlines) expect(index).toBe(0);
+      });
+    }
+  });
+
+  it('is written in the contract page and the OpenAPI text', () => {
+    expect(page).toContain('always `questions[0]`');
+    expect(described('V2QuestionDto', 'hotlines')).toContain(
+      'always `questions[0]`',
+    );
+  });
+});
+
+describe('client promise 2: stem, labels and parameter=value show any question', () => {
+  const accepted: string[] = openapi.paths['/v2/search'].get.parameters.map(
+    (x: { name: string }) => x.name,
+  );
+
+  it('holds for every engine answer', () => {
+    const questions = engineAnswers.flat();
+    expect(new Set(questions.map((x) => x.type))).toEqual(
+      new Set(['emergency', 'urgency', 'need']),
+    );
+    for (const question of questions) {
+      expect(question.stem).toBeTruthy();
+      for (const option of question.options) {
+        expect(option.label).toBeTruthy();
+        expect(accepted).toContain(option.parameter);
+        expect(option.value).toBeTruthy();
+      }
+    }
+  });
+
+  it('is written in the contract page and the OpenAPI text', () => {
+    const promise = 'without knowing its `kind`';
+    expect(page).toContain(promise);
+    expect(described('V2AnswerClarificationDto', 'questions')).toContain(
+      promise,
+    );
+    expect(page).toContain('never skips a question with `hotlines`');
+    for (const property of ['kind', 'type']) {
+      expect(described('V2QuestionDto', property)).toContain(
+        'never skips a question with `hotlines`',
+      );
+    }
+  });
+});
+
+describe('client promise 3: kind and type can get new values', () => {
+  it('passes a new kind through with everything a client shows', () => {
+    const added = q({
+      id: 'added',
+      type: 'find_need',
+      kind: 'added_later' as QuestionKind,
+    });
+    const [out] = toContractClarification(
+      localizeClarification(clar(added), 'es'),
+    ).questions;
+    expect(out.kind).toBe('added_later');
+    expect(out.stem).toBeTruthy();
+    expect(out.options.every((o) => o.label)).toBe(true);
+    expect(out.options.map((o) => [o.parameter, o.value])).toEqual([
+      ['needs', 'N-HOU'],
+      ['needs', 'N-FOD'],
+    ]);
+  });
+
+  it('is written in the contract page and the OpenAPI text', () => {
+    expect(page).toContain('`kind` and `type` can get new values');
+    for (const property of ['kind', 'type']) {
+      expect(described('V2QuestionDto', property)).toContain(
+        'can get new values',
+      );
+    }
   });
 });

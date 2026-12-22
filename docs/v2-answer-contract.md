@@ -5,7 +5,7 @@ The contract of `GET /v2/search`, `POST /v2/search`, `GET /v2/search/pins` and `
 ## For any client
 
 - **Every answer is a JSON object at the root**, an error answer too. No route answers with a root array. A chatbot builder that cannot parse a root array (Twilio) can read every answer.
-- **A client branches on `kind` and `about`.** A question has no `id`.
+- **A client branches on `kind` and `about`.** A question has no `id`. A client that does not know a value follows the [promises](#promises-to-a-client).
 - **A missing part is a notice, never a silent gap.** `notices[]` lists what the caller should know. A field that is `null` or `""` says "unknown", never "zero".
 - **Names:** every code in the answer has its name in `need_names` (code to name, in the request `locale`). A client needs no list of its own. `GET /v2/needs` lists the 16 need areas and their needs.
 - **No client limit is sent.** The API keeps no count across answers.
@@ -59,6 +59,12 @@ A client with a body limit (Twilio: 64 kB) sends a smaller `limit`.
 Every question has `kind`, `about`, `type`, `placement`, `stem`, `options[]`, `multi_select`, `allow_other`, `none_of_these`; the danger question also has `hotlines`. An option is `{label, parameter, value, results_count, preselected?, secondary?, description?}`. `results_count` is `null` when the server did not count, and a counted 0 stays.
 
 The answer has no limit on the number of questions. At most 1 need question has `placement: before_results`; the others have `with_results`. Questions come in the order to show them. A question never has fewer than 2 options (a question that would is left out).
+
+### Promises to a client
+
+1. **A question with `hotlines` is a safety question, and it is always `questions[0]`.** A client tests whether `questions[0].hotlines` is present, not for the word `emergency`. A new safety question follows the same rule.
+2. **A client can show any question without knowing its `kind`:** show `stem`, show the option labels, and send `parameter=value` for each pick. When the question has `hotlines`, also show its numbers; such a question can have no options.
+3. **`kind` and `type` can get new values.** A client that does not know one uses promise 2, or shows the results. It never stops, and it never skips a question with `hotlines`.
 
 | `kind`                           | `about`                                                                 | Options                                                                                     | Order of the options                                                                                                                              |
 | -------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
