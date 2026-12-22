@@ -259,7 +259,7 @@
             "name": "urgency",
             "required": false,
             "in": "query",
-            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
+            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. With `clarify=step` it also skips the danger question and its hotlines, so do not carry it over to a new `query`. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
             "schema": {
               "enum": [
                 "U-0",
@@ -276,7 +276,7 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped; the urgency question comes next, except with `clarify=step`, where this answer ends the urgency step. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
@@ -290,7 +290,7 @@
             "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the `narrow` question of `level` 2, else the urgency question; no question means show the results. `never` keeps only the emergency question.",
+            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: how soon (the safety question with `hotlines` takes its place on a danger sign), then which area, then which kind of help; no question means show the results. An `urgency` (also `U-X`) or a `crisis` answer ends the first step. `never` keeps only the emergency question.",
             "schema": {
               "default": "auto",
               "enum": [
@@ -981,6 +981,12 @@
                         ]
                       },
                       "questions": [],
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -1265,6 +1271,12 @@
                         ]
                       },
                       "questions": [],
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -1550,6 +1562,7 @@
                         }
                       ],
                       "grouped_by": "location",
+                      "corrected_query": "food pantry",
                       "intent": {
                         "query": null,
                         "needs": [],
@@ -1762,6 +1775,10 @@
                         {
                           "code": "town_lookup_failed",
                           "text": "The typed place could not be looked up. The search ran without it."
+                        },
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
                         }
                       ],
                       "need_names": {
@@ -2048,7 +2065,7 @@
             "name": "urgency",
             "required": false,
             "in": "query",
-            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
+            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. With `clarify=step` it also skips the danger question and its hotlines, so do not carry it over to a new `query`. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
             "schema": {
               "enum": [
                 "U-0",
@@ -2065,7 +2082,7 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped; the urgency question comes next, except with `clarify=step`, where this answer ends the urgency step. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
@@ -2079,7 +2096,7 @@
             "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the `narrow` question of `level` 2, else the urgency question; no question means show the results. `never` keeps only the emergency question.",
+            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: how soon (the safety question with `hotlines` takes its place on a danger sign), then which area, then which kind of help; no question means show the results. An `urgency` (also `U-X`) or a `crisis` answer ends the first step. `never` keeps only the emergency question.",
             "schema": {
               "default": "auto",
               "enum": [
@@ -2761,6 +2778,12 @@
                         ]
                       },
                       "questions": [],
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -3045,6 +3068,12 @@
                         ]
                       },
                       "questions": [],
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -3330,6 +3359,7 @@
                         }
                       ],
                       "grouped_by": "location",
+                      "corrected_query": "food pantry",
                       "intent": {
                         "query": null,
                         "needs": [],
@@ -3542,6 +3572,10 @@
                         {
                           "code": "town_lookup_failed",
                           "text": "The typed place could not be looked up. The search ran without it."
+                        },
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
                         }
                       ],
                       "need_names": {
@@ -3830,7 +3864,7 @@
             "name": "urgency",
             "required": false,
             "in": "query",
-            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
+            "description": "Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. With `clarify=step` it also skips the danger question and its hotlines, so do not carry it over to a new `query`. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.",
             "schema": {
               "enum": [
                 "U-0",
@@ -3847,7 +3881,7 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped; the urgency question comes next, except with `clarify=step`, where this answer ends the urgency step. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
@@ -3861,7 +3895,7 @@
             "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the `narrow` question of `level` 2, else the urgency question; no question means show the results. `never` keeps only the emergency question.",
+            "description": "`auto` returns every clarification question. `step` returns at most one, the next to ask: how soon (the safety question with `hotlines` takes its place on a danger sign), then which area, then which kind of help; no question means show the results. An `urgency` (also `U-X`) or a `crisis` answer ends the first step. `never` keeps only the emergency question.",
             "schema": {
               "default": "auto",
               "enum": [
@@ -5148,7 +5182,7 @@
             ]
           },
           "notices": {
-            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `may_not_match`: the text has no clear need and the results do not hold its words; its `text` is in the `locale` of the request and can be shown to the person. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
+            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `corrected_query`: a misspelled word was put right (the `corrected_query` field holds the searched text). `group_size_unknown`: the other locations of a service could not be read. `may_not_match`: the text has no clear need and the results do not hold its words; its `text` is in the `locale` of the request and can be shown to the person. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2AnswerNoticeDto"

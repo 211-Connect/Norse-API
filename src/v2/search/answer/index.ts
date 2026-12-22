@@ -15,6 +15,7 @@ import { toResult } from './results';
 export type InternalAnswer = V2SearchResponseDto & {
   partial?: true;
   relevance_cutoff?: unknown;
+  optional_questions_off?: true;
 };
 
 const totalOf = (answer: V2SearchResponseDto): number => {
@@ -39,6 +40,7 @@ export function toSwitchDayAnswer(
   const {
     search: _search,
     partial: _partial,
+    optional_questions_off: _questionsOff,
     relevance_cutoff,
     clarification,
     crisis_more,
@@ -53,6 +55,7 @@ export function toSwitchDayAnswer(
   void [
     _search,
     _partial,
+    _questionsOff,
     _weak,
     _nearby,
     _tabsFailed,

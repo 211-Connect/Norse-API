@@ -4,9 +4,9 @@ import {
   INestApplication,
   Query,
   UseGuards,
-  ValidationPipe,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { GlobalValidationPipe } from '../../common/pipes/global-validation.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
@@ -27,7 +27,7 @@ class ProbeController {
 
 const BASE = 'tenant_id=7c5a0e1e-0000-4000-8000-000000000000&locale=en';
 
-describe('V2RepeatedParamsGuard behind the global ValidationPipe of main.ts', () => {
+describe('V2RepeatedParamsGuard behind the global pipe of main.ts', () => {
   let app: INestApplication;
   let base: string;
 
@@ -36,13 +36,7 @@ describe('V2RepeatedParamsGuard behind the global ValidationPipe of main.ts', ()
       controllers: [ProbeController],
     }).compile();
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        transform: true,
-        whitelist: false,
-        forbidNonWhitelisted: false,
-      }),
-    );
+    app.useGlobalPipes(new GlobalValidationPipe());
     await app.listen(0, '127.0.0.1');
     base = `${await app.getUrl()}/probe`;
   });

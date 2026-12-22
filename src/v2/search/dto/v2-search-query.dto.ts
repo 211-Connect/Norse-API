@@ -22,6 +22,7 @@ import {
   IsQueryWithinMaxLengthConstraint,
   SearchResourcesQueryDto,
 } from '../../../search/dto/search-query.dto';
+import { ValidatedByRoutePipe } from '../../../common/pipes/global-validation.pipe';
 import {
   RELEVANCE_CUTOFF_VALUES,
   RelevanceCutoffValue,
@@ -143,6 +144,7 @@ export function toCodeList(value: unknown): unknown {
  * cutoff, filters) minus `query_type` (v2 always runs hybrid), plus the v2-only
  * fields. Draft until the v2 ADR (ISS-2493).
  */
+@ValidatedByRoutePipe()
 export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   'query_type',
   'query',
@@ -273,7 +275,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_URGENCY_CODES,
     description:
-      'Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.',
+      'Urgency the caller confirmed. `U-X` means the person skipped the question: no urgency is used and the question is not sent again. With `clarify=step` it also skips the danger question and its hotlines, so do not carry it over to a new `query`. `U-1` to `U-4` hide the emergency card, also on a keyword floor hit. `U-0` is the old form of `crisis=yes`.',
   })
   @IsOptional()
   @IsIn(V2_URGENCY_CODES)
@@ -282,7 +284,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_CRISIS_VALUES,
     description:
-      '`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.',
+      '`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped; the urgency question comes next, except with `clarify=step`, where this answer ends the urgency step. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.',
   })
   @IsOptional()
   @IsIn(V2_CRISIS_VALUES)
@@ -292,7 +294,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     enum: V2_CLARIFY_VALUES,
     default: 'auto',
     description:
-      '`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the `narrow` question of `level` 2, else the urgency question; no question means show the results. `never` keeps only the emergency question.',
+      '`auto` returns every clarification question. `step` returns at most one, the next to ask: how soon (the safety question with `hotlines` takes its place on a danger sign), then which area, then which kind of help; no question means show the results. An `urgency` (also `U-X`) or a `crisis` answer ends the first step. `never` keeps only the emergency question.',
   })
   @IsOptional()
   @IsIn(V2_CLARIFY_VALUES)

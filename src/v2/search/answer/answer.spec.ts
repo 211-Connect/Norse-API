@@ -56,6 +56,7 @@ const allNotices = () =>
     nearby: 'none',
     need_tabs_failed: true,
     location_used: { source: 'none', town_lookup_failed: true },
+    corrected_query: 'food pantry',
   });
 
 const textFields = [
