@@ -5,13 +5,22 @@ import {
   GeocodingProvider,
   ReverseGeocodeQueryDto,
 } from '../../../geocoding/dto/geocoding.dto';
+import {
+  REGION_ID_PATTERN,
+  RegionService,
+  RegionSummaryDto,
+  STATE_CODE_BY_FIPS,
+} from '../../../region/internal';
 import type {
   GeocodedPlace,
   SearchPlace,
   SearchPlaceInput,
 } from './search-event.types';
 
-/** How long the event waits for reverse geocoding before it goes without zip, city, county, county FIPS and state. */
+/**
+ * How long the event waits for reverse geocoding, or for the Region store,
+ * before it goes without the fields they give.
+ */
 export const PLACE_GEOCODE_TIMEOUT_MS = 2_000;
 
 const EMPTY: GeocodedPlace = {
@@ -27,9 +36,9 @@ const EMPTY: GeocodedPlace = {
  *
  * - `place`, where help is wanted: with `coords`, `mode: "radius"`, the point
  *   rounded to 2 decimals (about 1 km) as `cell`, and zip, city, county,
- *   county FIPS and state from reverse geocoding that rounded point; with `region`,
- *   `mode: "region"` (the region's zip or county is not read yet); neither,
- *   `null`.
+ *   county FIPS and state from reverse geocoding that rounded point; with
+ *   `region`, `mode: "region"` and the fields of that one Region (see
+ *   `regionPlace`; with several ids, none); neither, `null`.
  * - `userPlace`, where the visitor is: zip, city, county, county FIPS and
  *   state of `x-user-coords` (already rounded), never the point itself.
  *
@@ -42,12 +51,19 @@ const EMPTY: GeocodedPlace = {
 export class SearchPlaceService {
   private readonly logger = new Logger(SearchPlaceService.name);
 
-  constructor(private readonly geocoding: GeocodingService) {}
+  constructor(
+    private readonly geocoding: GeocodingService,
+    private readonly regions: RegionService,
+  ) {}
 
   async place(input: SearchPlaceInput): Promise<SearchPlace | null> {
     const distance = distanceOf(input.distance);
-    if (hasRegion(input.region)) {
-      return { mode: 'region', distance, cell: null, ...EMPTY };
+    const regionIds = regionIdsOf(input.region);
+    if (regionIds.length > 0) {
+      // Several Regions (API callers only; Norse sends one) have no one place.
+      const fields =
+        regionIds.length === 1 ? await this.regionPlace(regionIds[0]) : EMPTY;
+      return { mode: 'region', distance, cell: null, ...fields };
     }
     const point = parseCoords(input.coords);
     if (!point) return null;
@@ -67,26 +83,56 @@ export class SearchPlaceService {
   }
 
   private async geocode(point: [number, number]): Promise<GeocodedPlace> {
+    const hits = await this.withinTimeout('place geocoding', () =>
+      this.geocoding.reverseGeocode({
+        coordinates: point,
+        locale: 'en',
+        provider: GeocodingProvider.OPENCAGE,
+      } as ReverseGeocodeQueryDto),
+    );
+    return geocodedPlace(hits?.[0]);
+  }
+
+  /**
+   * The fields of one Region id. The id alone gives the zip (`zip:`), the
+   * county FIPS (`county:`) and the state (`state:`, or the first two digits
+   * of a county FIPS or place GEOID). The Region store adds the county name
+   * (`county:`), the city name (`place:`) and the state of a ZIP. A county is
+   * never guessed for a ZIP or a city: either can span counties. When the
+   * store fails or is slow, only the fields from the id stay.
+   */
+  private async regionPlace(id: string): Promise<GeocodedPlace> {
+    const fromId = placeOfRegionId(id);
+    // The ingest takes `region` as any string: only a well-formed id reaches the store.
+    if (!REGION_ID_PATTERN.test(id) || id.startsWith('state:')) return fromId;
+    const [region] =
+      (await this.withinTimeout('place region lookup', () =>
+        this.regions.getSummaries([id]),
+      )) ?? [];
+    const matches = region?.id === id && id.startsWith(`${region.type}:`);
+    return matches ? { ...fromId, ...namesOf(id, region) } : fromId;
+  }
+
+  /**
+   * `lookup()`, or `undefined` when it throws or takes longer than
+   * PLACE_GEOCODE_TIMEOUT_MS. Never throws.
+   */
+  private async withinTimeout<T>(
+    what: string,
+    lookup: () => Promise<T>,
+  ): Promise<T | undefined> {
     let timer: NodeJS.Timeout | undefined;
     const failed = (error: unknown) => {
-      this.logger.debug(
-        `[analytics-event] place geocoding failed: ${String(error)}`,
-      );
+      this.logger.debug(`[analytics-event] ${what} failed: ${String(error)}`);
       return undefined;
     };
     try {
       // Caught here, so a lookup that fails after the timeout is not an unhandled rejection.
-      const lookup = (async () =>
-        this.geocoding.reverseGeocode({
-          coordinates: point,
-          locale: 'en',
-          provider: GeocodingProvider.OPENCAGE,
-        } as ReverseGeocodeQueryDto))().catch(failed);
+      const pending = (async () => lookup())().catch(failed);
       const timeout = new Promise<undefined>((resolve) => {
         timer = setTimeout(() => resolve(undefined), PLACE_GEOCODE_TIMEOUT_MS);
       });
-      const hits = await Promise.race([lookup, timeout]);
-      return geocodedPlace(hits?.[0]);
+      return await Promise.race([pending, timeout]);
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -107,9 +153,46 @@ function parseCoords(
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
-function hasRegion(region: SearchPlaceInput['region']): boolean {
-  if (typeof region === 'string') return region.trim().length > 0;
-  return Array.isArray(region) && region.some((r) => String(r).trim());
+/** The Region ids of `region` (a comma list or a list), trimmed, without repeats. */
+function regionIdsOf(region: SearchPlaceInput['region']): string[] {
+  const values = typeof region === 'string' ? [region] : (region ?? []);
+  const ids = values
+    .flatMap((r) => String(r).split(','))
+    .map((r) => r.trim())
+    .filter(Boolean);
+  return [...new Set(ids)];
+}
+
+/** What a Region id says by itself: `zip:98101`, `county:53033`, `place:5363000`, `state:WA`. */
+function placeOfRegionId(id: string): GeocodedPlace {
+  const [type, code = ''] = id.split(':', 2);
+  const stateOfFips = STATE_CODE_BY_FIPS[code.slice(0, 2)] ?? null;
+  switch (type) {
+    case 'zip':
+      return { ...EMPTY, zip: /^\d{5}$/.test(code) ? code : null };
+    case 'county':
+      return /^\d{5}$/.test(code)
+        ? { ...EMPTY, countyFips: code, state: stateOfFips }
+        : EMPTY;
+    case 'place':
+      return /^\d{7}$/.test(code) ? { ...EMPTY, state: stateOfFips } : EMPTY;
+    case 'state':
+      return { ...EMPTY, state: /^[A-Z]{2}$/.test(code) ? code : null };
+    default:
+      return EMPTY;
+  }
+}
+
+/**
+ * What the Region store adds to id `id`: the county name of a `county:`, the
+ * city name of a `place:` (the store's `name` without its `, WA` ending, as
+ * OpenCage names them), and the state of a `zip:`, which the id cannot give.
+ */
+function namesOf(id: string, region: RegionSummaryDto): Partial<GeocodedPlace> {
+  const name = region.name?.replace(/,\s*[A-Z]{2}$/, '').trim() || null;
+  if (id.startsWith('county:')) return { county: name };
+  if (id.startsWith('place:')) return { city: name };
+  return /^[A-Z]{2}$/.test(region.state ?? '') ? { state: region.state } : {};
 }
 
 function distanceOf(distance: SearchPlaceInput['distance']): number | null {
