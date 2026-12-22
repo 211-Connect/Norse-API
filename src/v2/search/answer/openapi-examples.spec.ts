@@ -58,18 +58,12 @@ describe('contract page docs/v2-answer-contract.md', () => {
     'utf8',
   );
 
-  it.each([
-    'emergency',
-    'urgency_ask',
-    'urgency_confirm',
-    'start',
-    'spread',
-    'no_match',
-    'area',
-    'broaden',
-  ])('names the question kind %s', (kind) => {
-    expect(page).toContain(`\`${kind}\``);
-  });
+  it.each(['emergency', 'urgency', 'narrow', 'broaden'])(
+    'names the question kind %s',
+    (kind) => {
+      expect(page).toContain(`\`${kind}\``);
+    },
+  );
 
   it('names every notice code the schema describes', () => {
     const description: string =

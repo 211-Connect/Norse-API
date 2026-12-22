@@ -376,7 +376,12 @@ describe('SearchEventService', () => {
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
       },
-      clarification: { questions: [{ type: 'urgency' }, { type: 'need' }] },
+      clarification: {
+        questions: [
+          { kind: 'urgency_ask', about: '', placement: 'with_results' },
+          { kind: 'area', about: 'N-FOD', placement: 'before_results' },
+        ],
+      },
     };
 
     it('records the urgency the engine used: crisis=yes is U-0, not_needed joins passedNeeds', async () => {
@@ -455,7 +460,7 @@ describe('SearchEventService', () => {
           { code: 'N-MON-01', state: 'ask', source: 'inferred' },
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
-        questions: ['urgency', 'need'],
+        questions: ['urgency::2', 'narrow:N-FOD:2'],
         resultCount: 2,
         weakMatch: false,
         results: ['sal-7', 'sal-8'],

@@ -148,6 +148,15 @@ const ASSERTED: Record<string, (value: unknown, out: Out) => void> = {
   'location_note.type': (_v, out) =>
     expect(out.location.typed.map((p) => p.used)).not.toContain(true),
   partial: (v, out) => noticed('partial_results', v, out),
+  'clarification.questions.*.type': (_v, out) =>
+    expect(out.questions[0].kind).toBe('narrow'),
+  'clarification.questions.*.kind': (_v, out) =>
+    expect(out.questions[0].kind).toBe('narrow'),
+  'clarification.questions.*.placement': (_v, out) =>
+    expect(out.questions[0].level).toBe(2),
+  'clarification.notice.kind': (v, out) => noticed(String(v), true, out),
+  'clarification.notice.text': (v, out) =>
+    expect(out.notices?.map((n) => n.text)).toContain(v),
 };
 
 const placeMoves = (from: string, to: string): [string, string][] => [
@@ -224,6 +233,9 @@ const movesFor = (old: Node): [string, string][] => {
     ['location_used.matched_text', 'debug.matched_text.0'],
     ['location_note.options.*.matched_text', 'debug.matched_text.*'],
     ['location_note.reason', 'debug.offer_reason'],
+    ['clarification.questions.*.about', 'questions.*.about.code'],
+    ['clarification.questions', 'questions'],
+    ['clarification.phone_line', 'phone_line'],
   ];
 };
 

@@ -697,9 +697,7 @@
                         "typed": [],
                         "selected": []
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "need_names": {
                         "N-HOU-02": "Keeping My Home"
                       }
@@ -981,9 +979,7 @@
                           }
                         ]
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -1267,9 +1263,7 @@
                           }
                         ]
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -1488,9 +1482,7 @@
                         "typed": [],
                         "selected": []
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "notices": [
                         {
                           "code": "partial_results",
@@ -1748,9 +1740,7 @@
                         "typed": [],
                         "selected": []
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "notices": [
                         {
                           "code": "partial_results",
@@ -2486,9 +2476,7 @@
                         "typed": [],
                         "selected": []
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "need_names": {
                         "N-HOU-02": "Keeping My Home"
                       }
@@ -2770,9 +2758,7 @@
                           }
                         ]
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -3056,9 +3042,7 @@
                           }
                         ]
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -3277,9 +3261,7 @@
                         "typed": [],
                         "selected": []
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "notices": [
                         {
                           "code": "partial_results",
@@ -3537,9 +3519,7 @@
                         "typed": [],
                         "selected": []
                       },
-                      "clarification": {
-                        "questions": []
-                      },
+                      "questions": [],
                       "notices": [
                         {
                           "code": "partial_results",
@@ -4832,11 +4812,11 @@
           },
           "preselected": {
             "type": "boolean",
-            "description": "Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option."
+            "description": "Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; when `intent.urgency.state` is `ask`, the search does not use the guess until the person picks an option."
           },
           "secondary": {
             "type": "boolean",
-            "description": "Area questions only: true when the model is not confident of this option. Show it behind \"Show more\"; a picked option always shows. Never set while a danger signal is on. Absent for every other option."
+            "description": "Questions about one need area only (`narrow` with `about`): true when the model is not confident of this option. Show it behind \"Show more\"; a picked option always shows. Never set while a danger signal is on. Absent for every other option."
           },
           "urgency": {
             "type": "string",
@@ -4868,30 +4848,28 @@
           "number"
         ]
       },
-      "V2QuestionDto": {
+      "V2QuestionAboutDto": {
         "type": "object",
         "properties": {
-          "kind": {
+          "code": {
             "type": "string",
-            "description": "What the question asks. With `about` it names the question, so a client never reads an id: `emergency`; `urgency_ask` or `urgency_confirm`; `start` (which need area, nothing known yet); `spread` (which need area, for a word with several meanings); `no_match` (which need area, after no good result); `area` (which kind of help inside the area in `about`); `broaden` (more kinds inside the area in `about`, or every need area when `about` is empty). The same kind and about give the same question in every search. `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`. Known values: `emergency`, `urgency_ask`, `urgency_confirm`, `start`, `spread`, `no_match`, `area`, `broaden`."
+            "example": "N-FOD",
+            "description": "Need area (Tier 1) code."
           },
-          "about": {
+          "name": {
             "type": "string",
-            "description": "The need area (Tier 1 code) that `area` and `broaden` questions are about; an empty string for every other question and for `broaden` of all areas."
-          },
-          "type": {
-            "type": "string",
-            "description": "What it asks about: `emergency`, `urgency` or `need`. `type` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`. Known values: `emergency`, `urgency`, `need`."
-          },
-          "placement": {
-            "type": "string",
-            "enum": [
-              "popup",
-              "before_results",
-              "with_results"
-            ],
-            "description": "Where it shows: popup over everything; the find page before results; the refine card beside results."
-          },
+            "example": "Food & Water",
+            "description": "Name of the area in the `locale` of the request."
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ]
+      },
+      "V2AnswerQuestionDto": {
+        "type": "object",
+        "properties": {
           "stem": {
             "type": "string"
           },
@@ -4918,67 +4896,39 @@
             "items": {
               "$ref": "#/components/schemas/V2HotlineDto"
             }
+          },
+          "kind": {
+            "type": "string",
+            "description": "What the question asks: `emergency` (is the person in danger), `urgency` (how soon), `narrow` (which kind of help: inside the area in `about`, or which need area when `about` is null), `broaden` (more kinds inside the area in `about`, or every need area when `about` is null). `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`. Known values: `emergency`, `urgency`, `narrow`, `broaden`."
+          },
+          "about": {
+            "nullable": true,
+            "description": "The one need area the question is about; null when it is about no single area.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2QuestionAboutDto"
+              }
+            ]
+          },
+          "level": {
+            "type": "number",
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "description": "How important the question is. 1: a strong danger sign, show it over everything. 2: important; a `narrow` question of level 2 is worth asking before the results, an `emergency` or `urgency` question of level 2 shows beside them. 3: optional, beside the results."
           }
         },
         "required": [
-          "kind",
-          "about",
-          "type",
-          "placement",
           "stem",
           "options",
           "multi_select",
           "allow_other",
-          "none_of_these"
-        ]
-      },
-      "V2NoticeDto": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "may_not_match"
-            ]
-          },
-          "text": {
-            "type": "string"
-          }
-        },
-        "required": [
+          "none_of_these",
           "kind",
-          "text"
-        ]
-      },
-      "V2AnswerClarificationDto": {
-        "type": "object",
-        "properties": {
-          "questions": {
-            "description": "A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/V2QuestionDto"
-            }
-          },
-          "notice": {
-            "description": "Set only when the text has no clear need and the hits do not hold the query words (rule R5): the results may not match.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2NoticeDto"
-              }
-            ]
-          },
-          "phone_line": {
-            "description": "A number to call. Set when the search has no results (weak match or zero results) and in rule R5.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2HotlineDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "questions"
+          "about",
+          "level"
         ]
       },
       "V2AnswerNoticeDto": {
@@ -5179,11 +5129,23 @@
               "$ref": "#/components/schemas/V2ResultDto"
             }
           },
-          "clarification": {
-            "$ref": "#/components/schemas/V2AnswerClarificationDto"
+          "questions": {
+            "description": "The questions to ask, in the order to show them; an empty list when there is none. A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. At most 1 `narrow` question per answer has level 2; the other levels have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2AnswerQuestionDto"
+            }
+          },
+          "phone_line": {
+            "description": "A number to call. Set when the search has no results, and with the `may_not_match` notice.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2HotlineDto"
+              }
+            ]
           },
           "notices": {
-            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
+            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `may_not_match`: the text has no clear need and the results do not hold its words; its `text` is in the `locale` of the request and can be shown to the person. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2AnswerNoticeDto"
@@ -5218,7 +5180,7 @@
           "location",
           "total_items",
           "results",
-          "clarification"
+          "questions"
         ]
       },
       "V2ErrorItemDto": {

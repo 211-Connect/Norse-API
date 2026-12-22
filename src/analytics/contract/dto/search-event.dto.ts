@@ -269,7 +269,7 @@ export abstract class SearchResultsEventDto extends SearchEventDto {
   @ApiProperty({
     type: [String],
     description:
-      'Questions v2 returned, ranked, by their type as the response gives it (emergency, urgency, need; legacy confirm_urgency, find_need, narrow). Open strings. Empty on v1.',
+      'Questions v2 returned, ranked, each as `kind:about:level` (`narrow:N-FOD:2`; `about` is empty when the question is about no single area: `urgency::2`). Older events hold the question type alone (emergency, urgency, need, confirm_urgency, find_need, narrow). Open strings. Empty on v1.',
   })
   @IsArray()
   @IsString({ each: true })

@@ -1,9 +1,16 @@
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
-  V2ClarificationDto,
+  V2HotlineDto,
+  V2QuestionDto,
   V2SearchResponseDto,
   V2TaxonomyDto,
 } from '../dto/v2-search-response.dto';
+import {
+  ANSWER_QUESTION_KINDS,
+  AnswerQuestionKind,
+  QUESTION_LEVELS,
+  QuestionLevel,
+} from './questions';
 
 export class V2ResultAddressDto {
   @ApiProperty({ description: 'Empty string when unknown.' })
@@ -223,9 +230,48 @@ export class V2DebugDto {
   offer_reason?: 'weak_match' | 'several_places';
 }
 
-export class V2AnswerClarificationDto extends OmitType(V2ClarificationDto, [
-  'rules_version',
-] as const) {}
+/** An open string in the schema, so a generated client accepts a new value. */
+const knownValues = (values: readonly string[]): string =>
+  ` Known values: ${values.map((value) => `\`${value}\``).join(', ')}.`;
+
+export class V2QuestionAboutDto {
+  @ApiProperty({ example: 'N-FOD', description: 'Need area (Tier 1) code.' })
+  code: string;
+  @ApiProperty({
+    example: 'Food & Water',
+    description: 'Name of the area in the `locale` of the request.',
+  })
+  name: string;
+}
+
+export class V2AnswerQuestionDto extends OmitType(V2QuestionDto, [
+  'kind',
+  'about',
+  'type',
+  'placement',
+] as const) {
+  @ApiProperty({
+    type: String,
+    description:
+      'What the question asks: `emergency` (is the person in danger), `urgency` (how soon), `narrow` (which kind of help: inside the area in `about`, or which need area when `about` is null), `broaden` (more kinds inside the area in `about`, or every need area when `about` is null). `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.' +
+      knownValues(ANSWER_QUESTION_KINDS),
+  })
+  kind: AnswerQuestionKind;
+  @ApiProperty({
+    type: V2QuestionAboutDto,
+    nullable: true,
+    description:
+      'The one need area the question is about; null when it is about no single area.',
+  })
+  about: V2QuestionAboutDto | null;
+  @ApiProperty({
+    type: 'integer',
+    enum: QUESTION_LEVELS,
+    description:
+      'How important the question is. 1: a strong danger sign, show it over everything. 2: important; a `narrow` question of level 2 is worth asking before the results, an `emergency` or `urgency` question of level 2 shows beside them. 3: optional, beside the results.',
+  })
+  level: QuestionLevel;
+}
 
 export const V2_PLACE_TYPES = ['place', 'county', 'zip', 'state', ''] as const;
 
@@ -298,13 +344,24 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   })
   crisis_more?: V2ResultDto[];
 
-  @ApiProperty({ type: V2AnswerClarificationDto })
-  clarification: V2AnswerClarificationDto;
+  @ApiProperty({
+    type: [V2AnswerQuestionDto],
+    description:
+      'The questions to ask, in the order to show them; an empty list when there is none. A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. At most 1 `narrow` question per answer has level 2; the other levels have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
+  })
+  questions: V2AnswerQuestionDto[];
+
+  @ApiPropertyOptional({
+    type: V2HotlineDto,
+    description:
+      'A number to call. Set when the search has no results, and with the `may_not_match` notice.',
+  })
+  phone_line?: V2HotlineDto;
 
   @ApiPropertyOptional({
     type: [V2AnswerNoticeDto],
     description:
-      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.',
+      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `may_not_match`: the text has no clear need and the results do not hold its words; its `text` is in the `locale` of the request and can be shown to the person. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.',
   })
   notices?: V2AnswerNoticeDto[];
 

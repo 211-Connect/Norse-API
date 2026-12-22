@@ -62,7 +62,9 @@ export type V2SearchEventResponse = V1SearchEventResponse &
         'value' | 'state' | 'source' | 'confidence'
       >[];
     };
-    clarification: { questions: Pick<V2QuestionDto, 'type'>[] };
+    clarification: {
+      questions: Pick<V2QuestionDto, 'kind' | 'about' | 'placement'>[];
+    };
   };
 
 /** The location parameters `GET /search` and `GET /v2/search` share. */

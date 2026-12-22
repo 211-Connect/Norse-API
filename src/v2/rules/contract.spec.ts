@@ -1,7 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  CONTRACT_TYPES,
   placementOf,
   QUESTION_KINDS,
   toContractClarification,
@@ -10,6 +9,10 @@ import { questionKey, req, sig } from '../../common/testing/v2-rules-helpers';
 import { DEFAULT_HOTLINES, PHONE_LINE, STEMS } from './config';
 import { decide, finalize } from './engine';
 import { localizeClarification } from './localize';
+import {
+  ANSWER_QUESTION_KINDS,
+  toAnswerQuestion,
+} from '../search/answer/questions';
 import type {
   Clarification,
   Question,
@@ -347,18 +350,20 @@ const answered = (
     localizeClarification(finalize(decision, { counts }), lang),
   ).questions;
 };
+const answerQuestions = (...asked: Parameters<typeof answered>) =>
+  answered(...asked).map((x) => toAnswerQuestion(x, asked[2]));
 const engineAnswers = [
-  answered({}, sig()),
-  answered({}, sig({ 'N-FOD': 0.9, 'N-HOU': 0.8 })),
-  answered({ needs: ['N-HOU'] }, sig({ 'N-HOU': 0.9 })),
-  answered({}, sig({}, emergencySignal(0.9))),
-  answered({}, sig({}, emergencySignal(0.3))),
-  answered(
+  answerQuestions({}, sig()),
+  answerQuestions({}, sig({ 'N-FOD': 0.9, 'N-HOU': 0.8 })),
+  answerQuestions({ needs: ['N-HOU'] }, sig({ 'N-HOU': 0.9 })),
+  answerQuestions({}, sig({}, emergencySignal(0.9))),
+  answerQuestions({}, sig({}, emergencySignal(0.3))),
+  answerQuestions(
     { needs: ['N-HOU'] },
     sig({ 'N-FOD': 0.5, 'N-HOU': 0.9 }, emergencySignal(0.25)),
   ),
-  answered({}, sig({ 'N-FOD': 0.9 }, emergencySignal(0.3)), 'es'),
-  answered({ urgency: 'U-0' }, sig({ 'N-FOD': 0.9 })),
+  answerQuestions({}, sig({ 'N-FOD': 0.9 }, emergencySignal(0.3)), 'es'),
+  answerQuestions({ urgency: 'U-0' }, sig({ 'N-FOD': 0.9 })),
 ];
 const page = readFileSync(
   join(__dirname, '../../../docs/v2-answer-contract.md'),
@@ -382,7 +387,7 @@ describe('client promise 1: hotlines mark the safety question, always first', ()
     expect(withHotlines.some((questions) => questions.length > 1)).toBe(true);
     for (const questions of engineAnswers) {
       questions.forEach((x, index) => {
-        expect(Boolean(x.hotlines?.length)).toBe(x.type === 'emergency');
+        expect(Boolean(x.hotlines?.length)).toBe(x.kind === 'emergency');
         if (x.hotlines) expect(index).toBe(0);
       });
     }
@@ -390,7 +395,7 @@ describe('client promise 1: hotlines mark the safety question, always first', ()
 
   it('is written in the contract page and the OpenAPI text', () => {
     expect(page).toContain('always `questions[0]`');
-    expect(described('V2QuestionDto', 'hotlines')).toContain(
+    expect(described('V2AnswerQuestionDto', 'hotlines')).toContain(
       'always `questions[0]`',
     );
   });
@@ -403,8 +408,8 @@ describe('client promise 2: stem, labels and parameter=value show any question',
 
   it('holds for every engine answer', () => {
     const questions = engineAnswers.flat();
-    expect(new Set(questions.map((x) => x.type))).toEqual(
-      new Set(['emergency', 'urgency', 'need']),
+    expect(new Set(questions.map((x) => x.kind))).toEqual(
+      new Set(['emergency', 'urgency', 'narrow']),
     );
     for (const question of questions) {
       expect(question.stem).toBeTruthy();
@@ -419,19 +424,15 @@ describe('client promise 2: stem, labels and parameter=value show any question',
   it('is written in the contract page and the OpenAPI text', () => {
     const promise = 'without knowing its `kind`';
     expect(page).toContain(promise);
-    expect(described('V2AnswerClarificationDto', 'questions')).toContain(
-      promise,
-    );
+    expect(described('V2SearchAnswerDto', 'questions')).toContain(promise);
     expect(page).toContain('never skips a question with `hotlines`');
-    for (const property of ['kind', 'type']) {
-      expect(described('V2QuestionDto', property)).toContain(
-        'never skips a question with `hotlines`',
-      );
-    }
+    expect(described('V2AnswerQuestionDto', 'kind')).toContain(
+      'never skips a question with `hotlines`',
+    );
   });
 });
 
-describe('client promise 3: kind and type can get new values', () => {
+describe('client promise 3: kind can get new values', () => {
   it('passes a new kind through with everything a client shows', () => {
     const added = q({
       id: 'added',
@@ -451,23 +452,20 @@ describe('client promise 3: kind and type can get new values', () => {
   });
 
   it('is written in the contract page and the OpenAPI text', () => {
-    expect(page).toContain('`kind` and `type` can get new values');
-    for (const property of ['kind', 'type']) {
-      expect(described('V2QuestionDto', property)).toContain(
-        'can get new values',
-      );
-    }
+    expect(page).toContain('`kind` can get new values');
+    expect(described('V2AnswerQuestionDto', 'kind')).toContain(
+      'can get new values',
+    );
   });
 
-  it.each([
-    ['kind', QUESTION_KINDS],
-    ['type', CONTRACT_TYPES],
-  ])('leaves %s open and lists the values in the code', (property, values) => {
+  it('leaves kind open and lists the values in the code', () => {
     const schema =
-      openapi.components.schemas.V2QuestionDto.properties[property];
+      openapi.components.schemas.V2AnswerQuestionDto.properties.kind;
     expect(schema.type).toBe('string');
     expect(schema).not.toHaveProperty('enum');
-    const list = values.map((value) => `\`${value}\``).join(', ');
+    const list = ANSWER_QUESTION_KINDS.map((value) => `\`${value}\``).join(
+      ', ',
+    );
     expect(schema.description).toContain(`Known values: ${list}.`);
   });
 });

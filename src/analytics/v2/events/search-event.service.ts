@@ -21,6 +21,7 @@ import type {
   V1SearchFilters,
 } from './search-event.types';
 import { SearchPlaceService } from './search-place.service';
+import { questionMeaningOf } from '../../../v2/search/answer/questions';
 import { marksOf } from '../../../v2/search/needs-marks';
 
 export interface RecordSearchArgs<Q, R> {
@@ -178,12 +179,20 @@ export class SearchEventService {
       urgency: urgency
         ? { value: urgency.value, source: urgency.source, state: urgency.state }
         : null,
-      questions: response.clarification.questions.map(({ type }) => type),
+      questions: response.clarification.questions.map(eventQuestionOf),
       resultCount: hits.length,
       weakMatch: response.weak_match,
       results: resultIds(hits),
     };
   }
+}
+
+/** `kind:about:level`, always three parts: `narrow:N-FOD:2`, `urgency::2`. */
+function eventQuestionOf(
+  question: V2SearchEventResponse['clarification']['questions'][number],
+): string {
+  const { kind, about, level } = questionMeaningOf(question);
+  return [kind, about ?? '', level].join(':');
 }
 
 /**

@@ -36,6 +36,11 @@ const text = (
   key: string | null | undefined,
 ): string | undefined => (key ? group?.[key]?.text : undefined);
 
+/** The name of a need in `lang`; the English name when that language has none. */
+export const needName = (code: string, lang: string | undefined): string =>
+  text(matchLocale(lang, (t) => LOCALE_TABLES[t])?.needs, code) ??
+  needText(code).display;
+
 /**
  * Translates question stems, answer labels, urgency labels and need display
  * names into `lang` (lowercase code). A missing key keeps the English text.
@@ -78,8 +83,7 @@ export function localizeClarification(
     const key = stemKeyOf(q);
     let stem = text(table.stems, key);
     if (stem && (key === 'area' || key === 'broaden')) {
-      const t1 = q.about as string;
-      const area = text(table.needs, t1) ?? needText(t1).display;
+      const area = needName(q.about as string, lang);
       stem = stem.replace('{area}', () => area);
     }
     if (stem && key === 'spread') {
