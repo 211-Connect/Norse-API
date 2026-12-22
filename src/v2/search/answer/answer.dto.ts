@@ -80,6 +80,21 @@ export class V2ResultDto {
 export class V2AnswerNoticeDto {
   @ApiProperty({ example: 'partial_results' }) code: string;
   @ApiProperty() text: string;
+  @ApiPropertyOptional({
+    description: '`old_parameter` only: the request name that was sent.',
+  })
+  parameter?: string;
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      '`old_parameter` only: the new name or names. Empty when the old name is simply ignored.',
+  })
+  replaced_by?: string[];
+  @ApiPropertyOptional({
+    description:
+      '`old_parameter` only: the last day the old name works. Absent while no date is set.',
+  })
+  until?: string;
 }
 
 export class V2DebugHitDto {
@@ -149,7 +164,7 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2AnswerNoticeDto],
     description:
-      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. Absent when there is nothing to say.',
+      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.',
   })
   notices?: V2AnswerNoticeDto[];
 

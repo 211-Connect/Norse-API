@@ -841,7 +841,7 @@ describe('V2SearchService', () => {
       query: dto({
         query: 'rent',
         needs: ['N-HOU'],
-        passed_needs: ['N-FOD'],
+        not_needed: ['N-FOD'],
         urgency: 'U-2',
         clarify: 'never',
         page: 2,
@@ -1135,11 +1135,11 @@ describe('V2SearchService', () => {
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
     });
 
-    it('passed_needs never make a block', async () => {
+    it('not_needed never makes a block', async () => {
       const { service, searchHybrid } = build({});
       await service.search({
         headers,
-        query: dto({ passed_needs: ['N-FOD'] }),
+        query: dto({ not_needed: ['N-FOD'] }),
       });
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
     });
@@ -3669,8 +3669,8 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(res.clarification.questions[0].kind).toBe('emergency');
   });
 
-  it('crisis=no and the old crisis=declined: no pins and no danger question', async () => {
-    for (const crisis of ['no', 'declined'] as const) {
+  it('crisis=no: no pins and no danger question', async () => {
+    for (const crisis of ['no'] as const) {
       const { searchHybrid, result } = run(withEmergency(0.3), { crisis });
       const res: any = await result;
       expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
@@ -5946,7 +5946,6 @@ describe('V2SearchService need tabs: which tab opens', () => {
   it.each([
     ['area', 'not_needed', 'N-HOU'],
     ['kind inside the area', 'not_needed', 'N-HOU-02'],
-    ['kind passed over', 'passed_needs', 'N-HOU-02'],
   ])(
     'opens the picked area once the other %s is denied (%s %s)',
     async (_, parameter, code) => {

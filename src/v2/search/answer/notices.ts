@@ -1,3 +1,4 @@
+import { oldNameNotices, OldRequestName } from '../old-request-names';
 import { V2AnswerNoticeDto } from './answer.dto';
 
 export const PARTIAL_RESULTS_TEXT =
@@ -42,7 +43,10 @@ const hasUnknownGroupSize = (answer: NoticeSource): boolean =>
   );
 
 /** Things the caller should know about this answer, from its own state. Always sent, never behind `debug`. */
-export function noticesOf(answer: NoticeSource): V2AnswerNoticeDto[] {
+export function noticesOf(
+  answer: NoticeSource,
+  oldNames: OldRequestName[] = [],
+): V2AnswerNoticeDto[] {
   const codes: [boolean, string, string][] = [
     [answer.partial === true, 'partial_results', PARTIAL_RESULTS_TEXT],
     [answer.weak_match === true, 'weak_match', NOTICE_TEXT.weak_match],
@@ -67,7 +71,10 @@ export function noticesOf(answer: NoticeSource): V2AnswerNoticeDto[] {
       NOTICE_TEXT.group_size_unknown,
     ],
   ];
-  return codes
-    .filter(([applies]) => applies)
-    .map(([, code, text]) => ({ code, text }));
+  return [
+    ...codes
+      .filter(([applies]) => applies)
+      .map(([, code, text]) => ({ code, text })),
+    ...oldNameNotices(oldNames),
+  ];
 }

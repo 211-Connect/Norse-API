@@ -32,7 +32,7 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "description": "Ignored. Still accepted: the answer carries an `old_parameter` notice.",
             "deprecated": true,
             "schema": {
               "enum": [
@@ -242,19 +242,6 @@
             }
           },
           {
-            "name": "passed_needs",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
             "name": "urgency",
             "required": false,
             "in": "query",
@@ -275,13 +262,12 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
                 "no",
-                "unanswered",
-                "declined"
+                "unanswered"
               ],
               "type": "string"
             }
@@ -346,7 +332,7 @@
             "name": "followers_per_service",
             "required": false,
             "in": "query",
-            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400. A blank value counts as absent.",
             "schema": {
               "minimum": 0,
               "maximum": 10,
@@ -427,6 +413,14 @@
                 "answered_questions"
               ]
             }
+          },
+          {
+            "name": "passed_needs",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
           },
           {
             "name": "locale",
@@ -520,7 +514,7 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "description": "Ignored. Still accepted: the answer carries an `old_parameter` notice.",
             "deprecated": true,
             "schema": {
               "enum": [
@@ -730,19 +724,6 @@
             }
           },
           {
-            "name": "passed_needs",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
             "name": "urgency",
             "required": false,
             "in": "query",
@@ -763,13 +744,12 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
                 "no",
-                "unanswered",
-                "declined"
+                "unanswered"
               ],
               "type": "string"
             }
@@ -834,7 +814,7 @@
             "name": "followers_per_service",
             "required": false,
             "in": "query",
-            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400. A blank value counts as absent.",
             "schema": {
               "minimum": 0,
               "maximum": 10,
@@ -890,6 +870,14 @@
               "example": "N-HOU",
               "type": "string"
             }
+          },
+          {
+            "name": "passed_needs",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
           },
           {
             "name": "locale",
@@ -1001,7 +989,7 @@
             "name": "area_match",
             "required": false,
             "in": "query",
-            "description": "Deprecated and ignored; the response carries `Deprecation: true`. An area search lists resources whose service_area overlaps the area or whose location is inside it. Use `distance` and `radius_match` to reach past it.",
+            "description": "Ignored. Still accepted: the answer carries an `old_parameter` notice.",
             "deprecated": true,
             "schema": {
               "enum": [
@@ -1211,19 +1199,6 @@
             }
           },
           {
-            "name": "passed_needs",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `not_needed`. Read for one release; the two lists merge.",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
             "name": "urgency",
             "required": false,
             "in": "query",
@@ -1244,13 +1219,12 @@
             "name": "crisis",
             "required": false,
             "in": "query",
-            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. `declined` is the old name of `no`. An explicit `urgency=U-0` still pins.",
+            "description": "`yes`: danger, the hotline card (same as `urgency=U-0`, and it wins over another urgency). `no`: the person is not in a crisis; the crisis pins and the danger question are dropped and the urgency question comes next. `declined` is accepted as the old name of `no`. `unanswered`: the person skipped the danger question; the pins stay and the question is not sent again. An explicit `urgency=U-0` still pins.",
             "schema": {
               "enum": [
                 "yes",
                 "no",
-                "unanswered",
-                "declined"
+                "unanswered"
               ],
               "type": "string"
             }
@@ -1315,7 +1289,7 @@
             "name": "followers_per_service",
             "required": false,
             "in": "query",
-            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10, or a blank value, is a 400.",
+            "description": "Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer \"which service\" first and \"which location\" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400. A blank value counts as absent.",
             "schema": {
               "minimum": 0,
               "maximum": 10,
@@ -1371,6 +1345,14 @@
               "example": "N-HOU",
               "type": "string"
             }
+          },
+          {
+            "name": "passed_needs",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
           },
           {
             "name": "locale",
@@ -2311,6 +2293,21 @@
           },
           "text": {
             "type": "string"
+          },
+          "parameter": {
+            "type": "string",
+            "description": "`old_parameter` only: the request name that was sent."
+          },
+          "replaced_by": {
+            "description": "`old_parameter` only: the new name or names. Empty when the old name is simply ignored.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "until": {
+            "type": "string",
+            "description": "`old_parameter` only: the last day the old name works. Absent while no date is set."
           }
         },
         "required": [
@@ -2485,7 +2482,7 @@
             "$ref": "#/components/schemas/V2AnswerClarificationDto"
           },
           "notices": {
-            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. Absent when there is nothing to say.",
+            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2AnswerNoticeDto"

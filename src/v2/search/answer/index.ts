@@ -5,6 +5,7 @@ import {
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
+import { OldRequestName } from '../old-request-names';
 import { needNamesOf } from './need-names';
 import { noticesOf } from './notices';
 import { toResult } from './results';
@@ -34,7 +35,7 @@ const withoutLookupFlag = ({
  */
 export function toSwitchDayAnswer(
   answer: InternalAnswer,
-  options: { debug: boolean; locale?: string },
+  options: { debug: boolean; locale?: string; oldNames?: OldRequestName[] },
 ): V2SearchAnswerDto {
   const {
     search: _search,
@@ -51,7 +52,7 @@ export function toSwitchDayAnswer(
   void [_search, _partial, _weak, _nearby, _tabsFailed];
   const { rules_version: _clarificationRules, ...questions } = clarification;
   void _clarificationRules;
-  const notices = noticesOf(answer);
+  const notices = noticesOf(answer, options.oldNames);
   const body: V2SearchAnswerDto = {
     ...rest,
     ...(location_used && { location_used: withoutLookupFlag(location_used) }),

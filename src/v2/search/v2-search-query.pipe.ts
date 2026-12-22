@@ -8,10 +8,10 @@ import {
   ApiErrorItem,
   ParameterBadRequestException,
 } from '../../common/errors/api-error';
+import { isEmptyValue, translateOldNames } from './old-request-names';
 
 export const V2_LIST_QUERY_PARAMS: readonly string[] = [
   'needs',
-  'passed_needs',
   'taxonomy',
   'region',
 ];
@@ -28,6 +28,13 @@ const withoutUrlOnlyParams = (query: unknown): unknown =>
         Object.entries(query).filter(
           ([key]) => !V2_URL_ONLY_QUERY_PARAMS.includes(key),
         ),
+      )
+    : query;
+
+const withoutEmptyValues = (query: unknown): unknown =>
+  typeof query === 'object' && query !== null
+    ? Object.fromEntries(
+        Object.entries(query).filter(([, value]) => !isEmptyValue(value)),
       )
     : query;
 
@@ -86,6 +93,9 @@ export class V2SearchQueryPipe implements PipeTransform {
   });
 
   transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
-    return this.validation.transform(withoutUrlOnlyParams(value), metadata);
+    return this.validation.transform(
+      translateOldNames(withoutEmptyValues(withoutUrlOnlyParams(value))),
+      metadata,
+    );
   }
 }
