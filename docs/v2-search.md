@@ -53,7 +53,7 @@ Usage metric: one `norse_search_requests_total` count per request with `search_t
 
 ## Finished-answer cache
 
-`GET` and `POST /v2/search` keep the finished answer in the request Redis, so an equal request skips tenant config, classify, embedding and Elasticsearch. Pins (`/v2/search/pins`) are not cached. There is no on/off switch.
+`GET` and `POST /v2/search` keep the finished answer in the request Redis, so an equal request skips tenant config, classify, embedding and Elasticsearch. `clarify=step` runs as `auto` and is cut after the answer cache read, so both share one cached answer. Pins (`/v2/search/pins`) are not cached. There is no on/off switch.
 
 - The stored value holds no `intent.query`; a hit puts the request's text back. An answer with the `spread` question is not stored, because its stem repeats the typed words.
 - Key: `answer:v2:{tenant}:{sha256}`. The hash covers every validated query field, the POST body, the locale, the rules version and `ANSWER_CACHE_KEY_VERSION` (`src/v2/search/answer-cache-key.ts`). The text is not normalized. Raise `ANSWER_CACHE_KEY_VERSION` when the answer shape changes.

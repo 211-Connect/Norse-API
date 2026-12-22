@@ -40,7 +40,7 @@ export const V2_URGENCY_CODES = [
 ] as const;
 export const V2_CRISIS_VALUES = ['yes', 'no', 'unanswered'] as const;
 
-export const V2_CLARIFY_VALUES = ['auto', 'never'] as const;
+export const V2_CLARIFY_VALUES = ['auto', 'step', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 export const V2_AUTOCORRECT_VALUES = ['auto', 'off'] as const;
 const toCount = (value: unknown): unknown =>
@@ -294,7 +294,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     enum: V2_CLARIFY_VALUES,
     default: 'auto',
     description:
-      '`auto` returns clarification questions. `never` keeps only the emergency question.',
+      '`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the need question with placement `before_results`, else the urgency question; no question means show the results. `never` keeps only the emergency question.',
   })
   @IsOptional()
   @IsIn(V2_CLARIFY_VALUES)
