@@ -169,13 +169,27 @@
             }
           },
           {
-            "name": "coords",
+            "name": "lat",
             "required": false,
             "in": "query",
-            "description": "Comma-delimited longitude,latitude. Longitude -180 to 180, latitude -90 to 90. Anything else is a 400.",
+            "description": "Latitude of the search point, -90 to 90. Send with `lng`; one without the other is a 400. Replaces `coords`.",
             "schema": {
-              "example": "-120.740135,47.751076",
-              "type": "string"
+              "minimum": -90,
+              "maximum": 90,
+              "example": 47.751076,
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "required": false,
+            "in": "query",
+            "description": "Longitude of the search point, -180 to 180. Send with `lat`; one without the other is a 400. Replaces `coords`.",
+            "schema": {
+              "minimum": -180,
+              "maximum": 180,
+              "example": -120.740135,
+              "type": "number"
             }
           },
           {
@@ -431,6 +445,14 @@
             "schema": {}
           },
           {
+            "name": "coords",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `lat` and `lng`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
+          },
+          {
             "name": "locale",
             "required": true,
             "in": "query",
@@ -659,13 +681,27 @@
             }
           },
           {
-            "name": "coords",
+            "name": "lat",
             "required": false,
             "in": "query",
-            "description": "Comma-delimited longitude,latitude. Longitude -180 to 180, latitude -90 to 90. Anything else is a 400.",
+            "description": "Latitude of the search point, -90 to 90. Send with `lng`; one without the other is a 400. Replaces `coords`.",
             "schema": {
-              "example": "-120.740135,47.751076",
-              "type": "string"
+              "minimum": -90,
+              "maximum": 90,
+              "example": 47.751076,
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "required": false,
+            "in": "query",
+            "description": "Longitude of the search point, -180 to 180. Send with `lat`; one without the other is a 400. Replaces `coords`.",
+            "schema": {
+              "minimum": -180,
+              "maximum": 180,
+              "example": -120.740135,
+              "type": "number"
             }
           },
           {
@@ -893,6 +929,14 @@
             "in": "query",
             "deprecated": true,
             "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
+          },
+          {
+            "name": "coords",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `lat` and `lng`. Still accepted: the answer carries an `old_parameter` notice.",
             "schema": {}
           },
           {
@@ -1142,13 +1186,27 @@
             }
           },
           {
-            "name": "coords",
+            "name": "lat",
             "required": false,
             "in": "query",
-            "description": "Comma-delimited longitude,latitude. Longitude -180 to 180, latitude -90 to 90. Anything else is a 400.",
+            "description": "Latitude of the search point, -90 to 90. Send with `lng`; one without the other is a 400. Replaces `coords`.",
             "schema": {
-              "example": "-120.740135,47.751076",
-              "type": "string"
+              "minimum": -90,
+              "maximum": 90,
+              "example": 47.751076,
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "required": false,
+            "in": "query",
+            "description": "Longitude of the search point, -180 to 180. Send with `lat`; one without the other is a 400. Replaces `coords`.",
+            "schema": {
+              "minimum": -180,
+              "maximum": 180,
+              "example": -120.740135,
+              "type": "number"
             }
           },
           {
@@ -1376,6 +1434,14 @@
             "in": "query",
             "deprecated": true,
             "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
+          },
+          {
+            "name": "coords",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `lat` and `lng`. Still accepted: the answer carries an `old_parameter` notice.",
             "schema": {}
           },
           {

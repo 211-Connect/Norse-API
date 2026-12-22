@@ -6,6 +6,24 @@ import {
 } from './old-request-names';
 
 describe('translateOldNames', () => {
+  it('splits coords into lng and lat', () => {
+    expect(translateOldNames({ coords: '-88.1,41.8', query: 'x' })).toEqual({
+      lng: '-88.1',
+      lat: '41.8',
+      query: 'x',
+    });
+  });
+
+  it('is a 400 when coords is not two numbers', () => {
+    expect(() => translateOldNames({ coords: '1,2,3' })).toThrow(/coords/);
+  });
+
+  it('is a 400 that names lat when coords and lat differ', () => {
+    expect(() => translateOldNames({ coords: '-88,41', lat: '40' })).toThrow(
+      /coords and lat/,
+    );
+  });
+
   it('renames passed_needs to not_needed', () => {
     expect(translateOldNames({ passed_needs: 'N-A', query: 'x' })).toEqual({
       not_needed: 'N-A',

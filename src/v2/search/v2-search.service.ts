@@ -823,7 +823,7 @@ export class V2SearchService {
         run.value.needListFailed
       ) {
         failed = true;
-        partial ||= run.status === 'fulfilled';
+        partial ||= run.status === 'fulfilled' && isPartial(run.value);
         return;
       }
       const hits = run.value.search.hits.hits as V2SearchHitDto[];

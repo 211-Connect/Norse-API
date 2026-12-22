@@ -175,6 +175,32 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
     });
   });
 
+  it('coords gives the same search as lat and lng, with one old_parameter notice', async () => {
+    const old = await call('GET', '', `${BASE}&coords=-88.1,41.8`);
+    const fresh = await call('GET', '', `${BASE}&lat=41.8&lng=-88.1`);
+    expect(old.status).toBe(200);
+    expect(fresh.status).toBe(200);
+    const [[a], [b]] = search.mock.calls;
+    expect(a.query.coords).toEqual([-88.1, 41.8]);
+    expect(a.query).toEqual(b.query);
+    expect(old.body.notices).toEqual([
+      expect.objectContaining({
+        code: 'old_parameter',
+        parameter: 'coords',
+        replaced_by: ['lat', 'lng'],
+      }),
+    ]);
+    expect(fresh.body.notices).toBeUndefined();
+  });
+
+  it('coords with a different lat is a 400, and lat out of range is a 400', async () => {
+    const clash = await call('GET', '', `${BASE}&coords=-88,41&lat=40`);
+    expect(clash.status).toBe(400);
+    const range = await call('GET', '', `${BASE}&lat=91&lng=0`);
+    expect(range.status).toBe(400);
+    expect(range.body.errors[0]).toMatchObject({ parameter: 'lat' });
+  });
+
   it('the new forms give no old_parameter notice', async () => {
     const { body } = await call(
       'GET',
