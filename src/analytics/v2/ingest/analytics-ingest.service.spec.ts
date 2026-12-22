@@ -43,6 +43,7 @@ describe('AnalyticsIngestService', () => {
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
   let place: jest.Mock;
+  let userPlace: jest.Mock;
   /** Work the service deferred to after the response. */
   let deferred: Promise<void>[];
 
@@ -62,10 +63,11 @@ describe('AnalyticsIngestService', () => {
     queue = { enqueue: jest.fn() };
     deferred = [];
     place = jest.fn().mockResolvedValue(null);
+    userPlace = jest.fn().mockResolvedValue(null);
     const moduleRef = await Test.createTestingModule({
       providers: [
         AnalyticsIngestService,
-        { provide: SearchPlaceService, useValue: { place } },
+        { provide: SearchPlaceService, useValue: { place, userPlace } },
         { provide: AnalyticsEventQueue, useFactory: () => queue },
       ],
     }).compile();
@@ -127,7 +129,7 @@ describe('AnalyticsIngestService', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('stores the search fields as Norse sent them, with only place added', async () => {
+  it('stores the search fields as Norse sent them, with only place and userPlace added', async () => {
     await ingest(TENANT, 'norse-web', [cacheHit()]);
 
     const { coordinates, region, distance, ...sent } = cacheHit();
@@ -140,7 +142,108 @@ describe('AnalyticsIngestService', () => {
       tenantId: TENANT,
       ts: expect.any(String),
       consumerId: 'norse-web',
+      userPlace: null,
       place: null,
+    });
+  });
+
+  describe('userPlace from userCoordinates (the user-coords cookie)', () => {
+    const OAKLAND_PLACE = {
+      zip: '94612',
+      city: 'Oakland',
+      county: 'Alameda County',
+      countyFips: '06001',
+      state: 'CA',
+    };
+
+    it('resolves it from the rounded point and never stores the raw value', async () => {
+      userPlace.mockResolvedValue(OAKLAND_PLACE);
+      await ingest(TENANT, 'norse-web', [
+        cacheHit({ userCoordinates: [-122.2712, 37.8044] }),
+      ]);
+
+      expect(userPlace).toHaveBeenCalledWith([-122.27, 37.8]);
+      const [event] = queued(queue);
+      expect(event.userPlace).toEqual(OAKLAND_PLACE);
+      expect(event).not.toHaveProperty('userCoordinates');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['left out', {}],
+      ['null', { userCoordinates: null }],
+      ['off the globe', { userCoordinates: [-122.27, 95] }],
+    ])('%s: userPlace null, the event is stored', async (_name, overrides) => {
+      await ingest(TENANT, 'norse-web', [cacheHit(overrides)]);
+
+      expect(userPlace).not.toHaveBeenCalled();
+      const [event] = queued(queue);
+      expect(event.userPlace).toBeNull();
+    });
+
+    it('looks up place and userPlace at once, so the slower one bounds the wait', async () => {
+      let started = 0;
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const held = async () => {
+        started += 1;
+        await gate;
+        return null;
+      };
+      place.mockImplementation(held);
+      userPlace.mockImplementation(held);
+
+      service.ingest(
+        TENANT,
+        'norse-web',
+        [cacheHit({ userCoordinates: [-122.27, 37.8] })],
+        (task) => {
+          deferred.push(task());
+        },
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(started).toBe(2);
+      release();
+      await Promise.all(deferred);
+      expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing found for the point: userPlace null', async () => {
+      await ingest(TENANT, 'norse-web', [
+        cacheHit({ userCoordinates: [-122.27, 37.8] }),
+      ]);
+
+      expect(userPlace).toHaveBeenCalled();
+      expect(queued(queue)[0].userPlace).toBeNull();
+    });
+
+    it.each([
+      ['one number', [-122.27]],
+      ['three numbers', [-122.27, 37.8, 1]],
+      ['strings', ['-122.27', '37.8']],
+      ['not a list', '-122.27,37.8'],
+    ])(
+      'a value that is not a [lng, lat] pair (%s) breaks the contract',
+      (_name, userCoordinates) => {
+        expect(
+          messagesOf(() =>
+            service.ingest(TENANT, 'norse-web', [
+              cacheHit({ userCoordinates }),
+            ]),
+          ).some((message) => message.startsWith('events[0].userCoordinates')),
+        ).toBe(true);
+      },
+    );
+
+    it('a resolved userPlace from Norse is refused: only Norse-API resolves it', () => {
+      expect(
+        messagesOf(() =>
+          service.ingest(TENANT, 'norse-web', [
+            cacheHit({ userPlace: OAKLAND_PLACE }),
+          ]),
+        ).some((message) => message.includes('userPlace')),
+      ).toBe(true);
     });
   });
 
