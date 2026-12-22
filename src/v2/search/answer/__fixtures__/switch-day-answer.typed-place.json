@@ -1,7 +1,6 @@
 {
   "facets": [],
   "grouped_by": "location",
-  "weak_match": false,
   "model_version": "m",
   "rules_version": "r1",
   "total_items": 40,
@@ -71,12 +70,18 @@
     "source": "typed_in_query",
     "lat": 47.6,
     "lng": -122.33,
-    "area": {
-      "type": "place",
-      "id": "place:5363000"
-    }
+    "areas": [
+      {
+        "type": "place",
+        "id": "place:5363000"
+      }
+    ]
   },
   "clarification": {
     "questions": []
+  },
+  "need_names": {
+    "N-HOU-02": "Keeping My Home",
+    "N-FOO-01": "N-FOO-01"
   }
 }

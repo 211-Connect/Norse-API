@@ -14,7 +14,7 @@ type PlaceAnswer = Pick<
 /**
  * The place the search used, always present. `typed_in_query` wins over the
  * request's own region (a typed town replaces a saved place); a sent region
- * wins over sent coords for the name and area; sent coords give the point.
+ * wins over sent coords for the name and areas; sent coords give the point.
  */
 export function toLocation(
   answer: PlaceAnswer,
@@ -34,7 +34,8 @@ export function toLocation(
         ? 'coords'
         : 'none';
   const named = source === 'typed_in_query' || source === 'region';
-  const area = named && region ? { type: region.type, id: region.id } : null;
+  const used = typed ? [typed] : (answer.resolved_location?.regions ?? []);
+  const areas = named ? used.map(({ type, id }) => ({ type, id })) : [];
   const point =
     source !== 'typed_in_query' && request.coords
       ? { lat: request.coords[1], lng: request.coords[0] }
@@ -46,7 +47,7 @@ export function toLocation(
     source,
     lat: point?.lat ?? null,
     lng: point?.lng ?? null,
-    area,
+    areas,
     ...(answer.location_note && { note: answer.location_note }),
   };
 }

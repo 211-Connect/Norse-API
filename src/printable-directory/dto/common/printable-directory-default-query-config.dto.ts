@@ -98,8 +98,7 @@ export class PrintableDirectoryDefaultQueryConfigDto {
     nullable: true,
     deprecated: true,
     description:
-      'Deprecated and ignored (sending it adds a `Deprecation: true` ' +
-      'response header); kept so older clients still validate. Area searches ' +
+      'Deprecated and ignored; kept so older clients still validate. Area searches ' +
       'list resources serving or located in the Region.',
   })
   @IsOptional()

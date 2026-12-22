@@ -6,6 +6,8 @@ import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
 import { PlaceRequest, toLocation } from './location';
+import { OldRequestName } from '../old-request-names';
+import { needNamesOf } from './need-names';
 import { noticesOf } from './notices';
 import { toResult } from './results';
 import { toUnderstood } from './understood';
@@ -27,7 +29,12 @@ const totalOf = (answer: V2SearchResponseDto): number => {
  */
 export function toSwitchDayAnswer(
   answer: InternalAnswer,
-  options: { debug: boolean; place?: PlaceRequest },
+  options: {
+    debug: boolean;
+    place?: PlaceRequest;
+    locale?: string;
+    oldNames?: OldRequestName[];
+  },
 ): V2SearchAnswerDto {
   const {
     search: _search,
@@ -35,22 +42,30 @@ export function toSwitchDayAnswer(
     relevance_cutoff,
     clarification,
     crisis_more,
+    weak_match: _weak,
+    nearby: _nearby,
+    need_tabs_failed: _tabsFailed,
     intent: _intent,
     location_used: _locationUsed,
     location_note: _locationNote,
     resolved_location: _resolved,
     ...rest
   } = answer;
-  void _search;
-  void _partial;
-  void _intent;
-  void _locationUsed;
-  void _locationNote;
-  void _resolved;
+  void [
+    _search,
+    _partial,
+    _weak,
+    _nearby,
+    _tabsFailed,
+    _intent,
+    _locationUsed,
+    _locationNote,
+    _resolved,
+  ];
   const { rules_version: _clarificationRules, ...questions } = clarification;
   void _clarificationRules;
-  const notices = noticesOf(answer);
-  const out: V2SearchAnswerDto = {
+  const notices = noticesOf(answer, options.oldNames);
+  const body: V2SearchAnswerDto = {
     ...rest,
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
@@ -59,6 +74,11 @@ export function toSwitchDayAnswer(
     location: toLocation(answer, options.place ?? {}),
     clarification: questions,
     ...(notices.length > 0 && { notices }),
+  };
+  const need_names = needNamesOf(body, options.locale);
+  const out: V2SearchAnswerDto = {
+    ...body,
+    ...(Object.keys(need_names).length > 0 && { need_names }),
     ...(options.debug && { debug: toDebug(answer, relevance_cutoff) }),
   };
   return isMarkedNotStorable(answer) ? markNotStorable(out) : out;

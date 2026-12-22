@@ -1,7 +1,6 @@
 {
   "facets": [],
   "grouped_by": "location",
-  "weak_match": false,
   "model_version": "m",
   "rules_version": "r1",
   "total_items": 40,
@@ -65,7 +64,7 @@
     "source": "none",
     "lat": null,
     "lng": null,
-    "area": null
+    "areas": []
   },
   "clarification": {
     "questions": []
@@ -76,6 +75,9 @@
       "text": "Some results could not be read in time. The list or its counts may be incomplete. Try again."
     }
   ],
+  "need_names": {
+    "N-HOU-02": "Keeping My Home"
+  },
   "debug": {
     "took": 12,
     "timed_out": false,

@@ -82,6 +82,21 @@ export class V2ResultDto {
 export class V2AnswerNoticeDto {
   @ApiProperty({ example: 'partial_results' }) code: string;
   @ApiProperty() text: string;
+  @ApiPropertyOptional({
+    description: '`old_parameter` only: the request name that was sent.',
+  })
+  parameter?: string;
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      '`old_parameter` only: the new name or names. Empty when the old name is simply ignored.',
+  })
+  replaced_by?: string[];
+  @ApiPropertyOptional({
+    description:
+      '`old_parameter` only: the last day the old name works. Absent while no date is set.',
+  })
+  until?: string;
 }
 
 export class V2DebugHitDto {
@@ -181,7 +196,7 @@ export class V2LocationDto {
   @ApiProperty({
     enum: LOCATION_SOURCES,
     description:
-      '`typed_in_query`: a place typed in the query set the area, and it wins over a `region` or `coords` the request also sent. `region`: the request sent `region`; `name` and `area` are its first region. `coords`: the request sent only `coords`. `none`: no place.',
+      '`typed_in_query`: a place typed in the query set the area, and it wins over a `region` or `coords` the request also sent. `region`: the request sent `region`; `name` is its first region and `areas` lists every region sent. `coords`: the request sent only `coords`. `none`: no place.',
   })
   source: (typeof LOCATION_SOURCES)[number];
 
@@ -202,11 +217,11 @@ export class V2LocationDto {
   lng: number | null;
 
   @ApiProperty({
-    type: V2LocationAreaDto,
-    nullable: true,
-    description: 'The area searched. null with source `coords` or `none`.',
+    type: [V2LocationAreaDto],
+    description:
+      'Every region the search used, in request order: one item for most requests, several for `region=a,b`. A place typed in the query gives one item. Empty with source `coords` or `none`.',
   })
-  area: V2LocationAreaDto | null;
+  areas: V2LocationAreaDto[];
 
   @ApiPropertyOptional({
     type: V2LocationNoteDto,
@@ -220,6 +235,9 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   'search',
   'clarification',
   'crisis_more',
+  'weak_match',
+  'nearby',
+  'need_tabs_failed',
   'intent',
   'location_used',
   'location_note',
@@ -250,9 +268,18 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2AnswerNoticeDto],
     description:
-      'Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. Absent when there is nothing to say.',
+      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.',
   })
   notices?: V2AnswerNoticeDto[];
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string' },
+    example: { 'N-HOU': 'Housing', 'N-HOU-02': 'Keeping My Home' },
+    description:
+      'Need code to name, in the `locale` of the request, for every need code in this answer (`matched_needs`, `intent.needs`, question option values, `need_tabs`, `pins`). Absent when the answer holds no need code. `GET /v2/needs` lists all of them.',
+  })
+  need_names?: Record<string, string>;
 
   @ApiPropertyOptional({
     type: V2DebugDto,
@@ -260,4 +287,26 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
       'Search engine internals. Only when the request sends `debug=true`.',
   })
   debug?: V2DebugDto;
+}
+
+export class V2NeedDto {
+  @ApiProperty({ example: 'N-HOU-02' }) code: string;
+  @ApiProperty({ example: 'Keeping My Home' }) name: string;
+  @ApiPropertyOptional({
+    description:
+      'The spoken description. Absent when there is none in the language of the request (English only today).',
+  })
+  description?: string;
+}
+
+export class V2NeedAreaDto extends V2NeedDto {
+  @ApiProperty({ type: [V2NeedDto] }) needs: V2NeedDto[];
+}
+
+export class V2NeedCatalogDto {
+  @ApiProperty({
+    type: [V2NeedAreaDto],
+    description: 'The 16 need areas, each with its needs.',
+  })
+  needs: V2NeedAreaDto[];
 }

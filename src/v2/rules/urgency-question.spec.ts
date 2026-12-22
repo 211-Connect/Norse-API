@@ -8,7 +8,7 @@ import {
 } from './engine';
 import { localizeClarification } from './localize';
 import { Decision, Question } from './types';
-import { req, sig } from '../../common/testing/v2-rules-helpers';
+import { questionKey, req, sig } from '../../common/testing/v2-rules-helpers';
 
 const foodBank = { 'N-FOD': 0.99, 'N-FOD-02': 1 };
 const withUrgency = (level: 'U-1' | 'U-2' | 'U-3' | 'U-4', score: number) => ({
@@ -95,7 +95,7 @@ describe('urgency question: build', () => {
     }
     const d = decide(req(), unsure);
     const es = localizeClarification(shown(d), 'es');
-    const q = es.questions.find((x) => x.id === 'urgency_ask');
+    const q = es.questions.find((x) => x.kind === 'urgency_ask');
     expect(q.stem).toBe('¿Qué tan pronto necesita ayuda?');
     expect(q.options.map((o) => o.label)).toEqual([
       'Hoy',
@@ -155,7 +155,7 @@ describe('urgency question: order and placement', () => {
   it('contract: urgency never blocks, sure or unsure or no guess', () => {
     const place = (s: ReturnType<typeof sig>, id: string) =>
       toContractClarification(shown(decide(req(), s))).questions.find(
-        (q) => q.id === id,
+        (q) => questionKey(q) === id,
       ).placement;
     expect(place(sure, 'urgency_confirm')).toBe('with_results');
     expect(place(unsure, 'urgency_ask')).toBe('with_results');
@@ -173,6 +173,8 @@ describe('cap: one need question before the results, any number beside', () => {
     more: Partial<Question> = {},
   ): Question => ({
     id,
+    kind: 'start',
+    about: null,
     type,
     importance: 'high',
     reason: 'area_only',
@@ -222,13 +224,13 @@ describe('urgency question: asked on every search, always beside the results', (
   const vague = decide(req(), sig(foodBank));
   const placeOf = (d: Decision, o = {}) =>
     toContractClarification(shown(d, o)).questions.map(
-      (q) => `${q.placement}:${q.id}`,
+      (q) => `${q.placement}:${questionKey(q)}`,
     );
   it('drop + spread: before the results, after the area question, nothing ticked', () => {
     const d = decide(req(), sig({ 'N-FOD': 0.99, 'N-HOU': 0.99 }));
     const order = idsOf(d);
     expect(order).toContain('urgency_ask');
-    const q = shown(d).questions.find((x) => x.id === 'urgency_ask');
+    const q = shown(d).questions.find((x) => x.kind === 'urgency_ask');
     expect(q.importance).toBe('high');
     expect(q.options.some((o) => o.preselected)).toBe(false);
   });
@@ -246,7 +248,7 @@ describe('urgency question: asked on every search, always beside the results', (
     expect(order).toContain('broaden:N-HOU-01');
     const place = toContractClarification(
       shown(d, { counts: counted(d, 100, null) }),
-    ).questions.find((q) => q.id === 'urgency_ask').placement;
+    ).questions.find((q) => q.kind === 'urgency_ask').placement;
     expect(place).toBe('with_results');
   });
   it.each([0, 100])('urgent=%s: beside the results, last', (urgent) => {

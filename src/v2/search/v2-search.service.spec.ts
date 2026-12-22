@@ -40,6 +40,7 @@ import {
   isMarkedNotStorable,
   markNotStorable,
 } from 'src/common/interceptors/cdn-cache-control.interceptor';
+import { questionKey } from 'src/common/testing/v2-rules-helpers';
 
 const golden: {
   rows: {
@@ -313,7 +314,7 @@ describe('V2SearchService', () => {
           query: dto({ query: 'food bank today', ...over }),
         });
         const urgencyIds = res.clarification.questions
-          .map((q) => q.id)
+          .map(questionKey)
           .filter((id) => id.startsWith('urgency_'));
         return { res, arg: searchHybrid.mock.calls[0][0], urgencyIds };
       };
@@ -329,7 +330,7 @@ describe('V2SearchService', () => {
         const { res, urgencyIds } = await run(undefined);
         expect(urgencyIds).toEqual(['urgency_confirm']);
         expect(
-          res.clarification.questions.find((q) => q.id === 'urgency_confirm'),
+          res.clarification.questions.find((q) => q.kind === 'urgency_confirm'),
         ).toMatchObject({ placement: 'with_results' });
       });
 
@@ -797,7 +798,7 @@ describe('V2SearchService', () => {
     // Band unknown has no field (Decision 54): no emergency question, no block.
     expect(res).not.toHaveProperty('emergency');
     expect(
-      res.clarification.questions.find((q) => q.id === 'emergency'),
+      res.clarification.questions.find((q) => q.kind === 'emergency'),
     ).toBeUndefined();
     expect(searchHybrid).toHaveBeenCalledTimes(1);
   });
@@ -840,7 +841,7 @@ describe('V2SearchService', () => {
       query: dto({
         query: 'rent',
         needs: ['N-HOU'],
-        passed_needs: ['N-FOD'],
+        not_needed: ['N-FOD'],
         urgency: 'U-2',
         clarify: 'never',
         page: 2,
@@ -1134,11 +1135,11 @@ describe('V2SearchService', () => {
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
     });
 
-    it('passed_needs never make a block', async () => {
+    it('not_needed never makes a block', async () => {
       const { service, searchHybrid } = build({});
       await service.search({
         headers,
-        query: dto({ passed_needs: ['N-FOD'] }),
+        query: dto({ not_needed: ['N-FOD'] }),
       });
       expect(searchHybrid.mock.calls[0][0].selectedNeeds).toBeUndefined();
     });
@@ -1210,7 +1211,7 @@ describe('V2SearchService', () => {
       // Tier 1 at 0.9 makes the area clear; the hits hold no query word, so a
       // Tier 2 at 0.5 settles no kind (D1, rule R3): the area question stays,
       // each option with its count of 0.
-      expect(needQs.map((q: any) => q.id)).toEqual(['area:N-FOD']);
+      expect(needQs.map(questionKey)).toEqual(['area:N-FOD']);
       expect(needQs[0].options.every((o: any) => o.results_count === 0)).toBe(
         true,
       );
@@ -1229,7 +1230,7 @@ describe('V2SearchService', () => {
         },
       );
     const emergencyQ = (res: { clarification: { questions: any[] } }) =>
-      res.clarification.questions.find((q) => q.id === 'emergency');
+      res.clarification.questions.find((q) => q.kind === 'emergency');
 
     // Decision 28: only band none with no emergency question may be stored by a
     // shared cache. The mark is invisible to the JSON body (Decision 59).
@@ -1350,7 +1351,7 @@ describe('V2SearchService', () => {
       expect(emergencyQ(pop).placement).toBe('popup');
       expect(emergencyQ(soft).placement).toBe('with_results');
       expect(emergencyQ(pop)).not.toHaveProperty('importance');
-      expect(soft.clarification.questions[0].id).toBe('emergency');
+      expect(soft.clarification.questions[0].kind).toBe('emergency');
       expect(emergencyQ(pop)).not.toHaveProperty('level');
       for (const o of emergencyQ(pop).options) {
         expect(o).toHaveProperty('results_count', null);
@@ -1364,7 +1365,7 @@ describe('V2SearchService', () => {
         headers,
         query: dto({ query: 'help' }),
       });
-      expect(res.clarification.questions[0].id).toBe('emergency');
+      expect(res.clarification.questions[0].kind).toBe('emergency');
       expect(emergencyQ(res).placement).toBe('with_results');
     });
     it('caller U-0 with no text -> popup with hotlines, no options; results stay', async () => {
@@ -1379,7 +1380,7 @@ describe('V2SearchService', () => {
       expect(q.options).toEqual([]);
       expect(q.placement).toBe('popup');
       expect(q.hotlines.map((h) => h.number)).toEqual(['988', '911']);
-      expect(res.clarification.questions[0].id).toBe('emergency');
+      expect(res.clarification.questions[0].kind).toBe('emergency');
     });
     it('caller U-0 + clarify=never -> the popup stays', async () => {
       const { service } = build({});
@@ -1387,7 +1388,7 @@ describe('V2SearchService', () => {
         headers,
         query: dto({ query: 'help', urgency: 'U-0', clarify: 'never' }),
       });
-      expect(res.clarification.questions.map((q) => q.id)).toEqual([
+      expect(res.clarification.questions.map(questionKey)).toEqual([
         'emergency',
       ]);
     });
@@ -1425,7 +1426,7 @@ describe('V2SearchService', () => {
         headers,
         query: dto({ query: 'help', clarify: 'never' }),
       });
-      expect(res.clarification.questions.map((q) => q.id)).toEqual([
+      expect(res.clarification.questions.map(questionKey)).toEqual([
         'emergency',
       ]);
     });
@@ -1566,7 +1567,7 @@ describe('V2SearchService with AI classification off', () => {
       headers,
       query: dto({ query: 'x' }),
     });
-    expect(res.clarification.questions.map((q) => q.id)).toEqual(['emergency']);
+    expect(res.clarification.questions.map(questionKey)).toEqual(['emergency']);
     expect(
       res.clarification.questions[0].hotlines.map((h) => h.number),
     ).toEqual(['988', '911']);
@@ -1715,7 +1716,7 @@ describe('V2SearchService soft card needs a content word', () => {
   const hasCard = async (query: string, r: ClassifyResult) => {
     const { service } = build({ classify: jest.fn().mockResolvedValue(r) });
     const res = await service.search({ headers, query: dto({ query }) });
-    return res.clarification.questions.some((q) => q.id === 'emergency');
+    return res.clarification.questions.some((q) => q.kind === 'emergency');
   };
   it.each(['i', 'a', 'ok', '123', '?'])('%p: soft band, no card', async (q) => {
     expect(await hasCard(q, soft())).toBe(false);
@@ -1766,8 +1767,9 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
   const weakClassify = () =>
     jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.1 }));
   const text = 'blorptastic zzz';
-  const questionIds = (r: { clarification: { questions: { id: string }[] } }) =>
-    r.clarification.questions.map((q) => q.id);
+  const questionIds = (r: {
+    clarification: { questions: { kind: string; about: string }[] };
+  }) => r.clarification.questions.map(questionKey);
 
   describe('(a) weak, no needs', () => {
     it('sends empty pins with include_pins=true, whatever the read returned', async () => {
@@ -2500,7 +2502,7 @@ describe('tenant context (hotlines, top areas)', () => {
       headers,
       query: dto({ query: 'he is hurting me' }),
     });
-    return res.clarification.questions.find((q) => q.id === 'emergency')
+    return res.clarification.questions.find((q) => q.kind === 'emergency')
       ?.hotlines;
   };
 
@@ -2521,7 +2523,7 @@ describe('tenant context (hotlines, top areas)', () => {
   const startOptions = async () => {
     const { service } = build({});
     const res = await service.search({ headers, query: dto({ query: '' }) });
-    const q = res.clarification.questions.find((x) => x.id === 'start');
+    const q = res.clarification.questions.find((x) => x.kind === 'start');
     return q?.options.map((o) => o.value);
   };
 
@@ -2540,7 +2542,7 @@ describe('tenant context (hotlines, top areas)', () => {
     const opts = async (h: typeof headers) =>
       (
         await service.search({ headers: h, query: dto({ query: '' }) })
-      ).clarification.questions.find((x) => x.id === 'start')?.options;
+      ).clarification.questions.find((x) => x.kind === 'start')?.options;
     expect(await opts(other)).toEqual(await opts(headers));
   });
 });
@@ -2640,8 +2642,9 @@ describe('question contract v2 in the service', () => {
       'rules_version',
     ]);
     expect(Object.keys(res.clarification.questions[0]).sort()).toEqual([
+      'about',
       'allow_other',
-      'id',
+      'kind',
       'multi_select',
       'none_of_these',
       'options',
@@ -2673,7 +2676,8 @@ describe('question contract v2 in the service', () => {
       query: dto({ query: 'ayuda' }),
     });
     expect(res.clarification.questions[0]).toMatchObject({
-      id: 'emergency',
+      kind: 'emergency',
+      about: '',
       type: 'emergency',
       placement: 'popup',
       stem: '¿Está en peligro en este momento?',
@@ -2716,7 +2720,8 @@ describe('question contract v2 in the service', () => {
     expect(res.weak_match).toBe(true);
     expect(res.clarification.questions).toEqual([
       expect.objectContaining({
-        id: 'no_match',
+        kind: 'no_match',
+        about: '',
         type: 'need',
         placement: 'before_results',
         none_of_these: true,
@@ -2795,7 +2800,10 @@ describe('question contract v2 in the service', () => {
       query: dto({ query: 'help me', clarify: 'never' }),
     });
     expect(
-      res.clarification.questions.map((q: any) => [q.id, q.placement]),
+      res.clarification.questions.map((q: any) => [
+        questionKey(q),
+        q.placement,
+      ]),
     ).toEqual([['emergency', 'with_results']]);
   });
 });
@@ -2829,7 +2837,7 @@ describe('match in the service (tenant on)', () => {
       headers,
       query: dto({ query }),
     });
-    return res.clarification.questions.map((q) => q.id);
+    return res.clarification.questions.map(questionKey);
   };
 
   it('a named org: concentrated (R1), only the quiet start question; one org that only fills the page is not', async () => {
@@ -2897,8 +2905,9 @@ describe('V2SearchService limited locales (full v2 only for en and es)', () => {
     });
   const inLang = (lang: string) =>
     ({ ...headers, 'accept-language': lang }) as HeadersDto;
-  const ids = (res: { clarification: { questions: { id: string }[] } }) =>
-    res.clarification.questions.map((q) => q.id);
+  const ids = (res: {
+    clarification: { questions: { kind: string; about: string }[] };
+  }) => res.clarification.questions.map(questionKey);
 
   it('ko "I need food": no danger question, no needs, no need chips', async () => {
     const { service, classify } = build({
@@ -3259,7 +3268,7 @@ describe('V2SearchService name match (question rule v1)', () => {
       query: dto({ query: 'blorptastic zzz', needs: ['N-HOU'] } as never),
     });
     expect(search).toHaveBeenCalledTimes(1);
-    expect(res.clarification.questions.map((q) => q.id)).toContain(
+    expect(res.clarification.questions.map(questionKey)).toContain(
       'area:N-HOU',
     );
     expect(res.clarification.phone_line).toBeUndefined();
@@ -3657,15 +3666,15 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
       more: 7,
       pool: CRISIS_POOL,
     });
-    expect(res.clarification.questions[0].id).toBe('emergency');
+    expect(res.clarification.questions[0].kind).toBe('emergency');
   });
 
-  it('crisis=no and the old crisis=declined: no pins and no danger question', async () => {
-    for (const crisis of ['no', 'declined'] as const) {
+  it('crisis=no: no pins and no danger question', async () => {
+    for (const crisis of ['no'] as const) {
       const { searchHybrid, result } = run(withEmergency(0.3), { crisis });
       const res: any = await result;
       expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
-      const ids = (res.clarification?.questions ?? []).map((q: any) => q.id);
+      const ids = (res.clarification?.questions ?? []).map(questionKey);
       expect(ids).not.toContain('emergency');
     }
   });
@@ -3675,7 +3684,7 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
       crisis: 'unanswered',
     });
     const res: any = await result;
-    const ids = (res.clarification?.questions ?? []).map((q: any) => q.id);
+    const ids = (res.clarification?.questions ?? []).map(questionKey);
     expect(ids).not.toContain('emergency');
     expect(searchHybrid.mock.calls[0][0].crisisPins).toBeDefined();
   });
@@ -4693,7 +4702,7 @@ describe('V2SearchService typed town (G6)', () => {
             classify: byText,
           });
           const res = await service.search({ headers, query: dto({ query }) });
-          expect(res.clarification.questions[0].id).toBe('emergency');
+          expect(res.clarification.questions[0].kind).toBe('emergency');
         },
       );
 
@@ -4738,7 +4747,7 @@ describe('V2SearchService typed town (G6)', () => {
           headers,
           query: dto({ query: 'i want to kill myself in tacoma' }),
         });
-        expect(res.clarification.questions[0].id).toBe('emergency');
+        expect(res.clarification.questions[0].kind).toBe('emergency');
       });
 
       it('classifies the full text alone when the quick town check is slow', async () => {
@@ -4844,7 +4853,7 @@ describe('V2SearchService typed town (G6)', () => {
         });
         expect(res.location_used).toEqual({ source: 'none' });
         expect(res.location_note).toMatchObject({ type: 'offer' });
-        expect(res.clarification.questions[0].id).toBe('emergency');
+        expect(res.clarification.questions[0].kind).toBe('emergency');
       });
     });
 
@@ -4968,7 +4977,7 @@ describe('V2SearchService typed town (G6)', () => {
           headers,
           query: dto({ query: 'i want to die spokane' }),
         });
-        return res.clarification.questions.find((q) => q.id === 'emergency');
+        return res.clarification.questions.find((q) => q.kind === 'emergency');
       };
       const without = await ask(false);
       expect(without).toBeDefined();
@@ -5124,7 +5133,7 @@ describe('V2SearchService weak match with no pick', () => {
     const res = await result;
     expect(textCallsOf()).toHaveLength(1);
     expect(res.search.hits.hits).toEqual([]);
-    expect(res.clarification.questions.map((q) => q.id)).toEqual(['no_match']);
+    expect(res.clarification.questions.map(questionKey)).toEqual(['no_match']);
     expect(res.clarification.phone_line?.number).toBe('211');
   });
 
@@ -5139,7 +5148,7 @@ describe('V2SearchService weak match with no pick', () => {
       const res = await result;
       expect(res.search.hits.hits).toEqual([]);
       expect(res.clarification.phone_line?.number).toBe('211');
-      expect(res.clarification.questions.map((q) => q.id)).toContain(
+      expect(res.clarification.questions.map(questionKey)).toContain(
         'emergency',
       );
     },
@@ -5937,7 +5946,6 @@ describe('V2SearchService need tabs: which tab opens', () => {
   it.each([
     ['area', 'not_needed', 'N-HOU'],
     ['kind inside the area', 'not_needed', 'N-HOU-02'],
-    ['kind passed over', 'passed_needs', 'N-HOU-02'],
   ])(
     'opens the picked area once the other %s is denied (%s %s)',
     async (_, parameter, code) => {

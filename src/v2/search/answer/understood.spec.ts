@@ -96,7 +96,7 @@ describe('toLocation', () => {
       source: 'typed_in_query',
       lat: 47.6,
       lng: -122.33,
-      area: { type: 'place', id: 'place:5363000' },
+      areas: [{ type: 'place', id: 'place:5363000' }],
     });
   });
 
@@ -118,27 +118,46 @@ describe('toLocation', () => {
       source: 'region',
       lat: 47.65,
       lng: -117.42,
-      area: { type: 'place', id: 'place:5367000' },
+      areas: [
+        { type: 'place', id: 'place:5367000' },
+        { type: 'place', id: 'place:5363000' },
+      ],
     });
   });
 
-  it('sent coords give source coords with an empty name and no area', () => {
+  it('one sent region gives one area', () => {
+    const out = toLocation(
+      answer({
+        resolved_location: {
+          regions: [spokane],
+          distance: 0,
+          radius_match: 'any',
+          unlocated: 'exclude',
+        },
+        location_used: { source: 'request' },
+      }),
+      { region: [spokane.id] },
+    );
+    expect(out.areas).toEqual([{ type: 'place', id: 'place:5367000' }]);
+  });
+
+  it('sent coords give source coords with an empty name and no areas', () => {
     expect(toLocation(answer(), { coords: [-88.1, 41.8] })).toEqual({
       name: '',
       source: 'coords',
       lat: 41.8,
       lng: -88.1,
-      area: null,
+      areas: [],
     });
   });
 
-  it('with no place the block is still there: name empty, point and area null', () => {
+  it('with no place the block is still there: name empty, point null, areas empty', () => {
     expect(toLocation(answer(), {})).toEqual({
       name: '',
       source: 'none',
       lat: null,
       lng: null,
-      area: null,
+      areas: [],
     });
   });
 
@@ -192,7 +211,7 @@ describe('toLocation', () => {
     });
   });
 
-  it('a state region keeps its type in area', () => {
+  it('a state region keeps its type in areas', () => {
     const out = toLocation(
       answer({
         resolved_location: {
@@ -206,6 +225,6 @@ describe('toLocation', () => {
       }),
       { region: ['state:WA'] },
     );
-    expect(out).toMatchObject({ area: { type: 'state', id: 'state:WA' } });
+    expect(out.areas).toEqual([{ type: 'state', id: 'state:WA' }]);
   });
 });

@@ -1,7 +1,6 @@
 {
   "facets": [],
   "grouped_by": "location",
-  "weak_match": false,
   "model_version": "m",
   "rules_version": "r1",
   "total_items": 40,
@@ -65,9 +64,12 @@
     "source": "none",
     "lat": null,
     "lng": null,
-    "area": null
+    "areas": []
   },
   "clarification": {
     "questions": []
+  },
+  "need_names": {
+    "N-HOU-02": "Keeping My Home"
   }
 }
