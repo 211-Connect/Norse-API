@@ -89,13 +89,13 @@ With `clarify=step`, `clarification.questions` has at most one question. The ord
 
 Step 1 comes in every search, also when `auto` has no urgency question. It ends when the request has an `urgency` or a `crisis` answer. Two cases have no step 1 to 3, only the safety question: a language other than `en` and `es`, and a tenant with AI classification off.
 
-Broaden questions are never sent. The results are in every answer, and `placement` tells where they go. With `with_results`, show the results under the question. With `before_results`, wait for the answer before you show them. With `popup`, show the safety question over everything.
+Broaden questions are never sent. Every answer also holds the results it has, and `placement` tells where they go. With `with_results`, show the results under the question. With `before_results`, wait for the answer before you show them. With `popup`, show the safety question over everything.
 
 After `urgency=U-0` (the person is in danger), the safety question has no options and comes on every call. It asks nothing: show its numbers and the results.
 
 The API keeps nothing between calls: send every earlier answer again. When a person skips a question, send the skip, or the same question comes back:
 
-- urgency question or safety question: `urgency=U-X` (`crisis=unanswered` also skips the safety question). With a danger sign, the crisis results stay first;
+- urgency question or safety question: `urgency=U-X` (`crisis=unanswered` also skips the safety question). With a danger sign, the crisis results stay first, but the hotlines of the question are gone. So a skip belongs to one search text: when the person types a new text, leave out the earlier `urgency`;
 - need question: `unanswered=<codes>`, with the code of every option of the question. A wider need question can follow; skip it the same way.
 
 `clarification.notice` stays only with a need question. The results and all other fields are the same as with `auto`. `need_names` names only the codes that the answer holds.
