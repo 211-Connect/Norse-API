@@ -61,6 +61,7 @@ const CONSTRAINT_CODES: Record<string, string> = {
   isNotEmpty: 'missing',
   isDefined: 'missing',
   isQueryWithinMaxLength: 'too_long',
+  maxLength: 'too_long',
 };
 
 const codeOf = (constraint: string): string =>

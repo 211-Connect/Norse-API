@@ -106,6 +106,7 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
       ['needs=N-XXX-99', 'needs', 'invalid_value'],
       ['clarify=maybe', 'clarify', 'invalid_value'],
       [`query=${'a'.repeat(501)}`, 'query', 'too_long'],
+      [`organization_id=${'a'.repeat(65)}`, 'organization_id', 'too_long'],
     ])('%s is a 400 that names %s', async (qs, parameter, code) => {
       const { status, body } = await call(method, path, `${BASE}&${qs}`);
       expect(status).toBe(400);
@@ -119,6 +120,14 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
         parameter: 'limt',
         code: 'unknown_parameter',
       });
+    });
+
+    it('blank age, lat and lng count as absent, not as 0', async () => {
+      const { status } = await call(method, path, `${BASE}&age=&lat=&lng=`);
+      expect(status).toBe(200);
+      const [sent] = (path === '/pins' ? pins : search).mock.calls[0];
+      expect(sent.query.age).toBeUndefined();
+      expect(sent.query.coords).toBeUndefined();
     });
 
     it('empty text and need-list slots are a 200 (a fixed-URL chatbot sends empty slots)', async () => {
