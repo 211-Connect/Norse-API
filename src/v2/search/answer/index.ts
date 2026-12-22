@@ -5,6 +5,7 @@ import {
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
+import { needNamesOf } from './need-names';
 import { noticesOf } from './notices';
 import { toResult } from './results';
 
@@ -33,7 +34,7 @@ const withoutLookupFlag = ({
  */
 export function toSwitchDayAnswer(
   answer: InternalAnswer,
-  options: { debug: boolean },
+  options: { debug: boolean; locale?: string },
 ): V2SearchAnswerDto {
   const {
     search: _search,
@@ -51,7 +52,7 @@ export function toSwitchDayAnswer(
   const { rules_version: _clarificationRules, ...questions } = clarification;
   void _clarificationRules;
   const notices = noticesOf(answer);
-  const out: V2SearchAnswerDto = {
+  const body: V2SearchAnswerDto = {
     ...rest,
     ...(location_used && { location_used: withoutLookupFlag(location_used) }),
     total_items: totalOf(answer),
@@ -59,6 +60,11 @@ export function toSwitchDayAnswer(
     ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
     clarification: questions,
     ...(notices.length > 0 && { notices }),
+  };
+  const need_names = needNamesOf(body, options.locale);
+  const out: V2SearchAnswerDto = {
+    ...body,
+    ...(Object.keys(need_names).length > 0 && { need_names }),
     ...(options.debug && { debug: toDebug(answer, relevance_cutoff) }),
   };
   return isMarkedNotStorable(answer) ? markNotStorable(out) : out;

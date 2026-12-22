@@ -154,9 +154,40 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   notices?: V2AnswerNoticeDto[];
 
   @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string' },
+    example: { 'N-HOU': 'Housing', 'N-HOU-02': 'Keeping My Home' },
+    description:
+      'Need code to name, in the `locale` of the request, for every need code in this answer (`matched_needs`, `intent.needs`, question option values, `need_tabs`, `pins`). Absent when the answer holds no need code. `GET /v2/needs` lists all of them.',
+  })
+  need_names?: Record<string, string>;
+
+  @ApiPropertyOptional({
     type: V2DebugDto,
     description:
       'Search engine internals. Only when the request sends `debug=true`.',
   })
   debug?: V2DebugDto;
+}
+
+export class V2NeedDto {
+  @ApiProperty({ example: 'N-HOU-02' }) code: string;
+  @ApiProperty({ example: 'Keeping My Home' }) name: string;
+  @ApiPropertyOptional({
+    description:
+      'The spoken description. Absent when there is none in the language of the request (English only today).',
+  })
+  description?: string;
+}
+
+export class V2NeedAreaDto extends V2NeedDto {
+  @ApiProperty({ type: [V2NeedDto] }) needs: V2NeedDto[];
+}
+
+export class V2NeedCatalogDto {
+  @ApiProperty({
+    type: [V2NeedAreaDto],
+    description: 'The 16 need areas, each with its needs.',
+  })
+  needs: V2NeedAreaDto[];
 }

@@ -1418,6 +1418,42 @@
           "Search v2"
         ]
       }
+    },
+    "/v2/needs": {
+      "get": {
+        "operationId": "DocumentedV2NeedsController_list",
+        "summary": "The need areas and their needs, named in one language (draft)",
+        "description": "The 16 need areas, each with its needs. Names in `need_names` of a search answer come from the same list.",
+        "parameters": [
+          {
+            "name": "locale",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "default": "en"
+            },
+            "description": "Required. Exactly one supported language code, for example `en` or `es`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2NeedCatalogDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or unsupported `locale`."
+          }
+        },
+        "tags": [
+          "v2-search"
+        ]
+      }
     }
   },
   "info": {
@@ -2440,6 +2476,17 @@
               "$ref": "#/components/schemas/V2AnswerNoticeDto"
             }
           },
+          "need_names": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "example": {
+              "N-HOU": "Housing",
+              "N-HOU-02": "Keeping My Home"
+            },
+            "description": "Need code to name, in the `locale` of the request, for every need code in this answer (`matched_needs`, `intent.needs`, question option values, `need_tabs`, `pins`). Absent when the answer holds no need code. `GET /v2/needs` lists all of them."
+          },
           "debug": {
             "description": "Search engine internals. Only when the request sends `debug=true`.",
             "allOf": [
@@ -2647,6 +2694,70 @@
           "total",
           "truncated",
           "pins"
+        ]
+      },
+      "V2NeedDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "N-HOU-02"
+          },
+          "name": {
+            "type": "string",
+            "example": "Keeping My Home"
+          },
+          "description": {
+            "type": "string",
+            "description": "The spoken description. Absent when there is none in the language of the request (English only today)."
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ]
+      },
+      "V2NeedAreaDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "N-HOU-02"
+          },
+          "name": {
+            "type": "string",
+            "example": "Keeping My Home"
+          },
+          "description": {
+            "type": "string",
+            "description": "The spoken description. Absent when there is none in the language of the request (English only today)."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2NeedDto"
+            }
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "needs"
+        ]
+      },
+      "V2NeedCatalogDto": {
+        "type": "object",
+        "properties": {
+          "needs": {
+            "description": "The 16 need areas, each with its needs.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2NeedAreaDto"
+            }
+          }
+        },
+        "required": [
+          "needs"
         ]
       }
     }

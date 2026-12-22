@@ -267,6 +267,43 @@ describe('toSwitchDayAnswer', () => {
     expect(JSON.stringify(answer)).toBe(before);
   });
 
+  it('has a need_names entry for every need code in the answer', () => {
+    const out = toSwitchDayAnswer(
+      internal({
+        search: {
+          ...internal().search,
+          hits: {
+            total: 1,
+            hits: [hit(1, { matched_needs: ['N-HOU-02', 'N-FOD'] })],
+          },
+        },
+        intent: {
+          query: null,
+          needs: [{ value: 'N-LEG-01', source: 'caller', state: 'use' }],
+          urgency: { value: 'U-3', source: 'default', state: 'ask' },
+        },
+      }),
+      { debug: false, locale: 'en' },
+    );
+    expect(out.need_names).toEqual({
+      'N-HOU-02': 'Keeping My Home',
+      'N-FOD': 'Food & Water',
+      'N-LEG-01': expect.any(String),
+    });
+  });
+
+  it('leaves out need_names when the answer holds no need code', () => {
+    const answer = internal({
+      search: {
+        ...internal().search,
+        hits: { total: 1, hits: [hit(1, { matched_needs: undefined })] },
+      },
+    });
+    expect(toSwitchDayAnswer(answer, { debug: false })).not.toHaveProperty(
+      'need_names',
+    );
+  });
+
   it('keeps the largest default page under 64 kB', () => {
     const hits = Array.from({ length: 25 }, (_, i) =>
       hit(i, {
@@ -283,6 +320,7 @@ describe('toSwitchDayAnswer', () => {
       }),
       { debug: false },
     );
+    expect(Object.keys(out.need_names ?? {}).length).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThan(64 * 1024);
   });
 });
