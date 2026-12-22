@@ -25,12 +25,6 @@ export function floorOnlyEmergency(signals: RulesSignals): RulesSignals {
   return { ...signals, emergency: { status: 'ok', score: 0 } };
 }
 
-const EMERGENCY_KEY: Record<string, string> = {
-  'U-0': 'yes',
-  'U-1': 'safeToday',
-  'U-2': 'safeSoon',
-};
-
 const text = (
   group: Partial<Record<string, { text: string }>> | undefined,
   key: string | null | undefined,
@@ -65,16 +59,12 @@ export function localizeClarification(
     return null;
   };
 
-  const option = (q: Question, o: QuestionOption): QuestionOption => {
+  const option = (o: QuestionOption): QuestionOption => {
     let label: string | undefined;
     if (o.parameter === 'needs' || o.parameter === 'not_needed') {
       label = text(table.needs, o.value);
-    } else if (o.parameter === 'urgency' && o.value) {
-      const emergencyKey = EMERGENCY_KEY[o.value];
-      label =
-        q.type === 'emergency'
-          ? text(table.emergency, emergencyKey)
-          : text(table.urgency, o.value);
+    } else if (o.parameter === 'urgency') {
+      label = text(table.urgency, o.value);
     }
     return label ? { ...o, label } : o;
   };
@@ -99,7 +89,7 @@ export function localizeClarification(
     return {
       ...q,
       stem: stem ?? q.stem,
-      options: q.options.map((o) => option(q, o)),
+      options: q.options.map((o) => option(o)),
     };
   };
 

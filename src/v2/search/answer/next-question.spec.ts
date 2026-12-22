@@ -251,7 +251,7 @@ describe('a conversation on real engine answers', () => {
   ] as [string, RulesSignals, string[], string[]][])(
     '%s: urgency, area, kind of help, then nothing, for an answer and for a skip',
     (query, signals, needs, kinds) => {
-      for (const urgencyAnswer of ['U-1', 'U-X'] as const) {
+      for (const urgencyAnswer of ['U-1', 'U-3', 'U-4', 'U-X'] as const) {
         expect(conversation(query, signals, urgencyAnswer, needs)).toEqual(
           kinds,
         );
