@@ -36,8 +36,12 @@ export interface NeedAreaEntry extends NeedCatalogEntry {
 }
 
 const entryOf = (code: string, locale?: string): NeedCatalogEntry => {
-  const { display, description } = needText(code, { locale });
-  return { code, name: display, ...(description && { description }) };
+  const { description } = needText(code, { locale });
+  return {
+    code,
+    name: needName(code, locale),
+    ...(description && { description }),
+  };
 };
 
 /** Every need area with its needs, for `GET /v2/needs`. */
