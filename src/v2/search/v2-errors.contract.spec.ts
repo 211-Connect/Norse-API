@@ -2,27 +2,51 @@ import {
   Controller,
   Get,
   INestApplication,
+  MiddlewareConsumer,
+  Module,
+  NestModule,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { CustomHeaders } from '../../common/decorators/CustomHeaders';
+import {
+  API_VERSION_MIDDLEWARE_ROUTES,
+  ApiVersionMiddleware,
+} from '../../common/middleware/ApiVersionMiddleware';
+import { LocaleMiddleware } from '../../common/middleware/LocaleMiddleware';
 import { HttpExceptionFilter } from '../../common/filters/global-exception.filter';
 import { GlobalValidationPipe } from '../../common/pipes/global-validation.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
 
-@Controller('probe')
+@Controller('v2/search')
 class ProbeController {
   @Get()
   @UseGuards(V2UrlMirrorsGuard, V2RepeatedParamsGuard)
-  get(@Query(new V2SearchQueryPipe()) query: V2SearchQueryDto) {
-    return { ok: query.limit };
+  get(
+    @Query(new V2SearchQueryPipe()) query: V2SearchQueryDto,
+    @CustomHeaders(new V2HeadersPipe()) headers: Record<string, string>,
+  ) {
+    return { ok: query.limit, locale: headers['accept-language'] };
   }
 }
 
-const BASE = 'tenant_id=7c5a0e1e-0000-4000-8000-000000000000&locale=en';
+@Module({ controllers: [ProbeController] })
+class ProbeModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(ApiVersionMiddleware)
+      .forRoutes(API_VERSION_MIDDLEWARE_ROUTES);
+    consumer.apply(LocaleMiddleware).forRoutes(ProbeController);
+  }
+}
+
+const TENANT = '7c5a0e1e-0000-4000-8000-000000000000';
+const BASE = `tenant_id=${TENANT}&locale=en`;
 
 describe('v2 error answer contract (api-sw-errors)', () => {
   let app: INestApplication;
@@ -30,18 +54,20 @@ describe('v2 error answer contract (api-sw-errors)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [ProbeController],
+      imports: [ProbeModule],
     }).compile();
     app = moduleRef.createNestApplication();
     app.useGlobalFilters(new HttpExceptionFilter());
     app.useGlobalPipes(new GlobalValidationPipe());
     await app.listen(0, '127.0.0.1');
-    base = `${await app.getUrl()}/probe`;
+    base = `${await app.getUrl()}/v2/search`;
   });
   afterAll(() => app.close());
 
-  const get = async (qs: string) => {
-    const res = await fetch(`${base}?${qs}`);
+  const get = async (qs: string, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${base}?${qs}`, {
+      headers: { 'x-tenant-id': TENANT, ...headers },
+    });
     return { status: res.status, body: await res.json() };
   };
 
@@ -80,6 +106,18 @@ describe('v2 error answer contract (api-sw-errors)', () => {
       );
     },
   );
+
+  it.each([
+    ['a region tag', `tenant_id=${TENANT}&locale=en-US`, {}, 'locale'],
+    ['an unknown language', `tenant_id=${TENANT}&locale=xx`, {}, 'locale'],
+    ['x-api-version 2', BASE, { 'x-api-version': '2' }, 'x-api-version'],
+  ])('%s names its parameter', async (_n, qs, headers, parameter) => {
+    const { status, body } = await get(qs, headers as Record<string, string>);
+    expect(status).toBe(400);
+    expect(body.errors).toEqual([
+      { parameter, code: 'unsupported_value', message: body.message },
+    ]);
+  });
 
   it('an unknown route is a 404 with parameter null', async () => {
     const res = await fetch(`${base}/nope`);

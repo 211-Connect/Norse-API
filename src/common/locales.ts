@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { ParameterBadRequestException } from './errors/api-error';
 
 /**
  * Languages that have a `hybrid_search_resources_{lang}` Elasticsearch index.
@@ -116,7 +117,10 @@ export const V2_ACCEPT_LANGUAGE_MESSAGE =
 export function parseExactLanguage(raw: string): string {
   const code = raw.trim().toLowerCase();
   if (!isSupportedLanguage(code)) {
-    throw new BadRequestException(V2_ACCEPT_LANGUAGE_MESSAGE);
+    throw ParameterBadRequestException.unsupported(
+      'locale',
+      V2_ACCEPT_LANGUAGE_MESSAGE,
+    );
   }
   return code;
 }

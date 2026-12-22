@@ -482,9 +482,7 @@ function emptyResults<T extends HybridSearchResult>(
 function throwCallerError(error: unknown, headers: HeadersDto): never {
   if (isIndexNotFound(error)) {
     const message = `no search index for accept-language ${headers['accept-language']}`;
-    throw new ParameterBadRequestException(message, [
-      { parameter: 'locale', code: 'unsupported_value', message },
-    ]);
+    throw ParameterBadRequestException.unsupported('locale', message);
   }
   if (isQueryTooLarge(error)) {
     const message = 'query is too long for search';

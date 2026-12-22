@@ -1,11 +1,7 @@
-import {
-  BadRequestException,
-  Injectable,
-  NestMiddleware,
-  RequestMethod,
-} from '@nestjs/common';
+import { Injectable, NestMiddleware, RequestMethod } from '@nestjs/common';
 import type { RouteInfo } from '@nestjs/common/interfaces';
 import { NextFunction, Request, Response } from 'express';
+import { ParameterBadRequestException } from '../errors/api-error';
 import { RELEASE_HEADER, releaseInfo } from '../release/release-info';
 import {
   API_VERSION_HEADER,
@@ -33,7 +29,8 @@ export class ApiVersionMiddleware implements NestMiddleware {
 
     const requested = requestedApiVersion(req);
     if (requested !== undefined && requested !== DEFAULT_API_VERSION) {
-      throw new BadRequestException(
+      throw ParameterBadRequestException.unsupported(
+        API_VERSION_HEADER,
         `${API_VERSION_HEADER} no longer picks the API version; the path does ` +
           `(/v1/..., /v2/...). Omit the header or send ${DEFAULT_API_VERSION} ` +
           `(received "${requested}").`,
