@@ -141,6 +141,31 @@ describe('GeocodingService.forwardGeocode (ISS-1875)', () => {
     expect(opencage.reverseGeocode).toHaveBeenCalledTimes(1);
     expect(result[0].district).toBe('Cook County');
   });
+
+  it('bypasses v3 reverse-geocode entries, cached without county FIPS', async () => {
+    store.set('geocode:reverse:v3:opencage:-122.2712,37.8044:en', [
+      { type: 'coordinates', postcode: '94612', county: 'Alameda County' },
+    ]);
+    opencage.reverseGeocode.mockResolvedValue([
+      {
+        type: 'coordinates',
+        postcode: '94612',
+        county: 'Alameda County',
+        state_fips: '06',
+        county_fips: '06001',
+      },
+    ]);
+
+    const result = await service.reverseGeocode(
+      plainToInstance(ReverseGeocodeQueryDto, {
+        coordinates: '-122.2712,37.8044',
+        provider: 'opencage',
+      }),
+    );
+
+    expect(opencage.reverseGeocode).toHaveBeenCalledTimes(1);
+    expect(result[0].county_fips).toBe('06001');
+  });
 });
 
 describe('GeocodingService.forwardGeocode region_id (area search)', () => {

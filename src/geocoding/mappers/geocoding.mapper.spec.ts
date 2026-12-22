@@ -158,6 +158,47 @@ describe('geocoding.mapper', () => {
       expect(noCounty.county).toBeUndefined();
     });
 
+    it('reads state and county FIPS from annotations.FIPS', () => {
+      // Live OpenCage reverse geocoding of 37.8044,-122.2712 (2026-12-22).
+      const mapped = mapOpenCageResultToGeocodeResponse({
+        formatted: 'Oakland, CA 94612, United States of America',
+        geometry: { lat: 37.8044, lng: -122.2712 },
+        components: {
+          city: 'Oakland',
+          county: 'Alameda County',
+          state_code: 'CA',
+        },
+        annotations: { FIPS: { state: '06', county: '06001' } },
+      });
+
+      expect(mapped.county).toBe('Alameda County');
+      expect(mapped.state_fips).toBe('06');
+      expect(mapped.county_fips).toBe('06001');
+    });
+
+    it('county FIPS without components.county, and neither', () => {
+      const fipsOnly = mapOpenCageResultToGeocodeResponse({
+        formatted: 'Somewhere',
+        geometry: { lat: 1, lng: 2 },
+        components: { city: 'Somewhere' },
+        annotations: { FIPS: { state: '53', county: '53077' } },
+      });
+      // Live OpenCage reverse geocoding of 37.7749,-122.4194 (2026-12-22):
+      // San Francisco has no county in components and only a state FIPS.
+      const sanFrancisco = mapOpenCageResultToGeocodeResponse({
+        formatted: 'San Francisco, CA 94102, United States of America',
+        geometry: { lat: 37.7749, lng: -122.4194 },
+        components: { city: 'San Francisco', state_code: 'CA' },
+        annotations: { FIPS: { state: '06' } },
+      });
+
+      expect(fipsOnly.county).toBeUndefined();
+      expect(fipsOnly.county_fips).toBe('53077');
+      expect(sanFrancisco.county).toBeUndefined();
+      expect(sanFrancisco.state_fips).toBe('06');
+      expect(sanFrancisco.county_fips).toBeUndefined();
+    });
+
     it('handles missing components and bounds gracefully', () => {
       const result = {
         formatted: 'Unknown place',
@@ -174,6 +215,8 @@ describe('geocoding.mapper', () => {
         place: undefined,
         district: undefined,
         region: undefined,
+        state_fips: undefined,
+        county_fips: undefined,
         country: undefined,
         place_type: undefined,
         bbox: undefined,

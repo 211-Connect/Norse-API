@@ -11,13 +11,14 @@ import type {
   SearchPlaceInput,
 } from './search-event.types';
 
-/** How long the event waits for reverse geocoding before it goes without zip, city, county and state. */
+/** How long the event waits for reverse geocoding before it goes without zip, city, county, county FIPS and state. */
 export const PLACE_GEOCODE_TIMEOUT_MS = 2_000;
 
 const EMPTY: GeocodedPlace = {
   zip: null,
   city: null,
   county: null,
+  countyFips: null,
   state: null,
 };
 
@@ -25,15 +26,17 @@ const EMPTY: GeocodedPlace = {
  * The places of a `search` event, from request parameters only (never the IP):
  *
  * - `place`, where help is wanted: with `coords`, `mode: "radius"`, the point
- *   rounded to 2 decimals (about 1 km) as `cell`, and zip, city, county and
- *   state from reverse geocoding that rounded point; with `region`,
+ *   rounded to 2 decimals (about 1 km) as `cell`, and zip, city, county,
+ *   county FIPS and state from reverse geocoding that rounded point; with `region`,
  *   `mode: "region"` (the region's zip or county is not read yet); neither,
  *   `null`.
- * - `userPlace`, where the visitor is: zip, city, county and state of
- *   `x-user-coords` (already rounded), never the point itself.
+ * - `userPlace`, where the visitor is: zip, city, county, county FIPS and
+ *   state of `x-user-coords` (already rounded), never the point itself.
  *
  * Geocoding is OpenCage through GeocodingService (cached in Redis), cut at
- * PLACE_GEOCODE_TIMEOUT_MS; on error or timeout the four fields are null.
+ * PLACE_GEOCODE_TIMEOUT_MS; on error or timeout the five fields are null.
+ * County FIPS is OpenCage's `annotations.FIPS.county`; OpenCage has none for
+ * some places (e.g. San Francisco), and then it is null.
  */
 @Injectable()
 export class SearchPlaceService {
@@ -122,6 +125,7 @@ interface GeocoderHit {
   postcode?: string;
   place?: string;
   county?: string;
+  county_fips?: string;
   state_code?: string;
 }
 
@@ -136,6 +140,7 @@ function geocodedPlace(hit: GeocoderHit | undefined): GeocodedPlace {
     zip,
     city: hit.place?.trim() || null,
     county: hit.county?.trim() || null,
+    countyFips: hit.county_fips || null,
     state,
   };
 }

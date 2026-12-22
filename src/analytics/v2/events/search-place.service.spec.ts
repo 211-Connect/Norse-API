@@ -11,9 +11,16 @@ const YAKIMA = {
   postcode: '98901',
   place: 'Yakima',
   county: 'Yakima County',
+  county_fips: '53077',
   state_code: 'WA',
 };
-const NOTHING = { zip: null, city: null, county: null, state: null };
+const NOTHING = {
+  zip: null,
+  city: null,
+  county: null,
+  countyFips: null,
+  state: null,
+};
 
 describe('SearchPlaceService', () => {
   let reverseGeocode: jest.Mock;
@@ -51,6 +58,7 @@ describe('SearchPlaceService', () => {
         zip: '98901',
         city: 'Yakima',
         county: 'Yakima County',
+        countyFips: '53077',
         state: 'WA',
       });
     });
@@ -116,6 +124,22 @@ describe('SearchPlaceService', () => {
       expect((await places.place({ coords: [-120.5, 46.6] }))?.zip).toBeNull();
     });
 
+    it('county FIPS without a county name, as OpenCage gives Oakland-style hits only sometimes', async () => {
+      reverseGeocode.mockResolvedValue([
+        {
+          postcode: '94612',
+          place: 'Oakland',
+          county_fips: '06001',
+          state_code: 'CA',
+        },
+      ]);
+
+      expect(await places.place({ coords: [-122.27, 37.8] })).toMatchObject({
+        county: null,
+        countyFips: '06001',
+      });
+    });
+
     it.each([
       ['an error', () => Promise.reject(new Error('OpenCage down'))],
       ['no hit', () => Promise.resolve([])],
@@ -127,7 +151,7 @@ describe('SearchPlaceService', () => {
         },
       ],
     ])(
-      '%s from geocoding: the place without zip, city, county and state',
+      '%s from geocoding: the place without zip, city, county, county FIPS and state',
       async (_name, impl) => {
         reverseGeocode.mockImplementation(impl);
 
@@ -152,16 +176,33 @@ describe('SearchPlaceService', () => {
   });
 
   describe('userPlace', () => {
-    it('zip, city, county and state of the point, never the point', async () => {
+    it('zip, city, county, county FIPS and state of the point, never the point', async () => {
       expect(await places.userPlace([-122.33, 47.61])).toEqual({
         zip: '98901',
         city: 'Yakima',
         county: 'Yakima County',
+        countyFips: '53077',
         state: 'WA',
       });
       expect(reverseGeocode).toHaveBeenCalledWith(
         expect.objectContaining({ coordinates: [-122.33, 47.61] }),
       );
+    });
+
+    it('San Francisco: OpenCage has neither county nor county FIPS, both stay null', async () => {
+      // Live OpenCage reverse geocoding of 37.7749,-122.4194 (2026-12-22):
+      // no components.county, annotations.FIPS = { state: '06' } only.
+      reverseGeocode.mockResolvedValue([
+        { postcode: '94102', place: 'San Francisco', state_code: 'CA' },
+      ]);
+
+      expect(await places.userPlace([-122.42, 37.77])).toEqual({
+        zip: '94102',
+        city: 'San Francisco',
+        county: null,
+        countyFips: null,
+        state: 'CA',
+      });
     });
 
     it('null when geocoding finds nothing', async () => {
