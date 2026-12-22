@@ -152,8 +152,7 @@ describe('clarify=step', () => {
     };
   };
   const lastQuery = () => search.mock.calls[search.mock.calls.length - 1][0];
-  const kindsOf = (body: any) =>
-    body.clarification.questions.map((q: any) => q.kind);
+  const kindsOf = (body: any) => body.questions.map((q: any) => q.kind);
   const keyOfLastQuery = () =>
     answerCacheKey({
       headers: HEADERS as HeadersDto,
@@ -165,11 +164,11 @@ describe('clarify=step', () => {
   describe.each(['GET', 'POST'] as const)('%s /search', (method) => {
     it.each([
       ['the safety question', EVERY, '', ['emergency']],
-      ['the urgency question', [need, urgency], '', ['urgency_ask']],
-      ['urgency when auto has none', [need], '', ['urgency_ask']],
-      ['need after urgency', [need, broaden], '&urgency=U-1', ['start']],
-      ['need after U-X', EVERY, '&urgency=U-X', ['start']],
-      ['need after a crisis answer', [urgency, need], '&crisis=no', ['start']],
+      ['the urgency question', [need, urgency], '', ['urgency']],
+      ['urgency when auto has none', [need], '', ['urgency']],
+      ['need after urgency', [need, broaden], '&urgency=U-1', ['narrow']],
+      ['need after U-X', EVERY, '&urgency=U-X', ['narrow']],
+      ['need after a crisis answer', [urgency, need], '&crisis=no', ['narrow']],
       ['the hotlines after crisis=yes', EVERY, '&crisis=yes', ['emergency']],
       ['no question', [broaden], '&urgency=U-1', []],
     ])('step gives %s', async (_name, questions, sent, kinds) => {
@@ -177,7 +176,7 @@ describe('clarify=step', () => {
       const { status, body } = await call(method, '', `&clarify=step${sent}`);
       expect(status).toBe(200);
       expect(kindsOf(body)).toEqual(kinds);
-      expect(body.clarification.phone_line).toBeDefined();
+      expect(body.phone_line).toBeDefined();
     });
 
     it('the service sees clarify=auto, so step and auto share one cache key', async () => {
@@ -204,7 +203,12 @@ describe('clarify=step', () => {
     const full = await call('GET', '', '&clarify=auto');
     const last = await call('GET', '', '&clarify=step');
     expect(kindsOf(first.body)).toEqual(['emergency']);
-    expect(kindsOf(full.body)).toEqual(EVERY.map((q: any) => q.kind));
+    expect(kindsOf(full.body)).toEqual([
+      'emergency',
+      'narrow',
+      'urgency',
+      'broaden',
+    ]);
     expect(kindsOf(last.body)).toEqual(['emergency']);
     expect(JSON.stringify(stored)).toBe(before);
   });

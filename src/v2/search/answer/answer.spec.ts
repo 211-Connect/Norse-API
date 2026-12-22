@@ -286,10 +286,10 @@ describe('toSwitchDayAnswer', () => {
     );
   });
 
-  it('drops clarification.rules_version and keeps the top-level one', () => {
+  it('has no clarification block: questions and rules_version are at the top', () => {
     const out = toSwitchDayAnswer(internal(), { debug: false });
-    expect(out.clarification).not.toHaveProperty('rules_version');
-    expect(out.clarification.questions).toEqual([]);
+    expect(out).not.toHaveProperty('clarification');
+    expect(out.questions).toEqual([]);
     expect(out.rules_version).toBe('r1');
   });
 
@@ -418,25 +418,70 @@ describe('contract: the answer matches the OpenAPI document', () => {
     allow_other: true,
     none_of_these: true,
   };
+  const withEveryQuestion = () =>
+    internal({
+      weak_match: true,
+      clarification: {
+        rules_version: 'r1',
+        questions: [
+          ['emergency', '', 'emergency', 'popup'],
+          ['emergency', '', 'emergency', 'with_results'],
+          ['urgency_ask', '', 'urgency', 'with_results'],
+          ['urgency_confirm', '', 'urgency', 'with_results'],
+          ['start', '', 'need', 'before_results'],
+          ['start', '', 'need', 'with_results'],
+          ['spread', '', 'need', 'before_results'],
+          ['spread', '', 'need', 'with_results'],
+          ['no_match', '', 'need', 'before_results'],
+          ['no_match', '', 'need', 'with_results'],
+          ['area', 'N-FOD', 'need', 'before_results'],
+          ['area', 'N-FOD', 'need', 'with_results'],
+          ['broaden', 'N-FOD', 'need', 'with_results'],
+          ['broaden', '', 'need', 'with_results'],
+        ].map(([kind, about, type, placement]) => ({
+          ...askedQuestion,
+          kind,
+          about,
+          type,
+          placement,
+          stem: `${kind} ${placement}`,
+        })),
+        notice: { kind: 'may_not_match', text: 'These may not match.' },
+        phone_line: { label: 'Call 211', number: '211' },
+      },
+    });
   const withQuestion = (question: object) =>
     internal({ clarification: { rules_version: 'r1', questions: [question] } });
 
-  it('an answer with a question is valid: kind and about, no id', () => {
+  it('an answer with a question is valid: no id', () => {
     const out = toSwitchDayAnswer(withQuestion(askedQuestion), {
       debug: false,
     });
-    expect(out.clarification.questions[0]).not.toHaveProperty('id');
+    expect(out.questions[0]).not.toHaveProperty('id');
     expect(validate(out)).toBe(true);
   });
 
-  it.each(['kind', 'about'])('a question without %s is not valid', (field) => {
-    const { [field]: _gone, ...rest } = askedQuestion as Record<
-      string,
-      unknown
-    >;
+  it.each(['kind', 'about', 'level', 'stem', 'options'])(
+    'a question without %s is not valid',
+    (field) => {
+      const out = toSwitchDayAnswer(withQuestion(askedQuestion), {
+        debug: false,
+      });
+      const { [field]: _gone, ...rest } = out.questions[0] as unknown as Record<
+        string,
+        unknown
+      >;
+      void _gone;
+      expect(validate({ ...out, questions: [rest] })).toBe(false);
+    },
+  );
+
+  it('an answer without questions is not valid', () => {
+    const { questions: _gone, ...rest } = toSwitchDayAnswer(internal(), {
+      debug: false,
+    });
     void _gone;
-    const out = toSwitchDayAnswer(withQuestion(rest), { debug: false });
-    expect(validate(out)).toBe(false);
+    expect(validate(rest)).toBe(false);
   });
 
   it.each([
@@ -459,6 +504,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
     ['typed-place', typedSeattle(), false],
     ['typed-unsure', typedUnsure(), false],
     ['all-notices', allNotices(), false],
+    ['questions', withEveryQuestion(), false],
   ])(
     'matches the saved switch-day-answer.%s.json fixture',
     (name, answer, debug) => {

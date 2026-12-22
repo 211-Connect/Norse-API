@@ -1,4 +1,5 @@
 import { oldNameNotices, OldRequestName } from '../old-request-names';
+import type { V2NoticeDto } from '../dto/v2-search-response.dto';
 import { V2AnswerNoticeDto } from './answer.dto';
 
 export const PARTIAL_RESULTS_TEXT =
@@ -31,6 +32,7 @@ export type NoticeSource = {
   grouped_by?: string;
   location_used?: { town_lookup_failed?: true };
   search?: { hits?: { hits?: unknown[] } };
+  clarification?: { notice?: V2NoticeDto };
 };
 
 const hasUnknownGroupSize = (answer: NoticeSource): boolean =>
@@ -48,6 +50,7 @@ export function noticesOf(
   answer: NoticeSource,
   oldNames: OldRequestName[] = [],
 ): V2AnswerNoticeDto[] {
+  const doubt = answer.clarification?.notice;
   const codes: [boolean, string, string][] = [
     [answer.partial === true, 'partial_results', PARTIAL_RESULTS_TEXT],
     [answer.weak_match === true, 'weak_match', NOTICE_TEXT.weak_match],
@@ -81,6 +84,7 @@ export function noticesOf(
     ...codes
       .filter(([applies]) => applies)
       .map(([, code, text]) => ({ code, text })),
+    ...(doubt ? [{ code: doubt.kind, text: doubt.text }] : []),
     ...oldNameNotices(oldNames),
   ];
 }

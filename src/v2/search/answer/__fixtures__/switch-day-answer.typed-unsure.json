@@ -272,9 +272,7 @@
       }
     ]
   },
-  "clarification": {
-    "questions": []
-  },
+  "questions": [],
   "notices": [
     {
       "code": "corrected_query",

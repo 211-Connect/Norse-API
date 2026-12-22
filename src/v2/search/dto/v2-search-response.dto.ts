@@ -11,6 +11,7 @@ import { ShardsInfo } from '../../../search/types';
 import { LatLngDto } from 'src/region/internal';
 import {
   CONTRACT_TYPES,
+  ContractType,
   Placement,
   PLACEMENTS,
   QUESTION_KINDS,
@@ -510,13 +511,13 @@ export class V2QuestionOptionDto {
 
   @ApiPropertyOptional({
     description:
-      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option.',
+      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; when `intent.urgency.state` is `ask`, the search does not use the guess until the person picks an option.',
   })
   preselected?: boolean;
 
   @ApiPropertyOptional({
     description:
-      'Area questions only: true when the model is not confident of this option. Show it behind "Show more"; a picked option always shows. Never set while a danger signal is on. Absent for every other option.',
+      'Questions about one need area only (`narrow` with `about`): true when the model is not confident of this option. Show it behind "Show more"; a picked option always shows. Never set while a danger signal is on. Absent for every other option.',
   })
   secondary?: boolean;
 
@@ -536,37 +537,11 @@ export class V2HotlineDto {
   number: string;
 }
 
-/** An open string in the schema, so a generated client accepts a new value. */
-const knownValues = (values: readonly string[]): string =>
-  ` Known values: ${values.map((value) => `\`${value}\``).join(', ')}.`;
-
 export class V2QuestionDto {
-  @ApiProperty({
-    type: String,
-    description:
-      'What the question asks. With `about` it names the question, so a client never reads an id: `emergency`; `urgency_ask` or `urgency_confirm`; `start` (which need area, nothing known yet); `spread` (which need area, for a word with several meanings); `no_match` (which need area, after no good result); `area` (which kind of help inside the area in `about`); `broaden` (more kinds inside the area in `about`, or every need area when `about` is empty). The same kind and about give the same question in every search. `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.' +
-      knownValues(QUESTION_KINDS),
-  })
-  kind: QuestionKind;
-  @ApiProperty({
-    type: String,
-    description:
-      'The need area (Tier 1 code) that `area` and `broaden` questions are about; an empty string for every other question and for `broaden` of all areas.',
-  })
-  about: string;
-  @ApiProperty({
-    type: String,
-    description:
-      'What it asks about: `emergency`, `urgency` or `need`. `type` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.' +
-      knownValues(CONTRACT_TYPES),
-  })
-  type: string;
-  @ApiProperty({
-    enum: PLACEMENTS,
-    description:
-      'Where it shows: popup over everything; the find page before results; the refine card beside results.',
-  })
-  placement: Placement;
+  @ApiProperty({ enum: QUESTION_KINDS }) kind: QuestionKind;
+  @ApiProperty() about: string;
+  @ApiProperty({ enum: CONTRACT_TYPES }) type: ContractType;
+  @ApiProperty({ enum: PLACEMENTS }) placement: Placement;
   @ApiProperty() stem: string;
   @ApiProperty({
     type: [V2QuestionOptionDto],
@@ -599,11 +574,7 @@ export class V2NoticeDto {
 export class V2ClarificationDto {
   @ApiProperty() rules_version: string;
 
-  @ApiProperty({
-    type: [V2QuestionDto],
-    description:
-      'A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets. With `clarify=step` the list has at most one question.',
-  })
+  @ApiProperty({ type: [V2QuestionDto] })
   questions: V2QuestionDto[];
 
   @ApiPropertyOptional({
@@ -822,7 +793,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiProperty({
     enum: ['service', 'location'],
     description:
-      'The unit of `search.hits`, `facets` and the need counts in `clarification`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
+      'The unit of `search.hits`, `facets` and the need counts in `questions`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
   })
   grouped_by: 'service' | 'location';
 

@@ -9,6 +9,7 @@ import { PlaceRequest, toLocation } from './location';
 import { OldRequestName } from '../old-request-names';
 import { needNamesOf } from './need-names';
 import { noticesOf } from './notices';
+import { toAnswerQuestion } from './questions';
 import { toResult } from './results';
 
 export type InternalAnswer = V2SearchResponseDto & {
@@ -62,8 +63,7 @@ export function toSwitchDayAnswer(
     _locationNote,
     _resolved,
   ];
-  const { rules_version: _clarificationRules, ...questions } = clarification;
-  void _clarificationRules;
+  const { questions, phone_line } = clarification;
   const notices = noticesOf(answer, options.oldNames);
   const body: V2SearchAnswerDto = {
     ...rest,
@@ -71,7 +71,8 @@ export function toSwitchDayAnswer(
     results: answer.search.hits.hits.map(toResult),
     ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
     location: toLocation(answer, options.place ?? {}),
-    clarification: questions,
+    questions: questions.map((q) => toAnswerQuestion(q, options.locale)),
+    ...(phone_line && { phone_line }),
     ...(notices.length > 0 && { notices }),
   };
   const need_names = needNamesOf(body, options.locale);
