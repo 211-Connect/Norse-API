@@ -1467,7 +1467,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SearchPinsResponseDto"
+                  "$ref": "#/components/schemas/V2SearchPinsResponseDto"
                 }
               }
             }
@@ -2664,21 +2664,22 @@
           "postal_code"
         ]
       },
-      "SearchPinDto": {
+      "V2SearchPinDto": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
-            "description": "Document id, the same `_id` as a list hit."
+            "description": "Document id, the same `_id` as a hit."
           },
           "service_id": {
             "type": "string",
             "nullable": true,
-            "description": "Present on v2 pins only. The service this location belongs to. Pins that share it are copies of one service."
+            "description": "The service this location belongs to. Pins that share it are copies of one service."
           },
           "service_at_location_id": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "The location id a result page and a pin click use."
           },
           "name": {
             "type": "string",
@@ -2692,22 +2693,17 @@
               }
             ]
           },
-          "coordinates": {
-            "minItems": 2,
-            "maxItems": 2,
-            "description": "Longitude, latitude",
-            "example": [
-              -77.43,
-              37.54
-            ],
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
+          "lat": {
+            "type": "number",
+            "description": "Latitude."
+          },
+          "lng": {
+            "type": "number",
+            "description": "Longitude."
           },
           "group_key": {
             "type": "string",
-            "description": "Present on a folded search. Pins and hits with the same `group_key` are locations of one service."
+            "description": "Pins and hits with the same `group_key` are locations of one service. Present on a folded search."
           }
         },
         "required": [
@@ -2715,15 +2711,16 @@
           "service_at_location_id",
           "name",
           "physical_address",
-          "coordinates"
+          "lat",
+          "lng"
         ]
       },
-      "SearchPinsResponseDto": {
+      "V2SearchPinsResponseDto": {
         "type": "object",
         "properties": {
           "total": {
             "type": "number",
-            "description": "Located documents matching the search. Classic search counts up to 10000."
+            "description": "Located documents matching the search."
           },
           "truncated": {
             "type": "boolean",
@@ -2732,7 +2729,7 @@
           "pins": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/SearchPinDto"
+              "$ref": "#/components/schemas/V2SearchPinDto"
             }
           }
         },

@@ -40,8 +40,11 @@ import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
 import { ApiOldRequestNames, oldNamesSent } from './old-request-names';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
-import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
-import { V2ErrorDto, V2SearchResponseDto } from './dto/v2-search-response.dto';
+import {
+  V2ErrorDto,
+  V2SearchPinsResponseDto,
+  V2SearchResponseDto,
+} from './dto/v2-search-response.dto';
 import { toSwitchDayAnswer } from './answer';
 import { V2SearchAnswerDto } from './answer/answer.dto';
 import { V2HeadersPipe } from './v2-headers.pipe';
@@ -177,7 +180,7 @@ export class V2SearchController {
       'the members of that need tab. Matches without coordinates are left ' +
       'out. Behind the `V2_SEARCH_ENABLED` flag.',
   })
-  @ApiResponse({ status: 200, type: SearchPinsResponseDto })
+  @ApiResponse({ status: 200, type: V2SearchPinsResponseDto })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
   @ApiQuery({
@@ -198,7 +201,7 @@ export class V2SearchController {
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
     @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
-  ): Promise<SearchPinsResponseDto> {
+  ): Promise<V2SearchPinsResponseDto> {
     return this.v2SearchService.pins({ headers, query });
   }
 

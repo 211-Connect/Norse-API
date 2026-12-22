@@ -42,6 +42,7 @@ import {
   V2NeedTabDto,
   V2SearchHitDto,
   V2SearchResponseDto,
+  V2SearchPinsResponseDto,
 } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
@@ -60,7 +61,8 @@ import { CRISIS_POOL } from './crisis-pool';
 import { envFlag } from 'src/common/config/configuration';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
-import { SearchPinsResponseDto } from 'src/search/dto/search-pins-response.dto';
+import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
+import { toV2PinsResponse } from './answer/pins';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
 import {
   DEFAULT_RADIUS_MATCH,
@@ -842,8 +844,8 @@ export class V2SearchService {
 
   /**
    * Map pins for a v2 search: the same membership as `search` (child taxonomy
-   * codes, region, and for a text query the same kept set), the v1 pins
-   * shape. A text query classifies, so the need list matches `search`; an
+   * codes, region, and for a text query the same kept set), one lat and lng
+   * pair, as the pins in the answer. A text query classifies, so the need list matches `search`; an
    * empty query makes no classify call. The region is resolved by
    * `SearchService.searchPins`, the same `resolveArea` as `search`. Weak match
    * is not checked on pins (known limit).
@@ -851,11 +853,12 @@ export class V2SearchService {
   async pins(args: {
     headers: HeadersDto;
     query: V2SearchQueryDto;
-  }): Promise<SearchPinsResponseDto> {
+  }): Promise<V2SearchPinsResponseDto> {
     const { result, degraded } = await runTrackingDegraded(() =>
       this.runPins(args),
     );
-    return degraded ? markNotStorable(result) : result;
+    const pins = toV2PinsResponse(result);
+    return degraded ? markNotStorable(pins) : pins;
   }
 
   private async runPins({
