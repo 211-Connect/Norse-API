@@ -2268,6 +2268,20 @@ describe('V2SearchService.pins', () => {
       },
     ],
   };
+  const v2Pins = {
+    total: 1,
+    truncated: false,
+    pins: [
+      {
+        id: 'a',
+        service_at_location_id: 's1',
+        name: 'Food Bank',
+        physical_address: null,
+        lat: 47,
+        lng: -122,
+      },
+    ],
+  };
 
   it('asks for hybrid pins with v2 rules, the region and no v2-only fields', async () => {
     const searchPins = jest.fn().mockResolvedValue(pinsResponse);
@@ -2287,7 +2301,7 @@ describe('V2SearchService.pins', () => {
       }),
     });
 
-    expect(result).toBe(pinsResponse);
+    expect(result).toEqual(v2Pins);
     const sent = searchPins.mock.calls[0][0];
     expect(sent.rankingVersion).toBe('v2');
     expect(sent.query).toMatchObject({
@@ -2381,7 +2395,7 @@ describe('V2SearchService.pins', () => {
       headers,
       query: dto({ query: 'rent' }),
     });
-    expect(result).toBe(pinsResponse);
+    expect(result).toEqual(v2Pins);
     expect(searchPins.mock.calls[0][0].needScores ?? []).toEqual([]);
   });
 

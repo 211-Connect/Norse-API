@@ -707,6 +707,57 @@ export class V2PinDto {
   needs: string[];
 }
 
+export class V2SearchPinDto {
+  @ApiProperty({ description: 'Document id, the same `_id` as a hit.' })
+  id: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    required: false,
+    description:
+      'The service this location belongs to. Pins that share it are copies of one service.',
+  })
+  service_id?: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The location id a result page and a pin click use.',
+  })
+  service_at_location_id: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  name: string | null;
+
+  @ApiProperty({ type: PhysicalAddressDto, nullable: true })
+  physical_address: PhysicalAddressDto | null;
+
+  @ApiProperty({ description: 'Latitude.' })
+  lat: number;
+
+  @ApiProperty({ description: 'Longitude.' })
+  lng: number;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Pins and hits with the same `group_key` are locations of one service. Present on a folded search.',
+  })
+  group_key?: string;
+}
+
+export class V2SearchPinsResponseDto {
+  @ApiProperty({ description: 'Located documents matching the search.' })
+  total: number;
+
+  @ApiProperty({ description: 'Whether matches past the pin limit were cut.' })
+  truncated: boolean;
+
+  @ApiProperty({ type: [V2SearchPinDto] })
+  pins: V2SearchPinDto[];
+}
+
 export class V2NeedTabDto {
   @ApiProperty({
     description:
