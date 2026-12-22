@@ -268,7 +268,7 @@ export class V2AnswerQuestionDto extends OmitType(V2QuestionDto, [
     type: 'integer',
     enum: QUESTION_LEVELS,
     description:
-      'How important the question is. 1: a strong danger sign, show it over everything. 2: important; a `narrow` question of level 2 is worth asking before the results, an `emergency` or `urgency` question of level 2 shows beside them. 3: optional, beside the results.',
+      'How important the question is. 1: a strong danger sign, show it over everything. 2: important; a `narrow` question of level 2 is worth asking before the results, an `emergency` question of level 2 shows above them, an `urgency` question of level 2 beside them. 3: optional, beside the results.',
   })
   level: QuestionLevel;
 }
