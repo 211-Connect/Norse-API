@@ -17,8 +17,18 @@ import type {
 
 export type V1SearchEventQuery = Pick<
   SearchResourcesQueryDto,
-  'query' | 'query_type' | 'page' | 'limit' | 'coords' | 'distance' | 'region'
+  | 'query'
+  | 'query_type'
+  | 'page'
+  | 'limit'
+  | 'coords'
+  | 'distance'
+  | 'region'
+  | 'filters'
 >;
+
+/** The v1 result-panel filters as the request DTO types them: `{}` when the request has none. */
+export type V1SearchFilters = SearchResourcesQueryDto['filters'];
 
 export type V2SearchEventQuery = Pick<
   V2SearchQueryDto,

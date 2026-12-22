@@ -197,3 +197,25 @@ describe('SearchResourcesQueryDto default sort (v1)', () => {
     expect(errors.find((e) => e.property === 'sort')).toBeDefined();
   });
 });
+
+describe.each([
+  ['SearchResourcesQueryDto', SearchResourcesQueryDto],
+  ['SearchQueryApiDto', SearchQueryApiDto],
+])('%s region', (_name, dtoClass: new () => object) => {
+  const regionError = (region: string) =>
+    validateSync(plainToInstance(dtoClass, { query: 'food', region })).find(
+      (error) => error.property === 'region',
+    );
+
+  it('accepts a GNIS community beside the other Region ids', () => {
+    expect(
+      regionError('place:gnis:01522828,place:5363000,county:53047'),
+    ).toBeUndefined();
+  });
+
+  it('rejects a malformed GNIS id', () => {
+    expect(regionError('place:gnis:1522828')?.constraints).toHaveProperty(
+      'matches',
+    );
+  });
+});
