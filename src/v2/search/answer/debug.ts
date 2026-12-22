@@ -1,7 +1,24 @@
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2DebugDto } from './answer.dto';
 
-/** Elasticsearch internals. The answer carries them only when the request sends `debug=true`. */
+const placeDebug = ({
+  resolved_location,
+  location_used,
+  location_note,
+}: V2SearchResponseDto) => ({
+  ...(resolved_location && {
+    distance: resolved_location.distance,
+    radius_match: resolved_location.radius_match,
+    unlocated: resolved_location.unlocated,
+  }),
+  matched_text:
+    location_used?.source === 'query'
+      ? [location_used.matched_text ?? '']
+      : (location_note?.options ?? []).map((o) => o.matched_text),
+  ...(location_note && { offer_reason: location_note.reason }),
+});
+
+/** Elasticsearch and place-matching internals. The answer carries them only when the request sends `debug=true`. */
 export function toDebug(
   answer: V2SearchResponseDto,
   relevanceCutoff: unknown,
@@ -19,5 +36,6 @@ export function toDebug(
       score: h._score ?? null,
       sort: h.sort ?? null,
     })),
+    ...placeDebug(answer),
   };
 }

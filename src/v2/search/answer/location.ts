@@ -1,53 +1,61 @@
+import { RegionSummaryDto } from '../../../region/internal';
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
-import { V2LocationDto } from './answer.dto';
+import { V2AnswerLocationDto, V2PlaceDto } from './answer.dto';
 
 export type PlaceRequest = {
   region?: string[];
   coords?: [number, number];
+  regions?: ReadonlyMap<string, RegionSummaryDto>;
+  lookupFailed?: boolean;
 };
 
-type PlaceAnswer = Pick<
-  V2SearchResponseDto,
-  'resolved_location' | 'location_used' | 'location_note'
->;
+type PlaceAnswer = Pick<V2SearchResponseDto, 'location_used' | 'location_note'>;
 
-/**
- * The place the search used, always present. `typed_in_query` wins over the
- * request's own region (a typed town replaces a saved place); a sent region
- * wins over sent coords for the name and areas; sent coords give the point.
- */
+const nameOf = ({ name, state, type }: RegionSummaryDto): string =>
+  type === 'state' || !state || name.endsWith(`, ${state}`)
+    ? name
+    : `${name}, ${state}`;
+
+const placeOf = (region: RegionSummaryDto, used: boolean): V2PlaceDto => ({
+  name: nameOf(region),
+  id: region.id,
+  type: region.type,
+  lat: region.centroid?.lat ?? null,
+  lng: region.centroid?.lng ?? null,
+  used,
+});
+
+const typedPlaces = ({
+  location_used,
+  location_note,
+}: PlaceAnswer): V2PlaceDto[] =>
+  location_used?.source === 'query' && location_used.region
+    ? [placeOf(location_used.region, true)]
+    : (location_note?.options ?? []).map((o) => placeOf(o.region, false));
+
+const selectedPlaces = (
+  { region, coords, regions }: PlaceRequest,
+  used: boolean,
+): V2PlaceDto[] => {
+  if (region?.length) {
+    return region.map((id) => {
+      const found = regions?.get(id);
+      return found
+        ? placeOf(found, used)
+        : { name: '', id, type: '', lat: null, lng: null, used };
+    });
+  }
+  if (!coords) return [];
+  const [lng, lat] = coords;
+  return [{ name: '', id: '', type: '', lat, lng, used }];
+};
+
+/** The places the query named, from the answer, and the place the client sent, from this request. */
 export function toLocation(
   answer: PlaceAnswer,
   request: PlaceRequest,
-): V2LocationDto {
-  const typed =
-    answer.location_used?.source === 'query'
-      ? answer.location_used.region
-      : undefined;
-  const region = typed ?? answer.resolved_location?.regions?.[0];
-  const sentRegion = !!request.region?.length;
-  const source: V2LocationDto['source'] = typed
-    ? 'typed_in_query'
-    : sentRegion
-      ? 'region'
-      : request.coords
-        ? 'coords'
-        : 'none';
-  const named = source === 'typed_in_query' || source === 'region';
-  const used = typed ? [typed] : (answer.resolved_location?.regions ?? []);
-  const areas = named ? used.map(({ type, id }) => ({ type, id })) : [];
-  const point =
-    source !== 'typed_in_query' && request.coords
-      ? { lat: request.coords[1], lng: request.coords[0] }
-      : named
-        ? region?.centroid
-        : undefined;
-  return {
-    name: named && region ? region.name : '',
-    source,
-    lat: point?.lat ?? null,
-    lng: point?.lng ?? null,
-    areas,
-    ...(answer.location_note && { note: answer.location_note }),
-  };
+): V2AnswerLocationDto {
+  const typed = typedPlaces(answer);
+  const selected = selectedPlaces(request, !typed.some((p) => p.used));
+  return { typed, selected };
 }

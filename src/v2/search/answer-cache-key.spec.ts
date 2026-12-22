@@ -38,8 +38,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 5', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(5);
+  it('uses key version 6', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(6);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -65,7 +65,7 @@ describe('answerCacheKey', () => {
     ['needs', { needs: ['N-HOU-03'] }],
     ['not_needed', { not_needed: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
-    ['questions', { questions: 'emergency_only' }],
+    ['clarify', { clarify: 'never' }],
     ['group_by', { group_by: 'location' }],
     ['followers_per_service', { followers_per_service: 0 }],
     ['page', { page: 2 }],

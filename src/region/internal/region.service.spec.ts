@@ -479,12 +479,15 @@ describe('RegionService', () => {
     it.each([
       ['timed out', { timed_out: true }],
       ['a failed shard', { _shards: { total: 2, successful: 1, failed: 1 } }],
-    ])('throws on a partial reply (%s), so no partial answer is cached', async (_, partial) => {
-      search.mockResolvedValue({ ...hits(), ...partial });
-      await expect(
-        service.namedIn({ names: ['spokane'], zips: [] }, ['WA']),
-      ).rejects.toThrow('Region named in: partial reply');
-    });
+    ])(
+      'throws on a partial reply (%s), so no partial answer is cached',
+      async (_, partial) => {
+        search.mockResolvedValue({ ...hits(), ...partial });
+        await expect(
+          service.namedIn({ names: ['spokane'], zips: [] }, ['WA']),
+        ).rejects.toThrow('Region named in: partial reply');
+      },
+    );
   });
 });
 
@@ -539,6 +542,21 @@ describe('RegionService area search', () => {
       await expect(
         service.getSummaries([KING.id, 'zip:00000']),
       ).rejects.toThrow('Unknown Region id(s): zip:00000');
+    });
+  });
+
+  describe('findSummaries', () => {
+    it('leaves out unknown ids', async () => {
+      mget.mockResolvedValue(found(KING));
+
+      const byId = await service.findSummaries([KING.id, 'zip:00000']);
+
+      expect([...byId.keys()]).toEqual([KING.id]);
+    });
+
+    it('makes no call for no ids', async () => {
+      await expect(service.findSummaries([])).resolves.toEqual(new Map());
+      expect(mget).not.toHaveBeenCalled();
     });
   });
 

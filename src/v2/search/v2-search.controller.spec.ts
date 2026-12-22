@@ -40,11 +40,16 @@ describe('V2SearchController', () => {
     expect(ttl).toBe(1800);
   });
 
+  const selectedRegions = async () => ({
+    regions: new Map(),
+    lookupFailed: false,
+  });
+
   const build = (search: jest.Mock) => {
     const recordSearchRequest = jest.fn();
     const recordV2 = jest.fn();
     const controller = new V2SearchController(
-      { search } as unknown as V2SearchService,
+      { search, selectedRegions } as unknown as V2SearchService,
       { recordSearchRequest } as unknown as UsageMetricsService,
       { recordV2 } as unknown as SearchEventService,
     );
@@ -79,11 +84,9 @@ describe('V2SearchController', () => {
       coords: [-88.1, 41.8],
     });
     const out = await controller.getResources(headers, query, req);
-    expect(out.location).toMatchObject({
-      source: 'region',
-      lat: 41.8,
-      lng: -88.1,
-    });
+    expect(out.location.selected).toEqual([
+      expect.objectContaining({ id: 'place:1', used: true }),
+    ]);
   });
 
   it('writes one search event with the query and the response', async () => {

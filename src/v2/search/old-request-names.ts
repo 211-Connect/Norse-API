@@ -32,20 +32,6 @@ export const OLD_REQUEST_NAMES: readonly OldRequestName[] = [
   },
   { old: 'area_match', replacedBy: [], until: null },
   {
-    old: 'clarify',
-    oldValue: 'auto',
-    replacedBy: ['questions'],
-    newValue: 'all',
-    until: null,
-  },
-  {
-    old: 'clarify',
-    oldValue: 'never',
-    replacedBy: ['questions'],
-    newValue: 'emergency_only',
-    until: null,
-  },
-  {
     old: 'coords',
     replacedBy: ['lat', 'lng'],
     split: splitCoords,

@@ -8,7 +8,8 @@ import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import { QUERY_TOO_LONG_MESSAGE } from 'src/search/internal/query-log';
 import { SearchService } from 'src/search/search.service';
-import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { V2SearchQueryDto, withCoords } from './dto/v2-search-query.dto';
+import { translateOldNames } from './old-request-names';
 import { isV2SearchEnabled } from './v2-search-enabled.guard';
 import { V2SearchService } from './v2-search.service';
 
@@ -21,6 +22,16 @@ interface TenantSearchRequest {
   /** The 400's message when `params` are not valid. */
   invalidMessage?: string;
 }
+
+/** Stored `coords` as `lat` and `lng`, read as v1 reads them. The params' own `lat` and `lng` win. */
+const withLatLng = ({
+  coords,
+  ...params
+}: Record<string, unknown>): Record<string, unknown> => {
+  if (params.lat !== undefined || params.lng !== undefined) return params;
+  const point = plainToInstance(SearchResourcesQueryDto, { coords }).coords;
+  return point ? { ...params, lng: point[0], lat: point[1] } : params;
+};
 
 /**
  * The search a printed list runs in process (printable directories and
@@ -53,10 +64,12 @@ export class TenantSearchService {
       return this.searchService.searchResources({ headers, query, body });
     }
 
-    const query = this.parseOrThrow(
-      V2SearchQueryDto,
-      this.toV2Params(params),
-      invalidMessage,
+    const query = withCoords(
+      this.parseOrThrow(
+        V2SearchQueryDto,
+        translateOldNames(this.toV2Params(withLatLng(params))),
+        invalidMessage,
+      ),
     );
     return this.v2SearchService.search({ headers, query, body });
   }
@@ -78,7 +91,7 @@ export class TenantSearchService {
     return {
       ...params,
       ...taxonomyScope,
-      questions: 'emergency_only',
+      clarify: 'never',
       group_by: 'location',
     };
   }

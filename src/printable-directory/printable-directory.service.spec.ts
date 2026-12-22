@@ -1330,7 +1330,7 @@ describe('PrintableDirectoryService', () => {
           region: ['place:5351300'],
           distance: 15,
           town: 'off',
-          questions: 'emergency_only',
+          clarify: 'never',
           group_by: 'location',
         }),
       );
