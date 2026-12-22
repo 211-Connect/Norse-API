@@ -45,6 +45,12 @@ describe('noticesOf', () => {
     expect(codes(over)).toEqual([code]);
   });
 
+  it('gives corrected_query with the text that was searched', () => {
+    expect(noticesOf(answer({ corrected_query: 'rent' }))).toEqual([
+      { code: 'corrected_query', text: 'Showing results for rent.' },
+    ]);
+  });
+
   it('gives group_size_unknown for a service leader with no group_size', () => {
     const hits = [leader(), leader({ _id: 'b', group_size: 2 })];
     const out = codes({

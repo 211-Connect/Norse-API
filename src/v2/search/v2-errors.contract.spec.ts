@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { HttpExceptionFilter } from '../../common/filters/global-exception.filter';
+import { GlobalValidationPipe } from '../../common/pipes/global-validation.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
@@ -33,6 +34,7 @@ describe('v2 error answer contract (api-sw-errors)', () => {
     }).compile();
     app = moduleRef.createNestApplication();
     app.useGlobalFilters(new HttpExceptionFilter());
+    app.useGlobalPipes(new GlobalValidationPipe());
     await app.listen(0, '127.0.0.1');
     base = `${await app.getUrl()}/probe`;
   });
