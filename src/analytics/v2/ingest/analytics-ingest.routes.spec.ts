@@ -25,6 +25,7 @@ import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { SearchPlaceService } from '../events/search-place.service';
 import { GeocodingModule } from '../../../geocoding/geocoding.module';
 import { GeocodingService } from '../../../geocoding/geocoding.service';
+import { RegionService, RegionServiceModule } from '../../../region/internal';
 
 /** Stands in for GeocodingModule (OpenCage, Redis cache, regions): place is stubbed below. */
 @Module({
@@ -32,6 +33,13 @@ import { GeocodingService } from '../../../geocoding/geocoding.service';
   exports: [GeocodingService],
 })
 class StubGeocodingModule {}
+
+/** Stands in for RegionServiceModule (Elasticsearch): place is stubbed below. */
+@Module({
+  providers: [{ provide: RegionService, useValue: {} }],
+  exports: [RegionService],
+})
+class StubRegionServiceModule {}
 import { AnalyticsIngestController } from './analytics-ingest.controller';
 import { AnalyticsIngestModule } from './analytics-ingest.module';
 import { INGEST_BATCH_MAX } from './dto/ingest-events.dto';
@@ -77,6 +85,8 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
       .useValue({ enqueue: () => undefined })
       .overrideModule(GeocodingModule)
       .useModule(StubGeocodingModule)
+      .overrideModule(RegionServiceModule)
+      .useModule(StubRegionServiceModule)
       .overrideProvider(SearchPlaceService)
       .useValue({ place: async () => null })
       .compile();
