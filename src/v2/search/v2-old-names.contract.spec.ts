@@ -2,6 +2,7 @@ jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { HttpExceptionFilter } from '../../common/filters/global-exception.filter';
+import { GlobalValidationPipe } from '../../common/pipes/global-validation.pipe';
 import { ArcjetGuard } from '../../common/guards/arcjet.guard';
 import { SearchEventService } from '../../analytics/v2/events/search-event.service';
 import { UsageMetricsService } from '../../metrics/usage-metrics.service';
@@ -67,6 +68,7 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
       .compile();
     app = moduleRef.createNestApplication();
     app.useGlobalFilters(new HttpExceptionFilter());
+    app.useGlobalPipes(new GlobalValidationPipe());
     await app.listen(0, '127.0.0.1');
     url = await app.getUrl();
   });
@@ -96,6 +98,20 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
   ] as const;
 
   describe.each(ROUTES)('%s', (_name, method, path) => {
+    it.each([
+      ['limit=9999', 'limit', 'invalid_value'],
+      ['limit=abc', 'limit', 'invalid_value'],
+      ['lat=47', 'lng', 'missing'],
+      ['lat=999&lng=1', 'lat', 'invalid_value'],
+      ['needs=N-XXX-99', 'needs', 'invalid_value'],
+      ['clarify=maybe', 'clarify', 'invalid_value'],
+      [`query=${'a'.repeat(501)}`, 'query', 'too_long'],
+    ])('%s is a 400 that names %s', async (qs, parameter, code) => {
+      const { status, body } = await call(method, path, `${BASE}&${qs}`);
+      expect(status).toBe(400);
+      expect(body.errors[0]).toMatchObject({ parameter, code });
+    });
+
     it('limt=5 is a 400 that names limt', async () => {
       const { status, body } = await call(method, path, `${BASE}&limt=5`);
       expect(status).toBe(400);
@@ -293,5 +309,31 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
     expect(fresh.body.notices).toBeUndefined();
     expect(stored).not.toHaveProperty('notices');
     expect(JSON.stringify(stored)).not.toContain('old_parameter');
+  });
+
+  const post = async (body: unknown) => {
+    const res = await fetch(`${url}/search?${BASE}`, {
+      method: 'POST',
+      headers: { ...HEADERS, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+
+  it.each([
+    [{ limt: 5 }, 'limt', 'unknown_parameter'],
+    [{ geometry: { type: 'Nope' } }, 'geometry', 'invalid_value'],
+  ])('POST body %j is a 400 that names %s', async (sent, parameter, code) => {
+    const { status, body } = await post(sent);
+    expect(status).toBe(400);
+    expect(body.errors[0]).toMatchObject({ parameter, code });
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it('POST with a GeoJSON geometry body still searches with it', async () => {
+    const geometry = { type: 'Point', coordinates: [-120, 47] };
+    const { status } = await post({ geometry });
+    expect(status).toBe(200);
+    expect(search.mock.calls[0][0].body).toEqual({ geometry });
   });
 });

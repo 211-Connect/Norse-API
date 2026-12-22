@@ -22,6 +22,7 @@ import {
   IsQueryWithinMaxLengthConstraint,
   SearchResourcesQueryDto,
 } from '../../../search/dto/search-query.dto';
+import { ValidatedByRoutePipe } from '../../../common/pipes/global-validation.pipe';
 import {
   RELEVANCE_CUTOFF_VALUES,
   RelevanceCutoffValue,
@@ -143,6 +144,7 @@ export function toCodeList(value: unknown): unknown {
  * cutoff, filters) minus `query_type` (v2 always runs hybrid), plus the v2-only
  * fields. Draft until the v2 ADR (ISS-2493).
  */
+@ValidatedByRoutePipe()
 export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   'query_type',
   'query',

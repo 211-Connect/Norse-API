@@ -27,6 +27,7 @@ export type NoticeSource = {
   weak_match?: boolean;
   nearby?: 'some' | 'none';
   need_tabs_failed?: true;
+  corrected_query?: string;
   grouped_by?: string;
   location_used?: { town_lookup_failed?: true };
   search?: { hits?: { hits?: unknown[] } };
@@ -64,6 +65,11 @@ export function noticesOf(
       answer.location_used?.town_lookup_failed === true,
       'town_lookup_failed',
       NOTICE_TEXT.town_lookup_failed,
+    ],
+    [
+      !!answer.corrected_query,
+      'corrected_query',
+      `Showing results for ${answer.corrected_query}.`,
     ],
     [
       hasUnknownGroupSize(answer),

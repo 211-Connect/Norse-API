@@ -56,13 +56,15 @@ export function repeatedSingleValueErrors(
     }));
 }
 
-const MISSING_CONSTRAINTS = ['isNotEmpty', 'isDefined'];
+const CONSTRAINT_CODES: Record<string, string> = {
+  whitelistValidation: 'unknown_parameter',
+  isNotEmpty: 'missing',
+  isDefined: 'missing',
+  isQueryWithinMaxLength: 'too_long',
+};
 
-function codeOf(constraint: string): string {
-  if (constraint === 'whitelistValidation') return 'unknown_parameter';
-  if (MISSING_CONSTRAINTS.includes(constraint)) return 'missing';
-  return 'invalid_value';
-}
+const codeOf = (constraint: string): string =>
+  CONSTRAINT_CODES[constraint] ?? 'invalid_value';
 
 export function validationErrorItems(
   errors: ValidationError[],
@@ -81,8 +83,8 @@ export function validationErrorItems(
   });
 }
 
-export class V2SearchQueryPipe implements PipeTransform {
-  private readonly validation = new ValidationPipe({
+const strictValidationPipe = (): ValidationPipe =>
+  new ValidationPipe({
     transform: true,
     whitelist: true,
     forbidNonWhitelisted: true,
@@ -95,6 +97,11 @@ export class V2SearchQueryPipe implements PipeTransform {
       );
     },
   });
+
+export const v2SearchBodyPipe = strictValidationPipe();
+
+export class V2SearchQueryPipe implements PipeTransform {
+  private readonly validation = strictValidationPipe();
 
   async transform(
     value: unknown,

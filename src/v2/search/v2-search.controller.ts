@@ -8,7 +8,6 @@ import {
   Query,
   Req,
   UseGuards,
-  ValidationPipe,
   Version,
 } from '@nestjs/common';
 import {
@@ -34,10 +33,10 @@ import {
   searchOutcomeFromHits,
 } from '../../metrics/usage-metrics.service';
 import { SearchEventService } from '../../analytics/v2/events/search-event.service';
-import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
+import { V2SearchRequestBodyDto } from './dto/v2-search-request-body.dto';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { ParameterBadRequestException } from '../../common/errors/api-error';
-import { V2SearchQueryPipe } from './v2-search-query.pipe';
+import { V2SearchQueryPipe, v2SearchBodyPipe } from './v2-search-query.pipe';
 import { ApiOldRequestNames, oldNamesSent } from './old-request-names';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
@@ -245,8 +244,8 @@ export class V2SearchController {
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
     @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
-    @Body(new ValidationPipe({ transform: true, whitelist: true }))
-    body: SearchResourcesBodyDto,
+    @Body(v2SearchBodyPipe)
+    body: V2SearchRequestBodyDto,
     @Req() req: Request,
   ): Promise<V2SearchAnswerDto> {
     const contentType = req.headers['content-type'];

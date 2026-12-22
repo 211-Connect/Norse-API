@@ -984,6 +984,12 @@
                       "clarification": {
                         "questions": []
                       },
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -1270,6 +1276,12 @@
                       "clarification": {
                         "questions": []
                       },
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -1557,6 +1569,7 @@
                         }
                       ],
                       "grouped_by": "location",
+                      "corrected_query": "food pantry",
                       "intent": {
                         "query": null,
                         "needs": [],
@@ -1771,6 +1784,10 @@
                         {
                           "code": "town_lookup_failed",
                           "text": "The typed place could not be looked up. The search ran without it."
+                        },
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
                         }
                       ],
                       "need_names": {
@@ -2773,6 +2790,12 @@
                       "clarification": {
                         "questions": []
                       },
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -3059,6 +3082,12 @@
                       "clarification": {
                         "questions": []
                       },
+                      "notices": [
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
+                        }
+                      ],
                       "need_names": {
                         "N-HOU": "Housing",
                         "N-FOD-02": "Food Stamps and WIC",
@@ -3346,6 +3375,7 @@
                         }
                       ],
                       "grouped_by": "location",
+                      "corrected_query": "food pantry",
                       "intent": {
                         "query": null,
                         "needs": [],
@@ -3560,6 +3590,10 @@
                         {
                           "code": "town_lookup_failed",
                           "text": "The typed place could not be looked up. The search ran without it."
+                        },
+                        {
+                          "code": "corrected_query",
+                          "text": "Showing results for food pantry."
                         }
                       ],
                       "need_names": {
@@ -5183,7 +5217,7 @@
             "$ref": "#/components/schemas/V2AnswerClarificationDto"
           },
           "notices": {
-            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
+            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `corrected_query`: a misspelled word was put right (the `corrected_query` field holds the searched text). `group_size_unknown`: the other locations of a service could not be read. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2AnswerNoticeDto"
