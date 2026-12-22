@@ -18,13 +18,15 @@ const REGION_MAX_LENGTH = 300;
 /**
  * A cache-hit `search` as Norse posts it: the stored row
  * (SearchFromCacheEventDto) with every field Norse fills itself, but instead of
- * `place` the raw place input Norse sent to `GET /search` for these results.
- * Norse never gets the resolved place back, so AnalyticsIngestService resolves
- * it with the same SearchPlaceService.place() as for the original search and
- * stores the place, never the raw values.
+ * `place` the raw place input Norse sent to `GET /search` for these results,
+ * and instead of `userPlace` the visitor's rounded location (the `user-coords`
+ * cookie, as `x-user-coords` on a search). Norse never gets either resolved, so
+ * AnalyticsIngestService resolves them with the same SearchPlaceService as for
+ * a Norse-API search and stores the places, never the raw values.
  */
 export class SearchCacheHitInputDto extends OmitType(SearchFromCacheEventDto, [
   'place',
+  'userPlace',
 ] as const) {
   @ApiPropertyOptional({
     type: [Number],
@@ -62,4 +64,17 @@ export class SearchCacheHitInputDto extends OmitType(SearchFromCacheEventDto, [
   @IsNumber({ allowNaN: false, allowInfinity: false })
   @Min(0)
   distance?: number | null;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    nullable: true,
+    description:
+      '`[longitude, latitude]` of the visitor, from the `user-coords` cookie (rounded to about 1 km by the browser); used for `userPlace`, never stored. Left out or null when the visitor shared no location.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(2)
+  @IsNumber({ allowNaN: false, allowInfinity: false }, { each: true })
+  userCoordinates?: number[] | null;
 }

@@ -88,7 +88,7 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
       .overrideModule(RegionServiceModule)
       .useModule(StubRegionServiceModule)
       .overrideProvider(SearchPlaceService)
-      .useValue({ place: async () => null })
+      .useValue({ place: async () => null, userPlace: async () => null })
       .compile();
     app = moduleRef.createNestApplication({ logger: false });
     // As in main.ts.
@@ -177,13 +177,46 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
       expect(logged()).toHaveLength(0);
     });
 
+    it('accepts userCoordinates and records the event (ISS-3169)', async () => {
+      const res = await post(
+        { events: [cacheHit({ userCoordinates: [-122.27, 37.8] })] },
+        fromNorse,
+      );
+      expect(res.status).toBe(202);
+      expect(logged()).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        'userCoordinates that are not a [lng, lat] pair',
+        { userCoordinates: [1] },
+        'events[0].userCoordinates',
+      ],
+      [
+        'a resolved userPlace (only Norse-API resolves it)',
+        { userPlace: { zip: '94612' } },
+        'events[0].userPlace',
+      ],
+    ])('rejects %s with 400', async (_name, overrides, field) => {
+      const res = await post({ events: [cacheHit(overrides)] }, fromNorse);
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(field);
+      expect(logged()).toHaveLength(0);
+    });
+
     it('rejects a bad nested object with 400, naming the field', async () => {
       const res = await post(
-        { events: [cacheHit({ userPlace: { zip: '9890A' } })] },
+        {
+          events: [
+            cacheHit({
+              needs: [{ code: 'N-FOD', state: 'asked', source: 'nonsense' }],
+            }),
+          ],
+        },
         fromNorse,
       );
       expect(res.status).toBe(400);
-      expect(JSON.stringify(res.body)).toContain('events[0].userPlace.zip');
+      expect(JSON.stringify(res.body)).toContain('events[0].needs.0.source');
       expect(logged()).toHaveLength(0);
     });
 
