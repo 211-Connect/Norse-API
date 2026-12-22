@@ -1,3 +1,4 @@
+import { needName } from '../../rules/localize';
 import { needText } from '../../rules/need-text';
 import { SUNE_TIER1, SUNE_TIER2 } from '../../rules/sune-v1-needs';
 
@@ -20,7 +21,7 @@ export function needNamesOf(
   };
   walk(value);
   return Object.fromEntries(
-    [...codes].map((code) => [code, needText(code, { locale }).display]),
+    [...codes].map((code) => [code, needName(code, locale)]),
   );
 }
 
