@@ -44,7 +44,7 @@ describe('v2 search OpenAPI', () => {
         'needs',
         'passed_needs',
         'urgency',
-        'questions',
+        'clarify',
         'tenant_id',
         'locale',
       ]),
@@ -91,10 +91,14 @@ describe('v2 search OpenAPI', () => {
     expect(option.value.nullable).toBe(true);
   });
 
-  it('limits the v2 region type to place, county and zip', async () => {
+  it('types a place as a region type, or empty for sent coords', async () => {
     const doc = await createV2SearchOpenApi();
-    const region = (doc.components.schemas.V2RegionDto as any).properties;
-    expect(region.type.enum).toEqual(['place', 'county', 'zip']);
+    const place = (doc.components.schemas.V2PlaceDto as any).properties;
+    expect(place.type.enum).toEqual(['place', 'county', 'zip', 'state', '']);
+    const names = doc.paths['/v2/search'].get.parameters.map(
+      (p: any) => p.name,
+    );
+    expect(names).not.toContain('questions');
   });
 
   it('matches the committed file docs/openapi/v2-search.openapi.json', async () => {

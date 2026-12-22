@@ -287,15 +287,15 @@
             }
           },
           {
-            "name": "questions",
+            "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`all` returns the clarification questions. `emergency_only` keeps only the emergency question. `clarify` is the old name: `auto` is `all`, `never` is `emergency_only`.",
+            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
             "schema": {
-              "default": "all",
+              "default": "auto",
               "enum": [
-                "all",
-                "emergency_only"
+                "auto",
+                "never"
               ],
               "type": "string"
             }
@@ -437,14 +437,6 @@
             "schema": {}
           },
           {
-            "name": "clarify",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
-            "schema": {}
-          },
-          {
             "name": "coords",
             "required": false,
             "in": "query",
@@ -495,26 +487,114 @@
                 },
                 "examples": {
                   "default": {
-                    "summary": "A plain search: results, understood, location, questions",
+                    "summary": "A plain search: results, intent, location, questions",
                     "value": {
-                      "facets": [],
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
                       "grouped_by": "location",
-                      "model_version": "m",
+                      "intent": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
                       "rules_version": "r1",
                       "total_items": 40,
                       "results": [
                         {
                           "id": "id-1",
                           "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -527,15 +607,79 @@
                         {
                           "id": "id-2",
                           "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -545,24 +689,13 @@
                           "group_key": "g1",
                           "folded": true,
                           "group_size": 2,
+                          "group_total": 3,
                           "crisis_pin": true
                         }
                       ],
-                      "understood": {
-                        "query": null,
-                        "needs": [],
-                        "urgency": {
-                          "value": "U-3",
-                          "source": "default",
-                          "state": "ask"
-                        }
-                      },
                       "location": {
-                        "name": "",
-                        "source": "none",
-                        "lat": null,
-                        "lng": null,
-                        "areas": []
+                        "typed": [],
+                        "selected": []
                       },
                       "clarification": {
                         "questions": []
@@ -575,64 +708,70 @@
                   "typed_place": {
                     "summary": "A place typed in the query sets the area",
                     "value": {
-                      "facets": [],
-                      "grouped_by": "location",
-                      "model_version": "m",
-                      "rules_version": "r1",
-                      "total_items": 40,
-                      "results": [
+                      "facets": [
                         {
-                          "id": "id-1",
-                          "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
-                          "lat": 47.65,
-                          "lng": -117.4,
-                          "distance_miles": 1.5,
-                          "matched_needs": [
-                            "N-HOU-02"
-                          ],
-                          "group_key": "g1",
-                          "group_size": 2
-                        },
-                        {
-                          "id": "id-2",
-                          "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
-                          "lat": 47.65,
-                          "lng": -117.4,
-                          "distance_miles": 1.5,
-                          "matched_needs": [
-                            "N-HOU-02"
-                          ],
-                          "group_key": "g1",
-                          "folded": true,
-                          "group_size": 2,
-                          "crisis_pin": true
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
                         }
                       ],
-                      "understood": {
-                        "query": "food in Seattle",
+                      "grouped_by": "location",
+                      "corrected_query": "food pantry",
+                      "pins": [
+                        {
+                          "id": "id-1",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "name": "Service 1",
+                          "service_at_location_id": "sal-1",
+                          "group_key": "g1",
+                          "needs": [
+                            "N-HOU"
+                          ]
+                        }
+                      ],
+                      "need_tabs": [
+                        {
+                          "key": "all_results",
+                          "count": 40,
+                          "areas": [
+                            "N-HOU"
+                          ],
+                          "ids": [
+                            "id-1"
+                          ],
+                          "default": true
+                        }
+                      ],
+                      "intent": {
+                        "query": "food pantry",
+                        "taxonomy": [
+                          {
+                            "value": "BD-1800",
+                            "source": "caller"
+                          }
+                        ],
                         "needs": [
                           {
-                            "code": "N-FOO-01",
+                            "value": "N-FOD-02",
                             "source": "inferred",
-                            "state": "use"
+                            "state": "use",
+                            "confidence": 0.9,
+                            "description": "You need food.",
+                            "urgency": {
+                              "value": "U-1",
+                              "source": "caller",
+                              "state": "use"
+                            }
                           }
                         ],
                         "urgency": {
@@ -641,15 +780,204 @@
                           "state": "ask"
                         }
                       },
+                      "model_version": "m1",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2,
+                          "group_total": 3
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "group_total": 3,
+                          "crisis_pin": true
+                        }
+                      ],
                       "location": {
-                        "name": "Seattle",
-                        "source": "typed_in_query",
-                        "lat": 47.6,
-                        "lng": -122.33,
-                        "areas": [
+                        "typed": [
                           {
+                            "name": "Seattle, WA",
+                            "id": "place:5363000",
                             "type": "place",
-                            "id": "place:5363000"
+                            "lat": 47.6,
+                            "lng": -122.33,
+                            "used": true
+                          }
+                        ],
+                        "selected": [
+                          {
+                            "name": "Spokane, WA",
+                            "id": "place:5367000",
+                            "type": "place",
+                            "lat": 47.66,
+                            "lng": -117.43,
+                            "used": false
                           }
                         ]
                       },
@@ -657,32 +985,407 @@
                         "questions": []
                       },
                       "need_names": {
-                        "N-HOU-02": "Keeping My Home",
-                        "N-FOO-01": "N-FOO-01"
+                        "N-HOU": "Housing",
+                        "N-FOD-02": "Food Stamps and WIC",
+                        "N-HOU-02": "Keeping My Home"
                       }
                     }
                   },
-                  "debug_and_partial": {
-                    "summary": "debug=true, and a partial_results notice",
+                  "typed_unsure": {
+                    "summary": "A typed place only offered; the selected region is used",
                     "value": {
-                      "facets": [],
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
                       "grouped_by": "location",
-                      "model_version": "m",
+                      "corrected_query": "food pantry",
+                      "pins": [
+                        {
+                          "id": "id-1",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "name": "Service 1",
+                          "service_at_location_id": "sal-1",
+                          "group_key": "g1",
+                          "needs": [
+                            "N-HOU"
+                          ]
+                        }
+                      ],
+                      "need_tabs": [
+                        {
+                          "key": "all_results",
+                          "count": 40,
+                          "areas": [
+                            "N-HOU"
+                          ],
+                          "ids": [
+                            "id-1"
+                          ],
+                          "default": true
+                        }
+                      ],
+                      "intent": {
+                        "query": "food pantry",
+                        "taxonomy": [
+                          {
+                            "value": "BD-1800",
+                            "source": "caller"
+                          }
+                        ],
+                        "needs": [
+                          {
+                            "value": "N-FOD-02",
+                            "source": "inferred",
+                            "state": "use",
+                            "confidence": 0.9,
+                            "description": "You need food.",
+                            "urgency": {
+                              "value": "U-1",
+                              "source": "caller",
+                              "state": "use"
+                            }
+                          }
+                        ],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
                       "rules_version": "r1",
                       "total_items": 40,
                       "results": [
                         {
                           "id": "id-1",
                           "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2,
+                          "group_total": 3
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "group_total": 3,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "location": {
+                        "typed": [
+                          {
+                            "name": "Seattle, WA",
+                            "id": "place:5363000",
+                            "type": "place",
+                            "lat": 47.6,
+                            "lng": -122.33,
+                            "used": false
+                          }
+                        ],
+                        "selected": [
+                          {
+                            "name": "Spokane, WA",
+                            "id": "place:5367000",
+                            "type": "place",
+                            "lat": 47.66,
+                            "lng": -117.43,
+                            "used": true
+                          }
+                        ]
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "need_names": {
+                        "N-HOU": "Housing",
+                        "N-FOD-02": "Food Stamps and WIC",
+                        "N-HOU-02": "Keeping My Home"
+                      }
+                    }
+                  },
+                  "debug_and_partial": {
+                    "summary": "debug=true, and a partial_results notice",
+                    "value": {
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
+                      "grouped_by": "location",
+                      "intent": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -695,15 +1398,79 @@
                         {
                           "id": "id-2",
                           "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -713,24 +1480,13 @@
                           "group_key": "g1",
                           "folded": true,
                           "group_size": 2,
+                          "group_total": 3,
                           "crisis_pin": true
                         }
                       ],
-                      "understood": {
-                        "query": null,
-                        "needs": [],
-                        "urgency": {
-                          "value": "U-3",
-                          "source": "default",
-                          "state": "ask"
-                        }
-                      },
                       "location": {
-                        "name": "",
-                        "source": "none",
-                        "lat": null,
-                        "lng": null,
-                        "areas": []
+                        "typed": [],
+                        "selected": []
                       },
                       "clarification": {
                         "questions": []
@@ -755,13 +1511,13 @@
                         },
                         "max_score": null,
                         "relevance_cutoff": {
-                          "kept": 40
+                          "matched_before_cutoff": 60
                         },
                         "hits": [
                           {
                             "id": "id-1",
                             "index": "hybrid_search_resources_en_v1",
-                            "score": null,
+                            "score": 1.5,
                             "sort": [
                               1,
                               "id-1"
@@ -770,37 +1526,126 @@
                           {
                             "id": "id-2",
                             "index": "hybrid_search_resources_en_v1",
-                            "score": null,
+                            "score": 2.5,
                             "sort": [
-                              1,
+                              2,
                               "id-2"
                             ]
                           }
-                        ]
+                        ],
+                        "matched_text": []
                       }
                     }
                   },
                   "all_notices": {
                     "summary": "Every notice code at once",
                     "value": {
-                      "facets": [],
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
                       "grouped_by": "location",
-                      "model_version": "m",
+                      "intent": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
                       "rules_version": "r1",
                       "total_items": 40,
                       "results": [
                         {
                           "id": "id-1",
                           "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -813,15 +1658,79 @@
                         {
                           "id": "id-2",
                           "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -831,24 +1740,13 @@
                           "group_key": "g1",
                           "folded": true,
                           "group_size": 2,
+                          "group_total": 3,
                           "crisis_pin": true
                         }
                       ],
-                      "understood": {
-                        "query": null,
-                        "needs": [],
-                        "urgency": {
-                          "value": "U-3",
-                          "source": "default",
-                          "state": "ask"
-                        }
-                      },
                       "location": {
-                        "name": "",
-                        "source": "none",
-                        "lat": null,
-                        "lng": null,
-                        "areas": []
+                        "typed": [],
+                        "selected": []
                       },
                       "clarification": {
                         "questions": []
@@ -1187,15 +2085,15 @@
             }
           },
           {
-            "name": "questions",
+            "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`all` returns the clarification questions. `emergency_only` keeps only the emergency question. `clarify` is the old name: `auto` is `all`, `never` is `emergency_only`.",
+            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
             "schema": {
-              "default": "all",
+              "default": "auto",
               "enum": [
-                "all",
-                "emergency_only"
+                "auto",
+                "never"
               ],
               "type": "string"
             }
@@ -1312,14 +2210,6 @@
             "schema": {}
           },
           {
-            "name": "clarify",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
-            "schema": {}
-          },
-          {
             "name": "coords",
             "required": false,
             "in": "query",
@@ -1386,26 +2276,114 @@
                 },
                 "examples": {
                   "default": {
-                    "summary": "A plain search: results, understood, location, questions",
+                    "summary": "A plain search: results, intent, location, questions",
                     "value": {
-                      "facets": [],
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
                       "grouped_by": "location",
-                      "model_version": "m",
+                      "intent": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
                       "rules_version": "r1",
                       "total_items": 40,
                       "results": [
                         {
                           "id": "id-1",
                           "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -1418,15 +2396,79 @@
                         {
                           "id": "id-2",
                           "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -1436,24 +2478,13 @@
                           "group_key": "g1",
                           "folded": true,
                           "group_size": 2,
+                          "group_total": 3,
                           "crisis_pin": true
                         }
                       ],
-                      "understood": {
-                        "query": null,
-                        "needs": [],
-                        "urgency": {
-                          "value": "U-3",
-                          "source": "default",
-                          "state": "ask"
-                        }
-                      },
                       "location": {
-                        "name": "",
-                        "source": "none",
-                        "lat": null,
-                        "lng": null,
-                        "areas": []
+                        "typed": [],
+                        "selected": []
                       },
                       "clarification": {
                         "questions": []
@@ -1466,64 +2497,70 @@
                   "typed_place": {
                     "summary": "A place typed in the query sets the area",
                     "value": {
-                      "facets": [],
-                      "grouped_by": "location",
-                      "model_version": "m",
-                      "rules_version": "r1",
-                      "total_items": 40,
-                      "results": [
+                      "facets": [
                         {
-                          "id": "id-1",
-                          "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
-                          "lat": 47.65,
-                          "lng": -117.4,
-                          "distance_miles": 1.5,
-                          "matched_needs": [
-                            "N-HOU-02"
-                          ],
-                          "group_key": "g1",
-                          "group_size": 2
-                        },
-                        {
-                          "id": "id-2",
-                          "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
-                          "lat": 47.65,
-                          "lng": -117.4,
-                          "distance_miles": 1.5,
-                          "matched_needs": [
-                            "N-HOU-02"
-                          ],
-                          "group_key": "g1",
-                          "folded": true,
-                          "group_size": 2,
-                          "crisis_pin": true
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
                         }
                       ],
-                      "understood": {
-                        "query": "food in Seattle",
+                      "grouped_by": "location",
+                      "corrected_query": "food pantry",
+                      "pins": [
+                        {
+                          "id": "id-1",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "name": "Service 1",
+                          "service_at_location_id": "sal-1",
+                          "group_key": "g1",
+                          "needs": [
+                            "N-HOU"
+                          ]
+                        }
+                      ],
+                      "need_tabs": [
+                        {
+                          "key": "all_results",
+                          "count": 40,
+                          "areas": [
+                            "N-HOU"
+                          ],
+                          "ids": [
+                            "id-1"
+                          ],
+                          "default": true
+                        }
+                      ],
+                      "intent": {
+                        "query": "food pantry",
+                        "taxonomy": [
+                          {
+                            "value": "BD-1800",
+                            "source": "caller"
+                          }
+                        ],
                         "needs": [
                           {
-                            "code": "N-FOO-01",
+                            "value": "N-FOD-02",
                             "source": "inferred",
-                            "state": "use"
+                            "state": "use",
+                            "confidence": 0.9,
+                            "description": "You need food.",
+                            "urgency": {
+                              "value": "U-1",
+                              "source": "caller",
+                              "state": "use"
+                            }
                           }
                         ],
                         "urgency": {
@@ -1532,15 +2569,204 @@
                           "state": "ask"
                         }
                       },
+                      "model_version": "m1",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2,
+                          "group_total": 3
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "group_total": 3,
+                          "crisis_pin": true
+                        }
+                      ],
                       "location": {
-                        "name": "Seattle",
-                        "source": "typed_in_query",
-                        "lat": 47.6,
-                        "lng": -122.33,
-                        "areas": [
+                        "typed": [
                           {
+                            "name": "Seattle, WA",
+                            "id": "place:5363000",
                             "type": "place",
-                            "id": "place:5363000"
+                            "lat": 47.6,
+                            "lng": -122.33,
+                            "used": true
+                          }
+                        ],
+                        "selected": [
+                          {
+                            "name": "Spokane, WA",
+                            "id": "place:5367000",
+                            "type": "place",
+                            "lat": 47.66,
+                            "lng": -117.43,
+                            "used": false
                           }
                         ]
                       },
@@ -1548,32 +2774,407 @@
                         "questions": []
                       },
                       "need_names": {
-                        "N-HOU-02": "Keeping My Home",
-                        "N-FOO-01": "N-FOO-01"
+                        "N-HOU": "Housing",
+                        "N-FOD-02": "Food Stamps and WIC",
+                        "N-HOU-02": "Keeping My Home"
                       }
                     }
                   },
-                  "debug_and_partial": {
-                    "summary": "debug=true, and a partial_results notice",
+                  "typed_unsure": {
+                    "summary": "A typed place only offered; the selected region is used",
                     "value": {
-                      "facets": [],
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
                       "grouped_by": "location",
-                      "model_version": "m",
+                      "corrected_query": "food pantry",
+                      "pins": [
+                        {
+                          "id": "id-1",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "name": "Service 1",
+                          "service_at_location_id": "sal-1",
+                          "group_key": "g1",
+                          "needs": [
+                            "N-HOU"
+                          ]
+                        }
+                      ],
+                      "need_tabs": [
+                        {
+                          "key": "all_results",
+                          "count": 40,
+                          "areas": [
+                            "N-HOU"
+                          ],
+                          "ids": [
+                            "id-1"
+                          ],
+                          "default": true
+                        }
+                      ],
+                      "intent": {
+                        "query": "food pantry",
+                        "taxonomy": [
+                          {
+                            "value": "BD-1800",
+                            "source": "caller"
+                          }
+                        ],
+                        "needs": [
+                          {
+                            "value": "N-FOD-02",
+                            "source": "inferred",
+                            "state": "use",
+                            "confidence": 0.9,
+                            "description": "You need food.",
+                            "urgency": {
+                              "value": "U-1",
+                              "source": "caller",
+                              "state": "use"
+                            }
+                          }
+                        ],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
                       "rules_version": "r1",
                       "total_items": 40,
                       "results": [
                         {
                           "id": "id-1",
                           "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2,
+                          "group_total": 3
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "group_total": 3,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "location": {
+                        "typed": [
+                          {
+                            "name": "Seattle, WA",
+                            "id": "place:5363000",
+                            "type": "place",
+                            "lat": 47.6,
+                            "lng": -122.33,
+                            "used": false
+                          }
+                        ],
+                        "selected": [
+                          {
+                            "name": "Spokane, WA",
+                            "id": "place:5367000",
+                            "type": "place",
+                            "lat": 47.66,
+                            "lng": -117.43,
+                            "used": true
+                          }
+                        ]
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "need_names": {
+                        "N-HOU": "Housing",
+                        "N-FOD-02": "Food Stamps and WIC",
+                        "N-HOU-02": "Keeping My Home"
+                      }
+                    }
+                  },
+                  "debug_and_partial": {
+                    "summary": "debug=true, and a partial_results notice",
+                    "value": {
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
+                      "grouped_by": "location",
+                      "intent": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -1586,15 +3187,79 @@
                         {
                           "id": "id-2",
                           "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -1604,24 +3269,13 @@
                           "group_key": "g1",
                           "folded": true,
                           "group_size": 2,
+                          "group_total": 3,
                           "crisis_pin": true
                         }
                       ],
-                      "understood": {
-                        "query": null,
-                        "needs": [],
-                        "urgency": {
-                          "value": "U-3",
-                          "source": "default",
-                          "state": "ask"
-                        }
-                      },
                       "location": {
-                        "name": "",
-                        "source": "none",
-                        "lat": null,
-                        "lng": null,
-                        "areas": []
+                        "typed": [],
+                        "selected": []
                       },
                       "clarification": {
                         "questions": []
@@ -1646,13 +3300,13 @@
                         },
                         "max_score": null,
                         "relevance_cutoff": {
-                          "kept": 40
+                          "matched_before_cutoff": 60
                         },
                         "hits": [
                           {
                             "id": "id-1",
                             "index": "hybrid_search_resources_en_v1",
-                            "score": null,
+                            "score": 1.5,
                             "sort": [
                               1,
                               "id-1"
@@ -1661,37 +3315,126 @@
                           {
                             "id": "id-2",
                             "index": "hybrid_search_resources_en_v1",
-                            "score": null,
+                            "score": 2.5,
                             "sort": [
-                              1,
+                              2,
                               "id-2"
                             ]
                           }
-                        ]
+                        ],
+                        "matched_text": []
                       }
                     }
                   },
                   "all_notices": {
                     "summary": "Every notice code at once",
                     "value": {
-                      "facets": [],
+                      "facets": [
+                        {
+                          "key": "county",
+                          "name": {
+                            "en": "County",
+                            "locale": "County"
+                          },
+                          "values": [
+                            {
+                              "en": "Spokane",
+                              "locale": "Spokane",
+                              "doc_count": 4
+                            }
+                          ]
+                        }
+                      ],
                       "grouped_by": "location",
-                      "model_version": "m",
+                      "intent": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "model_version": "m1",
                       "rules_version": "r1",
                       "total_items": 40,
                       "results": [
                         {
                           "id": "id-1",
                           "service_name": "Service 1",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 1",
+                          "phone": "555-0101",
+                          "url": "https://example.org/1",
+                          "email": "help1@example.org",
+                          "schedule": "Weekdays 1",
+                          "description": "Description 1",
+                          "eligibility": "Eligibility 1",
+                          "application_process": "Call 1",
+                          "address": {
+                            "address_1": "1 Main St",
+                            "address_2": "Suite 1",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 1",
+                          "attribution": "211 source 1",
+                          "tenant_id": "tenant-1",
+                          "service_id": "svc-1",
+                          "service_at_location_id": "sal-1",
+                          "service_area_id": "area-1",
+                          "service_alert": "Alert 1",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 1",
+                          "service_description": "Own service description 1",
+                          "service_summary": "Service summary 1",
+                          "location_name": "Location 1",
+                          "location_alternate_name": "Other location name 1",
+                          "location_description": "Location description 1",
+                          "location_summary": "Location summary 1",
+                          "organization_id": "org-1",
+                          "organization_alternate_name": "Other organization name 1",
+                          "organization_description": "Organization description 1",
+                          "organization_summary": "Organization summary 1",
+                          "service_own_name": "Own service name 1",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 1"
+                          },
+                          "priority": 1,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -1704,15 +3447,79 @@
                         {
                           "id": "id-2",
                           "service_name": "Service 2",
-                          "organization_name": "Org",
-                          "phone": "555-0100",
-                          "url": "",
-                          "email": "",
-                          "schedule": "",
-                          "description": "",
-                          "eligibility": "",
-                          "application_process": "Call",
-                          "address": "1 Main St, Spokane, WA 99201",
+                          "organization_name": "Organization 2",
+                          "phone": "555-0102",
+                          "url": "https://example.org/2",
+                          "email": "help2@example.org",
+                          "schedule": "Weekdays 2",
+                          "description": "Description 2",
+                          "eligibility": "Eligibility 2",
+                          "application_process": "Call 2",
+                          "address": {
+                            "address_1": "2 Main St",
+                            "address_2": "Suite 2",
+                            "city": "Spokane",
+                            "state": "WA",
+                            "postal_code": "99201",
+                            "country": "US",
+                            "type": "physical"
+                          },
+                          "summary": "Summary 2",
+                          "attribution": "211 source 2",
+                          "tenant_id": "tenant-2",
+                          "service_id": "svc-2",
+                          "service_at_location_id": "sal-2",
+                          "service_area_id": "area-2",
+                          "service_alert": "Alert 2",
+                          "service_alert_start_date": "2026-09-08",
+                          "service_alternate_name": "Other service name 2",
+                          "service_description": "Own service description 2",
+                          "service_summary": "Service summary 2",
+                          "location_name": "Location 2",
+                          "location_alternate_name": "Other location name 2",
+                          "location_description": "Location description 2",
+                          "location_summary": "Location summary 2",
+                          "organization_id": "org-2",
+                          "organization_alternate_name": "Other organization name 2",
+                          "organization_description": "Organization description 2",
+                          "organization_summary": "Organization summary 2",
+                          "service_own_name": "Own service name 2",
+                          "taxonomies": [
+                            {
+                              "code": "BD-1800",
+                              "name": "Food",
+                              "description": "Food programs",
+                              "old_codes": [
+                                "BD-180"
+                              ],
+                              "use_references": [
+                                "Meals"
+                              ],
+                              "see_also_references": [
+                                {
+                                  "code": "BD-5000",
+                                  "name": "Pantries"
+                                }
+                              ]
+                            }
+                          ],
+                          "taxonomy_names": {
+                            "BD-1800": {
+                              "en": "Food"
+                            }
+                          },
+                          "facets": {
+                            "county": [
+                              "Spokane"
+                            ]
+                          },
+                          "attribute_values": {
+                            "wheelchair": "yes 2"
+                          },
+                          "priority": 2,
+                          "minimum_age": 18,
+                          "maximum_age": 64,
+                          "pinned": true,
                           "lat": 47.65,
                           "lng": -117.4,
                           "distance_miles": 1.5,
@@ -1722,24 +3529,13 @@
                           "group_key": "g1",
                           "folded": true,
                           "group_size": 2,
+                          "group_total": 3,
                           "crisis_pin": true
                         }
                       ],
-                      "understood": {
-                        "query": null,
-                        "needs": [],
-                        "urgency": {
-                          "value": "U-3",
-                          "source": "default",
-                          "state": "ask"
-                        }
-                      },
                       "location": {
-                        "name": "",
-                        "source": "none",
-                        "lat": null,
-                        "lng": null,
-                        "areas": []
+                        "typed": [],
+                        "selected": []
                       },
                       "clarification": {
                         "questions": []
@@ -2080,15 +3876,15 @@
             }
           },
           {
-            "name": "questions",
+            "name": "clarify",
             "required": false,
             "in": "query",
-            "description": "`all` returns the clarification questions. `emergency_only` keeps only the emergency question. `clarify` is the old name: `auto` is `all`, `never` is `emergency_only`.",
+            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
             "schema": {
-              "default": "all",
+              "default": "auto",
               "enum": [
-                "all",
-                "emergency_only"
+                "auto",
+                "never"
               ],
               "type": "string"
             }
@@ -2205,14 +4001,6 @@
             "schema": {}
           },
           {
-            "name": "clarify",
-            "required": false,
-            "in": "query",
-            "deprecated": true,
-            "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
-            "schema": {}
-          },
-          {
             "name": "coords",
             "required": false,
             "in": "query",
@@ -2320,7 +4108,7 @@
   },
   "info": {
     "title": "Norse API: v2 search (draft)",
-    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `questions` (`all` or `emergency_only`) replaces `clarify`; `clarify=auto` and `clarify=never` still work and add an `old_parameter` notice.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.",
+    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.",
     "version": "2.0.0-draft",
     "contact": {}
   },
@@ -2328,50 +4116,6 @@
   "servers": [],
   "components": {
     "schemas": {
-      "RelevanceCutoffDto": {
-        "type": "object",
-        "properties": {
-          "applied": {
-            "type": "boolean",
-            "description": "Whether results were actually removed. `false` means the strategy ran and declined to cut — not that it failed."
-          },
-          "reason": {
-            "type": "string",
-            "nullable": true,
-            "enum": [
-              "no_elbow",
-              "below_min_keep",
-              "cut_too_large"
-            ],
-            "description": "Why nothing was cut, when `applied` is false. `no_elbow`: nothing scored meaningfully below the threshold, so the distribution is flat and returning everything is the honest answer. `below_min_keep`: the matched set is already smaller than the floor. `cut_too_large`: the cut point was located exactly, but keeps more results than are worth enumerating, so nothing was trimmed — \"found it, too big\", not \"could not find it\"."
-          },
-          "kept": {
-            "type": "number",
-            "description": "Results kept. Equals `matched_before_cutoff` when `applied` is false."
-          },
-          "matched_before_cutoff": {
-            "type": "number",
-            "description": "Results the query matched before trimming — the number `hits.total` would have reported with `relevance_cutoff=off`. Kept on the wire because a cutoff hides results rather than reordering them; a consumer needs to be able to say \"18 of 1,200 shown\"."
-          },
-          "cutoff_score": {
-            "type": "number",
-            "nullable": true,
-            "description": "Score of the last kept result **on the cutoff probe’s scale, which is not the scale of `_score` in `hits`**. The probe ranks on semantic and lexical signal only — it omits the distance decay (0–25 points) and the priority boost that the main query adds — so this value is systematically lower than the score of the same document in the response, and the two must not be compared. It is comparable across responses, which is what it is for: evaluating the shipped threshold retroactively against real traffic."
-          },
-          "candidates_examined": {
-            "type": "number",
-            "description": "How many results scored above the threshold — the size of the cut that was located, whether or not it was applied. Counted over the whole matched set, not a fixed window."
-          }
-        },
-        "required": [
-          "applied",
-          "reason",
-          "kept",
-          "matched_before_cutoff",
-          "cutoff_score",
-          "candidates_examined"
-        ]
-      },
       "V2FacetNameDto": {
         "type": "object",
         "properties": {
@@ -2533,44 +4277,6 @@
           "source"
         ]
       },
-      "V2UnderstoodNeedDto": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "example": "N-HOU-02",
-            "description": "SUNE need code."
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "caller",
-              "inferred"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "use",
-              "ask"
-            ],
-            "description": "`use` boosts results. `ask` is offered as a question option."
-          },
-          "confidence": {
-            "type": "number",
-            "description": "Model score; inferred needs only."
-          },
-          "description": {
-            "type": "string",
-            "description": "The spoken description of the need, same text as `description` on a question option. Absent when there is no text in the language of the request."
-          }
-        },
-        "required": [
-          "code",
-          "source",
-          "state"
-        ]
-      },
       "V2IntentUrgencyDto": {
         "type": "object",
         "properties": {
@@ -2608,29 +4314,39 @@
           "state"
         ]
       },
-      "V2UnderstoodDto": {
+      "V2IntentNeedDto": {
         "type": "object",
         "properties": {
-          "query": {
+          "value": {
             "type": "string",
-            "nullable": true,
-            "description": "The typed query when it is a string with text, else null."
+            "example": "N-HOU-02",
+            "description": "SUNE need code."
           },
-          "taxonomy": {
-            "description": "The `taxonomy` codes the request sent, as sent. Absent when none were sent.",
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/V2IntentTaxonomyDto"
-            }
+          "source": {
+            "type": "string",
+            "enum": [
+              "caller",
+              "inferred"
+            ]
           },
-          "needs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/V2UnderstoodNeedDto"
-            }
+          "state": {
+            "type": "string",
+            "enum": [
+              "use",
+              "ask"
+            ],
+            "description": "`use` boosts results. `ask` is offered as a question option."
+          },
+          "confidence": {
+            "type": "number",
+            "description": "Model score; inferred needs only."
+          },
+          "description": {
+            "type": "string",
+            "description": "The spoken description of the need (ADR 0039 Decision 31), same text as `description` on a question option. Absent when there is no text in the language of the request (English only today)."
           },
           "urgency": {
-            "description": "The urgency of the request. One value for the whole search.",
+            "description": "How urgent this need is. Today every need carries the same value as the request-level `intent.urgency`; a per-need classifier will set it later.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/V2IntentUrgencyDto"
@@ -2639,185 +4355,202 @@
           }
         },
         "required": [
+          "value",
+          "source",
+          "state",
+          "urgency"
+        ]
+      },
+      "V2IntentDto": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "nullable": true,
+            "description": "The typed query when it is a string with text, else null."
+          },
+          "taxonomy": {
+            "description": "The `taxonomy` codes the request sent, as sent (not expanded to child codes). Absent when none were sent.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2IntentTaxonomyDto"
+            }
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2IntentNeedDto"
+            }
+          },
+          "urgency": {
+            "$ref": "#/components/schemas/V2IntentUrgencyDto"
+          }
+        },
+        "required": [
           "query",
           "needs",
           "urgency"
         ]
       },
-      "V2LocationAreaDto": {
+      "V2PlaceDto": {
         "type": "object",
         "properties": {
+          "name": {
+            "type": "string",
+            "example": "Seattle, WA",
+            "description": "The state is in the name. Empty string for sent `coords` and for a region that could not be read."
+          },
+          "id": {
+            "type": "string",
+            "example": "place:5363000",
+            "description": "Region id. Empty string for sent `coords`."
+          },
           "type": {
             "type": "string",
             "enum": [
               "place",
               "county",
               "zip",
-              "state"
+              "state",
+              ""
             ]
           },
-          "id": {
-            "type": "string",
-            "example": "place:5367000"
-          }
-        },
-        "required": [
-          "type",
-          "id"
-        ]
-      },
-      "LatLngDto": {
-        "type": "object",
-        "properties": {
           "lat": {
             "type": "number",
-            "example": 39.0086
+            "nullable": true
           },
           "lng": {
             "type": "number",
-            "example": -94.3462
+            "nullable": true
+          },
+          "used": {
+            "type": "boolean",
+            "description": "Whether the search ran in this place."
           }
         },
         "required": [
+          "name",
+          "id",
+          "type",
           "lat",
-          "lng"
+          "lng",
+          "used"
         ]
       },
-      "V2RegionDto": {
+      "V2AnswerLocationDto": {
         "type": "object",
         "properties": {
-          "id": {
-            "type": "string",
-            "example": "place:5367000"
+          "typed": {
+            "description": "Places named in the query. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2PlaceDto"
+            }
           },
-          "type": {
+          "selected": {
+            "description": "The `region` ids the request sent, in order, else its `coords`. When nothing in either list is used, there is no place limit.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2PlaceDto"
+            }
+          }
+        },
+        "required": [
+          "typed",
+          "selected"
+        ]
+      },
+      "V2ResultAddressDto": {
+        "type": "object",
+        "properties": {
+          "address_1": {
             "type": "string",
-            "enum": [
-              "place",
-              "county",
-              "zip"
-            ]
+            "description": "Empty string when unknown."
           },
-          "name": {
+          "address_2": {
             "type": "string",
-            "example": "Spokane"
+            "description": "Empty string when unknown."
+          },
+          "city": {
+            "type": "string",
+            "description": "Empty string when unknown."
           },
           "state": {
             "type": "string",
-            "example": "WA",
-            "description": "Postal code of the state."
+            "description": "Empty string when unknown."
           },
-          "centroid": {
-            "description": "A representative point. The search does not use it as `coords`.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/LatLngDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "type",
-          "name",
-          "state"
-        ]
-      },
-      "V2LocationOptionDto": {
-        "type": "object",
-        "properties": {
-          "region": {
-            "$ref": "#/components/schemas/V2RegionDto"
-          },
-          "matched_text": {
+          "postal_code": {
             "type": "string",
-            "description": "The words of the query that named it."
-          }
-        },
-        "required": [
-          "region",
-          "matched_text"
-        ]
-      },
-      "V2LocationNoteDto": {
-        "type": "object",
-        "properties": {
+            "description": "Empty string when unknown."
+          },
+          "country": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
           "type": {
             "type": "string",
-            "enum": [
-              "offer"
-            ]
-          },
-          "reason": {
-            "type": "string",
-            "enum": [
-              "weak_match",
-              "several_places"
-            ],
-            "description": "`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed."
-          },
-          "options": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/V2LocationOptionDto"
-            }
+            "example": "physical",
+            "description": "Empty string when unknown."
           }
         },
         "required": [
-          "type",
-          "reason",
-          "options"
+          "address_1",
+          "address_2",
+          "city",
+          "state",
+          "postal_code",
+          "country",
+          "type"
         ]
       },
-      "V2LocationDto": {
+      "V2TaxonomyDto": {
         "type": "object",
         "properties": {
+          "code": {
+            "type": "string"
+          },
           "name": {
+            "type": "string"
+          },
+          "description": {
             "type": "string",
-            "description": "The name of the place searched. Empty string when no place was found, and for sent `coords` (a point has no name)."
+            "nullable": true
           },
-          "source": {
-            "type": "string",
-            "enum": [
-              "typed_in_query",
-              "region",
-              "coords",
-              "none"
-            ],
-            "description": "`typed_in_query`: a place typed in the query set the area, and it wins over a `region` or `coords` the request also sent. `region`: the request sent `region`; `name` is its first region and `areas` lists every region sent. `coords`: the request sent only `coords`. `none`: no place."
-          },
-          "lat": {
-            "type": "number",
-            "nullable": true,
-            "description": "Latitude of the point searched: the sent `lat` (or `coords`), else the centre of the area. null when there is no point."
-          },
-          "lng": {
-            "type": "number",
-            "nullable": true,
-            "description": "Longitude of the point searched. null when there is no point."
-          },
-          "areas": {
-            "description": "Every region the search used, in request order: one item for most requests, several for `region=a,b`. A place typed in the query gives one item. Empty with source `coords` or `none`.",
+          "old_codes": {
+            "description": "Earlier AIRS/211 codes.",
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/V2LocationAreaDto"
+              "type": "string"
             }
           },
-          "note": {
-            "description": "A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2LocationNoteDto"
+          "use_references": {
+            "description": "Other names for the term.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "see_also_references": {
+            "type": "array",
+            "description": "Related terms: a code and a name each.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
               }
-            ]
+            }
           }
         },
         "required": [
+          "code",
           "name",
-          "source",
-          "lat",
-          "lng",
-          "areas"
+          "description",
+          "old_codes"
         ]
       },
       "V2ResultDto": {
@@ -2828,7 +4561,11 @@
           },
           "service_name": {
             "type": "string",
-            "description": "Empty string when the service has no name."
+            "description": "The name to show: the listing name, else the service record name (`service_own_name`). Empty string when the service has no name."
+          },
+          "service_own_name": {
+            "type": "string",
+            "description": "The name on the service record itself, which can differ from `service_name`. Empty string when unknown."
           },
           "organization_name": {
             "type": "string",
@@ -2852,7 +4589,7 @@
           },
           "description": {
             "type": "string",
-            "description": "Empty string when unknown."
+            "description": "The text to show: the listing description, else `service_description`. Empty string when unknown."
           },
           "eligibility": {
             "type": "string",
@@ -2863,8 +4600,116 @@
             "description": "Empty string when unknown."
           },
           "address": {
+            "$ref": "#/components/schemas/V2ResultAddressDto"
+          },
+          "summary": {
             "type": "string",
-            "description": "Street, city, state and postal code on one line. Empty string when the location has no address."
+            "description": "Empty string when unknown."
+          },
+          "attribution": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_at_location_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_area_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_alert": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_alert_start_date": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_alternate_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_description": {
+            "type": "string",
+            "description": "The description on the service record itself, which can differ from `description`. Empty string when unknown."
+          },
+          "service_summary": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_alternate_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_description": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_summary": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_alternate_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_description": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_summary": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "taxonomies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2TaxonomyDto"
+            }
+          },
+          "taxonomy_names": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "facets": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "attribute_values": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "priority": {
+            "type": "number",
+            "nullable": true
+          },
+          "minimum_age": {
+            "type": "number",
+            "nullable": true
+          },
+          "maximum_age": {
+            "type": "number",
+            "nullable": true
+          },
+          "pinned": {
+            "type": "boolean"
           },
           "lat": {
             "type": "number",
@@ -2911,6 +4756,7 @@
         "required": [
           "id",
           "service_name",
+          "service_own_name",
           "organization_name",
           "phone",
           "url",
@@ -2920,6 +4766,33 @@
           "eligibility",
           "application_process",
           "address",
+          "summary",
+          "attribution",
+          "tenant_id",
+          "service_id",
+          "service_at_location_id",
+          "service_area_id",
+          "service_alert",
+          "service_alert_start_date",
+          "service_alternate_name",
+          "service_description",
+          "service_summary",
+          "location_name",
+          "location_alternate_name",
+          "location_description",
+          "location_summary",
+          "organization_id",
+          "organization_alternate_name",
+          "organization_description",
+          "organization_summary",
+          "taxonomies",
+          "taxonomy_names",
+          "facets",
+          "attribute_values",
+          "priority",
+          "minimum_age",
+          "maximum_age",
+          "pinned",
           "lat",
           "lng"
         ]
@@ -3216,6 +5089,33 @@
             "items": {
               "$ref": "#/components/schemas/V2DebugHitDto"
             }
+          },
+          "distance": {
+            "type": "number",
+            "description": "Miles past the outline that were searched. Only on an area search."
+          },
+          "radius_match": {
+            "type": "string",
+            "description": "What the radius reached. Only on an area search."
+          },
+          "unlocated": {
+            "type": "string",
+            "description": "The `unlocated` applied. Only on an area search."
+          },
+          "matched_text": {
+            "description": "The words of the query that named each place, in the order of `location.typed`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "offer_reason": {
+            "type": "string",
+            "enum": [
+              "weak_match",
+              "several_places"
+            ],
+            "description": "Why a typed place is only offered."
           }
         },
         "required": [
@@ -3223,20 +5123,13 @@
           "timed_out",
           "_shards",
           "max_score",
-          "hits"
+          "hits",
+          "matched_text"
         ]
       },
       "V2SearchAnswerDto": {
         "type": "object",
         "properties": {
-          "relevance_cutoff": {
-            "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/RelevanceCutoffDto"
-              }
-            ]
-          },
           "facets": {
             "description": "Empty unless the tenant defines facets.",
             "type": "array",
@@ -3270,6 +5163,9 @@
               "$ref": "#/components/schemas/V2NeedTabDto"
             }
           },
+          "intent": {
+            "$ref": "#/components/schemas/V2IntentDto"
+          },
           "model_version": {
             "type": "string",
             "nullable": true,
@@ -3278,11 +5174,8 @@
           "rules_version": {
             "type": "string"
           },
-          "understood": {
-            "$ref": "#/components/schemas/V2UnderstoodDto"
-          },
           "location": {
-            "$ref": "#/components/schemas/V2LocationDto"
+            "$ref": "#/components/schemas/V2AnswerLocationDto"
           },
           "total_items": {
             "type": "number",
@@ -3334,9 +5227,9 @@
         "required": [
           "facets",
           "grouped_by",
+          "intent",
           "model_version",
           "rules_version",
-          "understood",
           "location",
           "total_items",
           "results",

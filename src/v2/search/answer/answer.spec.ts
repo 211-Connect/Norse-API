@@ -5,108 +5,49 @@ import {
   isMarkedNotStorable,
   markNotStorable,
 } from '../../../common/interceptors/cdn-cache-control.interceptor';
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import {
+  SPOKANE,
+  oldAnswer,
+  oldHit,
+  typedOfferedAnswer,
+  typedUsedAnswer,
+} from '../../../common/testing/v2-old-answer';
 import { toSwitchDayAnswer } from './index';
 
-const hit = (n: number, extra: Record<string, unknown> = {}) => ({
-  _index: 'hybrid_search_resources_en_v1',
-  _id: `id-${n}`,
-  _score: null,
-  sort: [1, `id-${n}`],
-  matched_needs: ['N-HOU-02'],
-  also_at_count: 1,
-  group_key: 'g1',
-  group_size: 2,
-  distance_miles: 1.5,
-  _source: {
-    id: `id-${n}`,
-    name: `Service ${n}`,
-    description: null,
-    phone: '555-0100',
-    url: null,
-    email: null,
-    schedule: null,
-    service: {
-      name: `Service ${n}`,
-      eligibility: null,
-      application_process: 'Call',
-    },
-    organization: { name: 'Org' },
-    location: {
-      point: { type: 'Point', coordinates: [-117.4, 47.65] },
-      physical_address: {
-        address_1: '1 Main St',
-        address_2: null,
-        city: 'Spokane',
-        state: 'WA',
-        postal_code: '99201',
-      },
-    },
-  },
-  ...extra,
-});
+const hit = (n: number, extra: Record<string, unknown> = {}) =>
+  oldHit(n, extra);
+
+const plainHit = (n: number) =>
+  oldHit(n, { group_total: undefined, distance_miles: 1.5 });
 
 const internal = (over: Record<string, unknown> = {}) =>
-  ({
+  oldAnswer({
     search: {
-      took: 12,
-      timed_out: false,
-      _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+      ...oldAnswer().search,
       hits: {
         total: { value: 40, relation: 'eq' },
         max_score: null,
-        hits: [hit(1), hit(2, { crisis_pin: true, folded: true })],
+        hits: [plainHit(1), oldHit(2, { crisis_pin: true, folded: true })],
       },
     },
-    relevance_cutoff: { kept: 40 },
-    facets: [],
-    grouped_by: 'location',
-    weak_match: false,
+    nearby: undefined,
+    corrected_query: undefined,
+    pins: undefined,
+    need_tabs: undefined,
     intent: {
       query: null,
       needs: [],
       urgency: { value: 'U-3', source: 'default', state: 'ask' },
     },
     clarification: { rules_version: 'r1', questions: [] },
-    model_version: 'm',
-    rules_version: 'r1',
     ...over,
-  }) as unknown as V2SearchResponseDto;
-
-const seattle = {
-  id: 'place:5363000',
-  type: 'place',
-  name: 'Seattle',
-  state: 'WA',
-  centroid: { lat: 47.6, lng: -122.33 },
-};
+  });
 
 const typedSeattle = () =>
-  internal({
-    intent: {
-      query: 'food in Seattle',
-      needs: [
-        {
-          value: 'N-FOO-01',
-          source: 'inferred',
-          state: 'use',
-          urgency: { value: 'U-3', source: 'default', state: 'ask' },
-        },
-      ],
-      urgency: { value: 'U-3', source: 'default', state: 'ask' },
-    },
-    resolved_location: {
-      regions: [seattle],
-      distance: 0,
-      radius_match: 'any',
-      unlocated: 'exclude',
-    },
-    location_used: {
-      source: 'query',
-      region: seattle,
-      matched_text: 'Seattle',
-    },
-  });
+  typedUsedAnswer({ clarification: { rules_version: 'r1', questions: [] } });
+
+const typedUnsure = () =>
+  typedOfferedAnswer({ clarification: { rules_version: 'r1', questions: [] } });
 
 const allNotices = () =>
   internal({
@@ -128,7 +69,26 @@ const textFields = [
   'description',
   'eligibility',
   'application_process',
-  'address',
+  'summary',
+  'attribution',
+  'tenant_id',
+  'service_id',
+  'service_at_location_id',
+  'service_area_id',
+  'service_alert',
+  'service_alert_start_date',
+  'service_alternate_name',
+  'service_own_name',
+  'service_description',
+  'service_summary',
+  'location_name',
+  'location_alternate_name',
+  'location_description',
+  'location_summary',
+  'organization_id',
+  'organization_alternate_name',
+  'organization_description',
+  'organization_summary',
 ];
 
 describe('toSwitchDayAnswer', () => {
@@ -173,10 +133,18 @@ describe('toSwitchDayAnswer', () => {
     expect(out.results[0]).toMatchObject({
       id: 'id-1',
       service_name: 'Service 1',
-      organization_name: 'Org',
-      phone: '555-0100',
-      application_process: 'Call',
-      address: '1 Main St, Spokane, WA 99201',
+      organization_name: 'Organization 1',
+      phone: '555-0101',
+      application_process: 'Call 1',
+      address: {
+        address_1: '1 Main St',
+        address_2: 'Suite 1',
+        city: 'Spokane',
+        state: 'WA',
+        postal_code: '99201',
+        country: 'US',
+        type: 'physical',
+      },
       lat: 47.65,
       lng: -117.4,
       distance_miles: 1.5,
@@ -199,11 +167,9 @@ describe('toSwitchDayAnswer', () => {
         );
       }
     }
-    expect(out.results[0].email).toBe('');
-    expect(out.results[0].eligibility).toBe('');
   });
 
-  it('keeps a result with no source or no point whole', () => {
+  it('sends an empty string, list, object or null for what is unknown', () => {
     const bare = { _index: 'i', _id: 'x', _source: { id: 'x' } };
     const out = toSwitchDayAnswer(
       internal({
@@ -217,10 +183,31 @@ describe('toSwitchDayAnswer', () => {
     expect(out.total_items).toBe(1);
     expect(out.results[0]).toMatchObject({
       id: 'x',
-      address: '',
+      address: {
+        address_1: '',
+        address_2: '',
+        city: '',
+        state: '',
+        postal_code: '',
+        country: '',
+        type: '',
+      },
       lat: null,
       lng: null,
+      taxonomies: [],
+      taxonomy_names: {},
+      facets: {},
+      attribute_values: {},
+      priority: null,
+      minimum_age: null,
+      maximum_age: null,
+      pinned: false,
     });
+    for (const f of textFields.filter((name) => name !== 'id')) {
+      expect((out.results[0] as unknown as Record<string, unknown>)[f]).toBe(
+        '',
+      );
+    }
   });
 
   it('has no debug block without debug=true', () => {
@@ -236,7 +223,7 @@ describe('toSwitchDayAnswer', () => {
     expect(out.debug).toMatchObject({
       took: 12,
       timed_out: false,
-      relevance_cutoff: { kept: 40 },
+      relevance_cutoff: { matched_before_cutoff: 60 },
     });
     expect(out.debug?._shards).toEqual({
       total: 1,
@@ -248,16 +235,37 @@ describe('toSwitchDayAnswer', () => {
       {
         id: 'id-1',
         index: 'hybrid_search_resources_en_v1',
-        score: null,
+        score: 1.5,
         sort: [1, 'id-1'],
       },
       {
         id: 'id-2',
         index: 'hybrid_search_resources_en_v1',
-        score: null,
-        sort: [1, 'id-2'],
+        score: 2.5,
+        sort: [2, 'id-2'],
       },
     ]);
+  });
+
+  it('adds the place facts of an area search to debug, and nothing without debug=true', () => {
+    const answer = typedOfferedAnswer();
+    expect(toSwitchDayAnswer(answer, { debug: true }).debug).toMatchObject({
+      distance: 5,
+      radius_match: 'any',
+      unlocated: 'exclude',
+      matched_text: ['Seattle'],
+      offer_reason: 'weak_match',
+    });
+    expect(toSwitchDayAnswer(answer, { debug: false })).not.toHaveProperty(
+      'debug',
+    );
+  });
+
+  it('has no area or offer in debug without a place', () => {
+    const { debug } = toSwitchDayAnswer(internal(), { debug: true });
+    expect(debug?.matched_text).toEqual([]);
+    expect(debug).not.toHaveProperty('distance');
+    expect(debug).not.toHaveProperty('offer_reason');
   });
 
   it('adds the partial notice whenever the answer is partial, with or without debug', () => {
@@ -434,6 +442,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
     ['complete', internal(), false],
     ['partial with debug', internal({ partial: true }), true],
     ['typed place', typedSeattle(), false],
+    ['typed unsure', typedUnsure(), false],
     ['with every notice', allNotices(), false],
   ])('%s answer is valid', (_name, answer, debug) => {
     const out = toSwitchDayAnswer(answer, { debug });
@@ -447,6 +456,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
     ['default', internal(), false],
     ['debug-partial', internal({ partial: true }), true],
     ['typed-place', typedSeattle(), false],
+    ['typed-unsure', typedUnsure(), false],
     ['all-notices', allNotices(), false],
   ])(
     'matches the saved switch-day-answer.%s.json fixture',
@@ -456,8 +466,9 @@ describe('contract: the answer matches the OpenAPI document', () => {
         '__fixtures__',
         `switch-day-answer.${name}.json`,
       );
-      const place =
-        name === 'typed-place' ? { region: ['place:5367000'] } : undefined;
+      const place = name.startsWith('typed')
+        ? { region: [SPOKANE.id], regions: new Map([[SPOKANE.id, SPOKANE]]) }
+        : undefined;
       const actual = `${JSON.stringify(toSwitchDayAnswer(answer, { debug, place }), null, 2)}\n`;
       if (process.env.UPDATE_FIXTURES === '1') {
         mkdirSync(dirname(file), { recursive: true });

@@ -1,33 +1,110 @@
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   V2ClarificationDto,
-  V2IntentTaxonomyDto,
-  V2IntentUrgencyDto,
-  V2LocationNoteDto,
   V2SearchResponseDto,
+  V2TaxonomyDto,
 } from '../dto/v2-search-response.dto';
+
+export class V2ResultAddressDto {
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  address_1: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  address_2: string;
+  @ApiProperty({ description: 'Empty string when unknown.' }) city: string;
+  @ApiProperty({ description: 'Empty string when unknown.' }) state: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  postal_code: string;
+  @ApiProperty({ description: 'Empty string when unknown.' }) country: string;
+  @ApiProperty({
+    example: 'physical',
+    description: 'Empty string when unknown.',
+  })
+  type: string;
+}
 
 export class V2ResultDto {
   @ApiProperty() id: string;
-  @ApiProperty({ description: 'Empty string when the service has no name.' })
+  @ApiProperty({
+    description:
+      'The name to show: the listing name, else the service record name (`service_own_name`). Empty string when the service has no name.',
+  })
   service_name: string;
+  @ApiProperty({
+    description:
+      'The name on the service record itself, which can differ from `service_name`. Empty string when unknown.',
+  })
+  service_own_name: string;
   @ApiProperty({ description: 'Empty string when unknown.' })
   organization_name: string;
   @ApiProperty({ description: 'Empty string when unknown.' }) phone: string;
   @ApiProperty({ description: 'Empty string when unknown.' }) url: string;
   @ApiProperty({ description: 'Empty string when unknown.' }) email: string;
   @ApiProperty({ description: 'Empty string when unknown.' }) schedule: string;
-  @ApiProperty({ description: 'Empty string when unknown.' })
+  @ApiProperty({
+    description:
+      'The text to show: the listing description, else `service_description`. Empty string when unknown.',
+  })
   description: string;
   @ApiProperty({ description: 'Empty string when unknown.' })
   eligibility: string;
   @ApiProperty({ description: 'Empty string when unknown.' })
   application_process: string;
+  @ApiProperty({ type: V2ResultAddressDto }) address: V2ResultAddressDto;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  summary: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  attribution: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  tenant_id: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  service_id: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  service_at_location_id: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  service_area_id: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  service_alert: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  service_alert_start_date: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  service_alternate_name: string;
   @ApiProperty({
     description:
-      'Street, city, state and postal code on one line. Empty string when the location has no address.',
+      'The description on the service record itself, which can differ from `description`. Empty string when unknown.',
   })
-  address: string;
+  service_description: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  service_summary: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  location_name: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  location_alternate_name: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  location_description: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  location_summary: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  organization_id: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  organization_alternate_name: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  organization_description: string;
+  @ApiProperty({ description: 'Empty string when unknown.' })
+  organization_summary: string;
+  @ApiProperty({ type: [V2TaxonomyDto] }) taxonomies: V2TaxonomyDto[];
+  @ApiProperty({ type: 'object', additionalProperties: true })
+  taxonomy_names: Record<string, unknown>;
+  @ApiProperty({ type: 'object', additionalProperties: true })
+  facets: Record<string, unknown>;
+  @ApiProperty({ type: 'object', additionalProperties: true })
+  attribute_values: Record<string, unknown>;
+  @ApiProperty({ type: Number, nullable: true })
+  priority: number | null;
+  @ApiProperty({ type: Number, nullable: true })
+  minimum_age: number | null;
+  @ApiProperty({ type: Number, nullable: true })
+  maximum_age: number | null;
+  @ApiProperty() pinned: boolean;
   @ApiProperty({
     type: Number,
     nullable: true,
@@ -120,115 +197,76 @@ export class V2DebugDto {
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   relevance_cutoff?: unknown;
   @ApiProperty({ type: [V2DebugHitDto] }) hits: V2DebugHitDto[];
+  @ApiPropertyOptional({
+    description:
+      'Miles past the outline that were searched. Only on an area search.',
+  })
+  distance?: number;
+  @ApiPropertyOptional({
+    description: 'What the radius reached. Only on an area search.',
+  })
+  radius_match?: string;
+  @ApiPropertyOptional({
+    description: 'The `unlocated` applied. Only on an area search.',
+  })
+  unlocated?: string;
+  @ApiProperty({
+    type: [String],
+    description:
+      'The words of the query that named each place, in the order of `location.typed`.',
+  })
+  matched_text: string[];
+  @ApiPropertyOptional({
+    enum: ['weak_match', 'several_places'],
+    description: 'Why a typed place is only offered.',
+  })
+  offer_reason?: 'weak_match' | 'several_places';
 }
 
 export class V2AnswerClarificationDto extends OmitType(V2ClarificationDto, [
   'rules_version',
 ] as const) {}
 
-export class V2UnderstoodNeedDto {
-  @ApiProperty({ example: 'N-HOU-02', description: 'SUNE need code.' })
-  code: string;
+export const V2_PLACE_TYPES = ['place', 'county', 'zip', 'state', ''] as const;
 
-  @ApiProperty({ enum: ['caller', 'inferred'] })
-  source: 'caller' | 'inferred';
-
+export class V2PlaceDto {
   @ApiProperty({
-    enum: ['use', 'ask'],
-    description: '`use` boosts results. `ask` is offered as a question option.',
-  })
-  state: 'use' | 'ask';
-
-  @ApiPropertyOptional({ description: 'Model score; inferred needs only.' })
-  confidence?: number;
-
-  @ApiPropertyOptional({
+    example: 'Seattle, WA',
     description:
-      'The spoken description of the need, same text as `description` on a question option. Absent when there is no text in the language of the request.',
-  })
-  description?: string;
-}
-
-export class V2UnderstoodDto {
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description: 'The typed query when it is a string with text, else null.',
-  })
-  query: string | null;
-
-  @ApiPropertyOptional({
-    type: [V2IntentTaxonomyDto],
-    description:
-      'The `taxonomy` codes the request sent, as sent. Absent when none were sent.',
-  })
-  taxonomy?: V2IntentTaxonomyDto[];
-
-  @ApiProperty({ type: [V2UnderstoodNeedDto] })
-  needs: V2UnderstoodNeedDto[];
-
-  @ApiProperty({
-    type: V2IntentUrgencyDto,
-    description: 'The urgency of the request. One value for the whole search.',
-  })
-  urgency: V2IntentUrgencyDto;
-}
-
-export const LOCATION_SOURCES = [
-  'typed_in_query',
-  'region',
-  'coords',
-  'none',
-] as const;
-
-export class V2LocationAreaDto {
-  @ApiProperty({ enum: ['place', 'county', 'zip', 'state'] }) type: string;
-  @ApiProperty({ example: 'place:5367000' }) id: string;
-}
-
-export class V2LocationDto {
-  @ApiProperty({
-    description:
-      'The name of the place searched. Empty string when no place was found, and for sent `coords` (a point has no name).',
+      'The state is in the name. Empty string for sent `coords` and for a region that could not be read.',
   })
   name: string;
 
   @ApiProperty({
-    enum: LOCATION_SOURCES,
-    description:
-      '`typed_in_query`: a place typed in the query set the area, and it wins over a `region` or `coords` the request also sent. `region`: the request sent `region`; `name` is its first region and `areas` lists every region sent. `coords`: the request sent only `coords`. `none`: no place.',
+    example: 'place:5363000',
+    description: 'Region id. Empty string for sent `coords`.',
   })
-  source: (typeof LOCATION_SOURCES)[number];
+  id: string;
+
+  @ApiProperty({ enum: V2_PLACE_TYPES })
+  type: (typeof V2_PLACE_TYPES)[number];
+
+  @ApiProperty({ type: Number, nullable: true }) lat: number | null;
+  @ApiProperty({ type: Number, nullable: true }) lng: number | null;
+
+  @ApiProperty({ description: 'Whether the search ran in this place.' })
+  used: boolean;
+}
+
+export class V2AnswerLocationDto {
+  @ApiProperty({
+    type: [V2PlaceDto],
+    description:
+      'Places named in the query. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).',
+  })
+  typed: V2PlaceDto[];
 
   @ApiProperty({
-    type: Number,
-    nullable: true,
+    type: [V2PlaceDto],
     description:
-      'Latitude of the point searched: the sent `lat` (or `coords`), else the centre of the area. null when there is no point.',
+      'The `region` ids the request sent, in order, else its `coords`. When nothing in either list is used, there is no place limit.',
   })
-  lat: number | null;
-
-  @ApiProperty({
-    type: Number,
-    nullable: true,
-    description:
-      'Longitude of the point searched. null when there is no point.',
-  })
-  lng: number | null;
-
-  @ApiProperty({
-    type: [V2LocationAreaDto],
-    description:
-      'Every region the search used, in request order: one item for most requests, several for `region=a,b`. A place typed in the query gives one item. Empty with source `coords` or `none`.',
-  })
-  areas: V2LocationAreaDto[];
-
-  @ApiPropertyOptional({
-    type: V2LocationNoteDto,
-    description:
-      'A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.',
-  })
-  note?: V2LocationNoteDto;
+  selected: V2PlaceDto[];
 }
 
 export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
@@ -238,14 +276,12 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   'weak_match',
   'nearby',
   'need_tabs_failed',
-  'intent',
   'location_used',
   'location_note',
   'resolved_location',
+  'relevance_cutoff',
 ] as const) {
-  @ApiProperty({ type: V2UnderstoodDto }) understood: V2UnderstoodDto;
-
-  @ApiProperty({ type: V2LocationDto }) location: V2LocationDto;
+  @ApiProperty({ type: V2AnswerLocationDto }) location: V2AnswerLocationDto;
 
   @ApiProperty({
     description:

@@ -309,10 +309,19 @@ export class RegionService {
    */
   async getSummaries(ids: readonly string[]): Promise<RegionSummaryDto[]> {
     if (ids.length === 0) return [];
-    const byId = await this.mget(ids);
+    const byId = await this.findSummaries(ids);
     const unknown = ids.filter((id) => !byId.has(id));
     if (unknown.length > 0) throw unknownRegionsError(unknown);
-    return ids.map((id) => toSummary(byId.get(id)!));
+    return ids.map((id) => byId.get(id)!);
+  }
+
+  /** The Regions that exist, by id. An id with no Region is left out. */
+  async findSummaries(
+    ids: readonly string[],
+  ): Promise<Map<string, RegionSummaryDto>> {
+    if (ids.length === 0) return new Map();
+    const byId = await this.mget(ids);
+    return new Map([...byId].map(([id, source]) => [id, toSummary(source)]));
   }
 
   /**

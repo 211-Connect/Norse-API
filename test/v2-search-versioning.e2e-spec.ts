@@ -95,7 +95,14 @@ describe('v2 search versioning (e2e)', () => {
         { provide: APP_INTERCEPTOR, useClass: CdnCacheControlInterceptor },
         {
           provide: V2SearchService,
-          useValue: { search: searchMock, pins: pinsMock },
+          useValue: {
+            search: searchMock,
+            pins: pinsMock,
+            selectedRegions: async () => ({
+              regions: new Map(),
+              lookupFailed: false,
+            }),
+          },
         },
         {
           provide: UsageMetricsService,

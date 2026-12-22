@@ -59,7 +59,11 @@ import { crisisPinsFor, type CrisisPins } from './crisis-pins';
 import { marksOf } from './needs-marks';
 import { CRISIS_POOL } from './crisis-pool';
 import { envFlag } from 'src/common/config/configuration';
-import { RegionReachService, RegionService } from 'src/region/internal';
+import {
+  RegionReachService,
+  RegionService,
+  RegionSummaryDto,
+} from 'src/region/internal';
 import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
 import { toV2PinsResponse } from './answer/pins';
@@ -689,8 +693,15 @@ function locationFields(
     : { location_used };
 }
 
+export interface SelectedRegions {
+  regions: ReadonlyMap<string, RegionSummaryDto>;
+  lookupFailed: boolean;
+}
+
 @Injectable()
 export class V2SearchService {
+  private readonly logger = new Logger(V2SearchService.name);
+
   constructor(
     private readonly classifier: SearchClassificationClient,
     private readonly hybridSearch: HybridSearchService,
@@ -911,7 +922,7 @@ export class V2SearchService {
       unanswered,
       crisis,
       urgency,
-      questions,
+      clarify,
       town,
       group_by,
       followers_per_service,
@@ -1072,7 +1083,7 @@ export class V2SearchService {
       urgency: marks.urgency,
       crisis_declined: marks.crisis === 'no',
       crisis_skipped: marks.crisis === 'unanswered',
-      clarify: dto.questions === 'emergency_only' ? 'never' : 'auto',
+      clarify: dto.clarify ?? 'auto',
       query: hasText ? modelText(text) : undefined,
       content_words: contentWords(text, lang),
     };
@@ -1110,6 +1121,31 @@ export class V2SearchService {
       tenantContext,
       eligibility,
     };
+  }
+
+  /** The Regions the request sent, for `location.selected`. Read per request: the cached answer is shared. */
+  async selectedRegions(
+    answer: V2SearchResponseDto,
+    ids: readonly string[] | undefined,
+  ): Promise<SelectedRegions> {
+    const known = new Map<string, RegionSummaryDto>(
+      (answer.resolved_location?.regions ?? []).map((r) => [r.id, r]),
+    );
+    const regions = new Map<string, RegionSummaryDto>();
+    const missing: string[] = [];
+    for (const id of ids ?? []) {
+      const region = known.get(id);
+      if (region) regions.set(id, region);
+      else missing.push(id);
+    }
+    if (missing.length === 0) return { regions, lookupFailed: false };
+    try {
+      const found = await this.regionService.findSummaries(missing);
+      return { regions: new Map([...regions, ...found]), lookupFailed: false };
+    } catch (error) {
+      this.logger.warn(`Selected Region lookup failed: ${String(error)}`);
+      return { regions, lookupFailed: true };
+    }
   }
 
   /** One `v2.search` span over the whole pipeline; each step is a child. */
@@ -1208,7 +1244,7 @@ export class V2SearchService {
         unanswered,
         crisis,
         urgency,
-        questions,
+        clarify,
         town,
         group_by,
         followers_per_service,
@@ -1312,11 +1348,10 @@ export class V2SearchService {
     const urgencyBoost = urgencyBoostOf(decision, signals);
     const crisisPins = crisisPinsFor(decision, rulesRequest, CRISIS_POOL);
 
-    // questions=emergency_only removes the counting cost (ADR 0039 decision 26).
-    const countCodes =
-      dto.questions === 'emergency_only' ? [] : decision.count_codes;
+    // clarify=never removes the counting cost (ADR 0039 decision 26).
+    const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
     const countUrgent =
-      dto.questions !== 'emergency_only' && rules.wantsUrgencyCount(decision);
+      dto.clarify !== 'never' && rules.wantsUrgencyCount(decision);
 
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';

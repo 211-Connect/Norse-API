@@ -70,7 +70,7 @@ const V2_DESCRIPTION = [
   '',
   'Confirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):',
   '- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.',
-  '- Classification always runs; there is no `classify` parameter. `questions` (`all` or `emergency_only`) replaces `clarify`; `clarify=auto` and `clarify=never` still work and add an `old_parameter` notice.',
+  '- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.',
   '- The need boost is on by default.',
   '- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.',
   "- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.",
@@ -121,11 +121,15 @@ const ANSWER_FIXTURE_DIR = join(
 const ANSWER_EXAMPLES: Record<string, { file: string; summary: string }> = {
   default: {
     file: 'switch-day-answer.default',
-    summary: 'A plain search: results, understood, location, questions',
+    summary: 'A plain search: results, intent, location, questions',
   },
   typed_place: {
     file: 'switch-day-answer.typed-place',
     summary: 'A place typed in the query sets the area',
+  },
+  typed_unsure: {
+    file: 'switch-day-answer.typed-unsure',
+    summary: 'A typed place only offered; the selected region is used',
   },
   debug_and_partial: {
     file: 'switch-day-answer.debug-partial',

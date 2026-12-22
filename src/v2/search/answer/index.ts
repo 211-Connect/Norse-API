@@ -10,7 +10,6 @@ import { OldRequestName } from '../old-request-names';
 import { needNamesOf } from './need-names';
 import { noticesOf } from './notices';
 import { toResult } from './results';
-import { toUnderstood } from './understood';
 
 export type InternalAnswer = V2SearchResponseDto & {
   partial?: true;
@@ -45,7 +44,6 @@ export function toSwitchDayAnswer(
     weak_match: _weak,
     nearby: _nearby,
     need_tabs_failed: _tabsFailed,
-    intent: _intent,
     location_used: _locationUsed,
     location_note: _locationNote,
     resolved_location: _resolved,
@@ -57,7 +55,6 @@ export function toSwitchDayAnswer(
     _weak,
     _nearby,
     _tabsFailed,
-    _intent,
     _locationUsed,
     _locationNote,
     _resolved,
@@ -70,7 +67,6 @@ export function toSwitchDayAnswer(
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
     ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
-    understood: toUnderstood(answer),
     location: toLocation(answer, options.place ?? {}),
     clarification: questions,
     ...(notices.length > 0 && { notices }),
@@ -81,5 +77,7 @@ export function toSwitchDayAnswer(
     ...(Object.keys(need_names).length > 0 && { need_names }),
     ...(options.debug && { debug: toDebug(answer, relevance_cutoff) }),
   };
-  return isMarkedNotStorable(answer) ? markNotStorable(out) : out;
+  return isMarkedNotStorable(answer) || options.place?.lookupFailed
+    ? markNotStorable(out)
+    : out;
 }

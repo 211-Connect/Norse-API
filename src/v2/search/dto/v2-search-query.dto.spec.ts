@@ -14,10 +14,10 @@ const parse = (raw: Record<string, unknown>) => {
 };
 
 describe('V2SearchQueryDto', () => {
-  it('applies defaults: questions all, v1 paging and sort defaults, no needs', () => {
+  it('applies defaults: clarify auto, v1 paging and sort defaults, no needs', () => {
     const { dto, errors } = parse({ query: 'rent' });
     expect(errors).toEqual([]);
-    expect(dto.questions).toBe('all');
+    expect(dto.clarify).toBe('auto');
     expect(dto.needs).toBeUndefined();
     expect(dto.not_needed).toBeUndefined();
     expect(dto.urgency).toBeUndefined();
@@ -227,9 +227,9 @@ describe('V2SearchQueryDto', () => {
     expect(parse({ group_by: 'org' }).props).toContain('group_by');
   });
 
-  it('rejects an unknown questions value', () => {
-    expect(parse({ questions: 'some' }).props).toContain('questions');
-    expect(parse({ questions: 'emergency_only' }).errors).toEqual([]);
+  it('rejects an unknown clarify value', () => {
+    expect(parse({ clarify: 'some' }).props).toContain('clarify');
+    expect(parse({ clarify: 'never' }).errors).toEqual([]);
   });
 
   // ISS-2612: `taxonomy` comes from the v1 DTO unchanged (comma list or array).

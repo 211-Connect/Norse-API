@@ -156,12 +156,7 @@ export class V2SearchController {
       response,
       startedAt,
     });
-    return toSwitchDayAnswer(response, {
-      debug: debug === 'true',
-      place: search,
-      locale: headers['accept-language'],
-      oldNames: oldNamesSent(req.query),
-    });
+    return this.answerFor(response, search, debug, headers, req);
   }
 
   @Get('pins')
@@ -270,9 +265,20 @@ export class V2SearchController {
         body,
       }),
     );
+    return this.answerFor(response, search, debug, headers, req);
+  }
+
+  private async answerFor(
+    response: V2SearchResponseDto,
+    { region, coords }: Partial<V2SearchQueryDto>,
+    debug: V2SearchQueryDto['debug'],
+    headers: HeadersDto,
+    req: Request,
+  ): Promise<V2SearchAnswerDto> {
+    const lookup = await this.v2SearchService.selectedRegions(response, region);
     return toSwitchDayAnswer(response, {
       debug: debug === 'true',
-      place: search,
+      place: { region, coords, ...lookup },
       locale: headers['accept-language'],
       oldNames: oldNamesSent(req.query),
     });

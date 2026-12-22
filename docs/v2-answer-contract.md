@@ -15,17 +15,44 @@ The contract of `GET /v2/search`, `POST /v2/search`, `GET /v2/search/pins` and `
 | Field                                                                         | Meaning                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `total_items`                                                                 | Services or locations found (see `grouped_by`). Can be larger than `results`.                                                                                                                                                                                                                                                                                                                              |
-| `results[]`                                                                   | One item per result: `id`, `service_name`, `organization_name`, `phone`, `url`, `email`, `schedule`, `description`, `eligibility`, `application_process`, `address`, `lat`, `lng`; optional `distance_miles`, `matched_needs` (a list of need codes), `group_key`, `folded`, `group_size`, `group_total`, `crisis_pin`. Text fields are `""` when unknown; `lat` and `lng` are `null` with no map point.   |
+| `results[]`                                                                   | One item per result, see [A result](#a-result).                                                                                                                                                                                                                                                                                                                                                            |
 | `crisis_more[]`                                                               | Page 1 of a crisis search: up to 7 more crisis lines. Same item as `results[]`.                                                                                                                                                                                                                                                                                                                            |
-| `understood`                                                                  | What the search read from the request: `query`, `taxonomy?`, `needs[]` (`code`, `source`, `state`, `confidence?`, `description?`), `urgency` (`value`, `source`, `state`).                                                                                                                                                                                                                                 |
-| `location`                                                                    | The place searched: `name`, `source`, `lat`, `lng`, `areas[]` (`type`, `id`), `note?`. `areas` is always a list: one item for most requests, one per region for `region=a,b`, empty for `coords` or `none`.                                                                                                                                                                                                |
+| `intent`                                                                      | What the search read from the request: `query`, `taxonomy?`, `needs[]` (`value`, `source`, `state`, `confidence?`, `description?`, `urgency`), `urgency` (`value`, `source`, `state`).                                                                                                                                                                                                                     |
+| `location`                                                                    | The places of the request, see [Location](#location). Always sent.                                                                                                                                                                                                                                                                                                                                         |
 | `clarification.questions[]`                                                   | The questions, see below.                                                                                                                                                                                                                                                                                                                                                                                  |
 | `notices[]`                                                                   | `{code, text}`; `old_parameter` adds `parameter`, `replaced_by`, `until?`. Codes: `partial_results` (always sent when part of the answer could not be read), `weak_match`, `no_nearby_results`, `need_tabs_failed`, `town_lookup_failed`, `group_size_unknown` (the other locations of a service could not be read), `old_parameter`. Notices are built per request after the cache read and never cached. |
 | `need_names`                                                                  | Code to name.                                                                                                                                                                                                                                                                                                                                                                                              |
 | `facets`, `need_tabs`, `pins`, `grouped_by`, `model_version`, `rules_version` | As before. `rules_version` is top-level only.                                                                                                                                                                                                                                                                                                                                                              |
-| `debug`                                                                       | Search engine internals (`took`, `timed_out`, `_shards`, `max_score`, `relevance_cutoff`, per-result `hits[]` with `index`, `score`, `sort`). Only with `debug=true`.                                                                                                                                                                                                                                      |
+| `debug`                                                                       | Search engine internals (`took`, `timed_out`, `_shards`, `max_score`, `relevance_cutoff`, per-result `hits[]` with `index`, `score`, `sort`), the area settings used (`distance`, `radius_match`, `unlocated`), `matched_text[]` (the query words of each place in `location.typed`, same order) and `offer_reason` (`weak_match` or `several_places`). Only with `debug=true`.                            |
 
-`location.source` is one of `typed_in_query` (a place typed in the query wins over `region` or `coords`), `region`, `coords`, `none`.
+### A result
+
+Text is `""` when unknown, a number is `null`, a list is `[]`, an object is `{}`.
+
+| Group                       | Fields                                                                                                                                                                                                                                                                                       |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Service                     | `id`, `service_name`, `service_own_name`, `service_alternate_name`, `service_description`, `service_summary`, `service_alert`, `service_alert_start_date`, `description`, `summary`, `eligibility`, `application_process`, `phone`, `url`, `email`, `schedule`, `minimum_age`, `maximum_age` |
+| Organization                | `organization_id`, `organization_name`, `organization_alternate_name`, `organization_description`, `organization_summary`                                                                                                                                                                    |
+| Place                       | `location_name`, `location_alternate_name`, `location_description`, `location_summary`, `address` (`address_1`, `address_2`, `city`, `state`, `postal_code`, `country`, `type`), `lat`, `lng`                                                                                                |
+| Ids                         | `tenant_id`, `service_id`, `service_at_location_id`, `service_area_id`                                                                                                                                                                                                                       |
+| Labels                      | `taxonomies` (with `old_codes`, `use_references`, `see_also_references`), `taxonomy_names`, `facets`, `attribute_values`, `attribution`, `priority`, `pinned`                                                                                                                                |
+| This search (each optional) | `distance_miles`, `matched_needs` (a list of need codes), `group_key`, `folded`, `group_size`, `group_total`, `crisis_pin`                                                                                                                                                                   |
+
+`service_name` and `description` are the display texts of the listing. The tenant's data build sets them: `service_name` can join the service and the location (`Food Pantry | Main Office`), and `description` can be the text of the location. The service record's own texts are `service_own_name` and `service_description`.
+
+A client with a body limit (Twilio: 64 kB) sends a smaller `limit`.
+
+### Location
+
+`{ "typed": [place], "selected": [place] }`. Each list is `[]` when empty. A place is `{ name, id, type, lat, lng, used }`.
+
+- `typed`: places named in the query. `selected`: the `region` ids the client sent, in order, or the point it sent. A sent point has `name`, `id` and `type` `""`. A point sent beside `region` only sets the origin of `sort=distance` and is not listed.
+- `name` always holds the state, once: `Seattle, WA`. `type` is `place`, `county`, `zip` or `state`.
+- A typed place with `used: true`: the search ran there. `selected` was not used and is the fallback: send it again with `town=off`.
+- A selected place with `used: true`: a typed place is only a suggestion.
+- Nothing used: no place limit.
+- A selected region that could not be read keeps its `id`; its other fields are `""` or `null`.
+- `selected` is built from the request after the answer cache read, so it is never another person's place.
 
 ## Questions
 
@@ -50,7 +77,7 @@ Score order: the classifier score plus a count bonus (`0.3 x log(1 + count) / lo
 | Name                       | Meaning                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------ |
 | `lat`, `lng`               | The search point. Both or neither; `lat` within -90 to 90, `lng` within -180 to 180. |
-| `questions`                | `all` (default) or `emergency_only`.                                                 |
+| `clarify`                  | `auto` (default) or `never` (only the emergency question).                           |
 | `not_needed`, `unanswered` | Need codes the person turned down or skipped.                                        |
 | `crisis`                   | `yes`, `no`, `unanswered`.                                                           |
 | `debug`                    | `true` adds the `debug` block.                                                       |
@@ -61,13 +88,12 @@ An unknown parameter is a `400` on every route. An error answer keeps `status`, 
 
 An old name works until a date set after the client agrees; each use adds an `old_parameter` notice and the parameter is `deprecated` in OpenAPI. Old and new together with different values is a `400`.
 
-| Old                             | New                                         |
-| ------------------------------- | ------------------------------------------- |
-| `coords=lng,lat`                | `lat` and `lng`                             |
-| `clarify=auto`, `clarify=never` | `questions=all`, `questions=emergency_only` |
-| `passed_needs`                  | `not_needed`                                |
-| `crisis=declined`               | `crisis=no`                                 |
-| `area_match`                    | none (ignored)                              |
+| Old               | New             |
+| ----------------- | --------------- |
+| `coords=lng,lat`  | `lat` and `lng` |
+| `passed_needs`    | `not_needed`    |
+| `crisis=declined` | `crisis=no`     |
+| `area_match`      | none (ignored)  |
 
 ## `GET /v2/search/pins`
 

@@ -25,6 +25,7 @@ describe('OpenAPI examples of the v2 answer', () => {
         'debug_and_partial',
         'default',
         'typed_place',
+        'typed_unsure',
       ]);
       expect(examples.default.value).toEqual(
         fixture('switch-day-answer.default'),
@@ -81,7 +82,6 @@ describe('contract page docs/v2-answer-contract.md', () => {
   it('names every old request name in the table', () => {
     for (const name of [
       'coords',
-      'clarify=auto',
       'passed_needs',
       'crisis=declined',
       'area_match',
