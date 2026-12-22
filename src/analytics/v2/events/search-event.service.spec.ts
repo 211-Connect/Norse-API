@@ -11,7 +11,7 @@ import type {
   V2SearchEventQuery,
   V2SearchEventResponse,
 } from './search-event.types';
-import { SearchEventService } from './search-event.service';
+import { facetFilters, SearchEventService } from './search-event.service';
 import { SearchPlaceService } from './search-place.service';
 
 const REQUEST_ID = '01934d8e-1f2a-7b3c-8d4e-5f6a7b8c9d0e';
@@ -57,6 +57,7 @@ const V1_QUERY: V1SearchEventQuery = {
   page: 1,
   limit: 25,
   distance: 0,
+  filters: {},
 };
 
 /** A v2 request with the DTO defaults. */
@@ -184,6 +185,10 @@ describe('SearchEventService', () => {
               limit: 25,
               coords: [-120.5059, 46.6021],
               distance: 10,
+              filters: {
+                languages: ['Spanish', 'English'],
+                service_type: 'Food',
+              },
             },
             response,
             startedAt: Date.now() - 50,
@@ -224,6 +229,11 @@ describe('SearchEventService', () => {
         resultCount: 3,
         weakMatch: null,
         results: ['sal-1', 'sal-2'],
+        filters: [
+          'languages:English',
+          'languages:Spanish',
+          'service_type:Food',
+        ],
         place: PLACE,
         userPlace: USER_PLACE,
       });
@@ -288,6 +298,62 @@ describe('SearchEventService', () => {
       );
 
       expect(event.locale).toBe(locale);
+    });
+  });
+
+  describe('facetFilters (v1 filters)', () => {
+    it('no filters (the DTO default {}): an empty list', () => {
+      expect(facetFilters({})).toEqual([]);
+    });
+
+    it('one entry per value, trimmed, sorted, without repeats', () => {
+      expect(
+        facetFilters({
+          ' languages ': [' Spanish', 'English', 'Spanish'],
+          age_group: 'Seniors',
+        }),
+      ).toEqual([
+        'age_group:Seniors',
+        'languages:English',
+        'languages:Spanish',
+      ]);
+    });
+
+    it('skips empty keys and values', () => {
+      expect(facetFilters({ d: ['', '  ', 'ok'], ' ': 'x' })).toEqual(['d:ok']);
+    });
+
+    it('cuts a long entry and keeps at most 50, so the event never fails on them', () => {
+      const many = Object.fromEntries(
+        Array.from({ length: 60 }, (_, i) => [
+          `k${String(i).padStart(2, '0')}`,
+          'v',
+        ]),
+      );
+      const result = facetFilters({ ...many, a: 'x'.repeat(500) });
+
+      expect(result).toHaveLength(50);
+      expect(result[0]).toHaveLength(200);
+      expect(result[1]).toBe('k00:v');
+      // Sorted first, then cut to 50: the last one kept is k48.
+      expect(result[result.length - 1]).toBe('k48:v');
+    });
+
+    it('two long values with the same first 200 characters are one entry', () => {
+      const long = 'x'.repeat(300);
+      expect(facetFilters({ a: [`${long}1`, `${long}2`] })).toEqual([
+        `a:${'x'.repeat(198)}`,
+      ]);
+    });
+
+    it('a value with a colon stays whole after the key (split on the first colon)', () => {
+      expect(facetFilters({ region: 'state:WA' })).toEqual(['region:state:WA']);
+    });
+
+    it('keys like __proto__ are plain keys', () => {
+      expect(
+        facetFilters(JSON.parse('{"__proto__":"x","constructor":"y"}')),
+      ).toEqual(['__proto__:x', 'constructor:y']);
     });
   });
 

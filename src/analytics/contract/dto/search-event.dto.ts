@@ -18,6 +18,8 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  FILTER_MAX_LENGTH,
+  FILTERS_MAX,
   NEEDS_MAX,
   BOT_VERDICTS,
   BotVerdict,
@@ -284,10 +286,18 @@ export abstract class SearchResultsEventDto extends SearchEventDto {
   @Type(() => SearchPlaceDto)
   place?: SearchPlaceDto | null;
 
-  @ApiPropertyOptional({ type: [String], nullable: true })
+  @ApiPropertyOptional({
+    type: [String],
+    nullable: true,
+    maxItems: FILTERS_MAX,
+    description:
+      'Result-panel filters (facets) as `key:value`, one entry per value, sorted. Empty when the search had none; null when not recorded (v2 for now).',
+  })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(FILTERS_MAX)
   @IsString({ each: true })
+  @MaxLength(FILTER_MAX_LENGTH, { each: true })
   filters?: string[] | null;
 
   @ApiProperty({ minimum: 0, description: 'Results the search returned.' })
