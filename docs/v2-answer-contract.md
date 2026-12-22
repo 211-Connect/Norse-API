@@ -88,7 +88,7 @@ With `clarify=step`, `clarification.questions` has at most one question. The API
 
 Broaden questions are never sent. Need questions with `placement: with_results` are never sent either.
 
-`placement` still tells where the results go. With `with_results`, show the results under the question. With `before_results`, wait for the answer before you show them. No question means: show the results.
+`placement` still tells where the results go. With `with_results`, show the results under the question. With `before_results`, wait for the answer before you show them. With `popup`, show the safety question over everything. No question means: show the results.
 
 After `urgency=U-0` (the person is in danger), the safety question has no options and comes on every call. It asks nothing: show its numbers and the results.
 
@@ -96,7 +96,7 @@ The API keeps nothing between calls. When a person skips a question, send the sk
 
 - urgency question: `urgency=U-X`;
 - safety question: `crisis=unanswered`;
-- need question: `unanswered=<codes>`, with the code of every option of the question.
+- need question: `unanswered=<codes>`, with the code of every option of the question. A wider need question can follow; skip it the same way.
 
 `clarification.notice` stays only with a need question. The results and all other fields are the same as with `auto`. `need_names` names only the codes that the answer holds.
 

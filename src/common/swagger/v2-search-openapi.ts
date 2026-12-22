@@ -70,12 +70,14 @@ const V2_DESCRIPTION = [
   '',
   'Confirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):',
   '- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.',
-  '- Classification always runs; there is no `classify` parameter. `clarify` (`auto`, `step` or `never`) stays.',
+  '- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.',
   '- The need boost is on by default.',
   '- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.',
   "- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.",
   '',
   'Changed 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.',
+  '',
+  'Added 2026-12-22: `clarify=step` returns only the next question.',
 ].join('\n');
 
 /**
