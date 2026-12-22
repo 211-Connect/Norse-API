@@ -64,6 +64,12 @@ describe('needCatalog', () => {
     }
   });
 
+  it('gives a need the same name as search need_names does', () => {
+    const [food] = needCatalog('es').needs.filter((a) => a.code === 'N-FOD');
+    expect(food.name).toBe('Comida y agua');
+    expect(food.name).toBe(needNamesOf(['N-FOD'], 'es')['N-FOD']);
+  });
+
   it('is an object at the root, never a bare array', () => {
     expect(Array.isArray(needCatalog('en'))).toBe(false);
   });

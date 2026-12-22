@@ -251,6 +251,19 @@ describe('clarify=step', () => {
     expect(Object.keys(body.need_names).sort()).toEqual(['N-FOD', 'N-FOD-02']);
   });
 
+  it.each([
+    ['en', 'Food & Water'],
+    ['es', 'Comida y agua'],
+  ])('need_names are in the request language: %s', async (lang, area) => {
+    search.mockResolvedValue(storedAnswer([need]));
+    const res = await fetch(
+      `${url}/search?tenant_id=${TENANT}&locale=${lang}&query=help`,
+      { headers: { ...HEADERS, 'accept-language': lang } },
+    );
+    const body: any = await res.json();
+    expect(body.need_names['N-FOD']).toBe(area);
+  });
+
   it('the search event records what the person was shown', async () => {
     const stored = storedAnswer();
     search.mockResolvedValue(stored);

@@ -1,3 +1,4 @@
+import { needName } from '../../rules/localize';
 import { needText } from '../../rules/need-text';
 import { SUNE_TIER1, SUNE_TIER2 } from '../../rules/sune-v1-needs';
 
@@ -20,7 +21,7 @@ export function needNamesOf(
   };
   walk(value);
   return Object.fromEntries(
-    [...codes].map((code) => [code, needText(code, { locale }).display]),
+    [...codes].map((code) => [code, needName(code, locale)]),
   );
 }
 
@@ -35,8 +36,12 @@ export interface NeedAreaEntry extends NeedCatalogEntry {
 }
 
 const entryOf = (code: string, locale?: string): NeedCatalogEntry => {
-  const { display, description } = needText(code, { locale });
-  return { code, name: display, ...(description && { description }) };
+  const { description } = needText(code, { locale });
+  return {
+    code,
+    name: needName(code, locale),
+    ...(description && { description }),
+  };
 };
 
 /** Every need area with its needs, for `GET /v2/needs`. */
