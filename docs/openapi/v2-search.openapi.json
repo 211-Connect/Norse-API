@@ -1888,42 +1888,6 @@
           "state"
         ]
       },
-      "V2LocationUsedDto": {
-        "type": "object",
-        "properties": {
-          "source": {
-            "type": "string",
-            "enum": [
-              "query",
-              "request",
-              "none"
-            ],
-            "description": "`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither."
-          },
-          "region": {
-            "description": "The Region applied. Only with source `query`.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2RegionDto"
-              }
-            ]
-          },
-          "matched_text": {
-            "type": "string",
-            "description": "The words of the query that named the place."
-          },
-          "town_lookup_failed": {
-            "type": "number",
-            "enum": [
-              true
-            ],
-            "description": "Set when the typed-place lookup failed: the search ran without a typed place. Absent when it ran."
-          }
-        },
-        "required": [
-          "source"
-        ]
-      },
       "V2LocationOptionDto": {
         "type": "object",
         "properties": {
@@ -1968,6 +1932,35 @@
           "type",
           "reason",
           "options"
+        ]
+      },
+      "V2AnswerLocationUsedDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "query",
+              "request",
+              "none"
+            ],
+            "description": "`query`: a place typed in the query set the area. `request`: the caller sent `region` or `coords`. `none`: neither."
+          },
+          "region": {
+            "description": "The Region applied. Only with source `query`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2RegionDto"
+              }
+            ]
+          },
+          "matched_text": {
+            "type": "string",
+            "description": "The words of the query that named the place."
+          }
+        },
+        "required": [
+          "source"
         ]
       },
       "V2ResultDto": {
@@ -2375,18 +2368,6 @@
             ],
             "description": "The unit of `search.hits`, `facets` and the need counts in `clarification`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations."
           },
-          "weak_match": {
-            "type": "boolean",
-            "description": "True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text."
-          },
-          "nearby": {
-            "type": "string",
-            "enum": [
-              "some",
-              "none"
-            ],
-            "description": "Sort relevance or distance with a search point. \"none\": no service in the kept (relevance-cut) results is within 25 miles (phone and online services do not count); show \"We didn't find good matches nearby.\" Absent when near-first did not run (no point, an area search, another sort, a weak match, the switch off, or the distance read failed)."
-          },
           "corrected_query": {
             "type": "string",
             "description": "The text that was searched, when the typed text had a misspelled word. Search the typed text with `autocorrect=off`."
@@ -2399,18 +2380,11 @@
             }
           },
           "need_tabs": {
-            "description": "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `results` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+            "description": "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `results` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, the answer carries a `need_tabs_failed` notice (switch-day answer) and is not cached.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2NeedTabDto"
             }
-          },
-          "need_tabs_failed": {
-            "type": "number",
-            "enum": [
-              true
-            ],
-            "description": "Set when one or more need tabs could not be read: they are left out of `need_tabs`, which never means they are empty. Absent when every tab was read."
           },
           "intent": {
             "$ref": "#/components/schemas/V2IntentDto"
@@ -2423,19 +2397,19 @@
           "rules_version": {
             "type": "string"
           },
-          "location_used": {
-            "description": "Where the search was placed.",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/V2LocationUsedDto"
-              }
-            ]
-          },
           "location_note": {
             "description": "A place in the query that was not applied; the caller may offer it. Only when typed-town detection is on.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/V2LocationNoteDto"
+              }
+            ]
+          },
+          "location_used": {
+            "description": "Where the search was placed.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V2AnswerLocationUsedDto"
               }
             ]
           },
@@ -2460,7 +2434,7 @@
             "$ref": "#/components/schemas/V2AnswerClarificationDto"
           },
           "notices": {
-            "description": "Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. Absent when there is nothing to say.",
+            "description": "Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. Absent when there is nothing to say.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2AnswerNoticeDto"
@@ -2478,7 +2452,6 @@
         "required": [
           "facets",
           "grouped_by",
-          "weak_match",
           "intent",
           "model_version",
           "rules_version",

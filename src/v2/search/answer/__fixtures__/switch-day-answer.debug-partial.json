@@ -1,7 +1,6 @@
 {
   "facets": [],
   "grouped_by": "location",
-  "weak_match": false,
   "intent": {
     "query": null,
     "needs": [],

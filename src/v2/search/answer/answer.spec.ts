@@ -73,6 +73,15 @@ const internal = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as V2SearchResponseDto;
 
+const allNotices = () =>
+  internal({
+    partial: true,
+    weak_match: true,
+    nearby: 'none',
+    need_tabs_failed: true,
+    location_used: { source: 'none', town_lookup_failed: true },
+  });
+
 const textFields = [
   'id',
   'service_name',
@@ -89,10 +98,9 @@ const textFields = [
 
 describe('toSwitchDayAnswer', () => {
   it('maps crisis_more to the flat result shape', () => {
-    const out = toSwitchDayAnswer(
-      internal({ crisis_more: [hit(9)] }),
-      { debug: false },
-    );
+    const out = toSwitchDayAnswer(internal({ crisis_more: [hit(9)] }), {
+      debug: false,
+    });
     expect(out.crisis_more).toHaveLength(1);
     expect(out.crisis_more?.[0]).toMatchObject({
       id: 'id-9',
@@ -307,6 +315,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
   it.each([
     ['complete', internal(), false],
     ['partial with debug', internal({ partial: true }), true],
+    ['with every notice', allNotices(), false],
   ])('%s answer is valid', (_name, answer, debug) => {
     const out = toSwitchDayAnswer(answer, { debug });
     expect({ valid: validate(out), errors: validate.errors }).toEqual({
@@ -318,6 +327,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
   it.each([
     ['default', internal(), false],
     ['debug-partial', internal({ partial: true }), true],
+    ['all-notices', allNotices(), false],
   ])(
     'matches the saved switch-day-answer.%s.json fixture',
     (name, answer, debug) => {
