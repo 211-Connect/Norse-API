@@ -8,6 +8,7 @@ import {
   IsString,
   Matches,
 } from 'class-validator';
+import { PLACE_TYPE_DESCRIPTION } from '../region.constants';
 
 export const STATE_REGION_TYPES = ['county', 'place'] as const;
 export type StateRegionType = (typeof STATE_REGION_TYPES)[number];
@@ -70,8 +71,7 @@ export class StateRegionDto {
   @ApiProperty({
     required: false,
     example: 'city',
-    description:
-      'Places only: Census classification; known values include city, town, cdp and unknown.',
+    description: `Places only. ${PLACE_TYPE_DESCRIPTION}`,
   })
   place_type?: string;
 

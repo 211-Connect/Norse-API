@@ -6,13 +6,13 @@ its boundary through two internal routes over the Elasticsearch **alias
 Region seed (Dagster PR #602, INTEG-023). See architecture-docs ADR 0024 (ArchitectureDocs PR #31) and
 INTEG-024.
 
-| Route                                | Query                                                           | Returns                                                                             |
-| ------------------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `GET /internal/regions`              | `q` (required), `types`, `states`, `limit` (default 10, max 25) | `{ items: [{ id, type, name, state, centroid? }] }`                                 |
-| `GET /internal/regions/:id`          | —                                                               | `{ id, type, name, state, centroid?, fips?, zip?, geometry, attribution? }`         |
-| `GET /internal/regions/places`       | `state`, `limit` (default 25, max 100), `cursor`                | `{ items: [{ id, name, state, slug, place_type }], next_cursor }`                   |
-| `GET /internal/regions/places/:slug` | —                                                               | `{ id, type, name, state, fips, slug, lsad, place_type, centroid, bbox, geometry }` |
-| `POST /internal/regions/pin-check`   | body: `town_within_m`, `zip_within_m`, `pins` (1 to 200)        | `{ results: [{ key, town: { ids, within }, zip: { id, found, within } }] }`         |
+| Route                                | Query                                                           | Returns                                                                               |
+| ------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /internal/regions`              | `q` (required), `types`, `states`, `limit` (default 10, max 25) | `{ items: [{ id, type, name, state, centroid? }] }`                                   |
+| `GET /internal/regions/:id`          | —                                                               | `{ id, type, name, state, centroid?, fips?, zip?, geometry, attribution? }`           |
+| `GET /internal/regions/places`       | `state`, `limit` (default 25, max 100), `cursor`                | `{ items: [{ id, name, state, slug, place_type }], next_cursor }`                     |
+| `GET /internal/regions/places/:slug` | —                                                               | `{ id, type, name, state, fips?, slug, lsad?, place_type, centroid, bbox, geometry }` |
+| `POST /internal/regions/pin-check`   | body: `town_within_m`, `zip_within_m`, `pins` (1 to 200)        | `{ results: [{ key, town: { ids, within }, zip: { id, found, within } }] }`           |
 
 `centroid` is `{ lat, lng }` from the seed's `[lon, lat]`, present for counties and ZIPs (the seed has none for states). ServiceNet biases address search toward it (ISS-1875).
 
@@ -68,8 +68,10 @@ The same ids are what public `GET /search` takes as `region` and `GET
 /regions/:id` returns outlines for — see [area-search.md](area-search.md).
 
 `state:MO` (postal code), `county:29095` (5-digit FIPS), `place:5363000`
-(7-digit Census place GEOID), `zip:64130`. The `:id` route validates the form
-exactly (`^(state:[A-Z]{2}|county:\d{5}|place:\d{7}|zip:\d{5})$`): a malformed id is 400, a
+(7-digit Census place GEOID), `place:gnis:01522828` (8-digit, zero-padded GNIS
+feature id of a [GNIS community](#gnis-communities)), `zip:64130`. The `:id`
+route validates the form exactly
+(`^(state:[A-Z]{2}|county:\d{5}|place:(\d{7}|gnis:\d{8})|zip:\d{5})$`): a malformed id is 400, a
 well-formed id with no Region is 404. The colon may be sent raw or as `%3A`.
 
 ## Typeahead
@@ -144,7 +146,27 @@ publication between requests can alter later pages. List responses omit geometry
 The detail returns centroid as `{lat, lng}`, geometry as GeoJSON Polygon or
 MultiPolygon, and `bbox` as `[minLng, minLat, maxLng, maxLat]`, calculated from
 all geometry coordinates. `fips` is the seven-digit Census GEOID as a string.
-Place IDs are not accepted by the existing Region-by-ID or Geography filters.
+Place IDs are accepted wherever a Region id is: the Region-by-ID routes, the
+Geography filters and `region` on search. The typeahead does not list Places.
+
+### GNIS communities
+
+Some Places are not Census Places but rural communities from USGS GNIS with a
+boundaries.io polygon, e.g. Mazama, WA (ISS-3103). They are ordinary
+`type: place` documents, with these differences:
+
+| Field        | Census Place                        | GNIS community                            |
+| ------------ | ----------------------------------- | ----------------------------------------- |
+| `id`         | `place:<7-digit GEOID>`             | `place:gnis:<8-digit GNIS feature id>`    |
+| `fips`       | the GEOID                           | absent                                    |
+| `lsad`       | Census LSAD code                    | absent                                    |
+| `place_type` | `city`, `town`, `cdp`, `unknown`, … | `community`                               |
+| `slug`       | on collision `<name>-<st>-<GEOID>`  | on collision `<name>-<st>-gnis<8 digits>` |
+
+The polygon of a `community` is **not** a legal limit; it is closer to a postal
+area. `place_type` is an open list: Dagster may add values. A GNIS community
+that lies inside a Census Place is not a Region of its own; its name is one of
+that Place's `aliases`.
 
 Through the gateway, with a gateway API key:
 

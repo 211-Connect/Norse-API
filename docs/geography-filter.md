@@ -74,7 +74,7 @@ routes take a gateway API key instead, through the gateway). No
 | `POST /internal/services/search` | body: `resourceWriterIds` (required, max 100), `filter.taxonomyCodes`, `filter.statuses`, `filter.geography.regionIds` and `filter.geography.points` (1 to 20 together), `filter.virtual`, `text` (max 256), `cursor`, `limit` (default 50, max 200) | `{ items, total, limit, nextCursor }` |
 | `POST /internal/services/facets` | body: `resourceWriterIds` (required), `filter.geography.regionIds`, `filter.geography.points`, `filter.virtual` | `{ contributors, statuses, taxonomy }` |
 | `GET /internal/regions` | query: `q` (required), `types`, `states`, `limit` (default 10, max 25) | `{ items: [{ id, type, name, state }] }` |
-| `GET /internal/regions/:id` | `state:MO`, `county:29095` or `zip:64130` | `{ id, type, name, state, fips?, zip?, geometry, attribution? }` |
+| `GET /internal/regions/:id` | `state:MO`, `county:29095`, `place:5363000`, `place:gnis:01522828` or `zip:64130` | `{ id, type, name, state, fips?, zip?, geometry, attribution? }` |
 
 A services `item` is `{ id, serviceId, tenantId, resourceWriterId,
 isCanonicalPublication, status, taxonomyPath, taxonomyCodes, locationTypes,
