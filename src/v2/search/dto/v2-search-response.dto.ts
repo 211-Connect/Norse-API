@@ -795,7 +795,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2NeedTabDto],
     description:
-      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `results` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `results` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, the answer carries a `need_tabs_failed` notice (switch-day answer) and is not cached.",
   })
   need_tabs?: V2NeedTabDto[];
   @ApiPropertyOptional({

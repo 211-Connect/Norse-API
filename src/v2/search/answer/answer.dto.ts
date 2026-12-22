@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   V2ClarificationDto,
+  V2LocationUsedDto,
   V2SearchResponseDto,
 } from '../dto/v2-search-response.dto';
 
@@ -108,11 +109,25 @@ export class V2AnswerClarificationDto extends OmitType(V2ClarificationDto, [
   'rules_version',
 ] as const) {}
 
+export class V2AnswerLocationUsedDto extends OmitType(V2LocationUsedDto, [
+  'town_lookup_failed',
+] as const) {}
+
 export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   'search',
   'clarification',
   'crisis_more',
+  'weak_match',
+  'nearby',
+  'need_tabs_failed',
+  'location_used',
 ] as const) {
+  @ApiPropertyOptional({
+    type: V2AnswerLocationUsedDto,
+    description: 'Where the search was placed.',
+  })
+  location_used?: V2AnswerLocationUsedDto;
+
   @ApiProperty({
     description:
       'Services or locations the search found (see `grouped_by`). Can be larger than `results`: a page holds a part.',
@@ -134,9 +149,18 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2AnswerNoticeDto],
     description:
-      'Things the caller should know about this answer. `partial_results`: part of the answer could not be read in time. Absent when there is nothing to say.',
+      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `group_size_unknown`: the other locations of a service could not be read. Absent when there is nothing to say.',
   })
   notices?: V2AnswerNoticeDto[];
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string' },
+    example: { 'N-HOU': 'Housing', 'N-HOU-02': 'Keeping My Home' },
+    description:
+      'Need code to name, in the `locale` of the request, for every need code in this answer (`matched_needs`, `intent.needs`, question option values, `need_tabs`, `pins`). Absent when the answer holds no need code. `GET /v2/needs` lists all of them.',
+  })
+  need_names?: Record<string, string>;
 
   @ApiPropertyOptional({
     type: V2DebugDto,
@@ -144,4 +168,26 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
       'Search engine internals. Only when the request sends `debug=true`.',
   })
   debug?: V2DebugDto;
+}
+
+export class V2NeedDto {
+  @ApiProperty({ example: 'N-HOU-02' }) code: string;
+  @ApiProperty({ example: 'Keeping My Home' }) name: string;
+  @ApiPropertyOptional({
+    description:
+      'The spoken description. Absent when there is none in the language of the request (English only today).',
+  })
+  description?: string;
+}
+
+export class V2NeedAreaDto extends V2NeedDto {
+  @ApiProperty({ type: [V2NeedDto] }) needs: V2NeedDto[];
+}
+
+export class V2NeedCatalogDto {
+  @ApiProperty({
+    type: [V2NeedAreaDto],
+    description: 'The 16 need areas, each with its needs.',
+  })
+  needs: V2NeedAreaDto[];
 }

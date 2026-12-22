@@ -1,7 +1,6 @@
 {
   "facets": [],
   "grouped_by": "location",
-  "weak_match": false,
   "intent": {
     "query": null,
     "needs": [],
@@ -62,5 +61,8 @@
   ],
   "clarification": {
     "questions": []
+  },
+  "need_names": {
+    "N-HOU-02": "Keeping My Home"
   }
 }
