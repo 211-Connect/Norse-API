@@ -1,7 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
-import { V2SearchQueryDto } from './v2-search-query.dto';
+import { V2SearchQueryDto, withCoords } from './v2-search-query.dto';
 import {
   MAX_QUERY_LENGTH,
   QUERY_TOO_LONG_MESSAGE,
@@ -283,29 +283,25 @@ describe('V2SearchQueryDto', () => {
     expect(parse({ query: '😀'.repeat(251) }).props).toContain('query');
   });
 
-  // Break run 2026-11-14: coords=Infinity,0 was a 500 (Elasticsearch geo error);
-  // coords=200,100 searched with an impossible point; coords=abc,def was dropped.
+  // Break run 2026-11-14: Infinity,0 was a 500 (Elasticsearch geo error); 200,100 searched an impossible point.
   it.each([
-    'Infinity,0',
-    '200,100',
-    '-87.6,95',
-    'abc,def',
-    '1,2,3',
-    'NaN,NaN',
-    '-87.6',
-  ])('rejects coords %p with a 400 reason', (coords) => {
-    const r = parse({ coords });
-    expect(r.props).toContain('coords');
-    expect(JSON.stringify(r.errors[0].constraints)).toContain(
-      'coords must be longitude,latitude',
-    );
+    [{ lat: '0', lng: 'Infinity' }, 'lng'],
+    [{ lat: '100', lng: '200' }, 'lat'],
+    [{ lat: '95', lng: '-87.6' }, 'lat'],
+    [{ lat: '-90.5', lng: '0' }, 'lat'],
+    [{ lat: 'abc', lng: 'def' }, 'lat'],
+    [{ lat: 'NaN', lng: '1' }, 'lat'],
+    [{ lat: '41.8' }, 'lng'],
+    [{ lng: '-87.6' }, 'lat'],
+  ])('rejects %p with a 400 reason on %s', (raw, property) => {
+    expect(parse(raw).props).toContain(property);
   });
 
-  it('accepts coords in range and keeps the v1 [lon, lat] shape', () => {
-    const r = parse({ coords: '-87.6298,41.8781' });
+  it('accepts lat and lng in range and sets coords as [lng, lat]', () => {
+    const r = parse({ lat: '41.8781', lng: '-87.6298' });
     expect(r.errors).toEqual([]);
-    expect(r.dto.coords).toEqual([-87.6298, 41.8781]);
-    expect(parse({ coords: '180,-90' }).errors).toEqual([]);
-    expect(parse({}).dto.coords).toBeUndefined();
+    expect(withCoords(r.dto).coords).toEqual([-87.6298, 41.8781]);
+    expect(parse({ lat: '-90', lng: '180' }).errors).toEqual([]);
+    expect(withCoords(parse({}).dto).coords).toBeUndefined();
   });
 });

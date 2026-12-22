@@ -2,15 +2,18 @@ import { ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
+  IsDefined,
   IsEnum,
   IsInt,
   IsIn,
   Max,
   Min,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
   Validate,
+  ValidateIf,
   ValidationArguments,
   ValidatorConstraint,
   ValidatorConstraintInterface,
@@ -60,35 +63,6 @@ function withUpperCaseHint(code: string): string {
   return upper !== code && isKnownCode(upper)
     ? `${code} (codes are upper case: ${upper})`
     : code;
-}
-
-/** `"lon,lat"` to `[lon, lat]`; anything else is left as is for the validator. */
-export function toCoords(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const parts = value.split(',');
-  if (parts.length !== 2 || parts.some((p) => p.trim() === '')) return value;
-  return parts.map((p) => Number(p));
-}
-
-@ValidatorConstraint({ name: 'isCoords', async: false })
-class CoordsConstraint implements ValidatorConstraintInterface {
-  validate(value: unknown): boolean {
-    if (!Array.isArray(value) || value.length !== 2) return false;
-    const [lon, lat] = value as unknown[];
-    return (
-      typeof lon === 'number' &&
-      typeof lat === 'number' &&
-      Number.isFinite(lon) &&
-      Number.isFinite(lat) &&
-      lon >= -180 &&
-      lon <= 180 &&
-      lat >= -90 &&
-      lat <= 90
-    );
-  }
-  defaultMessage(): string {
-    return 'coords must be longitude,latitude with longitude -180 to 180 and latitude -90 to 90';
-  }
 }
 
 @ValidatorConstraint({ name: 'isSelectableNeedCode', async: false })
@@ -175,18 +149,43 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   'coords',
   'relevance_cutoff',
 ] as const) {
-  // v1 drops a malformed coords value and passes any number through, so
-  // `Infinity,0` was a 500 and `200,100` searched an impossible point (break
-  // run 2026-11-14). v2 keeps the v1 format and rejects the rest with a 400.
   @ApiPropertyOptional({
-    type: String,
+    type: Number,
+    minimum: -90,
+    maximum: 90,
     description:
-      'Comma-delimited longitude,latitude. Longitude -180 to 180, latitude -90 to 90. Anything else is a 400.',
-    example: '-120.740135,47.751076',
+      'Latitude of the search point, -90 to 90. Send with `lng`; one without the other is a 400. Replaces `coords`.',
+    example: 47.751076,
   })
-  @IsOptional()
-  @Transform(({ value }) => toCoords(value))
-  @Validate(CoordsConstraint)
+  @ValidateIf(
+    (o: V2SearchQueryDto) => o.lat !== undefined || o.lng !== undefined,
+  )
+  @Type(() => Number)
+  @IsDefined({ message: 'lat and lng are sent together; lat is missing' })
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(-90)
+  @Max(90)
+  lat?: number;
+
+  @ApiPropertyOptional({
+    type: Number,
+    minimum: -180,
+    maximum: 180,
+    description:
+      'Longitude of the search point, -180 to 180. Send with `lat`; one without the other is a 400. Replaces `coords`.',
+    example: -120.740135,
+  })
+  @ValidateIf(
+    (o: V2SearchQueryDto) => o.lat !== undefined || o.lng !== undefined,
+  )
+  @Type(() => Number)
+  @IsDefined({ message: 'lat and lng are sent together; lng is missing' })
+  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @Min(-180)
+  @Max(180)
+  lng?: number;
+
+  /** The point as `[longitude, latitude]`, the shape the search reads. Set from `lat` and `lng` by `withCoords`. */
   coords?: [number, number];
 
   // v1 keeps @Min(25); v2 takes 1 to 300 (Lucas 2026-11-17).
@@ -380,4 +379,12 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @Matches(/^(all_results|all_needs|N-[A-Z]{2,4})$/)
   need_tab?: string;
+}
+
+/** Sets `coords` from the validated `lat` and `lng`. */
+export function withCoords<T extends V2SearchQueryDto>(dto: T): T {
+  if (dto.lat !== undefined && dto.lng !== undefined) {
+    dto.coords = [dto.lng, dto.lat];
+  }
+  return dto;
 }
