@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
+  CONTRACT_TYPES,
   placementOf,
   QUESTION_KINDS,
   toContractClarification,
@@ -456,5 +457,17 @@ describe('client promise 3: kind and type can get new values', () => {
         'can get new values',
       );
     }
+  });
+
+  it.each([
+    ['kind', QUESTION_KINDS],
+    ['type', CONTRACT_TYPES],
+  ])('leaves %s open and lists the values in the code', (property, values) => {
+    const schema =
+      openapi.components.schemas.V2QuestionDto.properties[property];
+    expect(schema.type).toBe('string');
+    expect(schema).not.toHaveProperty('enum');
+    const list = values.map((value) => `\`${value}\``).join(', ');
+    expect(schema.description).toContain(`Known values: ${list}.`);
   });
 });

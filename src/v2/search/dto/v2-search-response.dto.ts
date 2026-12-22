@@ -536,11 +536,16 @@ export class V2HotlineDto {
   number: string;
 }
 
+/** An open string in the schema, so a generated client accepts a new value. */
+const knownValues = (values: readonly string[]): string =>
+  ` Known values: ${values.map((value) => `\`${value}\``).join(', ')}.`;
+
 export class V2QuestionDto {
   @ApiProperty({
-    enum: QUESTION_KINDS,
+    type: String,
     description:
-      'What the question asks. With `about` it names the question, so a client never reads an id: `emergency`; `urgency_ask` or `urgency_confirm`; `start` (which need area, nothing known yet); `spread` (which need area, for a word with several meanings); `no_match` (which need area, after no good result); `area` (which kind of help inside the area in `about`); `broaden` (more kinds inside the area in `about`, or every need area when `about` is empty). The same kind and about give the same question in every search. `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.',
+      'What the question asks. With `about` it names the question, so a client never reads an id: `emergency`; `urgency_ask` or `urgency_confirm`; `start` (which need area, nothing known yet); `spread` (which need area, for a word with several meanings); `no_match` (which need area, after no good result); `area` (which kind of help inside the area in `about`); `broaden` (more kinds inside the area in `about`, or every need area when `about` is empty). The same kind and about give the same question in every search. `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.' +
+      knownValues(QUESTION_KINDS),
   })
   kind: QuestionKind;
   @ApiProperty({
@@ -550,9 +555,10 @@ export class V2QuestionDto {
   })
   about: string;
   @ApiProperty({
-    enum: CONTRACT_TYPES,
+    type: String,
     description:
-      'What it asks about: `emergency`, `urgency` or `need`. `type` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.',
+      'What it asks about: `emergency`, `urgency` or `need`. `type` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.' +
+      knownValues(CONTRACT_TYPES),
   })
   type: string;
   @ApiProperty({
