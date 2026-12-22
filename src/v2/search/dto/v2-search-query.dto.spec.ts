@@ -232,6 +232,11 @@ describe('V2SearchQueryDto', () => {
     expect(parse({ clarify: 'never' }).errors).toEqual([]);
   });
 
+  it('accepts clarify=step', () => {
+    expect(parse({ clarify: 'step' }).errors).toEqual([]);
+    expect(parse({ clarify: 'step' }).dto.clarify).toBe('step');
+  });
+
   // ISS-2612: `taxonomy` comes from the v1 DTO unchanged (comma list or array).
   it('keeps the v1 taxonomy parameter: comma list and repeated values', () => {
     const comma = parse({ taxonomy: 'BD-1800.2000, BD-1800.1500' });
