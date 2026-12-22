@@ -107,7 +107,7 @@ The API keeps nothing between calls. When a person skips a question, send the sk
 - safety question: `crisis=unanswered`;
 - need question: `unanswered=<codes>`, with the code of every option of the question. A wider need question can follow; skip it the same way.
 
-`clarification.notice` stays only with a need question. The results and all other fields are the same as with `auto`. `need_names` names only the codes that the answer holds.
+The `may_not_match` notice stays only with a `narrow` or `broaden` question. The results and all other fields are the same as with `auto`. `need_names` names only the codes that the answer holds.
 
 ## Request
 
@@ -137,20 +137,5 @@ An old name works until a date set after the client agrees; each use adds an `ol
 Each pin has `lat` and `lng`, as the pins in the answer. The old `coordinates: [lng, lat]` is gone.
 
 ## What changed against `development`
-
-The `clarification` block is gone. Each field and its new place:
-
-| Before                                           | Now                                                               |
-| ------------------------------------------------ | ----------------------------------------------------------------- |
-| `clarification.questions[]`                      | `questions[]`                                                     |
-| `clarification.rules_version`                    | `rules_version`                                                   |
-| `clarification.notice`                           | `notices[]`, code `may_not_match`, same text                      |
-| `clarification.phone_line`                       | `phone_line`                                                      |
-| question `kind` `urgency_ask`, `urgency_confirm` | `urgency`; `intent.urgency.state` `ask` or `use` tells them apart |
-| question `kind` `start`, `spread`, `no_match`    | `narrow` with `about: null`                                       |
-| question `kind` `area`                           | `narrow` with the area                                            |
-| question `about` (a code or `""`)                | `about` `{code, name}` or `null`                                  |
-| question `type`                                  | `kind`                                                            |
-| question `placement`                             | `level`                                                           |
 
 The list of breaking changes is made with `oasdiff breaking` on the two OpenAPI files. It is in the body of the PR that merges `switch-day/v2-api`. The renames in the sections above are the readable form of it.

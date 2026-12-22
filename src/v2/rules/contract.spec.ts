@@ -401,6 +401,37 @@ describe('client promise 1: hotlines mark the safety question, always first', ()
   });
 });
 
+describe('level of the questions the engine asks', () => {
+  it('nothing blocks the results next to a danger question', () => {
+    const inDanger = engineAnswers.filter((questions) => questions[0].hotlines);
+    const beside = inDanger.flatMap((questions) => questions.slice(1));
+    expect(beside.map((x) => x.kind)).toContain('narrow');
+    for (const x of beside) expect(x.level).toBe(3);
+  });
+
+  it('at most one narrow question asks to go before the results', () => {
+    const first = engineAnswers.map(
+      (questions) =>
+        questions.filter((x) => x.kind === 'narrow' && x.level === 2).length,
+    );
+    expect(Math.max(...first)).toBe(1);
+  });
+
+  it('a strong danger sign is level 1, a weaker one level 2', () => {
+    const levelAt = (score: number) =>
+      answerQuestions({}, sig({}, emergencySignal(score)))[0];
+    expect(levelAt(0.9)).toMatchObject({ kind: 'emergency', level: 1 });
+    expect(levelAt(0.3)).toMatchObject({ kind: 'emergency', level: 2 });
+  });
+
+  it('no question carries type or placement', () => {
+    for (const x of engineAnswers.flat()) {
+      expect(x).not.toHaveProperty('type');
+      expect(x).not.toHaveProperty('placement');
+    }
+  });
+});
+
 describe('client promise 2: stem, labels and parameter=value show any question', () => {
   const accepted: string[] = openapi.paths['/v2/search'].get.parameters.map(
     (x: { name: string }) => x.name,
