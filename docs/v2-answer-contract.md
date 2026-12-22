@@ -87,15 +87,37 @@ The answer has no limit on the number of questions. At most 1 `narrow` question 
 
 Score order: the classifier score plus a count bonus (`0.3 x log(1 + count) / log(1 + highest count of the question)`), high to low; ties keep build order. A `narrow` question with `about: null` and the `weak_match` notice says that the text found nothing. While a danger signal is on, crisis areas come first and no option is `secondary`. Questions: the emergency question first, then questions that change the results, then the broaden questions, then by priority.
 
+### One question at a time
+
+With `clarify=step`, `questions` has at most one question. The API picks the first that exists:
+
+1. the safety question (it has `hotlines`);
+2. the `narrow` question of `level` 2;
+3. the urgency question.
+
+Broaden questions are never sent. A `narrow` question of `level` 3 is never sent either.
+
+`level` and `kind` still tell where the results go. For a `narrow` question of level 2, wait for the answer before you show them. For a question of level 1, show the safety question over everything. For any other question, show the results under it. No question means: show the results.
+
+After `urgency=U-0` (the person is in danger), the safety question has no options and comes on every call. It asks nothing: show its numbers and the results.
+
+The API keeps nothing between calls. When a person skips a question, send the skip, or the same question comes back:
+
+- urgency question: `urgency=U-X`;
+- safety question: `crisis=unanswered`;
+- need question: `unanswered=<codes>`, with the code of every option of the question. A wider need question can follow; skip it the same way.
+
+`clarification.notice` stays only with a need question. The results and all other fields are the same as with `auto`. `need_names` names only the codes that the answer holds.
+
 ## Request
 
-| Name                       | Meaning                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------ |
-| `lat`, `lng`               | The search point. Both or neither; `lat` within -90 to 90, `lng` within -180 to 180. |
-| `clarify`                  | `auto` (default) or `never` (only the emergency question).                           |
-| `not_needed`, `unanswered` | Need codes the person turned down or skipped.                                        |
-| `crisis`                   | `yes`, `no`, `unanswered`.                                                           |
-| `debug`                    | `true` adds the `debug` block.                                                       |
+| Name                       | Meaning                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `lat`, `lng`               | The search point. Both or neither; `lat` within -90 to 90, `lng` within -180 to 180.        |
+| `clarify`                  | `auto` (default), `step` (one question at a time) or `never` (only the emergency question). |
+| `not_needed`, `unanswered` | Need codes the person turned down or skipped.                                               |
+| `crisis`                   | `yes`, `no`, `unanswered`.                                                                  |
+| `debug`                    | `true` adds the `debug` block.                                                              |
 
 An unknown parameter is a `400` on every route. An error answer keeps `status`, `message`, `path`, `method`, `tenant` and adds `errors[]` of `{parameter, code, message}`.
 

@@ -347,7 +347,7 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiProperty({
     type: [V2AnswerQuestionDto],
     description:
-      'The questions to ask, in the order to show them; an empty list when there is none. A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. At most 1 `narrow` question per answer has level 2; the other levels have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
+      'The questions to ask, in the order to show them; an empty list when there is none. A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for each pick. When a question has `hotlines`, also show its numbers. At most 1 `narrow` question per answer has level 2; the other levels have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets. With `clarify=step` the list has at most one question.',
   })
   questions: V2AnswerQuestionDto[];
 

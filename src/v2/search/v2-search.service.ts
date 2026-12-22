@@ -1083,7 +1083,7 @@ export class V2SearchService {
       urgency: marks.urgency,
       crisis_declined: marks.crisis === 'no',
       crisis_skipped: marks.crisis === 'unanswered',
-      clarify: dto.clarify ?? 'auto',
+      clarify: dto.clarify === 'never' ? 'never' : 'auto',
       query: hasText ? modelText(text) : undefined,
       content_words: contentWords(text, lang),
     };

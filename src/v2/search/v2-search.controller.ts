@@ -46,6 +46,7 @@ import {
   V2SearchResponseDto,
 } from './dto/v2-search-response.dto';
 import { toSwitchDayAnswer } from './answer';
+import { withOnlyNextQuestion } from './answer/next-question';
 import { V2SearchAnswerDto } from './answer/answer.dto';
 import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
@@ -81,6 +82,12 @@ const NOT_FOUND =
  */
 /** ADR 0039 Question 11 (Lucas, 2026-11-18): a calm answer is cached 30 minutes, because the index and pins change fast. */
 export const V2_SEARCH_CDN_TTL = THIRTY_MINUTES;
+
+const splitAnswerOptions = ({ debug, ...query }: V2SearchQueryDto) => {
+  const step = query.clarify === 'step';
+  const search = step ? { ...query, clarify: 'auto' as const } : query;
+  return { debug, step, search: search as V2SearchQueryDto };
+};
 
 @ApiExcludeController()
 @ApiTags('Search v2')
@@ -143,16 +150,14 @@ export class V2SearchController {
   ): Promise<V2SearchAnswerDto> {
     setSearchIdHeader(req);
     const startedAt = Date.now();
-    const { debug, ...search } = query;
-    const response = await this.trackSearch(req, () =>
-      this.v2SearchService.search({
-        headers,
-        query: search as V2SearchQueryDto,
-      }),
+    const { debug, step, search } = splitAnswerOptions(query);
+    const full = await this.trackSearch(req, () =>
+      this.v2SearchService.search({ headers, query: search }),
     );
+    const response = step ? withOnlyNextQuestion(full) : full;
     this.searchEvents.recordV2(req, {
       acceptLanguage: headers['accept-language'],
-      query: search as V2SearchQueryDto,
+      query: search,
       response,
       startedAt,
     });
@@ -257,14 +262,11 @@ export class V2SearchController {
       ]);
     }
     setSearchIdHeader(req);
-    const { debug, ...search } = query;
-    const response = await this.trackSearch(req, () =>
-      this.v2SearchService.search({
-        headers,
-        query: search as V2SearchQueryDto,
-        body,
-      }),
+    const { debug, step, search } = splitAnswerOptions(query);
+    const full = await this.trackSearch(req, () =>
+      this.v2SearchService.search({ headers, query: search, body }),
     );
+    const response = step ? withOnlyNextQuestion(full) : full;
     return this.answerFor(response, search, debug, headers, req);
   }
 
