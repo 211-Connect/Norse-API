@@ -1,4 +1,4 @@
-import { writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import 'reflect-metadata';
 import { Controller, Module, Provider, Type } from '@nestjs/common';
@@ -113,6 +113,67 @@ function refineQueryParameters(document: OpenAPIObject): OpenAPIObject {
   return document;
 }
 
+const ANSWER_FIXTURE_DIR = join(
+  __dirname,
+  '../../v2/search/answer/__fixtures__',
+);
+
+const ANSWER_EXAMPLES: Record<string, { file: string; summary: string }> = {
+  default: {
+    file: 'switch-day-answer.default',
+    summary: 'A plain search: results, understood, location, questions',
+  },
+  typed_place: {
+    file: 'switch-day-answer.typed-place',
+    summary: 'A place typed in the query sets the area',
+  },
+  debug_and_partial: {
+    file: 'switch-day-answer.debug-partial',
+    summary: 'debug=true, and a partial_results notice',
+  },
+  all_notices: {
+    file: 'switch-day-answer.all-notices',
+    summary: 'Every notice code at once',
+  },
+};
+
+const NEEDS_EXAMPLE = {
+  needs: [
+    {
+      code: 'N-HOU',
+      name: 'Housing',
+      needs: [{ code: 'N-HOU-02', name: 'Keeping My Home' }],
+    },
+  ],
+};
+
+/**
+ * The answer examples are the saved answers the contract test feeds through
+ * the mapper (src/v2/search/answer/__fixtures__), so an example cannot drift
+ * from the code. Every answer is a JSON object at the root.
+ */
+function addExamples(document: OpenAPIObject): OpenAPIObject {
+  const examples = Object.fromEntries(
+    Object.entries(ANSWER_EXAMPLES).map(([name, { file, summary }]) => [
+      name,
+      {
+        summary,
+        value: JSON.parse(
+          readFileSync(join(ANSWER_FIXTURE_DIR, `${file}.json`), 'utf8'),
+        ),
+      },
+    ]),
+  );
+  const ok = (path: string, method: string) =>
+    (document.paths[path] as any)[method].responses['200'].content[
+      'application/json'
+    ];
+  ok('/v2/search', 'get').examples = examples;
+  ok('/v2/search', 'post').examples = examples;
+  ok('/v2/needs', 'get').example = NEEDS_EXAMPLE;
+  return document;
+}
+
 /** Generate a standalone v2 search contract without external services or HTTP exposure. */
 export async function createV2SearchOpenApi(): Promise<OpenAPIObject> {
   const app = await NestFactory.create(V2SearchDocumentationModule, {
@@ -125,7 +186,9 @@ export async function createV2SearchOpenApi(): Promise<OpenAPIObject> {
       .setDescription(V2_DESCRIPTION)
       .setVersion('2.0.0-draft')
       .build();
-    return refineQueryParameters(SwaggerModule.createDocument(app, config));
+    return addExamples(
+      refineQueryParameters(SwaggerModule.createDocument(app, config)),
+    );
   } finally {
     await app.close();
   }

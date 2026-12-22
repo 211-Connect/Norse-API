@@ -492,6 +492,394 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/V2SearchAnswerDto"
+                },
+                "examples": {
+                  "default": {
+                    "summary": "A plain search: results, understood, location, questions",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "",
+                        "source": "none",
+                        "lat": null,
+                        "lng": null,
+                        "areas": []
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home"
+                      }
+                    }
+                  },
+                  "typed_place": {
+                    "summary": "A place typed in the query sets the area",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": "food in Seattle",
+                        "needs": [
+                          {
+                            "code": "N-FOO-01",
+                            "source": "inferred",
+                            "state": "use"
+                          }
+                        ],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "Seattle",
+                        "source": "typed_in_query",
+                        "lat": 47.6,
+                        "lng": -122.33,
+                        "areas": [
+                          {
+                            "type": "place",
+                            "id": "place:5363000"
+                          }
+                        ]
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home",
+                        "N-FOO-01": "N-FOO-01"
+                      }
+                    }
+                  },
+                  "debug_and_partial": {
+                    "summary": "debug=true, and a partial_results notice",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "",
+                        "source": "none",
+                        "lat": null,
+                        "lng": null,
+                        "areas": []
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "notices": [
+                        {
+                          "code": "partial_results",
+                          "text": "Some results could not be read in time. The list or its counts may be incomplete. Try again."
+                        }
+                      ],
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home"
+                      },
+                      "debug": {
+                        "took": 12,
+                        "timed_out": false,
+                        "_shards": {
+                          "total": 1,
+                          "successful": 1,
+                          "skipped": 0,
+                          "failed": 0
+                        },
+                        "max_score": null,
+                        "relevance_cutoff": {
+                          "kept": 40
+                        },
+                        "hits": [
+                          {
+                            "id": "id-1",
+                            "index": "hybrid_search_resources_en_v1",
+                            "score": null,
+                            "sort": [
+                              1,
+                              "id-1"
+                            ]
+                          },
+                          {
+                            "id": "id-2",
+                            "index": "hybrid_search_resources_en_v1",
+                            "score": null,
+                            "sort": [
+                              1,
+                              "id-2"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "all_notices": {
+                    "summary": "Every notice code at once",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "",
+                        "source": "none",
+                        "lat": null,
+                        "lng": null,
+                        "areas": []
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "notices": [
+                        {
+                          "code": "partial_results",
+                          "text": "Some results could not be read in time. The list or its counts may be incomplete. Try again."
+                        },
+                        {
+                          "code": "weak_match",
+                          "text": "The text found no good match. Without `needs` there are no results; with `needs` the results are ranked without the text."
+                        },
+                        {
+                          "code": "no_nearby_results",
+                          "text": "No service in the results is within 25 miles of the search point."
+                        },
+                        {
+                          "code": "need_tabs_failed",
+                          "text": "One or more need tabs could not be read and are left out. A missing tab does not mean it is empty."
+                        },
+                        {
+                          "code": "town_lookup_failed",
+                          "text": "The typed place could not be looked up. The search ran without it."
+                        }
+                      ],
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -995,6 +1383,394 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/V2SearchAnswerDto"
+                },
+                "examples": {
+                  "default": {
+                    "summary": "A plain search: results, understood, location, questions",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "",
+                        "source": "none",
+                        "lat": null,
+                        "lng": null,
+                        "areas": []
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home"
+                      }
+                    }
+                  },
+                  "typed_place": {
+                    "summary": "A place typed in the query sets the area",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": "food in Seattle",
+                        "needs": [
+                          {
+                            "code": "N-FOO-01",
+                            "source": "inferred",
+                            "state": "use"
+                          }
+                        ],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "Seattle",
+                        "source": "typed_in_query",
+                        "lat": 47.6,
+                        "lng": -122.33,
+                        "areas": [
+                          {
+                            "type": "place",
+                            "id": "place:5363000"
+                          }
+                        ]
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home",
+                        "N-FOO-01": "N-FOO-01"
+                      }
+                    }
+                  },
+                  "debug_and_partial": {
+                    "summary": "debug=true, and a partial_results notice",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "",
+                        "source": "none",
+                        "lat": null,
+                        "lng": null,
+                        "areas": []
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "notices": [
+                        {
+                          "code": "partial_results",
+                          "text": "Some results could not be read in time. The list or its counts may be incomplete. Try again."
+                        }
+                      ],
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home"
+                      },
+                      "debug": {
+                        "took": 12,
+                        "timed_out": false,
+                        "_shards": {
+                          "total": 1,
+                          "successful": 1,
+                          "skipped": 0,
+                          "failed": 0
+                        },
+                        "max_score": null,
+                        "relevance_cutoff": {
+                          "kept": 40
+                        },
+                        "hits": [
+                          {
+                            "id": "id-1",
+                            "index": "hybrid_search_resources_en_v1",
+                            "score": null,
+                            "sort": [
+                              1,
+                              "id-1"
+                            ]
+                          },
+                          {
+                            "id": "id-2",
+                            "index": "hybrid_search_resources_en_v1",
+                            "score": null,
+                            "sort": [
+                              1,
+                              "id-2"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "all_notices": {
+                    "summary": "Every notice code at once",
+                    "value": {
+                      "facets": [],
+                      "grouped_by": "location",
+                      "model_version": "m",
+                      "rules_version": "r1",
+                      "total_items": 40,
+                      "results": [
+                        {
+                          "id": "id-1",
+                          "service_name": "Service 1",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "group_size": 2
+                        },
+                        {
+                          "id": "id-2",
+                          "service_name": "Service 2",
+                          "organization_name": "Org",
+                          "phone": "555-0100",
+                          "url": "",
+                          "email": "",
+                          "schedule": "",
+                          "description": "",
+                          "eligibility": "",
+                          "application_process": "Call",
+                          "address": "1 Main St, Spokane, WA 99201",
+                          "lat": 47.65,
+                          "lng": -117.4,
+                          "distance_miles": 1.5,
+                          "matched_needs": [
+                            "N-HOU-02"
+                          ],
+                          "group_key": "g1",
+                          "folded": true,
+                          "group_size": 2,
+                          "crisis_pin": true
+                        }
+                      ],
+                      "understood": {
+                        "query": null,
+                        "needs": [],
+                        "urgency": {
+                          "value": "U-3",
+                          "source": "default",
+                          "state": "ask"
+                        }
+                      },
+                      "location": {
+                        "name": "",
+                        "source": "none",
+                        "lat": null,
+                        "lng": null,
+                        "areas": []
+                      },
+                      "clarification": {
+                        "questions": []
+                      },
+                      "notices": [
+                        {
+                          "code": "partial_results",
+                          "text": "Some results could not be read in time. The list or its counts may be incomplete. Try again."
+                        },
+                        {
+                          "code": "weak_match",
+                          "text": "The text found no good match. Without `needs` there are no results; with `needs` the results are ranked without the text."
+                        },
+                        {
+                          "code": "no_nearby_results",
+                          "text": "No service in the results is within 25 miles of the search point."
+                        },
+                        {
+                          "code": "need_tabs_failed",
+                          "text": "One or more need tabs could not be read and are left out. A missing tab does not mean it is empty."
+                        },
+                        {
+                          "code": "town_lookup_failed",
+                          "text": "The typed place could not be looked up. The search ran without it."
+                        }
+                      ],
+                      "need_names": {
+                        "N-HOU-02": "Keeping My Home"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1514,6 +2290,20 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/V2NeedCatalogDto"
+                },
+                "example": {
+                  "needs": [
+                    {
+                      "code": "N-HOU",
+                      "name": "Housing",
+                      "needs": [
+                        {
+                          "code": "N-HOU-02",
+                          "name": "Keeping My Home"
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             }
