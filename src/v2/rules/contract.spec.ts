@@ -421,6 +421,12 @@ describe('client promise 2: stem, labels and parameter=value show any question',
     expect(described('V2AnswerClarificationDto', 'questions')).toContain(
       promise,
     );
+    expect(page).toContain('never skips a question with `hotlines`');
+    for (const property of ['kind', 'type']) {
+      expect(described('V2QuestionDto', property)).toContain(
+        'never skips a question with `hotlines`',
+      );
+    }
   });
 });
 

@@ -63,8 +63,8 @@ The answer has no limit on the number of questions. At most 1 need question has 
 ### Promises to a client
 
 1. **A question with `hotlines` is a safety question, and it is always `questions[0]`.** A client tests whether `questions[0].hotlines` is present, not for the word `emergency`. A new safety question follows the same rule.
-2. **A client can show any question without knowing its `kind`:** show `stem`, show the option labels, and send `parameter=value` for a pick.
-3. **`kind` and `type` can get new values.** A client that does not know one uses promise 2, or shows the results. It never stops.
+2. **A client can show any question without knowing its `kind`:** show `stem`, show the option labels, and send `parameter=value` for each pick. When the question has `hotlines`, also show its numbers; such a question can have no options.
+3. **`kind` and `type` can get new values.** A client that does not know one uses promise 2, or shows the results. It never stops, and it never skips a question with `hotlines`.
 
 | `kind`                           | `about`                                                                 | Options                                                                                     | Order of the options                                                                                                                              |
 | -------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
