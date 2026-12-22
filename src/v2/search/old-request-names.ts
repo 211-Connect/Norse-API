@@ -12,14 +12,8 @@ export interface OldRequestName {
   until: string | null;
 }
 
-const isNumberPair = (value: unknown): value is [number, number] =>
-  Array.isArray(value) &&
-  value.length === 2 &&
-  value.every((part) => typeof part === 'number');
-
-/** `coords=lng,lat`, or a stored `[lng, lat]`, into the two new inputs; `undefined` when it is not two non-blank parts. */
+/** `coords=lng,lat` into the two new inputs; `undefined` when it is not two non-blank parts. */
 function splitCoords(value: unknown): Record<string, string> | undefined {
-  if (isNumberPair(value)) return splitCoords(value.join(','));
   if (typeof value !== 'string') return undefined;
   const parts = value.split(',').map((part) => part.trim());
   if (parts.length !== 2 || parts.some((part) => part === '')) return undefined;
@@ -59,8 +53,7 @@ export const isEmptyValue = (value: unknown): boolean =>
   typeof value === 'string' && value.trim() === '';
 
 const isSent = (query: Query, row: OldRequestName): boolean =>
-  query[row.old] !== undefined &&
-  query[row.old] !== null &&
+  row.old in query &&
   !isEmptyValue(query[row.old]) &&
   (row.oldValue === undefined || query[row.old] === row.oldValue);
 

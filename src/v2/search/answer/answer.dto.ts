@@ -264,7 +264,7 @@ export class V2AnswerLocationDto {
   @ApiProperty({
     type: [V2PlaceDto],
     description:
-      'The `region` ids the request sent, in order, else its `coords`. When nothing in either list is used, there is no place limit.',
+      'The `region` ids the request sent, in order, else its `coords`. When nothing in either list is used, there is no place limit, except the `geometry` of a POST body.',
   })
   selected: V2PlaceDto[];
 }

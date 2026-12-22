@@ -34,10 +34,23 @@ describe('TenantSearchService on a v2 tenant', () => {
     });
   });
 
-  it.each([null, undefined, ''])('coords %p is no point', async (coords) => {
-    const query = await build().queryFor({ query: 'food', coords });
-    expect(query.coords).toBeUndefined();
+  it("keeps the source's own lat and lng over default coords", async () => {
+    const query = await build().queryFor({
+      query: 'food',
+      lat: '47.6',
+      lng: '-122.3',
+      coords: [-122.44, 47.25],
+    });
+    expect(query.coords).toEqual([-122.3, 47.6]);
   });
+
+  it.each([null, undefined, '', '-122.4,47.2,0', ['-122.4', '47.2']])(
+    'coords %p is no point',
+    async (coords) => {
+      const query = await build().queryFor({ query: 'food', coords });
+      expect(query.coords).toBeUndefined();
+    },
+  );
 
   it('reads the other old names of saved params', async () => {
     const query = await build().queryFor({

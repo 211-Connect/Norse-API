@@ -23,6 +23,16 @@ interface TenantSearchRequest {
   invalidMessage?: string;
 }
 
+/** Stored `coords` as `lat` and `lng`, read as v1 reads them. The params' own `lat` and `lng` win. */
+const withLatLng = ({
+  coords,
+  ...params
+}: Record<string, unknown>): Record<string, unknown> => {
+  if (params.lat !== undefined || params.lng !== undefined) return params;
+  const point = plainToInstance(SearchResourcesQueryDto, { coords }).coords;
+  return point ? { ...params, lng: point[0], lat: point[1] } : params;
+};
+
 /**
  * The search a printed list runs in process (printable directories and
  * guides): v2 for a v2 tenant (`enableV2Api` and `V2_SEARCH_ENABLED=true`),
@@ -57,7 +67,7 @@ export class TenantSearchService {
     const query = withCoords(
       this.parseOrThrow(
         V2SearchQueryDto,
-        translateOldNames(this.toV2Params(params)),
+        translateOldNames(this.toV2Params(withLatLng(params))),
         invalidMessage,
       ),
     );
