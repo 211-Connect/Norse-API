@@ -540,7 +540,7 @@ export class V2QuestionDto {
   @ApiProperty({
     enum: QUESTION_KINDS,
     description:
-      'What the question asks. With `about` it names the question, so a client never reads an id: `emergency`; `urgency_ask` or `urgency_confirm`; `start` (which need area, nothing known yet); `spread` (which need area, for a word with several meanings); `no_match` (which need area, after no good result); `area` (which kind of help inside the area in `about`); `broaden` (more kinds inside the area in `about`, or every need area when `about` is empty). The same kind and about give the same question in every search.',
+      'What the question asks. With `about` it names the question, so a client never reads an id: `emergency`; `urgency_ask` or `urgency_confirm`; `start` (which need area, nothing known yet); `spread` (which need area, for a word with several meanings); `no_match` (which need area, after no good result); `area` (which kind of help inside the area in `about`); `broaden` (more kinds inside the area in `about`, or every need area when `about` is empty). The same kind and about give the same question in every search. `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results.',
   })
   kind: QuestionKind;
   @ApiProperty({
@@ -551,7 +551,8 @@ export class V2QuestionDto {
   about: string;
   @ApiProperty({
     enum: CONTRACT_TYPES,
-    description: 'What it asks about: `emergency`, `urgency` or `need`.',
+    description:
+      'What it asks about: `emergency`, `urgency` or `need`. `type` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results.',
   })
   type: string;
   @ApiProperty({
@@ -577,7 +578,7 @@ export class V2QuestionDto {
   @ApiPropertyOptional({
     type: [V2HotlineDto],
     description:
-      'Emergency question only: the numbers to show, in display order (tenant numbers, else 988 and 911). A safe urgency answer (U-1 to U-4) removes the question and its numbers. One tap calls a number.',
+      'Emergency question only: the numbers to show, in display order (tenant numbers, else 988 and 911). A safe urgency answer (U-1 to U-4) removes the question and its numbers. One tap calls a number. A question with `hotlines` is a safety question and is always `questions[0]`: test for `hotlines`, not for the word `emergency`.',
   })
   hotlines?: V2HotlineDto[];
 }
@@ -595,7 +596,7 @@ export class V2ClarificationDto {
   @ApiProperty({
     type: [V2QuestionDto],
     description:
-      'Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
+      'A client can show any question without knowing its `kind`: show `stem` and the option labels, and send `parameter=value` for a pick. Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
   })
   questions: V2QuestionDto[];
 
