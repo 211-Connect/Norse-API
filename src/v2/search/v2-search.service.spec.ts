@@ -1539,6 +1539,7 @@ describe('V2SearchService with AI classification off', () => {
     });
     const res = await service.search({ headers, query: dto({ query: 'x' }) });
     expect(res.intent.needs.some((n) => n.source === 'inferred')).toBe(true);
+    expect(res).not.toHaveProperty('optional_questions_off');
   });
   it('off: classify runs once, no need guess, no boost, no question', async () => {
     const { service, classify, searchHybrid } = build({
@@ -1557,6 +1558,7 @@ describe('V2SearchService with AI classification off', () => {
       state: 'drop',
     });
     expect(res.clarification.questions).toEqual([]);
+    expect(res).toHaveProperty('optional_questions_off', true);
     const arg = searchHybrid.mock.calls[0][0];
     expect(arg.needScores).toEqual([]);
     expect(arg).not.toHaveProperty('countCodes');

@@ -2,35 +2,67 @@ import {
   isMarkedNotStorable,
   markNotStorable,
 } from '../../../common/interceptors/cdn-cache-control.interceptor';
+import { toContractClarification } from '../../rules/contract';
+import { localizeClarification } from '../../rules/localize';
+import { urgencyQuestion } from '../../rules/questions';
+import { V2SearchQueryDto } from '../dto/v2-search-query.dto';
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { marksOf } from '../needs-marks';
+import type { InternalAnswer } from './index';
 
 type Question = V2SearchResponseDto['clarification']['questions'][number];
+export type StepRequest = Pick<V2SearchQueryDto, 'urgency' | 'crisis'>;
 
 const isSafetyQuestion = (q: Question): boolean => Boolean(q.hotlines?.length);
-const isNeedBeforeResults = (q: Question): boolean =>
-  q.type === 'need' && q.placement === 'before_results';
 const isUrgencyQuestion = (q: Question): boolean => q.type === 'urgency';
+const asksWhatIsNeeded = (q: Question): boolean =>
+  q.type === 'need' && q.kind !== 'broaden';
+const asksArea = (q: Question): boolean => asksWhatIsNeeded(q) && !q.about;
+const asksKindOfHelp = (q: Question): boolean =>
+  asksWhatIsNeeded(q) && Boolean(q.about);
 
-const IN_ORDER_OF_IMPORTANCE = [
-  isSafetyQuestion,
-  isNeedBeforeResults,
-  isUrgencyQuestion,
-];
-
-export function nextQuestionOf(questions: Question[]): Question | undefined {
-  for (const matches of IN_ORDER_OF_IMPORTANCE) {
-    const found = questions.find(matches);
-    if (found) return found;
-  }
-  return undefined;
+function urgencyQuestionFor(
+  { intent, clarification }: InternalAnswer,
+  locale: string,
+): Question {
+  const { value, state } = intent.urgency;
+  const asked =
+    state === 'use'
+      ? urgencyQuestion(value, 'confirm')
+      : urgencyQuestion(undefined, 'ask');
+  const { rules_version } = clarification;
+  const { questions } = toContractClarification(
+    localizeClarification({ rules_version, questions: [asked] }, locale),
+  );
+  return questions[0] as Question;
 }
 
+function nextQuestionOf(
+  answer: InternalAnswer,
+  request: StepRequest,
+  locale: string,
+): Question | undefined {
+  const { questions } = answer.clarification;
+  const { urgency, crisis } = marksOf(request);
+  const safety = questions.find(isSafetyQuestion);
+  if (safety && urgency !== 'U-X') return safety;
+  if (!urgency && !crisis && !answer.optional_questions_off) {
+    return (
+      questions.find(isUrgencyQuestion) ?? urgencyQuestionFor(answer, locale)
+    );
+  }
+  return questions.find(asksArea) ?? questions.find(asksKindOfHelp);
+}
+
+/** The answer of `clarify=step`: urgency (or danger) first, then the area, then the kind of help. */
 export function withOnlyNextQuestion(
-  answer: V2SearchResponseDto,
-): V2SearchResponseDto {
+  answer: InternalAnswer,
+  request: StepRequest,
+  locale: string,
+): InternalAnswer {
   const { notice, ...clarification } = answer.clarification;
-  const next = nextQuestionOf(clarification.questions);
-  const out: V2SearchResponseDto = {
+  const next = nextQuestionOf(answer, request, locale);
+  const out: InternalAnswer = {
     ...answer,
     clarification: {
       ...clarification,

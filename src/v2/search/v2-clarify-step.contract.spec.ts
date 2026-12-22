@@ -164,13 +164,17 @@ describe('clarify=step', () => {
 
   describe.each(['GET', 'POST'] as const)('%s /search', (method) => {
     it.each([
-      ['the safety question', EVERY, ['emergency']],
-      ['the need question', [urgency, need, broaden], ['start']],
-      ['the urgency question', [broaden, urgency], ['urgency_ask']],
-      ['no question', [broaden], []],
-    ])('step gives %s', async (_name, questions, kinds) => {
+      ['the safety question', EVERY, '', ['emergency']],
+      ['the urgency question', [need, urgency], '', ['urgency_ask']],
+      ['urgency when auto has none', [need], '', ['urgency_ask']],
+      ['need after urgency', [need, broaden], '&urgency=U-1', ['start']],
+      ['need after U-X', EVERY, '&urgency=U-X', ['start']],
+      ['need after a crisis answer', [urgency, need], '&crisis=no', ['start']],
+      ['the hotlines after crisis=yes', EVERY, '&crisis=yes', ['emergency']],
+      ['no question', [broaden], '&urgency=U-1', []],
+    ])('step gives %s', async (_name, questions, sent, kinds) => {
       search.mockResolvedValue(storedAnswer(questions));
-      const { status, body } = await call(method, '', '&clarify=step');
+      const { status, body } = await call(method, '', `&clarify=step${sent}`);
       expect(status).toBe(200);
       expect(kindsOf(body)).toEqual(kinds);
       expect(body.clarification.phone_line).toBeDefined();
@@ -227,9 +231,19 @@ describe('clarify=step', () => {
     },
   );
 
+  it('optional questions off: step adds none, and no answer shows the mark', async () => {
+    const stored = { ...storedAnswer([]), optional_questions_off: true };
+    search.mockResolvedValue(stored);
+    const step = await call('GET', '', '&clarify=step');
+    const auto = await call('GET', '', '&clarify=auto');
+    expect(kindsOf(step.body)).toEqual([]);
+    expect(step.body).not.toHaveProperty('optional_questions_off');
+    expect(auto.body).not.toHaveProperty('optional_questions_off');
+  });
+
   it('need_names names only the codes the step answer holds', async () => {
     search.mockResolvedValue(storedAnswer([urgency, need, broaden]));
-    const { body } = await call('GET', '', '&clarify=step');
+    const { body } = await call('GET', '', '&clarify=step&urgency=U-1');
     expect(Object.keys(body.need_names).sort()).toEqual(['N-FOD', 'N-FOD-02']);
   });
 

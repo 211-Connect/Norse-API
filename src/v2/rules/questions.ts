@@ -255,7 +255,7 @@ const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
  * used, so it asks "Does this look right?". Each option sends its own code.
  * It never blocks the results (Lucas 2026-12-14).
  */
-function urgencyQuestion(
+export function urgencyQuestion(
   level: string | undefined,
   mode: 'ask' | 'confirm',
 ): Question {

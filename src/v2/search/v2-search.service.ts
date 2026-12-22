@@ -1679,6 +1679,9 @@ export class V2SearchService {
       ...(tabRun?.failed && { need_tabs_failed: true as const }),
       weak_match: weak,
       ...(partial && { partial: true as const }),
+      ...(aiClassification === 'off' && {
+        optional_questions_off: true as const,
+      }),
       ...(crisisMore &&
         !(weak && callerNeeds.length === 0) &&
         (dto.page ?? 1) === 1 && {

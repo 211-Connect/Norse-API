@@ -292,7 +292,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     enum: V2_CLARIFY_VALUES,
     default: 'auto',
     description:
-      '`auto` returns every clarification question. `step` returns at most one, the next to ask: the safety question (it has `hotlines`), else the need question with placement `before_results`, else the urgency question; no question means show the results. `never` keeps only the emergency question.',
+      '`auto` returns every clarification question. `step` returns at most one, the next to ask: how soon (the safety question with `hotlines` takes its place on a danger sign), then which area, then which kind of help; no question means show the results. An `urgency` (also `U-X`) or a `crisis` answer ends the first step. `never` keeps only the emergency question.',
   })
   @IsOptional()
   @IsIn(V2_CLARIFY_VALUES)

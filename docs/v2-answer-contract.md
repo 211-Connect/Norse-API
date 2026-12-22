@@ -80,22 +80,22 @@ Score order: the classifier score plus a count bonus (`0.3 x log(1 + count) / lo
 
 ### One question at a time
 
-With `clarify=step`, `clarification.questions` has at most one question. The API picks the first that exists:
+With `clarify=step`, `clarification.questions` has at most one question. The order is the same in every search:
 
-1. the safety question (it has `hotlines`);
-2. the need question with `placement: before_results`;
-3. the urgency question.
+1. How soon: the urgency question. With a danger sign, the safety question (it has `hotlines`) takes its place.
+2. Which area (Tier 1), when the area is not known.
+3. Which kind of help in the area (Tier 2), when the kind is not known.
+4. No question: show the results.
 
-Broaden questions are never sent. Need questions with `placement: with_results` are never sent either.
+Step 1 comes in every search, also when `auto` has no urgency question. It ends when the request has an `urgency` or a `crisis` answer. Two cases have no step 1 to 3, only the safety question: a language other than `en` and `es`, and a tenant with AI classification off.
 
-`placement` still tells where the results go. With `with_results`, show the results under the question. With `before_results`, wait for the answer before you show them. With `popup`, show the safety question over everything. No question means: show the results.
+Broaden questions are never sent. The results are in every answer, and `placement` tells where they go. With `with_results`, show the results under the question. With `before_results`, wait for the answer before you show them. With `popup`, show the safety question over everything.
 
 After `urgency=U-0` (the person is in danger), the safety question has no options and comes on every call. It asks nothing: show its numbers and the results.
 
-The API keeps nothing between calls. When a person skips a question, send the skip, or the same question comes back:
+The API keeps nothing between calls: send every earlier answer again. When a person skips a question, send the skip, or the same question comes back:
 
-- urgency question: `urgency=U-X`;
-- safety question: `crisis=unanswered`;
+- urgency question or safety question: `urgency=U-X` (`crisis=unanswered` also skips the safety question). With a danger sign, the crisis results stay first;
 - need question: `unanswered=<codes>`, with the code of every option of the question. A wider need question can follow; skip it the same way.
 
 `clarification.notice` stays only with a need question. The results and all other fields are the same as with `auto`. `need_names` names only the codes that the answer holds.

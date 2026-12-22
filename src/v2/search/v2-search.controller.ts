@@ -154,7 +154,9 @@ export class V2SearchController {
     const full = await this.trackSearch(req, () =>
       this.v2SearchService.search({ headers, query: search }),
     );
-    const response = step ? withOnlyNextQuestion(full) : full;
+    const response = step
+      ? withOnlyNextQuestion(full, search, headers['accept-language'])
+      : full;
     this.searchEvents.recordV2(req, {
       acceptLanguage: headers['accept-language'],
       query: search,
@@ -266,7 +268,9 @@ export class V2SearchController {
     const full = await this.trackSearch(req, () =>
       this.v2SearchService.search({ headers, query: search, body }),
     );
-    const response = step ? withOnlyNextQuestion(full) : full;
+    const response = step
+      ? withOnlyNextQuestion(full, search, headers['accept-language'])
+      : full;
     return this.answerFor(response, search, debug, headers, req);
   }
 
