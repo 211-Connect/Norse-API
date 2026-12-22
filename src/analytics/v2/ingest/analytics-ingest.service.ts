@@ -102,23 +102,30 @@ export class AnalyticsIngestService {
   /**
    * Stores a cache-hit search with `place` resolved from the raw input by the
    * same SearchPlaceService.place() as the original search, so both rows get
-   * the same place (it never throws: a failed or slow lookup gives no
-   * place). The raw values are never queued. Never throws.
+   * the same place, and `userPlace` from the visitor's location by the same
+   * SearchPlaceService.userPlace() as a Norse-API search (neither throws: a
+   * failed or slow lookup gives null). The raw values are never queued. Never
+   * throws.
    */
   private async recordCacheHit({
     coordinates,
     region,
     distance,
+    userCoordinates,
     ...event
   }: SearchCacheHitInputDto): Promise<void> {
     try {
-      // `distance` left out is 0, as GET /search reads it.
-      const place = await this.places.place({
-        coords: coordinates,
-        region,
-        distance: distance ?? 0,
-      });
-      const stored = { ...event, place };
+      const userPoint = visitorPoint(userCoordinates);
+      const [place, userPlace] = await Promise.all([
+        // `distance` left out is 0, as GET /search reads it.
+        this.places.place({
+          coords: coordinates,
+          region,
+          distance: distance ?? 0,
+        }),
+        userPoint ? this.places.userPlace(userPoint) : null,
+      ]);
+      const stored = { ...event, userPlace, place };
       logAnalyticsEvent(this.logger, stored);
       this.queue.enqueue(stored);
     } catch (error) {
@@ -127,4 +134,18 @@ export class AnalyticsIngestService {
       );
     }
   }
+}
+
+/**
+ * The visitor's `[longitude, latitude]` rounded to 2 decimals (about 1 km), as
+ * Norse-API reads `x-user-coords`; null when left out or off the globe.
+ */
+function visitorPoint(
+  coordinates: number[] | null | undefined,
+): [number, number] | null {
+  if (!coordinates) return null;
+  const [lng, lat] = coordinates;
+  if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return null;
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return [round(lng), round(lat)];
 }

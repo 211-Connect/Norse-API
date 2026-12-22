@@ -15,13 +15,13 @@ constants in `src/search/internal/area/area-match.ts`.
 
 ## Request
 
-| Param          | Meaning                                                                                                                                                                                                                     |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `region`       | One or more Region ids, comma list, up to 20: `state:WA`, `county:53033` (5-digit FIPS), `place:5363000` (7-digit Census place GEOID), `zip:98101`. A resource matching **any** of them is returned. Unknown ids are a 400. |
-| `distance`     | Miles past the Region's outline, 0–100 (above 100 is a 400). 0 or absent: the area only. See [The radius](#the-radius).                                                                                                     |
-| `radius_match` | What the radius reaches: `located` (locations) or `serving` (service areas). Absent: the tenant default, else `located`.                                                                                                    |
-| `unlocated`    | Which resources with neither a location nor a service area are also returned: `none`, `virtual` (only virtual services) or `all`. Absent: the tenant default, else `virtual`.                                               |
-| `area_match`   | **Deprecated and ignored.** Accepted so old callers still validate. On v2 the answer carries an `old_parameter` notice.                                                                                                     |
+| Param          | Meaning                                                                                                                                                                                                                                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `region`       | One or more Region ids, comma list, up to 20: `state:WA`, `county:53033` (5-digit FIPS), `place:5363000` (7-digit Census place GEOID), `place:gnis:01522828` (8-digit GNIS feature id, a [rural community](internal-regions.md#gnis-communities)), `zip:98101`. A resource matching **any** of them is returned. Unknown ids are a 400. |
+| `distance`     | Miles past the Region's outline, 0–100 (above 100 is a 400). 0 or absent: the area only. See [The radius](#the-radius).                                                                                                                                                                                                                 |
+| `radius_match` | What the radius reaches: `located` (locations) or `serving` (service areas). Absent: the tenant default, else `located`.                                                                                                                                                                                                                |
+| `unlocated`    | Which resources with neither a location nor a service area are also returned: `none`, `virtual` (only virtual services) or `all`. Absent: the tenant default, else `virtual`.                                                                                                                                                           |
+| `area_match`   | **Deprecated and ignored.** Accepted so old callers still validate. On v2 the answer carries an `old_parameter` notice.                                                                                                                                                                                                                 |
 
 With `region` set, `geo_type` is ignored. `coords`, if also sent, only sets
 the origin for `sort=distance`; Norse sends the Region's centroid. Ranking is
@@ -315,13 +315,13 @@ is the global catalog: it does not say which Regions a tenant serves.
 lets a person pick a place sends `region=<region_id>` (with `distance` for
 miles past it) when it is set, and `coords` (with a radius) when it is null.
 
-| Mapbox `place_type`                                                     | Region        | How                                                                                                                                                                          |
-| ----------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `region` (a US state)                                                   | `state:XX`    | by the state code                                                                                                                                                            |
-| `postcode`                                                              | `zip:NNNNN`   | by the ZIP itself                                                                                                                                                            |
-| `district`                                                              | `county:FIPS` | the county in the same state whose shape contains the hit's point                                                                                                            |
-| `place`                                                                 | `place:GEOID` | the place in the same state whose shape contains the hit's point **and** whose name (or Census alias, e.g. `Aberdeen city`) equals the hit's name, ignoring case and accents |
-| anything else (`address`, `poi`, `neighborhood`, `locality`, `country`) | none          | a point                                                                                                                                                                      |
+| Mapbox `place_type`                                                     | Region                           | How                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `region` (a US state)                                                   | `state:XX`                       | by the state code                                                                                                                                                        |
+| `postcode`                                                              | `zip:NNNNN`                      | by the ZIP itself                                                                                                                                                        |
+| `district`                                                              | `county:FIPS`                    | the county in the same state whose shape contains the hit's point                                                                                                        |
+| `place`                                                                 | `place:GEOID` or `place:gnis:ID` | the place in the same state whose shape contains the hit's point **and** whose name (or an alias, e.g. `Aberdeen city`) equals the hit's name, ignoring case and accents |
+| anything else (`address`, `poi`, `neighborhood`, `locality`, `country`) | none                             | a point                                                                                                                                                                  |
 
 `region_id` is null — so the client falls back to `coords` + radius, today's
 behavior — when:
@@ -330,7 +330,7 @@ behavior — when:
   other states' cities follow when their places are loaded;
 - the ZIP has no Region: PO-box-only ZIPs (e.g. `21021`) are not in the
   Census ZCTA shapes;
-- the name does not match: Mapbox's name differs from the Census name (a
+- the name does not match: Mapbox's name differs from the Region's name and aliases (a
   translated name in a non-English locale, an unincorporated community whose
   point lies inside a differently named CDP).
 

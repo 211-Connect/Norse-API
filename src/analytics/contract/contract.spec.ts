@@ -257,6 +257,19 @@ describe('analytics event contract (class-validator)', () => {
       ).toBe(false);
     });
 
+    it('filters: at most FILTERS_MAX entries of at most FILTER_MAX_LENGTH', () => {
+      const entry = 'languages:Spanish';
+      expect(isValid(API, { ...v2(), filters: Array(51).fill(entry) })).toBe(
+        false,
+      );
+      expect(isValid(API, { ...v2(), filters: Array(50).fill(entry) })).toBe(
+        true,
+      );
+      expect(isValid(API, { ...v2(), filters: ['f'.repeat(201)] })).toBe(false);
+      expect(isValid(API, { ...v2(), filters: ['f'.repeat(200)] })).toBe(true);
+      expect(isValid(API, { ...v2(), filters: [] })).toBe(true);
+    });
+
     it('a query longer than the search request allows', () => {
       expect(isValid(API, { ...v2(), query: 'q'.repeat(501) })).toBe(false);
       expect(isValid(API, { ...v2(), query: 'q'.repeat(500) })).toBe(true);

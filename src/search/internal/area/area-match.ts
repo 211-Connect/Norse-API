@@ -117,8 +117,8 @@ export type ReachGeometry = { type: string; coordinates: unknown };
 export const REGION_PARAM_DESCRIPTION =
   'Search an area instead of a point: one or more Region ids (comma list, up ' +
   'to 20), e.g. `county:53077` or `county:53077,county:53033` — `state:XX`, ' +
-  '`county:<5-digit FIPS>`, `place:<7-digit Census GEOID>` or `zip:<5 ' +
-  'digits>`. A resource is returned when its service_area overlaps any of ' +
+  '`county:<5-digit FIPS>`, `place:<7-digit Census GEOID>`, ' +
+  '`place:gnis:<8-digit GNIS feature id>` or `zip:<5 digits>`. A resource is returned when its service_area overlaps any of ' +
   'them or its location is inside one; with `distance`, also when its ' +
   'location is within `distance` miles of one (see `radius_match`). Takes ' +
   'precedence over `coords`: `geo_type` is ignored, and `coords`, if sent, ' +

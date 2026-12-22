@@ -9,6 +9,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { PLACE_ID_PATTERN, PLACE_TYPE_DESCRIPTION } from '../region.constants';
 import { LatLngDto } from './region-response.dto';
 
 export class PlaceListQueryDto {
@@ -66,8 +67,10 @@ export class PlaceSlugParamDto {
 export class PlaceSummaryDto {
   @ApiProperty({
     example: 'place:5367000',
-    pattern: '^place:[0-9]{7}$',
-    description: 'Stable Region ID containing the seven-digit Census GEOID.',
+    pattern: PLACE_ID_PATTERN.source,
+    description:
+      'Stable Region ID: `place:<7-digit Census GEOID>` for a Census Place, ' +
+      '`place:gnis:<8-digit GNIS feature ID>` for a GNIS community.',
   })
   id: string;
   @ApiProperty({ example: 'Spokane' })
@@ -81,8 +84,7 @@ export class PlaceSummaryDto {
   slug: string;
   @ApiProperty({
     example: 'city',
-    description:
-      'Derived Census classification; known values include city, town, cdp and unknown.',
+    description: PLACE_TYPE_DESCRIPTION,
   })
   place_type: string;
 }
@@ -102,16 +104,20 @@ export class PlaceDetailDto extends PlaceSummaryDto {
   @ApiProperty({ enum: ['place'] })
   type: 'place';
   @ApiProperty({
+    required: false,
     example: '5367000',
     pattern: '^[0-9]{7}$',
-    description: 'Seven-digit Census GEOID, including leading zeros.',
+    description:
+      'Seven-digit Census GEOID, including leading zeros. Absent for GNIS communities.',
   })
-  fips: string;
+  fips?: string;
   @ApiProperty({
+    required: false,
     example: '25',
-    description: 'Raw Census Legal/Statistical Area Description code.',
+    description:
+      'Raw Census Legal/Statistical Area Description code. Absent for GNIS communities.',
   })
-  lsad: string;
+  lsad?: string;
   @ApiProperty({ type: LatLngDto })
   centroid: LatLngDto;
   @ApiProperty({

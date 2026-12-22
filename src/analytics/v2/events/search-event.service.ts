@@ -6,6 +6,10 @@ import { afterResponse } from '../../../common/http/after-response';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { logAnalyticsEvent } from './analytics-event-log';
 import { isNorseJob } from './norse-job';
+import {
+  FILTER_MAX_LENGTH,
+  FILTERS_MAX,
+} from '../../contract/analytics-event.constants';
 import type {
   SearchEventHit,
   SearchEventRequest,
@@ -14,6 +18,7 @@ import type {
   V1SearchEventResponse,
   V2SearchEventQuery,
   V2SearchEventResponse,
+  V1SearchFilters,
 } from './search-event.types';
 import { SearchPlaceService } from './search-place.service';
 import { marksOf } from '../../../v2/search/needs-marks';
@@ -126,6 +131,7 @@ export class SearchEventService {
         typeof query.query === 'string' && query.query.trim()
           ? query.query
           : null,
+      filters: facetFilters(query.filters),
       limitedLocale: null,
       request: null,
       needs: [],
@@ -196,6 +202,26 @@ function searchLocale(acceptLanguage: string | undefined): string {
   const [base, second] = first.toLowerCase().split(/[-_]/);
   if (!base) return 'en';
   return second?.length === 4 ? `${base}-${second}` : base;
+}
+
+/**
+ * The v1 result-panel filters (`filters[key]=value`, `key` a facet name such
+ * as `languages`: the search adds the `facets.` field prefix itself) as
+ * `key:value` (split on the first `:`), one entry per value, trimmed, sorted
+ * and without repeats, so the same filters always give the same list. An empty
+ * key or value is skipped; an entry is cut to FILTER_MAX_LENGTH and the list to
+ * FILTERS_MAX, so a long caller value never fails the event.
+ */
+export function facetFilters(filters: V1SearchFilters): string[] {
+  const entries = new Set<string>();
+  for (const [key, value] of Object.entries(filters)) {
+    const values = Array.isArray(value) ? value : [value];
+    for (const v of values) {
+      if (!key.trim() || !v.trim()) continue;
+      entries.add(`${key.trim()}:${v.trim()}`.slice(0, FILTER_MAX_LENGTH));
+    }
+  }
+  return [...entries].sort().slice(0, FILTERS_MAX);
 }
 
 /** serviceAtLocationId of the hits that carry one, in order. */
