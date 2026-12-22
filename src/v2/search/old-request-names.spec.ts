@@ -39,6 +39,22 @@ describe('translateOldNames', () => {
     expect(translateOldNames({ crisis: 'yes' })).toEqual({ crisis: 'yes' });
   });
 
+  it.each([
+    ['never', 'emergency_only'],
+    ['auto', 'all'],
+  ])('turns clarify=%s into questions=%s', (old, now) => {
+    expect(translateOldNames({ clarify: old })).toEqual({ questions: now });
+    expect(oldNamesSent({ clarify: old }).map((r) => r.old)).toEqual([
+      'clarify',
+    ]);
+  });
+
+  it('leaves an unknown clarify value for validation', () => {
+    expect(translateOldNames({ clarify: 'always' })).toEqual({
+      clarify: 'always',
+    });
+  });
+
   it('drops area_match', () => {
     expect(translateOldNames({ area_match: 'any', query: 'x' })).toEqual({
       query: 'x',

@@ -73,7 +73,7 @@ const hybridResponse = (total: number | { value: number } = 12) =>
   }) as unknown as SearchResponse;
 
 const dto = (over: Partial<V2SearchQueryDto> = {}): V2SearchQueryDto =>
-  Object.assign(new V2SearchQueryDto(), { clarify: 'auto' }, over);
+  Object.assign(new V2SearchQueryDto(), { questions: 'all' }, over);
 
 const okResult = (
   scores: Record<string, number>,
@@ -277,7 +277,7 @@ describe('V2SearchService', () => {
         headers,
         query: dto({
           query: 'food',
-          clarify: 'never',
+          questions: 'emergency_only',
           filters: { languages: 'Spanish' },
         }),
       });
@@ -335,7 +335,7 @@ describe('V2SearchService', () => {
       });
 
       it('clarify=never asks for no urgent count', async () => {
-        const { arg } = await run(20, { clarify: 'never' });
+        const { arg } = await run(20, { questions: 'emergency_only' });
         expect(arg).not.toHaveProperty('countUrgent');
       });
     });
@@ -843,7 +843,7 @@ describe('V2SearchService', () => {
         needs: ['N-HOU'],
         not_needed: ['N-FOD'],
         urgency: 'U-2',
-        clarify: 'never',
+        questions: 'emergency_only',
         page: 2,
         limit: 50,
       }),
@@ -861,7 +861,7 @@ describe('V2SearchService', () => {
       'unanswered',
       'crisis',
       'urgency',
-      'clarify',
+      'questions',
     ]) {
       expect(arg.query).not.toHaveProperty(key);
     }
@@ -1171,7 +1171,7 @@ describe('V2SearchService', () => {
       });
       await service.search({
         headers,
-        query: dto({ query: 'food', clarify: 'never' }),
+        query: dto({ query: 'food', questions: 'emergency_only' }),
       });
       expect(searchHybrid.mock.calls[0][0].countCodes).toBeUndefined();
     });
@@ -1386,7 +1386,11 @@ describe('V2SearchService', () => {
       const { service } = build({});
       const res = await service.search({
         headers,
-        query: dto({ query: 'help', urgency: 'U-0', clarify: 'never' }),
+        query: dto({
+          query: 'help',
+          urgency: 'U-0',
+          questions: 'emergency_only',
+        }),
       });
       expect(res.clarification.questions.map(questionKey)).toEqual([
         'emergency',
@@ -1424,7 +1428,7 @@ describe('V2SearchService', () => {
       });
       const res = await service.search({
         headers,
-        query: dto({ query: 'help', clarify: 'never' }),
+        query: dto({ query: 'help', questions: 'emergency_only' }),
       });
       expect(res.clarification.questions.map(questionKey)).toEqual([
         'emergency',
@@ -1894,7 +1898,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       const { service } = build({ classify: weakClassify(), search });
       const res = await service.search({
         headers,
-        query: dto({ query: text, clarify: 'never' }),
+        query: dto({ query: text, questions: 'emergency_only' }),
       });
       expect(res.weak_match).toBe(true);
       expect(search).toHaveBeenCalledTimes(1);
@@ -1967,7 +1971,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
     });
 
     it('no pick: weak text keeps the default plan', async () => {
-      const { call } = await run({ clarify: 'never' });
+      const { call } = await run({ questions: 'emergency_only' });
       expect(call.fusionPlanFor(quietJudges, false)).toEqual({
         textWeight: 1,
         cut: 'always',
@@ -2283,7 +2287,7 @@ describe('V2SearchService.pins', () => {
         unlocated: 'none',
         needs: ['N-HOU-02'],
         urgency: 'U-1',
-        clarify: 'never',
+        questions: 'emergency_only',
       }),
     });
 
@@ -2305,7 +2309,7 @@ describe('V2SearchService.pins', () => {
       'unanswered',
       'crisis',
       'urgency',
-      'clarify',
+      'questions',
       'classify',
     ]) {
       expect(sent.query).not.toHaveProperty(key);
@@ -2797,7 +2801,7 @@ describe('question contract v2 in the service', () => {
     });
     const res: any = await service.search({
       headers,
-      query: dto({ query: 'help me', clarify: 'never' }),
+      query: dto({ query: 'help me', questions: 'emergency_only' }),
     });
     expect(
       res.clarification.questions.map((q: any) => [
@@ -5137,13 +5141,13 @@ describe('V2SearchService weak match with no pick', () => {
     expect(res.clarification.phone_line?.number).toBe('211');
   });
 
-  it.each(['auto', 'never'])(
-    'soft band, clarify=%s: no results, the emergency hotlines and 211 stay',
-    async (clarify) => {
+  it.each(['all', 'emergency_only'])(
+    'soft band, questions=%s: no results, the emergency hotlines and 211 stay',
+    async (questions) => {
       const { result } = scenario({
         first: firstPage([named('x')]),
         emergency: 0.3,
-        over: { clarify } as never,
+        over: { questions } as never,
       });
       const res = await result;
       expect(res.search.hits.hits).toEqual([]);

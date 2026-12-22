@@ -908,7 +908,7 @@ export class V2SearchService {
       unanswered,
       crisis,
       urgency,
-      clarify,
+      questions,
       town,
       group_by,
       followers_per_service,
@@ -1069,7 +1069,7 @@ export class V2SearchService {
       urgency: marks.urgency,
       crisis_declined: marks.crisis === 'no',
       crisis_skipped: marks.crisis === 'unanswered',
-      clarify: dto.clarify ?? 'auto',
+      clarify: dto.questions === 'emergency_only' ? 'never' : 'auto',
       query: hasText ? modelText(text) : undefined,
       content_words: contentWords(text, lang),
     };
@@ -1205,7 +1205,7 @@ export class V2SearchService {
         unanswered,
         crisis,
         urgency,
-        clarify,
+        questions,
         town,
         group_by,
         followers_per_service,
@@ -1309,10 +1309,11 @@ export class V2SearchService {
     const urgencyBoost = urgencyBoostOf(decision, signals);
     const crisisPins = crisisPinsFor(decision, rulesRequest, CRISIS_POOL);
 
-    // clarify=never removes the counting cost (ADR 0039 decision 26).
-    const countCodes = dto.clarify === 'never' ? [] : decision.count_codes;
+    // questions=emergency_only removes the counting cost (ADR 0039 decision 26).
+    const countCodes =
+      dto.questions === 'emergency_only' ? [] : decision.count_codes;
     const countUrgent =
-      dto.clarify !== 'never' && rules.wantsUrgencyCount(decision);
+      dto.questions !== 'emergency_only' && rules.wantsUrgencyCount(decision);
 
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';

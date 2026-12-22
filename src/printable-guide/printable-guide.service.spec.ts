@@ -313,7 +313,7 @@ describe('PrintableGuideService.preview', () => {
         coords: [-122.44, 47.25],
         sort: 'distance',
         limit: 50,
-        clarify: 'never',
+        questions: 'emergency_only',
         group_by: 'location',
         town: 'off',
       };

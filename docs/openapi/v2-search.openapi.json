@@ -287,15 +287,15 @@
             }
           },
           {
-            "name": "clarify",
+            "name": "questions",
             "required": false,
             "in": "query",
-            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
+            "description": "`all` returns the clarification questions. `emergency_only` keeps only the emergency question. `clarify` is the old name: `auto` is `all`, `never` is `emergency_only`.",
             "schema": {
-              "default": "auto",
+              "default": "all",
               "enum": [
-                "auto",
-                "never"
+                "all",
+                "emergency_only"
               ],
               "type": "string"
             }
@@ -434,6 +434,14 @@
             "in": "query",
             "deprecated": true,
             "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
+          },
+          {
+            "name": "clarify",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
             "schema": {}
           },
           {
@@ -791,15 +799,15 @@
             }
           },
           {
-            "name": "clarify",
+            "name": "questions",
             "required": false,
             "in": "query",
-            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
+            "description": "`all` returns the clarification questions. `emergency_only` keeps only the emergency question. `clarify` is the old name: `auto` is `all`, `never` is `emergency_only`.",
             "schema": {
-              "default": "auto",
+              "default": "all",
               "enum": [
-                "auto",
-                "never"
+                "all",
+                "emergency_only"
               ],
               "type": "string"
             }
@@ -913,6 +921,14 @@
             "in": "query",
             "deprecated": true,
             "description": "Old name of `not_needed`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
+          },
+          {
+            "name": "clarify",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
             "schema": {}
           },
           {
@@ -1288,15 +1304,15 @@
             }
           },
           {
-            "name": "clarify",
+            "name": "questions",
             "required": false,
             "in": "query",
-            "description": "`auto` returns clarification questions. `never` keeps only the emergency question.",
+            "description": "`all` returns the clarification questions. `emergency_only` keeps only the emergency question. `clarify` is the old name: `auto` is `all`, `never` is `emergency_only`.",
             "schema": {
-              "default": "auto",
+              "default": "all",
               "enum": [
-                "auto",
-                "never"
+                "all",
+                "emergency_only"
               ],
               "type": "string"
             }
@@ -1413,6 +1429,14 @@
             "schema": {}
           },
           {
+            "name": "clarify",
+            "required": false,
+            "in": "query",
+            "deprecated": true,
+            "description": "Old name of `questions`. Still accepted: the answer carries an `old_parameter` notice.",
+            "schema": {}
+          },
+          {
             "name": "coords",
             "required": false,
             "in": "query",
@@ -1506,7 +1530,7 @@
   },
   "info": {
     "title": "Norse API: v2 search (draft)",
-    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.",
+    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `questions` (`all` or `emergency_only`) replaces `clarify`; `clarify=auto` and `clarify=never` still work and add an `old_parameter` notice.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.",
     "version": "2.0.0-draft",
     "contact": {}
   },
