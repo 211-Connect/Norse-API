@@ -1,7 +1,7 @@
 const LEAVING_LOSS = 0.1;
 const DROP_LOSS = 0.2;
 const LOSS_PER_TURN = 0.1;
-const KIND_COUNT = 20;
+export const KIND_COUNT = 20;
 const MIN_TURN_MILES = 2;
 const MAX_TURN_MILES = 50;
 const DOUBT_TURNS = 2;
