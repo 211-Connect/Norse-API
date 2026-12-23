@@ -680,6 +680,7 @@ describe('PrintableDirectoryService', () => {
       'en',
       { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
       scope,
+      'list',
     );
 
     expect(result.sections[0].resources.map((item) => item.id)).toEqual([
@@ -687,6 +688,12 @@ describe('PrintableDirectoryService', () => {
       'resource-2',
     ]);
     expect(result.sections[0].maxResources).toBe(2);
+    // Every source loads its resources in the asked view.
+    expect(
+      mockResourceService.findManyByIds.mock.calls.map(
+        ([, options]) => options.view,
+      ),
+    ).toEqual(['list', 'list']);
   });
 
   it.each([

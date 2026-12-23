@@ -44,6 +44,7 @@ import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import { TenantSearchService } from 'src/v2/search/tenant-search.service';
 import { FavoriteList } from 'src/common/schemas/favorite-list.schema';
 import { MAX_AREA_DISTANCE_MI } from 'src/search/internal/area/area-match';
+import { ResourceView } from 'src/resource/dto/resource-view.query.dto';
 import { ResourceService } from 'src/resource/resource.service';
 import { FavoriteListService } from 'src/favorite-list/favorite-list.service';
 import {
@@ -307,6 +308,7 @@ export class PrintableDirectoryService {
     tenantId: string,
     locale: string,
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     if (!isValidObjectId(directoryId)) {
       throw new NotFoundException('Printable directory not found');
@@ -325,6 +327,7 @@ export class PrintableDirectoryService {
       headers,
       tenantId,
       directory.ownerUserId,
+      view,
     );
   }
 
@@ -568,6 +571,7 @@ export class PrintableDirectoryService {
     locale: string,
     headers: HeadersDto,
     scope: RequestScope,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     const directory = await this.getReadableDirectoryOrThrow(
       directoryId,
@@ -580,6 +584,7 @@ export class PrintableDirectoryService {
       headers,
       scope.tenantId,
       scope.userId,
+      view,
     );
   }
 
@@ -588,6 +593,7 @@ export class PrintableDirectoryService {
     tenantId: string,
     locale: string,
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     const directory = await this.findDirectoryByTenantAndSlugOrThrow(
       tenantId,
@@ -602,6 +608,7 @@ export class PrintableDirectoryService {
       headers,
       tenantId,
       directory.ownerUserId,
+      view,
     );
   }
 
@@ -611,6 +618,7 @@ export class PrintableDirectoryService {
     headers: HeadersDto,
     tenantId: string,
     favoritesOwnerUserId: string,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     const previewLocale = locale || headers['accept-language'] || 'en';
     const previewHeaders: HeadersDto = {
@@ -631,6 +639,7 @@ export class PrintableDirectoryService {
           previewLocale,
           previewHeaders,
           favoritesOwnerUserId,
+          view,
         ),
       );
 
@@ -652,6 +661,7 @@ export class PrintableDirectoryService {
     locale: string,
     headers: HeadersDto,
     favoritesOwnerUserId: string,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewSectionDto> {
     const orderedSources = [...section.sources].sort(
       (left, right) => left.order - right.order,
@@ -666,6 +676,7 @@ export class PrintableDirectoryService {
         source,
         headers,
         favoritesOwnerUserId,
+        view,
       );
       for (const resource of resources) {
         if (!seenIds.has(resource.id)) {
@@ -701,9 +712,14 @@ export class PrintableDirectoryService {
     source: PrintableDirectorySectionSource,
     headers: HeadersDto,
     favoritesOwnerUserId: string,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewSectionResourceDto[]> {
     if (source.type === 'resource_ids') {
-      return this.resolveResourcesByIds(source.resourceIds ?? [], headers);
+      return this.resolveResourcesByIds(
+        source.resourceIds ?? [],
+        headers,
+        view,
+      );
     }
 
     if (source.type === 'favorites_list') {
@@ -728,7 +744,11 @@ export class PrintableDirectoryService {
         );
       }
 
-      return this.resolveResourcesByIds(favoriteList.favorites ?? [], headers);
+      return this.resolveResourcesByIds(
+        favoriteList.favorites ?? [],
+        headers,
+        view,
+      );
     }
 
     if (!source.query) {
@@ -746,7 +766,7 @@ export class PrintableDirectoryService {
       )
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
-    return this.resolveResourcesByIds(orderedIds, headers);
+    return this.resolveResourcesByIds(orderedIds, headers, view);
   }
 
   private async searchSource(
@@ -765,6 +785,7 @@ export class PrintableDirectoryService {
   private async resolveResourcesByIds(
     ids: string[],
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewSectionResourceDto[]> {
     if (ids.length === 0) {
       return [];
@@ -776,6 +797,7 @@ export class PrintableDirectoryService {
 
     const batchResponse = await this.resourceService.findManyByIds(ids, {
       headers,
+      view,
     });
 
     if (batchResponse.errors.length > 0) {

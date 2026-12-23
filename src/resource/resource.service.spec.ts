@@ -223,6 +223,39 @@ describe('ResourceService', () => {
   });
 
   describe('findManyByIds', () => {
+    it('leaves the service area in the database in the list view, on every lookup', async () => {
+      aggregateExec.mockResolvedValue([]);
+
+      await service.findManyByIds([salId], { headers, view: 'list' });
+
+      expect(mockAggregate).toHaveBeenCalledTimes(3);
+      for (let call = 1; call <= 3; call += 1) {
+        expect(mockAggregate).toHaveBeenNthCalledWith(call, [
+          { $match: expect.any(Object) },
+          { $unset: 'serviceArea' },
+          expect.any(Object),
+          EXCLUDE_WRITER_SYNC_STAGE,
+        ]);
+      }
+    });
+
+    it.each([undefined, 'full' as const])(
+      'reads the whole resource with view %s',
+      async (view) => {
+        aggregateExec.mockResolvedValueOnce([
+          buildResource({ _id: salId, serviceAtLocationId: salId }),
+        ]);
+
+        await service.findManyByIds([salId], { headers, view });
+
+        expect(mockAggregate).toHaveBeenCalledWith([
+          { $match: expect.any(Object) },
+          expect.any(Object),
+          EXCLUDE_WRITER_SYNC_STAGE,
+        ]);
+      },
+    );
+
     it('returns batch results keyed by requested SAL ids via primary path', async () => {
       aggregateExec.mockResolvedValueOnce([
         buildResource({ _id: salId, serviceAtLocationId: salId }),

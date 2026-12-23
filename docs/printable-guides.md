@@ -34,6 +34,8 @@ renders both with the same PDF components.
   and per section `id`, `heading`, `description`, `maxResources`,
   `resources[]` of `{ id, resource }` (the printable directory preview
   resource).
+  `?view=list` leaves out each resource's service area outline
+  (`docs/resource-list-view.md`).
 
 The bounds (20 sections × 10 sources) cap one request at 200 searches;
 Norse's templates are far smaller. Norse also puts the route behind Arcjet.
