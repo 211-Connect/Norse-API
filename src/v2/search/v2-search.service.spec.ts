@@ -5620,7 +5620,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     ]);
   });
 
-  it('counts a tab in services: a folded follower adds an id, not a count', async () => {
+  it('counts a tab in locations: a folded follower adds an id and a count', async () => {
     const folded = {
       ...page('x'),
       serviceTotal: 1,
@@ -5648,7 +5648,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     });
     expect(response.need_tabs?.[1]).toMatchObject({
       key: 'N-FOD',
-      count: 1,
+      count: 2,
       ids: ['lead', 'follower'],
     });
   });
@@ -5691,6 +5691,43 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     });
     expect(tabCalls(searchHybrid)).toHaveLength(0);
     expect(response.need_tabs?.map((t) => t.key)).toEqual(['all_results']);
+  });
+
+  it('the all_results tab counts locations, not services', async () => {
+    const { service } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue({ ...page('x', 9), serviceTotal: 3 }),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU-02'],
+        need_tab: 'all_results',
+      } as never),
+    });
+    expect(response.need_tabs?.[0]).toMatchObject({
+      key: 'all_results',
+      count: 9,
+    });
+  });
+
+  it('a need tab with an unreadable total counts null, never 0', async () => {
+    const unreadable = {
+      ...page('x', 4),
+      totalCounted: false as const,
+    };
+    const { service } = build({
+      classify: classify(),
+      search: jest.fn().mockResolvedValue(unreadable),
+    });
+    const response = await service.search({
+      headers,
+      query: dto({ query: 'food', needs: ['N-FOD'], tabs: 'need' } as never),
+    });
+    for (const tab of response.need_tabs ?? []) {
+      expect(tab.count).not.toBe(0);
+    }
   });
 
   it('need_tab with a key that names no tab returns no need_tabs', async () => {

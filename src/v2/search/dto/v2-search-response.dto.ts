@@ -677,7 +677,7 @@ export class V2NeedTabDto {
     type: Number,
     nullable: true,
     description:
-      'Services in the tab (null: not counted). With `group_by=service` this counts services.',
+      'Locations in the tab: the leaders and followers its pages show (null: not counted). Equal to `search.hits.total` of that tab.',
   })
   count: number | null;
 
