@@ -29,8 +29,9 @@ export class ApiVersionMiddleware implements NestMiddleware {
 
     const requested = requestedApiVersion(req);
     if (requested !== undefined && requested !== DEFAULT_API_VERSION) {
-      throw ParameterBadRequestException.unsupported(
+      throw ParameterBadRequestException.naming(
         API_VERSION_HEADER,
+        'unsupported_value',
         `${API_VERSION_HEADER} no longer picks the API version; the path does ` +
           `(/v1/..., /v2/...). Omit the header or send ${DEFAULT_API_VERSION} ` +
           `(received "${requested}").`,

@@ -19,7 +19,11 @@ import { LocaleMiddleware } from '../../common/middleware/LocaleMiddleware';
 import { HttpExceptionFilter } from '../../common/filters/global-exception.filter';
 import { GlobalValidationPipe } from '../../common/pipes/global-validation.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
-import { useV2JsonBody } from './v2-json-body';
+import { configureHttp } from '../../common/http/configure-http';
+import { unknownRegionsError } from '../../region/internal/region.constants';
+import { resolveArea } from '../../search/internal/area/resolve-area';
+import { SearchUtilsService } from '../../search/search-utils.service';
+import { apiErrorsOf } from '../../common/errors/api-error';
 import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
@@ -64,7 +68,7 @@ describe('v2 error answer contract (api-sw-errors)', () => {
       imports: [ProbeModule],
     }).compile();
     app = moduleRef.createNestApplication();
-    useV2JsonBody(app);
+    configureHttp(app);
     app.useGlobalFilters(new HttpExceptionFilter());
     app.useGlobalPipes(new GlobalValidationPipe());
     await app.listen(0, '127.0.0.1');
@@ -148,11 +152,13 @@ describe('v2 error answer contract (api-sw-errors)', () => {
   ])('%s names the body', async (_n, body, type, status, code) => {
     const res = await fetch(`${base}?${BASE}`, {
       method: 'POST',
-      headers: { 'content-type': type },
+      headers: { 'content-type': type, origin: 'https://example.org' },
       body,
     });
     const answer = await res.json();
     expect(res.status).toBe(status);
+    expect(res.headers.get('x-request-id')).toBeTruthy();
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
     expect(answer.errors).toEqual([
       { parameter: 'body', code, message: answer.message },
     ]);
@@ -167,6 +173,43 @@ describe('v2 error answer contract (api-sw-errors)', () => {
     expect(status).toBe(400);
     expect(body.errors).toEqual([
       { parameter, code: 'invalid_value', message: body.message[0] },
+    ]);
+  });
+
+  it('a distance over the region limit names distance', async () => {
+    const error = await resolveArea(
+      { region: ['state:WA'], distance: 101 },
+      {} as never,
+      {} as never,
+      async () => ({}) as never,
+    ).catch((e: unknown) => e);
+    expect(apiErrorsOf(error)).toEqual([
+      expect.objectContaining({ parameter: 'distance' }),
+    ]);
+  });
+
+  it('an unknown region id names region', () => {
+    expect(apiErrorsOf(unknownRegionsError(['county:99999']))).toEqual([
+      expect.objectContaining({ parameter: 'region' }),
+    ]);
+  });
+
+  it('a boundary search without geometry names geometry', () => {
+    let thrown: unknown;
+    try {
+      SearchUtilsService.buildFilters(
+        {},
+        undefined,
+        0,
+        undefined,
+        'boundary',
+        undefined,
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(apiErrorsOf(thrown)).toEqual([
+      expect.objectContaining({ parameter: 'geometry' }),
     ]);
   });
 

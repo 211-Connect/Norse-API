@@ -11,9 +11,9 @@ export class ParameterBadRequestException extends BadRequestException {
     super({ statusCode: 400, message, error: 'Bad Request', errors });
   }
 
-  static unsupported(parameter: string, message: string) {
+  static naming(parameter: string, code: string, message: string) {
     return new ParameterBadRequestException(message, [
-      { parameter, code: 'unsupported_value', message },
+      { parameter, code, message },
     ]);
   }
 }

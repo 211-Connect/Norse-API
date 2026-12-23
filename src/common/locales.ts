@@ -117,8 +117,9 @@ export const V2_ACCEPT_LANGUAGE_MESSAGE =
 export function parseExactLanguage(raw: string): string {
   const code = raw.trim().toLowerCase();
   if (!isSupportedLanguage(code)) {
-    throw ParameterBadRequestException.unsupported(
+    throw ParameterBadRequestException.naming(
       'locale',
+      'unsupported_value',
       V2_ACCEPT_LANGUAGE_MESSAGE,
     );
   }
