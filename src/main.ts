@@ -12,6 +12,7 @@ import { setupSwagger } from './common/swagger/setup-swagger';
 import { configureHttp } from './common/http/configure-http';
 import { useInternalServicesBodyLimit } from './service/internal/internal-services-body';
 import { useInternalLineageBodyLimit } from './lineage/internal/lineage-body';
+import { useV2JsonBody } from './v2/search/v2-json-body';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -26,6 +27,7 @@ async function bootstrap() {
 
   useInternalServicesBodyLimit(app);
   useInternalLineageBodyLimit(app);
+  useV2JsonBody(app);
   app.use(helmet());
   configureHttp(app);
 

@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   INestApplication,
+  Post,
   MiddlewareConsumer,
   Module,
   NestModule,
@@ -18,6 +19,7 @@ import { LocaleMiddleware } from '../../common/middleware/LocaleMiddleware';
 import { HttpExceptionFilter } from '../../common/filters/global-exception.filter';
 import { GlobalValidationPipe } from '../../common/pipes/global-validation.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { useV2JsonBody } from './v2-json-body';
 import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
@@ -32,6 +34,11 @@ class ProbeController {
     @CustomHeaders(new V2HeadersPipe()) headers: Record<string, string>,
   ) {
     return { ok: query.limit, locale: headers['accept-language'] };
+  }
+
+  @Post()
+  post() {
+    return { ok: true };
   }
 }
 
@@ -57,6 +64,7 @@ describe('v2 error answer contract (api-sw-errors)', () => {
       imports: [ProbeModule],
     }).compile();
     app = moduleRef.createNestApplication();
+    useV2JsonBody(app);
     app.useGlobalFilters(new HttpExceptionFilter());
     app.useGlobalPipes(new GlobalValidationPipe());
     await app.listen(0, '127.0.0.1');
@@ -116,6 +124,49 @@ describe('v2 error answer contract (api-sw-errors)', () => {
     expect(status).toBe(400);
     expect(body.errors).toEqual([
       { parameter, code: 'unsupported_value', message: body.message },
+    ]);
+  });
+
+  it.each([
+    ['malformed JSON', '{', 'application/json', 400, 'invalid_value'],
+    ['a JSON array', '[1]', 'application/json', 400, 'invalid_value'],
+    ['a bare JSON string', '"a"', 'application/json', 400, 'invalid_value'],
+    [
+      'a body over the limit',
+      `{"a":"${'x'.repeat(200_000)}"}`,
+      'application/json',
+      413,
+      'too_long',
+    ],
+    [
+      'an unknown charset',
+      '{}',
+      'application/json; charset=zz',
+      415,
+      'unsupported_value',
+    ],
+  ])('%s names the body', async (_n, body, type, status, code) => {
+    const res = await fetch(`${base}?${BASE}`, {
+      method: 'POST',
+      headers: { 'content-type': type },
+      body,
+    });
+    const answer = await res.json();
+    expect(res.status).toBe(status);
+    expect(answer.errors).toEqual([
+      { parameter: 'body', code, message: answer.message },
+    ]);
+  });
+
+  it.each([
+    ['needs=N-HOU&not_needed=N-HOU', 'not_needed'],
+    ['needs=N-HOU&unanswered=N-HOU', 'unanswered'],
+    ['not_needed=N-HOU&unanswered=N-HOU', 'unanswered'],
+  ])('%s names the second list', async (params, parameter) => {
+    const { status, body } = await get(`${BASE}&${params}`);
+    expect(status).toBe(400);
+    expect(body.errors).toEqual([
+      { parameter, code: 'invalid_value', message: body.message[0] },
     ]);
   });
 
