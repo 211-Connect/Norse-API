@@ -80,6 +80,7 @@ import { answerCacheKey } from './answer-cache-key';
 import {
   QuickTown,
   TownResolution,
+  foldName,
   withoutTownText,
   queryWords as allWords,
 } from './typed-town/detect';
@@ -593,40 +594,53 @@ function isPlaceOnly(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
-function rankingText(
+const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  en: new Set(['in', 'near', 'for', 'at']),
+  es: new Set(['en', 'para', 'cerca', 'de']),
+};
+
+function hasPickedPlace(dto: Pick<V2SearchQueryDto, 'region' | 'coords'>) {
+  return Boolean(dto.region?.length || dto.coords);
+}
+
+/**
+ * The text every search and model reader gets: the typed town is out, and so
+ * are the words that only led to the town or to the place picked in the
+ * location box. A text with nothing else stays whole.
+ */
+function textWithoutPlace(
   text: string,
-  resolution: TownOutcome | undefined,
+  place: { town?: QuickTown; picked: boolean },
   lang: string,
 ): string {
-  if (resolution?.kind !== 'apply') return text;
-  const rest = withoutTownText(
-    text,
-    resolution.matched_text,
-    resolution.region.state,
-  );
+  const { town, picked } = place;
+  if (!town && !picked) return text;
+  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
+  const isLead = (word: string) => leads?.has(word) ?? false;
+  const untowned = town
+    ? withoutTownText(text, town.matched_text, town.state, isLead)
+    : text;
+  const words = untowned.split(/\s+/).filter(Boolean);
+  let end = words.length;
+  while (end > 0 && isLead(foldName(words[end - 1]))) end--;
+  const rest = end === words.length ? untowned : words.slice(0, end).join(' ');
   return hasContentWord(rest, lang) ? rest : text;
 }
 
-const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  en: new Set(['in', 'near', 'for', 'at']),
-  es: new Set(['en', 'para']),
-};
-
-/** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
-function modelInputText(
+function rankingText(
   text: string,
-  town: QuickTown | undefined,
+  resolution: TownOutcome | undefined,
+  dto: V2SearchQueryDto,
   lang: string,
 ): string {
-  if (!town) return text;
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
-  const rest = withoutTownText(
-    text,
-    town.matched_text,
-    town.state,
-    (word) => leads?.has(word) ?? false,
-  );
-  return hasContentWord(rest, lang) ? rest : text;
+  const town =
+    resolution?.kind === 'apply'
+      ? {
+          matched_text: resolution.matched_text,
+          state: resolution.region.state,
+        }
+      : undefined;
+  return textWithoutPlace(text, { town, picked: hasPickedPlace(dto) }, lang);
 }
 
 const QUICK_TOWN_WAIT_MS = 300;
@@ -914,7 +928,9 @@ export class V2SearchService {
       needScores = undefined;
       urgencyBoost = undefined;
     }
-    const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
+    const ranked = placeOnly
+      ? ''
+      : rankingText(searched, resolution, dto, lang);
     const orgWords = this.orgWordsOf(ranked, headers);
     const needFilter = needFilterOf(dto, needScores);
     /* eslint-disable @typescript-eslint/no-unused-vars */
@@ -991,7 +1007,11 @@ export class V2SearchService {
       this.classifyAndDecide({
         ...request,
         text,
-        modelInput: modelInputText(text, town, lang),
+        modelInput: textWithoutPlace(
+          text,
+          { town, picked: hasPickedPlace(args.dto) },
+          lang,
+        ),
         typedEmergency,
       });
     const [typed, corrections] = await Promise.all([
@@ -1237,7 +1257,15 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = withParents(callerNeeds.filter((c) => c !== 'N-X'));
 
-    const retrievalOptionsFor = (query: V2SearchQueryDto, ranked = text) => {
+    const retrievalOptionsFor = (
+      query: V2SearchQueryDto,
+      ranked = rankingText(
+        text,
+        undefined,
+        dto,
+        headers['accept-language'] || 'en',
+      ),
+    ) => {
       const orgWords = this.orgWordsOf(ranked, headers);
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const {
@@ -1361,7 +1389,7 @@ export class V2SearchService {
     const retrievalOptions = restart
       ? retrievalOptionsFor(
           searchQuery,
-          placeOnly ? '' : rankingText(searched, resolution, lang),
+          placeOnly ? '' : rankingText(searched, resolution, dto, lang),
         )
       : requestOptions;
     const early = restart ? undefined : earlyStart;

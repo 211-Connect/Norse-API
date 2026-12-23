@@ -4234,6 +4234,88 @@ describe('V2SearchService typed town (G6)', () => {
       await expect(signals).resolves.toEqual({ wordDocs: { food: 40 } });
     });
 
+    describe('words that only connect a place to the search', () => {
+      const run = async (
+        query: string,
+        resolution: object,
+        place: object = {},
+        lang = 'en',
+      ) => {
+        const { service, searchHybrid, searchPins, classify } = build({
+          typedTown: {
+            resolve: jest.fn().mockResolvedValue(resolution),
+            begin: jest.fn(() => ({
+              outcome: Promise.resolve(resolution),
+              quick: Promise.resolve(
+                'matched_text' in resolution
+                  ? {
+                      matched_text: (resolution as typeof apply).matched_text,
+                      state: 'WA',
+                    }
+                  : undefined,
+              ),
+            })),
+          },
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        const args = {
+          headers: { ...headers, 'accept-language': lang },
+          query: dto({ query, ...place }),
+        };
+        await service.search(args);
+        await service.pins(args);
+        return {
+          ranked: searchHybrid.mock.calls[0][0].query.query,
+          pinned: searchPins.mock.calls[0][0].query.query,
+          classified: classify.mock.calls.map((c) => c[0] as string),
+        };
+      };
+      const picked = { region: ['place:5367000'] };
+
+      it.each([
+        ['food in Spokane', 'en', 'food'],
+        ['food near Spokane', 'en', 'food'],
+        ['rent help in Spokane', 'en', 'rent help'],
+        ['comida en Spokane', 'es', 'comida'],
+        ['comida cerca de Spokane', 'es', 'comida'],
+      ])('typed town: %s', async (query, lang, rest) => {
+        const got = await run(query, apply, {}, lang);
+        expect(got.ranked).toBe(rest);
+        expect(got.pinned).toBe(rest);
+        expect(got.classified).toContain(rest);
+      });
+
+      it.each([
+        ['food in', picked],
+        ['food near', picked],
+        ['food in', { coords: [-117.42, 47.65] }],
+      ])('picked place: %s', async (query, place) => {
+        const got = await run(query, { kind: 'none' }, place);
+        expect(got.ranked).toBe('food');
+        expect(got.pinned).toBe('food');
+        expect(got.classified).toContain('food');
+        expect(got.classified).toContain(query);
+      });
+
+      it.each([
+        'meals on wheels',
+        'walk in clinic',
+        'drop in center',
+        'drop-in',
+        'in',
+        'i want to end my life',
+      ])('keeps the words of %s', async (query) => {
+        const got = await run(query, { kind: 'none' }, picked);
+        expect(got.ranked).toBe(query);
+        expect(got.pinned).toBe(query);
+      });
+
+      it('keeps the last word when no place is given', async () => {
+        const got = await run('food in', { kind: 'none' });
+        expect(got.ranked).toBe('food in');
+      });
+    });
+
     it('a request without region does not use the counts-only read', async () => {
       const { service, townWordSignals, startEarlyRetrieval } = build({
         typedTown: typed(apply),
@@ -4402,7 +4484,7 @@ describe('V2SearchService typed town (G6)', () => {
         searchHybrid.mock.calls[0],
         searchPins.mock.calls[0],
       ]) {
-        expect(arg.query.query).toBe('food pantry in');
+        expect(arg.query.query).toBe('food pantry');
         expect(arg.nameWords).toEqual(['food', 'pantry']);
       }
     });
