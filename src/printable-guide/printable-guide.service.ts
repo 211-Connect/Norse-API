@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { PrintableDirectoryPreviewSectionResourceDto } from 'src/printable-directory/dto';
 import { RegionService } from 'src/region/internal/region.service';
+import { ResourceView } from 'src/resource/dto/resource-view.query.dto';
 import { ResourceService } from 'src/resource/resource.service';
 import { TenantSearchService } from 'src/v2/search/tenant-search.service';
 import {
@@ -88,6 +89,7 @@ export class PrintableGuideService {
     tenantId: string,
     locale: string | undefined,
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<GuidePreviewResponseDto> {
     const previewLocale = locale || headers['accept-language'] || 'en';
     const searchHeaders: HeadersDto = {
@@ -140,7 +142,7 @@ export class PrintableGuideService {
         (id) => !resources.has(id),
       );
       if (toLoad.length === 0) break;
-      const loaded = await this.loadResources(toLoad, searchHeaders);
+      const loaded = await this.loadResources(toLoad, searchHeaders, view);
       for (const id of toLoad) {
         const resource = loaded.get(id);
         if (resource) resources.set(id, resource);
@@ -227,9 +229,13 @@ export class PrintableGuideService {
   private async loadResources(
     ids: string[],
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<Map<string, PrintableDirectoryPreviewSectionResourceDto>> {
     if (ids.length === 0) return new Map();
-    const batch = await this.resourceService.findManyByIds(ids, { headers });
+    const batch = await this.resourceService.findManyByIds(ids, {
+      headers,
+      view,
+    });
     if (batch.errors.length > 0) {
       this.logger.warn(
         batch.errors,

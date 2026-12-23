@@ -170,10 +170,16 @@ describe('PrintableDirectoryController', () => {
   it('delegates preview with locale and headers', async () => {
     mockService.preview.mockResolvedValue({ directoryId: 'directory-1' });
 
-    await controller.preview('directory-1', { locale: 'en' }, request, user, {
-      'x-tenant-id': 'tenant-1',
-      'accept-language': 'en',
-    });
+    await controller.preview(
+      'directory-1',
+      { locale: 'en', view: 'list' },
+      request,
+      user,
+      {
+        'x-tenant-id': 'tenant-1',
+        'accept-language': 'en',
+      },
+    );
 
     expect(service.preview).toHaveBeenCalledWith(
       'directory-1',
@@ -183,6 +189,7 @@ describe('PrintableDirectoryController', () => {
         tenantId: 'tenant-1',
         userId: 'user-1',
       },
+      'list',
     );
   });
 });
