@@ -72,11 +72,7 @@ import {
   requestCacheLimitEnabled,
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
-import {
-  FUSION_DISTANCE_WEIGHT_EXACT,
-  FUSION_DISTANCE_WEIGHT_REGION,
-  orderByDistanceScore,
-} from './internal/ranking/distance-score';
+import { orderByDistanceScore } from './internal/ranking/distance-score';
 import { envFlag } from 'src/common/config/configuration';
 import type { ReachGeometry } from './internal/area/area-match';
 import {
@@ -94,6 +90,7 @@ import {
   milesToOutlines,
   orderByRegion,
   orderByRegionHybrid,
+  outlineCentre,
   orderByRegionDistance,
   REGION_PROXIMITY_WEIGHT,
 } from './internal/area/region-distance';
@@ -764,6 +761,7 @@ const NEARBY_EDGE_MILES = 25;
 const METERS_PER_MILE = 1609.344;
 // Any sort value at or above this means the doc has no `location.point`.
 const NO_POINT_METERS = 1e12;
+const KIND_LOCATIONS = 100;
 
 const hasNoPoint = (sortValue: unknown): boolean =>
   sortValue === 'Infinity' ||
@@ -3770,6 +3768,87 @@ export class HybridSearchService {
       });
   }
 
+  private async fetchKindMiles(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryStr: string;
+    wordRarity: WordRarity;
+    keyword: boolean;
+    needs: NeedScore[];
+    coords: number[] | undefined;
+    nearYou: boolean;
+    dedupe?: boolean;
+    outlines?: ReachGeometry[];
+    sortByOutline?: boolean;
+  }): Promise<number[] | undefined> {
+    const { filters, outlines, keyword, queryStr } = args;
+    const point =
+      args.nearYou && args.coords?.length === 2
+        ? ([args.coords[0], args.coords[1]] as const)
+        : undefined;
+    const from =
+      point ?? (args.dedupe && outlines ? outlineCentre(outlines) : undefined);
+    if (!from || args.sortByOutline) return undefined;
+    const needs = args.needs.filter((n) => n.tier !== 'urgency');
+    const kind =
+      needs.length > 0
+        ? this.needRankFeatureClauses(needs, 1)
+        : keyword && queryStr.trim().length > 0
+          ? this.buildLexicalShouldClauses(queryStr, args.wordRarity)
+          : [];
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_kind_miles',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: KIND_LOCATIONS,
+            _source: [...SERVICE_KEY_SOURCE, 'location.point'],
+            track_total_hits: false,
+            query: {
+              bool: {
+                filter: [...filters, { exists: { field: 'location.point' } }],
+                ...(kind.length > 0 && {
+                  should: kind,
+                  minimum_should_match: 1,
+                }),
+              },
+            },
+            sort: [SearchUtilsService.getGeoDistanceSort([...from])],
+          }),
+      );
+      if (isPartialElasticsearchResult(response)) {
+        throw new Error('partial response');
+      }
+      const nearest = new Map<string, number>();
+      for (const hit of response.hits.hits) {
+        const lonLat = lonLatOf(
+          (hit._source as { location?: { point?: unknown } } | undefined)
+            ?.location?.point,
+        );
+        if (hit._id === undefined || !lonLat) continue;
+        const miles = point
+          ? Number(hit.sort?.[0]) / METERS_PER_MILE
+          : milesToOutlines(lonLat, outlines!);
+        const key = serviceKeyOf(hit._id, hit._source);
+        const known = nearest.get(key);
+        if (Number.isFinite(miles) && (known === undefined || miles < known)) {
+          nearest.set(key, miles);
+        }
+      }
+      return nearest.size > 0 ? [...nearest.values()] : undefined;
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(
+        `Kind distance failed, using the ranked services: ${(error as Error).message}`,
+      );
+      return undefined;
+    }
+  }
+
   /**
    * Ranked lists (keyword, vector, taxonomy, and a need list when needs are
    * active), each the top `RRF_LIST_SIZE` ids, fused by reciprocal rank. The
@@ -3855,6 +3934,9 @@ export class HybridSearchService {
           : undefined;
       const need =
         needs.length > 0 ? this.fetchNeedList(args, filters, needs) : undefined;
+      const kindMiles = this.fusionHybridEnabled
+        ? this.fetchKindMiles(args)
+        : undefined;
 
       const base = args.browse
         ? this.runRankedList(
@@ -4019,6 +4101,7 @@ export class HybridSearchService {
           outlineBandMiles: args.outlineBandMiles ?? 0,
           cutScores,
           needIds: needList?.ids,
+          kindMiles: await kindMiles,
           cutApplies: args.fusedCut && plan?.cut !== 'never',
         });
         if (fused.evidence && args.strongOut) {
@@ -4111,6 +4194,7 @@ export class HybridSearchService {
             const milesById = new Map<string, number>(
               proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
             );
+            const nearKind = await kindMiles;
             const needKeys = new Set(needList?.ids ?? []);
             const cutShare = this.cutShareOf({
               cutScores,
@@ -4126,7 +4210,7 @@ export class HybridSearchService {
                   scored.map((e) => [e.id, e.score]),
                 ),
                 miles: milesById,
-                weight: FUSION_DISTANCE_WEIGHT_EXACT,
+                kindMiles: nearKind,
                 cutShare,
                 needKeys,
               });
@@ -4251,6 +4335,7 @@ export class HybridSearchService {
     outlineBandMiles?: number;
     cutScores: FusedCutScores | undefined;
     needIds?: string[];
+    kindMiles?: number[];
     cutApplies: boolean;
   }): Promise<{
     ids?: string[];
@@ -4278,6 +4363,7 @@ export class HybridSearchService {
       outlines,
       outlineBandMiles,
       needIds,
+      kindMiles,
       cutApplies,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
@@ -4410,10 +4496,9 @@ export class HybridSearchService {
             order: keptKeys,
             relevance: scoreOfKey,
             miles: milesByKey,
-            weight: FUSION_DISTANCE_WEIGHT_EXACT,
+            kindMiles,
             cutShare,
             needKeys,
-            scaleKeys: firstKeys,
           });
         } catch (error) {
           this.logger.warn(
@@ -4482,10 +4567,9 @@ export class HybridSearchService {
               relevance: scoreOfKey,
               miles: regionMiles,
               bandMiles: outlineBandMiles ?? 0,
-              weight: FUSION_DISTANCE_WEIGHT_REGION,
+              kindMiles,
               cutShare,
               needKeys,
-              scaleKeys: firstKeys,
             })
           : orderByRegion({
               order: orderedKeys,

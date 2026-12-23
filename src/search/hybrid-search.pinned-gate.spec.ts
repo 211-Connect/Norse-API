@@ -696,6 +696,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       requests.filter(
         (r: any) =>
           r.size !== 0 &&
+          r.sort === undefined &&
           Array.isArray(r._source) &&
           r._source.includes('location.point'),
       );

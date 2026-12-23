@@ -1,197 +1,210 @@
 import {
-  densityScaleMiles,
-  distanceScore,
-  FUSION_DISTANCE_WEIGHT_EXACT,
-  FUSION_DISTANCE_WEIGHT_REGION,
+  distanceLoss,
   orderByDistanceScore,
+  turnMiles,
 } from './distance-score';
 
-const rel = (entries: Record<string, number>) =>
-  new Map(Object.entries(entries));
+type Row = {
+  key: string;
+  share: number;
+  miles?: number;
+  need?: boolean;
+};
 
-describe('densityScaleMiles', () => {
-  it('uses 4 x the miles to the 5th nearest service', () => {
-    expect(densityScaleMiles([1, 2, 3, 4, 5, 9, 20])).toBe(20);
+const rank = (
+  rows: Row[],
+  extra: { kindMiles?: number[]; cutShare?: number } = {},
+) =>
+  orderByDistanceScore({
+    order: rows.map((r) => r.key),
+    relevance: new Map(rows.map((r) => [r.key, r.share])),
+    miles: new Map(rows.map((r) => [r.key, r.miles])),
+    needKeys: new Set(rows.filter((r) => r.need !== false).map((r) => r.key)),
+    ...extra,
   });
-  it('clips the 5th nearest distance to 0.5-50 miles and the scale to 1 mile at least', () => {
-    expect(densityScaleMiles([0.1, 0.1, 0.1, 0.1, 0.1])).toBe(2);
-    expect(densityScaleMiles([80, 90, 100, 110, 120])).toBe(200);
-    expect(densityScaleMiles([])).toBe(2);
+const kindAt = (miles: number) => Array<number>(20).fill(miles);
+
+describe('distanceLoss', () => {
+  it.each([2, 12, 50])(
+    'is 0 at the place and grows with every mile (turning point %d miles)',
+    (turn) => {
+      const at = Array.from({ length: 3001 }, (_, i) =>
+        distanceLoss(i / 5, turn),
+      );
+      expect(at[0]).toBe(0);
+      at.slice(1).forEach((loss, i) => expect(loss).toBeGreaterThan(at[i]));
+    },
+  );
+  it('is never flat: far away every turn costs the same amount', () => {
+    const perTurn = (x: number) =>
+      distanceLoss((x + 1) * 10, 10) - distanceLoss(x * 10, 10);
+    expect(perTurn(8)).toBeGreaterThanOrEqual(0.1);
+    expect(perTurn(60)).toBeCloseTo(0.1, 3);
   });
-  it('uses the farthest known distance when fewer than 5 services have a point', () => {
-    expect(densityScaleMiles([1, 3])).toBe(12);
+  it('costs little just outside and drops most around the turning point', () => {
+    const perMile = (x: number) =>
+      distanceLoss(x + 1, 20) - distanceLoss(x, 20);
+    expect(distanceLoss(1, 20)).toBeLessThan(0.06);
+    expect(perMile(15)).toBeGreaterThan(1.5 * perMile(5));
+    expect(perMile(15)).toBeGreaterThan(2 * perMile(60));
   });
 });
 
-describe('distanceScore', () => {
-  it('is 1 at 0 miles and decays with exp(-miles / scale)', () => {
-    expect(distanceScore(0, 10)).toBe(1);
-    expect(distanceScore(10, 10)).toBeCloseTo(Math.exp(-1));
+describe('turnMiles', () => {
+  it('is the distance to the 20th nearest service, in any order', () => {
+    const miles = Array.from({ length: 30 }, (_, i) => 30 - i);
+    expect(turnMiles(miles)).toBe(20);
+  });
+  it('does not change when farther services join', () => {
+    const miles = Array.from({ length: 20 }, (_, i) => i + 1);
+    expect(turnMiles([...miles, 80, 90, 300])).toBe(turnMiles(miles));
+  });
+  it('stays between 2 and 50 miles', () => {
+    expect(turnMiles(kindAt(0))).toBe(2);
+    expect(turnMiles(kindAt(300))).toBe(50);
+  });
+  it('uses the farthest service of a rare kind, and 50 miles with none', () => {
+    expect(turnMiles([3, 12])).toBe(12);
+    expect(turnMiles([])).toBe(50);
   });
 });
 
 describe('orderByDistanceScore', () => {
-  const near5 = [1, 2, 3, 4, 5];
-  it('ranks a near service above a far one of equal relevance (rural 1 mi vs 30 mi)', () => {
-    const miles = new Map<string, number | undefined>([
-      ['far', 30],
-      ['near', 1],
-      ['a', 2],
-      ['b', 3],
-      ['c', 4],
-      ['d', 5],
-    ]);
-    const order = orderByDistanceScore({
-      order: ['far', 'near', 'a', 'b', 'c', 'd'],
-      relevance: rel({ far: 1, near: 1, a: 1, b: 1, c: 1, d: 1 }),
+  it('ranks equal services by distance, also when all are far away', () => {
+    const rows = [300, 120, 0, 60, 5].map((miles) => ({
+      key: `${miles}`,
+      share: 1,
       miles,
-      weight: 0.5,
-    });
-    expect(order[0]).toBe('near');
-    expect(order[order.length - 1]).toBe('far');
+    }));
+    expect(rank(rows, { kindMiles: kindAt(0) })).toEqual([
+      '0',
+      '5',
+      '60',
+      '120',
+      '300',
+    ]);
   });
-  const fillers = near5.map((d, i) => [`n${i}`, d] as [string, number]);
-  const withFillers = (
-    rows: Record<string, number>,
-    dist: [string, number][],
-  ) => ({
-    order: [...Object.keys(rows), ...fillers.map(([k]) => k)],
-    relevance: rel({
-      ...rows,
-      ...Object.fromEntries(fillers.map(([k]) => [k, 0.5])),
-    }),
-    miles: new Map<string, number | undefined>([...dist, ...fillers]),
-  });
-  it('keeps a strong far match above a weak near one', () => {
-    const order = orderByDistanceScore({
-      ...withFillers({ strong: 1, weak: 0.1 }, [
-        ['strong', 20],
-        ['weak', 0.5],
-      ]),
-      weight: 0.5,
-    });
-    expect(order.indexOf('strong')).toBeLessThan(order.indexOf('weak'));
-  });
-  const fillerRows = fillers.map(([key, d]) => ({ key, share: 0.5, miles: d }));
-  const order = (
-    rows: { key: string; share: number; miles: number }[],
-    extra: { needKeys?: string[]; cutShare?: number } = {},
-  ) =>
-    orderByDistanceScore({
-      order: rows.map((r) => r.key),
-      relevance: rel(Object.fromEntries(rows.map((r) => [r.key, r.share]))),
-      miles: new Map<string, number | undefined>(
-        rows.map((r) => [r.key, r.miles]),
-      ),
-      weight: FUSION_DISTANCE_WEIGHT_EXACT,
-      ...(extra.needKeys && { needKeys: new Set(extra.needKeys) }),
-      ...(extra.cutShare !== undefined && { cutShare: extra.cutShare }),
-    });
-  const farTop = { key: 'farTop', share: 1, miles: 40 };
-  const nearMid = { key: 'nearMid', share: 0.6, miles: 0.5 };
-  it('uses weight 0.5 for an exact place and for a typed region', () => {
-    expect(FUSION_DISTANCE_WEIGHT_EXACT).toBe(0.5);
-    expect(FUSION_DISTANCE_WEIGHT_REGION).toBe(0.5);
-  });
-  it('typed town: services inside the town outrank a somewhat stronger one outside it', () => {
-    const inTown = ['town1', 'town2', 'town3', 'town4', 'town5'];
-    const keys = ['outside', ...inTown];
-    const ranked = orderByDistanceScore({
-      order: keys,
-      relevance: rel(
-        Object.fromEntries(keys.map((k) => [k, k === 'outside' ? 1 : 0.75])),
-      ),
-      miles: new Map(keys.map((k) => [k, k === 'outside' ? 4 : 0])),
-      weight: FUSION_DISTANCE_WEIGHT_REGION,
-    });
-    expect(ranked.slice(0, 3)).toEqual(inTown.slice(0, 3));
-  });
-  it('S2: stretches relevance from the cut share, so a row just above the cut gets none of it', () => {
-    const rows = [farTop, nearMid, ...fillerRows];
-    const needKeys = rows.map((r) => r.key);
-    const lowCut = order(rows, { needKeys, cutShare: 0 });
-    const highCut = order(rows, { needKeys, cutShare: 0.5 });
-    expect(lowCut.indexOf('nearMid')).toBeLessThan(lowCut.indexOf('farTop'));
-    expect(highCut.indexOf('farTop')).toBeLessThan(highCut.indexOf('nearMid'));
-  });
-  it('S2: a row below the cut share ranks under a row above it at equal distance', () => {
+  it('dense place: a service 6 miles out falls behind a less relevant one in town', () => {
     const rows = [
-      { key: 'top', share: 1, miles: 5 },
-      { key: 'belowCut', share: 0.1, miles: 0.5 },
-      { key: 'atCut', share: 0.7, miles: 0.5 },
-      ...fillerRows,
+      { key: 'out', share: 0.96, miles: 5.6 },
+      { key: 'in', share: 0.74, miles: 0 },
     ];
-    const result = order(rows, {
-      needKeys: rows.map((r) => r.key),
-      cutShare: 0.4,
-    });
-    expect(result.indexOf('belowCut')).toBeGreaterThan(result.indexOf('atCut'));
+    expect(rank(rows, { kindMiles: kindAt(0) })).toEqual(['in', 'out']);
   });
-  const nearWeak = { key: 'nearWeak', share: 0.8, miles: 0.5 };
-  const farStrong = { key: 'farStrong', share: 0.95, miles: 10 };
-  it('guard A: with a clear need, a row outside the need list gets its distance term scaled by relevance', () => {
-    const rows = [nearWeak, farStrong, ...fillerRows];
-    const guarded = order(rows, {
-      needKeys: ['farStrong', ...fillers.map(([k]) => k)],
-    });
-    expect(guarded.indexOf('farStrong')).toBeLessThan(
-      guarded.indexOf('nearWeak'),
-    );
-    const listed = order(rows, {
-      needKeys: ['nearWeak', 'farStrong', ...fillers.map(([k]) => k)],
-    });
-    expect(listed.indexOf('nearWeak')).toBeLessThan(
-      listed.indexOf('farStrong'),
-    );
-  });
-  it('guard A: with no clear need every row gets the distance term scaled by relevance', () => {
-    const result = order([nearWeak, farStrong, ...fillerRows]);
-    expect(result.indexOf('farStrong')).toBeLessThan(
-      result.indexOf('nearWeak'),
-    );
-  });
-  it("Seattle 'food': a near Food Service Inspections row without the need tag stays out of the top 5", () => {
-    const pantries = [
-      { key: 'p1', share: 1, miles: 1.2 },
-      { key: 'p2', share: 0.975, miles: 1.7 },
-      { key: 'p5', share: 0.975, miles: 3 },
-      { key: 'p3', share: 0.95, miles: 5.9 },
-      { key: 'p4', share: 0.925, miles: 6 },
-      { key: 'p6', share: 0.95, miles: 8 },
+  it('thin place: the same 6 miles cost little', () => {
+    const rows = [
+      { key: 'out', share: 0.96, miles: 5.6 },
+      { key: 'in', share: 0.74, miles: 0 },
     ];
-    const inspections = { key: 'inspections', share: 0.875, miles: 0.2 };
-    const result = order([inspections, ...pantries], {
-      needKeys: pantries.map((r) => r.key),
-      cutShare: 0.17,
-    });
-    expect(result.indexOf('inspections')).toBeGreaterThan(4);
+    expect(rank(rows, { kindMiles: kindAt(60) })).toEqual(['out', 'in']);
   });
-  it('keeps an unrelated near row below a relevant far row', () => {
-    const order = orderByDistanceScore({
-      ...withFillers({ relevantFar: 1, unrelatedNear: 0.1 }, [
-        ['relevantFar', 40],
-        ['unrelatedNear', 0.5],
-      ]),
-      weight: FUSION_DISTANCE_WEIGHT_EXACT,
-    });
-    expect(order.indexOf('relevantFar')).toBeLessThan(
-      order.indexOf('unrelatedNear'),
+  it.each([0, 60])(
+    'a service in the place stays above an about equal one outside (kind at %d miles)',
+    (kind) => {
+      const rows = [
+        { key: 'out', share: 1, miles: 5 },
+        { key: 'in', share: 0.92, miles: 0 },
+      ];
+      expect(rank(rows, { kindMiles: kindAt(kind) })).toEqual(['in', 'out']);
+    },
+  );
+  it('a near service never passes one that is much more relevant, however far', () => {
+    const rows = [
+      { key: 'strongFar', share: 1, miles: 300 },
+      { key: 'weakNear', share: 0.45, miles: 0 },
+      { key: 'weakerNear', share: 0.3, miles: 0 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(0) })).toEqual([
+      'strongFar',
+      'weakNear',
+      'weakerNear',
+    ]);
+  });
+  it('one far, strong service does not disturb the distance order of the weaker ones after it', () => {
+    const rows = [
+      { key: 'strongFar', share: 1, miles: 300 },
+      { key: 'weakMid', share: 0.45, miles: 40 },
+      { key: 'weakNear', share: 0.4, miles: 0 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(0) })).toEqual([
+      'strongFar',
+      'weakNear',
+      'weakMid',
+    ]);
+  });
+  it('weak services added at the end of the list do not change the order above', () => {
+    const rows = [
+      { key: 'a', share: 1, miles: 30 },
+      { key: 'b', share: 0.8, miles: 1 },
+      { key: 'c', share: 0.55, miles: 0 },
+      { key: 'd', share: 0.7, miles: 12 },
+    ];
+    const more = Array.from({ length: 200 }, (_, i) => ({
+      key: `x${i}`,
+      share: 0.1,
+      miles: i % 7,
+    }));
+    const kindMiles = kindAt(4);
+    expect(rank([...rows, ...more], { kindMiles }).slice(0, 4)).toEqual(
+      rank(rows, { kindMiles }),
     );
   });
-  it('keeps a row with no relevance last however near it is', () => {
-    const order = orderByDistanceScore({
-      ...withFillers({ zero: 0 }, [['zero', 0]]),
-      weight: FUSION_DISTANCE_WEIGHT_EXACT,
-    });
-    expect(order[order.length - 1]).toBe('zero');
+  it('a service with no map point ranks as one at the turning point', () => {
+    const rows = [
+      { key: 'far', share: 1, miles: 20 },
+      { key: 'none', share: 1 },
+      { key: 'near', share: 1, miles: 2 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(10) })).toEqual([
+      'near',
+      'none',
+      'far',
+    ]);
   });
-  it('gives a row with no point half the distance term and keeps relevance order for ties', () => {
-    const order = orderByDistanceScore({
-      order: ['x', 'y'],
-      relevance: rel({ x: 1, y: 1 }),
-      miles: new Map(),
-      weight: 0.5,
-    });
-    expect(order).toEqual(['x', 'y']);
+  it('at the same place and relevance, a service without the clear need comes later', () => {
+    const rows = [
+      { key: 'other', share: 0.7, miles: 0, need: false },
+      { key: 'kind', share: 0.7, miles: 0 },
+      { key: 'top', share: 1, miles: 0 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(5) })).toEqual([
+      'top',
+      'kind',
+      'other',
+    ]);
+  });
+  it('map point in Seattle, food: the near Food Service Inspections row without the need tag stays behind the tagged ones (live scores of 2026-12-23)', () => {
+    const rows = [
+      { key: 'inspections', share: 0.6, miles: 0.5, need: false },
+      { key: 'top', share: 1, miles: 1 },
+      { key: 'kind1', share: 0.57, miles: 1 },
+      { key: 'kind2', share: 0.63, miles: 1.2 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(0.5) })[3]).toBe('inspections');
+  });
+  it('stretches relevance from the cut, so a row at the cut cannot pass on distance', () => {
+    const rows = [
+      { key: 'far', share: 1, miles: 40 },
+      { key: 'nearCut', share: 0.65, miles: 0 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(0) })).toEqual(['nearCut', 'far']);
+    expect(rank(rows, { kindMiles: kindAt(0), cutShare: 0.6 })).toEqual([
+      'far',
+      'nearCut',
+    ]);
+  });
+  it('reads the distances of the list when the kind distance is unknown', () => {
+    const rows = [
+      { key: 'far', share: 1, miles: 40 },
+      { key: 'near', share: 0.9, miles: 1 },
+    ];
+    expect(rank(rows)).toEqual(['near', 'far']);
+  });
+  it('keeps the incoming order for ties', () => {
+    const rows = [
+      { key: 'x', share: 1 },
+      { key: 'y', share: 1 },
+    ];
+    expect(rank(rows)).toEqual(['x', 'y']);
   });
 });

@@ -92,6 +92,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   const pointOf = (id: string) =>
     DOCS[id]?.point ? { location: { point: DOCS[id].point } } : {};
   const isCopies = (r: any) => r.size === 1000;
+  const isKindMiles = (r: any) =>
+    r.size === 100 && r.sort?.[0]?._geo_distance !== undefined && !!r._source;
   const isProximity = (r: any) =>
     r._source === false &&
     Array.isArray(r.sort) &&
@@ -144,6 +146,11 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
   const distanceOf = (id: string) => DOCS[id]?.meters ?? 1e13;
 
+  let kindMiles: number[] | 'reject' | undefined;
+  afterEach(() => {
+    kindMiles = undefined;
+  });
+
   const build = async () => {
     requests = [];
     const esSearch = jest.fn((req: any) => {
@@ -151,6 +158,19 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (isKindMiles(req) && kindMiles) {
+        return kindMiles === 'reject'
+          ? Promise.reject(new Error('kind down'))
+          : Promise.resolve({
+              hits: {
+                hits: kindMiles.map((lat, i) => ({
+                  _id: `kind${i}`,
+                  _source: { location: { point: { lat, lon: -122.45 } } },
+                  sort: [0],
+                })),
+              },
+            });
+      }
       const withKey = Array.isArray(req._source)
         ? req._source.includes('service_id')
         : Array.isArray(req._source?.includes) &&
@@ -562,14 +582,62 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect(ids(await run({}, { area: area() }))[0]).toBe('b');
     });
 
-    it('makes no extra Elasticsearch call', async () => {
+    it('makes one extra Elasticsearch call: the nearest services of the kind, from the middle of the outline', async () => {
       setup();
       await run({}, {});
       const before = requests.length;
+      expect(requests.filter(isKindMiles)).toHaveLength(0);
       requests = [];
       await run({}, { area: area() });
-      expect(requests.length).toBe(before);
+      expect(requests.length).toBe(before + 1);
       expect(requests.filter(isCopies)[0]._source).toContain('location.point');
+      const [kind] = requests.filter(isKindMiles);
+      expect(kind.query.bool.filter).toContainEqual({
+        exists: { field: 'location.point' },
+      });
+      expect(kind.query.bool.minimum_should_match).toBe(1);
+      expect(kind.query.bool.filter).toContainEqual({
+        term: { tenant_id: expect.any(String) },
+      });
+    });
+
+    it('a far service keeps its place where the kind is rare, and loses it where the kind is near', async () => {
+      setup();
+      const between = Array.from({ length: 16 }, (_, i) => `x${i}`);
+      universe = ['far', ...between, 'in'];
+      keyword = universe;
+      vector = universe;
+      for (const id of between) DOCS[id] = { service: id };
+      const farFirst = async () => {
+        const order = leaders(await run({}, { area: area() })).map(
+          (h: any) => h._id,
+        );
+        return order.indexOf('far') < order.indexOf('in');
+      };
+      kindMiles = [48.6];
+      expect(await farFirst()).toBe(true);
+      kindMiles = [inTown.lat];
+      expect(await farFirst()).toBe(false);
+    });
+
+    it.each([
+      ['fails', 'reject' as const],
+      ['finds nothing', []],
+    ])(
+      'orders by the distances of the list when the kind read %s',
+      async (_, read) => {
+        setup();
+        kindMiles = read;
+        expect(
+          leaders(await run({}, { area: area() })).map((h: any) => h._id),
+        ).toEqual(['in', 'far']);
+      },
+    );
+
+    it('asks for no kind distance when the list is sorted by distance from the outline', async () => {
+      setup();
+      await run({ sort: 'distance' }, { area: area() });
+      expect(requests.filter(isKindMiles)).toHaveLength(0);
     });
 
     it('gives each hit its miles from the outline: 0 inside, miles outside', async () => {
