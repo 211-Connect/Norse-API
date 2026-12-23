@@ -1692,7 +1692,7 @@ export class HybridSearchService {
         organization_id,
         options.area,
         v2 ? 'or-within-facet' : 'and',
-        organizationName,
+        organizationName && { name: organizationName, lang },
       );
       scope.unshift({ term: { tenant_id: tenantId } });
       if (hardScopeCodes.length > 0) {
@@ -3001,6 +3001,7 @@ export class HybridSearchService {
     coords: number[] | undefined,
   ): { filters: QueryDslQueryContainer[]; served?: QueryDslQueryContainer } {
     const { headers, query: q } = options;
+    const organizationName = organizationNameOf(q);
     const filters = SearchUtilsService.buildFilters(
       q.filters,
       undefined,
@@ -3011,7 +3012,10 @@ export class HybridSearchService {
       q.organization_id,
       options.area,
       'or-within-facet',
-      organizationNameOf(q),
+      organizationName && {
+        name: organizationName,
+        lang: headers['accept-language'] || 'en',
+      },
     );
     filters.unshift({ term: { tenant_id: headers['x-tenant-id'] } });
     const hardScopeCodes = q.taxonomy ?? [];

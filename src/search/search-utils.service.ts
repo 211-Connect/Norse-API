@@ -55,6 +55,12 @@ export const HYBRID_SORT_FIELDS: SortFieldNames = {
 export const organizationNameOf = (query: object): string | undefined =>
   (query as { organization_name?: string }).organization_name;
 
+export type OrganizationNameFilter = { name: string; lang: string };
+
+/** The index analyzer of `alternate_name` per dagster's hybrid mappings: it has no synonyms, unlike the search analyzer. */
+const alternateNameAnalyzer = (lang: string): string =>
+  lang.toLowerCase() === 'en' ? 'english_text' : 'default';
+
 export class SearchUtilsService {
   static readonly FIELDS_TO_QUERY: string[] = [
     'name',
@@ -146,13 +152,23 @@ export class SearchUtilsService {
   private static readonly FACETS_LIMIT = 100;
   private static readonly FACET_SCOPE_PREFIX = 'scope_';
 
-  static buildOrganizationNameFilter(name: string): QueryDslQueryContainer {
+  static buildOrganizationNameFilter({
+    name,
+    lang,
+  }: OrganizationNameFilter): QueryDslQueryContainer {
     const words = name.trim().replace(/^the\s+/i, '');
     return {
       bool: {
         should: [
           { match_phrase: { 'organization.name.clean': words } },
-          { match_phrase: { 'organization.alternate_name': words } },
+          {
+            match_phrase: {
+              'organization.alternate_name': {
+                query: words,
+                analyzer: alternateNameAnalyzer(lang),
+              },
+            },
+          },
         ],
         minimum_should_match: 1,
       },
@@ -169,7 +185,7 @@ export class SearchUtilsService {
     organizationId?: string,
     area?: AreaFilter,
     facetMode: FacetFilterMode = 'and',
-    organizationName?: string,
+    organizationName?: OrganizationNameFilter,
   ): QueryDslQueryContainer[] {
     const filters: QueryDslQueryContainer[] = [];
 

@@ -268,7 +268,10 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
         { match_phrase: { 'organization.name.clean': 'Salvation Army' } },
         {
           match_phrase: {
-            'organization.alternate_name': 'Salvation Army',
+            'organization.alternate_name': {
+              query: 'Salvation Army',
+              analyzer: 'english_text',
+            },
           },
         },
       ],
@@ -279,6 +282,7 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
   it.each([
     ['plain', {}],
     ['needs sent', { selectedNeeds: ['N-FOD'] }],
+    ['crisis pins', { crisisPins: { count: 2, pool: {} } }],
   ])(
     'organization_name (%s): every counting request carries it beside organization_id, without a leading The',
     async (_case, extra) => {
@@ -289,7 +293,11 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
       });
       const scoped = requests
         .map((request) => JSON.stringify(request))
-        .filter((json) => !json.includes('"aggs":{"df"'));
+        .filter(
+          (json) =>
+            !json.includes('"aggs":{"df"') &&
+            !json.includes('"query":{"bool":{"filter":[{"ids"'),
+        );
       expect(scoped.length).toBeGreaterThan(1);
       for (const json of scoped) {
         expect(json).toContain(JSON.stringify(orgNameClause));
@@ -297,6 +305,16 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
       }
     },
   );
+
+  it('organization_name: another language matches the alternate name with the default analyzer', async () => {
+    await service.searchHybrid({
+      headers: { ...headers, 'accept-language': 'es' },
+      query: { ...baseQuery, organization_name: 'Salvation Army' },
+      rankingVersion: 'v2',
+    } as any);
+    expect(JSON.stringify(requests)).toContain('"analyzer":"default"');
+    expect(JSON.stringify(requests)).not.toContain('english_text');
+  });
 
   it('organization_name: the pins request carries it', async () => {
     const { request } = await service.buildPinsRequest({
