@@ -301,6 +301,46 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     },
   );
 
+  const word = (base: string) => ({
+    regexp: { pattern: `${base}(['\u2019\u2018\uff07]s)?` },
+  });
+
+  it.each([
+    ['Army, &', [word('Army')]],
+    [
+      "Big-Brothers U.S. O'Brien",
+      [
+        word('Big'),
+        word('Brothers'),
+        word('U\\.S'),
+        word("O['\u2019\u2018\uff07]Brien"),
+      ],
+    ],
+    ['Women\u2018s', [word('Women')]],
+    ['mi\u200cshe', [word('mi\u200cshe')]],
+    [
+      '\u6551\u4e16\u8ecd',
+      [{ match: { query: '\u6551\u4e16\u8ecd', max_gaps: 0, ordered: true } }],
+    ],
+  ])(
+    'organization_name %s in another language: the words the index holds, in order',
+    (name, intervals) => {
+      expect(
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'es' }),
+      ).toHaveProperty(['bool', 'should', 0, 'intervals'], {
+        'organization.name.clean': {
+          all_of: { ordered: true, max_gaps: 0, intervals },
+        },
+      });
+    },
+  );
+
+  it('organization_name: punctuation alone matches nothing without an English analyzer', () => {
+    expect(
+      SearchUtilsService.buildOrganizationNameFilter({ name: '&', lang: 'es' }),
+    ).toEqual({ match_none: {} });
+  });
+
   it.each([
     ['plain', {}],
     ['needs sent', { selectedNeeds: ['N-FOD'] }],
