@@ -858,6 +858,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         org_ids: ['org-1'],
         veto: null,
         pins: ['a', 'c'],
+        named: expect.anything(),
       });
     });
 

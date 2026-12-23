@@ -181,6 +181,16 @@ export class V2AnswerNoticeDto {
       '`old_parameter` only: the last day the old name works. Absent while no date is set.',
   })
   until?: string;
+  @ApiPropertyOptional({
+    description:
+      '`organization_named` only: the value to send as `organization_name`.',
+  })
+  organization_name?: string;
+  @ApiPropertyOptional({
+    description:
+      '`organization_named` only: the words of the searched text (`corrected_query` when present) that name the organization.',
+  })
+  words?: string;
 }
 
 export class V2DebugHitDto {
@@ -369,7 +379,7 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2AnswerNoticeDto],
     description:
-      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `corrected_query`: a misspelled word was put right (the `corrected_query` field holds the searched text). `group_size_unknown`: the other locations of a service could not be read. `may_not_match`: the text has no clear need and the results do not hold its words; its `text` is in the `locale` of the request and can be shown to the person. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.',
+      'Things the caller should know about this answer, each with a `code` and a `text`. `partial_results`: part of the answer could not be read in time. `weak_match`: the text found no good match. `no_nearby_results`: no result is within 25 miles of the search point. `need_tabs_failed`: a need tab could not be read and is left out. `town_lookup_failed`: the typed place could not be looked up. `corrected_query`: a misspelled word was put right (the `corrected_query` field holds the searched text). `group_size_unknown`: the other locations of a service could not be read. `may_not_match`: the text has no clear need and the results do not hold its words; its `text` is in the `locale` of the request and can be shown to the person. `organization_named`: the text names an organization; send `organization_name` to list only its services, and `words` holds the part of the text that names it. `old_parameter`: the request used an old name; this notice is added per request and never cached. Absent when there is nothing to say.',
   })
   notices?: V2AnswerNoticeDto[];
 

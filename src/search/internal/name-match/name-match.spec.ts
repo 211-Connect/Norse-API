@@ -12,6 +12,7 @@ import {
   nameHit,
   nameTypoClauses,
   nameWords,
+  namedOrganization,
   serviceLift,
   liftMatchingNeed,
 } from './name-match';
@@ -859,5 +860,93 @@ describe('liftMatchingNeed (the name lift needs a need match when the search has
       nameHit('s1', { name: 'x', sune_need_weights: { 'N-FOD-01': 1 } })
         .need_weights,
     ).toEqual({ 'N-FOD-01': 1 });
+  });
+});
+
+describe('namedOrganization: the organization the answer offers to filter by', () => {
+  const offer = (text: string, hits: NameHit[]) =>
+    namedOrganization(
+      text,
+      claimName({
+        words: contentWords(text, 'en'),
+        list: { state: 'ok', hits },
+        unknownWords: [],
+        fusedIds: undefined,
+      }),
+    );
+
+  it.each([
+    ['Salvation Army', 'The Salvation Army Seattle', 'Salvation Army'],
+    ['United Way', 'United Way of King County', 'United Way'],
+    ['i need the Salvation Army.', 'Salvation Army', 'Salvation Army'],
+    [
+      'United Way of King County',
+      'United Way of King County',
+      'United Way of King County',
+    ],
+  ])('%p names %p: the words of the text', (text, org, words) => {
+    expect(offer(text, [svc(org)])).toEqual({
+      organization_name: words,
+      words,
+    });
+  });
+
+  it('a typo: the filter gets the words put right, the text keeps its own', () => {
+    const claimed = claimName({
+      words: ['salvaton', 'army'],
+      list: { state: 'ok', hits: [svc('Salvation Army')] },
+      unknownWords: ['salvaton'],
+      fusedIds: undefined,
+    });
+    expect(namedOrganization('Salvaton Army', claimed)).toEqual({
+      organization_name: 'salvation army',
+      words: 'Salvaton Army',
+    });
+  });
+
+  it('words the name filter cannot find as written give none', () => {
+    expect(
+      offer('Army Salvation', [svc('The Salvation Army')]),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ['of', [svc('United Way of King County')]],
+    [
+      'County',
+      [
+        svc('County Human Services'),
+        ...[1, 2, 3, 4, 5].map((i) =>
+          svc(`Agency ${i}`, `County help ${i}`, { text: 'county help' }),
+        ),
+      ],
+    ],
+    [
+      'Food',
+      [svc('Food Lifeline', 'Pantry', { taxonomy_names: ['Food Pantries'] })],
+    ],
+  ])('%p gives none', (text, hits) => {
+    expect(offer(text, hits)).toBeUndefined();
+  });
+
+  it('no claim gives none', () => {
+    expect(namedOrganization('Salvation Army', undefined)).toBeUndefined();
+  });
+
+  it('words the claim does not read are not part of the name', () => {
+    expect(
+      offer('where is catholic charities', [svc('Catholic Charities')]),
+    ).toEqual({
+      organization_name: 'catholic charities',
+      words: 'catholic charities',
+    });
+  });
+
+  it('a name with "and" needs it in the words; "&" counts as "and"', () => {
+    const club = [svc('Boys and Girls Club')];
+    expect(offer('boys girls club', club)).toBeUndefined();
+    expect(offer('boys & girls club', club)?.organization_name).toBe(
+      'boys & girls club',
+    );
   });
 });

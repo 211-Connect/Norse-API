@@ -88,7 +88,12 @@ export type NameClaim = {
   veto: 'generic' | 'topic' | null;
   /** The ids that lead a relevance order, in the fused order. */
   pins: string[];
+  /** Only with a claim: the words read, the words that matched (a typo put right) and the claimed orgs' names. */
+  named?: { typed: string[]; words: string[]; names: string[] };
 };
+
+/** `organization_name` is the value of the next request; `words` are the words of the text. */
+export type NamedOrganization = { organization_name: string; words: string };
 
 export function nameHit(id: string, source: unknown): NameHit {
   const src = (source ?? {}) as Record<string, unknown>;
@@ -361,8 +366,47 @@ export function claimName(i: {
   return {
     ...none,
     org_ids: named.org_ids,
+    named: {
+      typed: queryTokens(i.words),
+      words: queryTokens(words),
+      names: candidates
+        .filter((c) => ids.has(c.id))
+        .flatMap((c) => [c.name, ...c.alternate_names]),
+    },
     pins: [...order, ...rest].filter(own).slice(0, NAMED_ORG_PIN_MAX),
   };
+}
+
+const phraseOf = (text: string): string =>
+  ` ${queryWords(text.replace(/&/g, ' and ')).join(' ')} `;
+
+/** The text from its first to its last word that the claim read. */
+function nameSpan(text: string, typed: string[]): string {
+  const parts = text.trim().split(/\s+/);
+  const named = parts.map((p) => queryWords(p).some((w) => typed.includes(w)));
+  if (!named.includes(true)) return '';
+  return parts
+    .slice(named.indexOf(true), named.lastIndexOf(true) + 1)
+    .join(' ')
+    .replace(/^[\p{P}\s]+|[,.;:!?\s]+$/gu, '');
+}
+
+/**
+ * The claim as a filter the caller can apply. The name filter reads a phrase, so
+ * words that no claimed name holds in this order give none.
+ */
+export function namedOrganization(
+  text: string,
+  claim: NameClaim | undefined,
+): NamedOrganization | undefined {
+  if (!claim?.named) return undefined;
+  const words = nameSpan(text, claim.named.typed);
+  const names = claim.named.names.map(phraseOf);
+  const organization_name = [words, claim.named.words.join(' ')].find(
+    (value) =>
+      value !== '' && names.some((name) => name.includes(phraseOf(value))),
+  );
+  return organization_name ? { organization_name, words } : undefined;
 }
 
 const stem = (w: string): string => {

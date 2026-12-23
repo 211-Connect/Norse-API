@@ -1,6 +1,6 @@
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { toSwitchDayAnswer } from './index';
-import { noticesOf } from './notices';
+import { NOTICE_TEXT, noticesOf } from './notices';
 
 const leader = (extra: Record<string, unknown> = {}) => ({
   _id: 'a',
@@ -113,5 +113,31 @@ describe('the old flags leave the answer', () => {
     expect(toSwitchDayAnswer(full, { debug: false })).not.toHaveProperty(
       'location_used',
     );
+  });
+});
+
+describe('noticesOf: a named organization', () => {
+  const named_organization = {
+    organization_name: 'salvation army',
+    words: 'Salvaton Army',
+  };
+
+  it('carries the value to filter by and the words of the text', () => {
+    expect(noticesOf(answer({ named_organization }))).toEqual([
+      {
+        code: 'organization_named',
+        text: NOTICE_TEXT.organization_named,
+        ...named_organization,
+      },
+    ]);
+  });
+
+  it('the answer holds it only as a notice', () => {
+    const out = toSwitchDayAnswer(
+      answer({ named_organization }) as unknown as V2SearchResponseDto,
+      { debug: false },
+    );
+    expect(out.notices?.map((n) => n.code)).toEqual(['organization_named']);
+    expect(out).not.toHaveProperty('named_organization');
   });
 });

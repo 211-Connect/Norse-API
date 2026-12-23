@@ -3273,6 +3273,34 @@ describe('V2SearchService name match (question rule v1)', () => {
     expect(JSON.stringify(r.res)).not.toContain('nameClaim');
   });
 
+  it.each([
+    ['a claim', {}, 'Compass Housing'],
+    ['the filter is on already', { organization_name: 'Compass' }, undefined],
+  ])('the named organization, %s', async (_n, extra, words) => {
+    const b = build({
+      search: jest.fn().mockResolvedValue(
+        page({
+          nameClaim: claim({
+            named: {
+              typed: ['compass', 'housing'],
+              words: ['compass', 'housing'],
+              names: ['Compass Housing Alliance'],
+            },
+          }),
+        }),
+      ),
+    });
+    const res = await b.service.search({
+      headers,
+      query: dto({ query: 'the Compass Housing', ...extra } as never),
+    });
+    expect(
+      (res as { named_organization?: { words: string } }).named_organization
+        ?.words,
+    ).toBe(words);
+    expect(b.searchHybrid).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['relevance', 'distance', 'name'])(
     'sort=%s: a named org in the radius blocks nothing, one outside it runs the grid',
     async (sort) => {
