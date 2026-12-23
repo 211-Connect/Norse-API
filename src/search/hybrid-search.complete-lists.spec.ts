@@ -27,6 +27,9 @@ const fakeSearch = (req: any) => {
   if (from + size > 10_000) {
     return Promise.reject(new Error('Result window is too large'));
   }
+  if (req.search_after && from > 0) {
+    return Promise.reject(new Error('from must be 0 with search_after'));
+  }
   const after = req.search_after
     ? ids.indexOf(req.search_after[0] as string) + 1
     : 0;
@@ -49,15 +52,19 @@ const fakeSearch = (req: any) => {
 
 describe('HybridSearchService, complete lists with no text', () => {
   let service: HybridSearchService;
+  let search: jest.Mock;
+  let getSearchConfig: jest.Mock;
 
   beforeEach(async () => {
+    search = jest.fn(fakeSearch);
+    getSearchConfig = jest.fn().mockResolvedValue({});
     const module = await Test.createTestingModule({
       providers: [
         HybridSearchService,
         {
           provide: ElasticsearchService,
           useValue: {
-            search: jest.fn(fakeSearch),
+            search,
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -70,7 +77,7 @@ describe('HybridSearchService, complete lists with no text', () => {
           provide: TenantConfigService,
           useValue: {
             getFacets: jest.fn().mockResolvedValue([]),
-            getSearchConfig: jest.fn().mockResolvedValue({}),
+            getSearchConfig,
           },
         },
         {
@@ -116,7 +123,98 @@ describe('HybridSearchService, complete lists with no text', () => {
     expect((await pageOf(157, 100)).ids).toEqual(ids.slice(15_600));
   });
 
+  it('skips to a deep page without reading the rows before it', async () => {
+    await pageOf(157, 100);
+    const skips = search.mock.calls
+      .map(([sent]) => sent)
+      .filter((sent) => sent._source === false);
+    expect(skips.map((sent) => sent.size)).toEqual([1, 5_600]);
+    expect(skips.map((sent) => sent.filter_path)).toEqual([
+      'hits.hits.sort',
+      'hits.hits.sort',
+    ]);
+  });
+
   it('gives an empty page with the total past the end', async () => {
     expect(await pageOf(100_000, 300)).toEqual({ total: TOTAL, ids: [] });
+  });
+
+  describe('default order with no text', () => {
+    const coords = ['-122.3', '47.6'];
+    const sortOf = async (
+      over: Record<string, unknown>,
+      rankingVersion: 'v1' | 'v2' = 'v2',
+      selectedNeeds?: string[],
+    ) => {
+      await service.searchHybrid({
+        headers,
+        query: {
+          query: '',
+          page: 1,
+          limit: 10,
+          sort: 'relevance',
+          ...over,
+        } as any,
+        rankingVersion,
+        selectedNeeds,
+      });
+      const request = search.mock.calls
+        .map(([sent]) => sent)
+        .find((sent) => sent.index !== 'hybrid_taxonomies' && sent.size === 10);
+      return (request.sort as unknown[]).map((tier) =>
+        typeof tier === 'string' ? tier : Object.keys(tier as object)[0],
+      );
+    };
+    const pins = ['pinned', 'priority'];
+    const aToZ = [
+      ...pins,
+      'organization.name.lc',
+      'name.lc',
+      'service_at_location_id',
+    ];
+    const nearest = [...pins, '_geo_distance', 'service_at_location_id'];
+
+    it.each([
+      ['blank', {}, aToZ],
+      ['blank with a point', { coords }, aToZ],
+      ['taxonomy with a point', { taxonomy: ['BD-1800'], coords }, nearest],
+      ['taxonomy without a point', { taxonomy: ['BD-1800'] }, aToZ],
+      [
+        'taxonomy with no sort sent',
+        { taxonomy: ['BD-1800'], coords, sort: undefined },
+        nearest,
+      ],
+    ])(
+      '%s: pinned lead, then the no-text order',
+      async (_label, over, expected) => {
+        expect(await sortOf(over)).toEqual(expected);
+      },
+    );
+
+    it('leaves out the pin tiers for a tenant that ignores pins', async () => {
+      getSearchConfig.mockResolvedValue({ pinned_resources_mode: 'ignore' });
+      expect(await sortOf({})).toEqual(aToZ.slice(pins.length));
+    });
+
+    it('keeps a sort the caller chose', async () => {
+      expect(await sortOf({ sort: 'name', coords })).toEqual([
+        'name.lc',
+        'service_at_location_id',
+      ]);
+    });
+
+    it('keeps relevance for picked needs, which order by their lists', async () => {
+      expect(await sortOf({}, 'v2', ['N-HOU'])).toEqual([
+        '_score',
+        'service_at_location_id',
+      ]);
+    });
+
+    it('leaves the v1 order as it was', async () => {
+      expect(await sortOf({ coords }, 'v1')).toEqual([
+        '_score',
+        'service_at_location_id',
+      ]);
+    });
   });
 });

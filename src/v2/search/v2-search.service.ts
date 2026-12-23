@@ -442,21 +442,6 @@ function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
   return { textWeight: 1, cut: 'always' };
 }
 
-/**
- * The order of a search with no text, where `relevance` has nothing to rank by.
- * Picked needs keep it: their lists give the order.
- */
-function noTextSort({
-  sort,
-  needs,
-  taxonomy,
-  coords,
-}: V2SearchQueryDto): V2SearchQueryDto['sort'] {
-  const hasPicks = needs?.some((code) => code !== 'N-X');
-  if (hasPicks || (sort && sort !== 'relevance')) return sort;
-  return taxonomy?.length && coords ? 'distance' : 'organization';
-}
-
 /** The texts of a result page's top hits. */
 export function topTexts(response: {
   search?: { hits?: { hits?: unknown[] } };
@@ -961,7 +946,6 @@ export class V2SearchService {
           ...(!ranked.trim() && {
             query: '',
             relevance_cutoff: 'off',
-            sort: noTextSort(dto),
           }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
@@ -1286,11 +1270,7 @@ export class V2SearchService {
           ...(hasText && { query: modelText(ranked) }),
           query_type: 'hybrid',
           // A browse has nothing to trim, so it stays off.
-          ...(!ranked.trim() && {
-            query: '',
-            relevance_cutoff: 'off',
-            sort: noTextSort(query),
-          }),
+          ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2' as const,
         fusedCutoff: cutoffWindow,

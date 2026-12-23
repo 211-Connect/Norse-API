@@ -9,8 +9,9 @@ type Search<TResponse> = (request: SearchRequest) => Promise<TResponse>;
 
 /**
  * Reads `from` + `size` rows of a request even past Elasticsearch's result
- * window: reads the sort values of the rows before `from` and continues after
- * the last one. The sort must end in a unique field.
+ * window: finds the sort value of the row before `from` and continues after it.
+ * Elasticsearch takes no `from` with `search_after`, so only the first jump can
+ * read a single row. The sort must end in a unique field.
  */
 export const searchPastWindow = async <TResponse extends SearchResponse<any>>(
   search: Search<TResponse>,
@@ -24,20 +25,21 @@ export const searchPastWindow = async <TResponse extends SearchResponse<any>>(
   let after: SortResults | undefined;
   for (let skipped = 0; skipped < from;) {
     const size = Math.min(from - skipped, ES_MAX_RESULT_WINDOW);
-    const { hits } = await search({
+    const response = await search({
       index: request.index,
       preference: request.preference,
       query: request.query,
       sort: request.sort,
-      size,
+      ...(after ? { size, search_after: after } : { from: size - 1, size: 1 }),
       _source: false,
       track_total_hits: false,
-      ...(after && { search_after: after }),
-    });
-    if (hits.hits.length < size) {
+      filter_path: 'hits.hits.sort',
+    } as SearchRequest);
+    const hits = response.hits?.hits ?? [];
+    if (hits.length < (after ? size : 1)) {
       return search({ ...request, from: 0, size: 0 });
     }
-    after = hits.hits[hits.hits.length - 1].sort;
+    after = hits[hits.length - 1].sort;
     skipped += size;
   }
 
