@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { withDocValueReads } from './testing/doc-value-reads';
 import { HybridSearchService } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -102,9 +103,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         Array.isArray(req._source) &&
         req._source.includes('elig_restrictions')
       ) {
+        const { ids } = req.query.ids ? req.query : req.query.bool.filter[0];
         return Promise.resolve({
           hits: {
-            hits: req.query.ids.values.map((id: string) => ({
+            hits: ids.values.map((id: string) => ({
               _id: id,
               _source: restrictAll
                 ? {
@@ -240,7 +242,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -595,11 +597,12 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         needScores: [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }],
         eligibility: { values: [] },
       });
-      const reads = requests.filter(
-        (r) =>
-          Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+      const reads = requests.filter((r) =>
+        JSON.stringify(r._source ?? '').includes('elig_restrictions'),
       );
-      expect(reads.some((r) => r.query.ids.values.includes('p1'))).toBe(true);
+      expect(reads.some((r) => JSON.stringify(r.query).includes('"p1"'))).toBe(
+        true,
+      );
     });
 
     it('lifts a tenant-pinned crisis service that passes the gate on the crisis search', async () => {
@@ -678,9 +681,8 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         eligibility: { values: [] },
       });
       expect(
-        requests.some(
-          (r) =>
-            Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+        requests.some((r) =>
+          JSON.stringify(r._source ?? '').includes('elig_restrictions'),
         ),
       ).toBe(true);
       expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
@@ -744,7 +746,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       await run(
         {
           crisisPins: pins({ pool: { cutoff: 0.3, grade: 1 } }),
-          fusedCutoff: false,
         },
         { relevance_cutoff: 'on' },
       );
@@ -755,10 +756,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         );
         expect(idsFilterIn(r)).toBe(false);
       }
-      const ordinary = requests.filter(
-        (r) => isList(r) && !isPoolList(r) && !isCrisis(r),
-      );
-      expect(ordinary.some(idsFilterIn)).toBe(true);
     });
 
     it('counts graded', async () => {

@@ -3,7 +3,6 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsDefined,
-  IsEnum,
   IsInt,
   IsIn,
   Max,
@@ -24,10 +23,7 @@ import {
   SearchResourcesQueryDto,
 } from '../../../search/dto/search-query.dto';
 import { ValidatedByRoutePipe } from '../../../common/pipes/global-validation.pipe';
-import {
-  RELEVANCE_CUTOFF_VALUES,
-  RelevanceCutoffValue,
-} from '../../../search/internal/relevance-cutoff/types';
+import { RELEVANCE_CUTOFF_VALUES } from '../../../search/internal/relevance-cutoff/types';
 import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { NX, isKnownCode, isTier1, isTier2 } from '../../rules/sune';
 
@@ -138,6 +134,13 @@ export function toCodeList(value: unknown): unknown {
   return Array.from(new Set(codes));
 }
 
+export const V2_RELEVANCE_CUTOFF_VALUES = [
+  ...RELEVANCE_CUTOFF_VALUES,
+  'loose',
+] as const;
+export type V2RelevanceCutoffValue =
+  (typeof V2_RELEVANCE_CUTOFF_VALUES)[number];
+
 /**
  * Query of `GET /v2/search`: the v1 search parameters (location, paging, sort,
  * cutoff, filters) minus `query_type` (v2 always runs hybrid), plus the v2-only
@@ -208,7 +211,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     maximum: 300,
     default: 25,
     description:
-      'Hits per page. With `group_by=service` it counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer. `hits.total` counts every hit the pages show, leaders and followers, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.',
+      'Hits per page. In the lists Best and All (the answer has `relevance_cutoff`) with `group_by=service`, `limit` and the total count services, and each service brings its follower hits on top. In every other answer with `group_by=service`, `limit` counts every hit in the page, leaders and followers together. A group never splits across pages, so the last page can hold fewer, and `hits.total` counts every hit the pages show, so the number of pages is `ceil(hits.total / limit)` and the last page is never empty. With `followers_per_service=0`, `limit` and `hits.total` count services.',
   })
   @IsOptional()
   @Type(() => Number)
@@ -218,13 +221,13 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   limit: number = 25;
 
   @ApiPropertyOptional({
-    enum: RELEVANCE_CUTOFF_VALUES,
+    enum: V2_RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
   })
   @IsOptional()
-  @IsEnum(RELEVANCE_CUTOFF_VALUES)
-  relevance_cutoff?: RelevanceCutoffValue;
+  @IsIn(V2_RELEVANCE_CUTOFF_VALUES)
+  relevance_cutoff?: V2RelevanceCutoffValue;
 
   @ApiPropertyOptional({
     type: String,
@@ -350,7 +353,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     enum: V2_GROUP_BY_VALUES,
     default: 'service',
     description:
-      '`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). A quarter of the page (rounded up) is leaders. Followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.',
+      '`service` returns one leader hit per service, the nearest copy first, with some of its other locations as follower hits right after it (`folded: true`). In the lists Best and All a page holds `limit` leaders and their followers. In every other answer a quarter of the page (rounded up) is leaders, and followers fill the rest, dealt evenly across the services on the page in rank order, at most 3 per service for a coordinates search and 10 for a `region` search. `location` returns a flat list of service locations. The server folds only when service folding is switched on; `grouped_by` in the response says which unit came back.',
   })
   @IsOptional()
   @IsIn(V2_GROUP_BY_VALUES)
@@ -361,7 +364,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     maximum: 10,
     type: Number,
     description:
-      'Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). `hits.total` counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer "which service" first and "which location" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400. A blank value counts as absent.',
+      'Folded responses only (`grouped_by` is `service`). Follower hits per service, capped by the search mode: 3 with `coords`, 10 with `region`. Absent: the mode cap. A value above the mode cap is accepted and capped (7 with `coords` gives 3). In the lists Best and All `hits.total` counts services. In every other answer it counts the leaders and followers the pages deal, so the number of pages is `ceil(hits.total / limit)`. `0`: one hit per service. `limit` and `hits.total` both count services, so the number of pages is `ceil(hits.total / limit)`. Every hit is a leader and no hit is `folded`. `group_total` says how many other locations passed the follower rules; those locations are not in the response. Use `0` to answer "which service" first and "which location" second. The leader is the nearest location only when `coords` is sent; without `coords` it is the location with the best match. To list the other locations of a service, call again with a higher value, with `group_by=location`, or use `/v2/search/pins`. Ignored with `group_by=location` and by `/v2/search/pins`. A value outside 0 to 10 is a 400. A blank value counts as absent.',
   })
   @IsOptional()
   @Transform(({ value }) => toCount(value))

@@ -42,6 +42,7 @@ export function toSwitchDayAnswer(
     partial: _partial,
     optional_questions_off: _questionsOff,
     relevance_cutoff,
+    list,
     clarification,
     crisis_more,
     weak_match: _weak,
@@ -67,6 +68,9 @@ export function toSwitchDayAnswer(
   const notices = noticesOf(answer, options.oldNames);
   const body: V2SearchAnswerDto = {
     ...rest,
+    ...(list && {
+      relevance_cutoff: list === 'all' ? ('loose' as const) : ('on' as const),
+    }),
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
     ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),

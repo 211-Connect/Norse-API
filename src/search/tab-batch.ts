@@ -2,7 +2,7 @@ import {
   QueryDslQueryContainer,
   SearchResponse,
 } from '@elastic/elasticsearch/lib/api/types';
-import type { GateArgs, PinnedGate } from './hybrid-search.service';
+import type { GateArgs, ListCut, PinnedGate } from './hybrid-search.service';
 import type { ReachGeometry } from './internal/area/area-match';
 
 export const MAIN_PARTY = 0;
@@ -104,6 +104,8 @@ export type CopiesRequest = {
   filters: QueryDslQueryContainer[];
   narrow?: QueryDslQueryContainer[];
   ids: string[];
+  /** List searches: the service names whose other locations are read too. */
+  names?: string[];
   coords: number[] | undefined;
   outlines?: ReachGeometry[];
 };
@@ -117,7 +119,20 @@ export type CopiesReply = {
 
 export type BatchSeat = { batch: TabBatch; party: number };
 
+/** The services of the whole list, once its search has decided them. Undefined: the scores did not decide. */
+export class SharedCut {
+  settle!: (cut: ListCut | undefined) => void;
+  private readonly settled = new Promise<ListCut | undefined>(
+    (resolve) => (this.settle = resolve),
+  );
+
+  read(): Promise<ListCut | undefined> {
+    return this.settled;
+  }
+}
+
 export class TabBatch {
+  readonly cut = new SharedCut();
   readonly gate: Rendezvous<GateArgs, PinnedGate>;
   readonly copies: Rendezvous<CopiesRequest, CopiesReply>;
   private readonly known = new Map<
@@ -167,5 +182,6 @@ export class TabBatch {
   done(party: number): void {
     this.gate.skip(party);
     this.copies.skip(party);
+    if (party === MAIN_PARTY) this.cut.settle(undefined);
   }
 }

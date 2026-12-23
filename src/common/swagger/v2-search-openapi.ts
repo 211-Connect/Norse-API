@@ -62,7 +62,7 @@ const INTEGER_PARAMETERS = new Set(['page', 'limit', 'distance', 'age']);
 // fraction). On v2 the cut uses the dynamic ladder only (ADR 0039 Decision 77).
 const V2_PARAMETER_DESCRIPTIONS: Record<string, string> = {
   relevance_cutoff:
-    '`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.',
+    '`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).',
 };
 
 const V2_DESCRIPTION = [
@@ -78,6 +78,7 @@ const V2_DESCRIPTION = [
   'Changed 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.',
   '',
   'Added 2026-12-22: `clarify=step` returns only the next question.',
+  'Added 2026-12-23: `relevance_cutoff=loose` (the list All); `on` is the list Best.',
 ].join('\n');
 
 /**
