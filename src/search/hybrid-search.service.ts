@@ -1757,7 +1757,10 @@ export class HybridSearchService {
       }
       promoted.set(leader, best);
       dedupeInfo.followersByKey.set(key, rest);
-      dedupeInfo.copiesByKey.set(key, [best, ...rest]);
+      dedupeInfo.copiesByKey.set(key, [
+        best,
+        ...all.filter((id) => id !== best && matching.has(id)),
+      ]);
       dedupeInfo.alsoAtByKey.set(key, rest.length);
       if (!shown.includes(best)) shown.push(best);
     }
@@ -2879,7 +2882,10 @@ export class HybridSearchService {
         queryStr,
         queryVector,
         predicted: predictedTaxonomies,
-        filters: baseFilters,
+        filters:
+          fusedIds === undefined
+            ? this.orIds(baseFilters, crisisIds)
+            : baseFilters,
         coords,
         distance: distance ?? 0,
         page,
@@ -4873,6 +4879,22 @@ export class HybridSearchService {
     }
   }
 
+  /** The filters, or one of `ids`: the crisis pins stay when a filter fails them. */
+  private orIds(
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+  ): QueryDslQueryContainer[] {
+    if (ids.length === 0) return filters;
+    return [
+      {
+        bool: {
+          should: [{ bool: { filter: filters } }, { ids: { values: ids } }],
+          minimum_should_match: 1,
+        },
+      },
+    ];
+  }
+
   /** `group_by=location`: every location of the kept services that passes the filters. */
   private async locationsOf(args: {
     index: string;
@@ -4893,13 +4915,22 @@ export class HybridSearchService {
         }),
       ),
     ].filter((id) => !pinned.has(id));
-    const matching = await this.matchingIds({
-      index,
-      preference,
-      ids: all,
-      filters,
-    });
-    const kept = all.filter((id) => matching.has(id));
+    let kept: string[];
+    try {
+      const matching = await this.matchingIds({
+        index,
+        preference,
+        ids: all,
+        filters,
+      });
+      kept = all.filter((id) => matching.has(id));
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(
+        `Location narrowing failed: ${(error as Error).message}`,
+      );
+      kept = ids.filter((id) => !pinned.has(id));
+    }
     return [
       ...crisisIds,
       ...(sort
