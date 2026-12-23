@@ -4,6 +4,7 @@ const LOSS_PER_TURN = 0.1;
 const KIND_COUNT = 20;
 const MIN_TURN_MILES = 2;
 const MAX_TURN_MILES = 50;
+const DOUBT_TURNS = 2;
 const CLEARLY_MORE_RELEVANT = 0.5;
 
 export function turnMiles(kindMiles: readonly number[]): number {
@@ -57,7 +58,7 @@ export function orderByDistanceScore(input: {
       (relevance.get(key) ?? 0) / top,
       cutShare,
     );
-    const doubt = needKeys?.has(key) ? 0 : 1 - stretched;
+    const doubt = needKeys?.has(key) ? 0 : DOUBT_TURNS * (1 - stretched);
     return {
       key,
       relevance: stretched,

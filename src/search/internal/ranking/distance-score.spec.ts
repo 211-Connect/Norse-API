@@ -173,6 +173,15 @@ describe('orderByDistanceScore', () => {
       'other',
     ]);
   });
+  it('map point in Seattle, food: the near Food Service Inspections row without the need tag stays behind the tagged ones (live scores of 2026-12-23)', () => {
+    const rows = [
+      { key: 'inspections', share: 0.6, miles: 0.5, need: false },
+      { key: 'top', share: 1, miles: 1 },
+      { key: 'kind1', share: 0.57, miles: 1 },
+      { key: 'kind2', share: 0.63, miles: 1.2 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(0.5) })[3]).toBe('inspections');
+  });
   it('stretches relevance from the cut, so a row at the cut cannot pass on distance', () => {
     const rows = [
       { key: 'far', share: 1, miles: 40 },
