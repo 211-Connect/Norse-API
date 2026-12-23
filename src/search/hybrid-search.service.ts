@@ -33,7 +33,11 @@ import {
   SearchResponse,
   SearchSource,
 } from './dto/search-response.dto';
-import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
+import {
+  HYBRID_SORT_FIELDS,
+  organizationNameOf,
+  SearchUtilsService,
+} from './search-utils.service';
 import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from 'src/v2/search/v2-answer-cache';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import { tier1Of } from 'src/v2/rules/sune';
@@ -1639,6 +1643,7 @@ export class HybridSearchService {
     const queryStr = typeof query === 'string' ? query : String(query);
     assertQueryLength(queryStr);
     const hardScopeCodes = q.taxonomy ?? [];
+    const organizationName = v2 ? organizationNameOf(q) : undefined;
 
     const index = await this.resolveHybridIndex(tenantId, lang);
     const identity: SearchIdentity = {
@@ -1652,6 +1657,7 @@ export class HybridSearchService {
       age,
       geoType: geo_type,
       organizationId: organization_id,
+      organizationName,
       geometry,
       area: options.area,
     };
@@ -1686,6 +1692,7 @@ export class HybridSearchService {
         organization_id,
         options.area,
         v2 ? 'or-within-facet' : 'and',
+        organizationName && { name: organizationName, lang },
       );
       scope.unshift({ term: { tenant_id: tenantId } });
       if (hardScopeCodes.length > 0) {
@@ -2994,6 +3001,7 @@ export class HybridSearchService {
     coords: number[] | undefined,
   ): { filters: QueryDslQueryContainer[]; served?: QueryDslQueryContainer } {
     const { headers, query: q } = options;
+    const organizationName = organizationNameOf(q);
     const filters = SearchUtilsService.buildFilters(
       q.filters,
       undefined,
@@ -3004,6 +3012,10 @@ export class HybridSearchService {
       q.organization_id,
       options.area,
       'or-within-facet',
+      organizationName && {
+        name: organizationName,
+        lang: headers['accept-language'] || 'en',
+      },
     );
     filters.unshift({ term: { tenant_id: headers['x-tenant-id'] } });
     const hardScopeCodes = q.taxonomy ?? [];

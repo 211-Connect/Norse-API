@@ -12,6 +12,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   Validate,
   ValidateIf,
   ValidationArguments,
@@ -43,6 +44,8 @@ export const V2_CRISIS_VALUES = ['yes', 'no', 'unanswered'] as const;
 export const V2_CLARIFY_VALUES = ['auto', 'step', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 export const V2_AUTOCORRECT_VALUES = ['auto', 'off'] as const;
+const MAX_ORGANIZATION_NAME_LENGTH = 200;
+
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
@@ -209,6 +212,19 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsEnum(RELEVANCE_CUTOFF_VALUES)
   relevance_cutoff?: RelevanceCutoffValue;
+
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: MAX_ORGANIZATION_NAME_LENGTH,
+    description:
+      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents and a leading "The" do not matter. Composes with `organization_id`, the place and the filters.',
+    example: 'Salvation Army',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/\S/, { message: 'organization_name must not be empty' })
+  @MaxLength(MAX_ORGANIZATION_NAME_LENGTH)
+  organization_name?: string;
 
   // v1 also takes a string array or an AND/OR object. v2 has no use for them:
   // they reached the search as "food,rent" or "[object Object]" (break run

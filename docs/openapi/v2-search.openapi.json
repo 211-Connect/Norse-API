@@ -206,6 +206,17 @@
             }
           },
           {
+            "name": "organization_name",
+            "required": false,
+            "in": "query",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents and a leading \"The\" do not matter. Composes with `organization_id`, the place and the filters.",
+            "schema": {
+              "maxLength": 200,
+              "example": "Salvation Army",
+              "type": "string"
+            }
+          },
+          {
             "name": "query",
             "required": false,
             "in": "query",
@@ -2012,6 +2023,17 @@
             }
           },
           {
+            "name": "organization_name",
+            "required": false,
+            "in": "query",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents and a leading \"The\" do not matter. Composes with `organization_id`, the place and the filters.",
+            "schema": {
+              "maxLength": 200,
+              "example": "Salvation Army",
+              "type": "string"
+            }
+          },
+          {
             "name": "query",
             "required": false,
             "in": "query",
@@ -3807,6 +3829,17 @@
                 "off",
                 "on"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization_name",
+            "required": false,
+            "in": "query",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents and a leading \"The\" do not matter. Composes with `organization_id`, the place and the filters.",
+            "schema": {
+              "maxLength": 200,
+              "example": "Salvation Army",
               "type": "string"
             }
           },
