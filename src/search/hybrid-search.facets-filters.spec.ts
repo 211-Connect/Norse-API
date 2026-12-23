@@ -261,4 +261,57 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
       { ids: { values: LIST } },
     ]);
   });
+
+  const orgNameClause = {
+    bool: {
+      should: [
+        { match_phrase: { 'organization.name.clean': 'Salvation Army' } },
+        {
+          match_phrase: {
+            'organization.alternate_name': 'Salvation Army',
+          },
+        },
+      ],
+      minimum_should_match: 1,
+    },
+  };
+
+  it.each([
+    ['plain', {}],
+    ['needs sent', { selectedNeeds: ['N-FOD'] }],
+  ])(
+    'organization_name (%s): every counting request carries it beside organization_id, without a leading The',
+    async (_case, extra) => {
+      await run({
+        query: { ...baseQuery, organization_name: ' The Salvation Army ' },
+        countCodes: ['N-FOD'],
+        ...extra,
+      });
+      const scoped = requests
+        .map((request) => JSON.stringify(request))
+        .filter((json) => !json.includes('"aggs":{"df"'));
+      expect(scoped.length).toBeGreaterThan(1);
+      for (const json of scoped) {
+        expect(json).toContain(JSON.stringify(orgNameClause));
+        expect(json).toContain('{"term":{"organization.id":"org-1"}}');
+      }
+    },
+  );
+
+  it('organization_name: the pins request carries it', async () => {
+    const { request } = await service.buildPinsRequest({
+      headers,
+      query: { ...baseQuery, organization_name: 'Salvation Army' },
+      rankingVersion: 'v2',
+    } as any);
+    expect(JSON.stringify(request)).toContain(JSON.stringify(orgNameClause));
+  });
+
+  it('organization_name is not a v1 parameter: a v1 request ignores it', async () => {
+    await run({
+      rankingVersion: 'v1',
+      query: { ...baseQuery, organization_name: 'Salvation Army' },
+    });
+    expect(JSON.stringify(requests)).not.toContain('Salvation Army');
+  });
 });

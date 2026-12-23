@@ -20,6 +20,8 @@ export const V2_LIST_QUERY_PARAMS: readonly string[] = [
   'region',
 ];
 
+const REJECTED_WHEN_EMPTY: readonly string[] = ['organization_name'];
+
 export const V2_URL_ONLY_QUERY_PARAMS: readonly string[] = [
   'tenant_id',
   'locale',
@@ -38,7 +40,10 @@ const withoutUrlOnlyParams = (query: unknown): unknown =>
 const withoutEmptyValues = (query: unknown): unknown =>
   typeof query === 'object' && query !== null
     ? Object.fromEntries(
-        Object.entries(query).filter(([, value]) => !isEmptyValue(value)),
+        Object.entries(query).filter(
+          ([key, value]) =>
+            REJECTED_WHEN_EMPTY.includes(key) || !isEmptyValue(value),
+        ),
       )
     : query;
 
