@@ -1656,6 +1656,33 @@ export class HybridSearchService {
     }
   }
 
+  /** `listed` already passes the filters; a pin that cannot be checked is dropped. */
+  private async passingPins(args: {
+    index: string;
+    preference: string;
+    pins: string[];
+    listed: string[] | undefined;
+    filters: QueryDslQueryContainer[] | undefined;
+  }): Promise<string[]> {
+    const { index, preference, pins, listed, filters } = args;
+    if (!filters) return pins;
+    const passing = new Set(listed);
+    const unchecked = pins.filter((id) => !passing.has(id));
+    try {
+      const matching = await this.matchingIds({
+        index,
+        preference,
+        ids: unchecked,
+        filters,
+      });
+      for (const id of matching) passing.add(id);
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(`pin narrowing failed: ${(error as Error).message}`);
+    }
+    return pins.filter((id) => passing.has(id));
+  }
+
   /**
    * The ids, out of `ids`, that pass `filters`. Narrows a ranked list that was
    * cut without the facet filters.
@@ -2413,6 +2440,7 @@ export class HybridSearchService {
     let nameHits: NameHits | undefined;
     let dedupeInfo: DedupeInfo | undefined;
     let claimOrder: string[] | undefined;
+    let narrowsByFacet = false;
     let listCut: ListCut | undefined;
     let listedIds: string[] = [];
     const strongOut: { ids?: string[]; failed?: true } = {};
@@ -2506,7 +2534,7 @@ export class HybridSearchService {
         : [];
       baseFilters.push(...strongFilter);
       scopeFilters.push(...strongFilter);
-      const narrowsByFacet =
+      narrowsByFacet =
         (list !== undefined && facetFilters.length > 0) ||
         sharedStageMembers.length > 0 ||
         strongFilter.length > 0;
@@ -2646,7 +2674,13 @@ export class HybridSearchService {
     // The claim holds on every sort; only a relevance order is changed by it.
     const namedIds =
       (sort ?? 'relevance') === 'relevance'
-        ? liftable(inTab(nameClaim?.pins ?? []))
+        ? await this.passingPins({
+            index,
+            preference,
+            pins: liftable(inTab(nameClaim?.pins ?? [])),
+            listed: fusedIds,
+            filters: narrowsByFacet ? baseFilters : undefined,
+          })
         : [];
     const crisisRead = await crisisPromise;
     if (dedupeInfo) {

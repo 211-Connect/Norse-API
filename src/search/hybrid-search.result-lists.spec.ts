@@ -402,6 +402,32 @@ describe('HybridSearchService - the lists Best and All', () => {
       );
     });
 
+    it('drops a pin that cannot be checked against the filter', async () => {
+      await build([...DOCS, ...army]);
+      const check = (service as any).matchingIds.bind(service);
+      const isArmy = (id: string) => id.startsWith('army');
+      jest
+        .spyOn(service as any, 'matchingIds')
+        .mockImplementation((args: any) =>
+          args.ids.length > 0 && args.ids.every(isArmy)
+            ? Promise.reject(new Error('down'))
+            : check(args),
+        );
+      const { result, degraded } = await runTrackingDegraded(() =>
+        service.searchHybrid(
+          options(
+            { ...query, filters: { languages: ['Thai'] } },
+            named({
+              fusionPlanFor: () => ({ textWeight: 0.25, cut: 'never' }),
+            }),
+          ),
+        ),
+      );
+      expect(degraded).toBe(true);
+      expect(leadersOf(result).length).toBeGreaterThan(0);
+      expect(leadersOf(result).filter(isArmy)).toEqual([]);
+    });
+
     describe.each([
       ['with a cut', {}],
       [
