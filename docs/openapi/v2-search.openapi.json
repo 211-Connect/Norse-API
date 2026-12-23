@@ -4911,7 +4911,7 @@
             "type": "string"
           },
           "options": {
-            "description": "Emergency question: \"Yes\" adds `urgency=U-0`; the two \"No, I am safe\" answers add `urgency=U-1` (help today) or `urgency=U-2` (help within a week); empty for a caller `urgency=U-0`.",
+            "description": "Emergency question: how soon the person needs help. \"I'm in danger right now\" adds `urgency=U-0`; the other four answers add `urgency=U-1` (today) to `U-4` (planning ahead) and remove the question; empty for a caller `urgency=U-0`.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2QuestionOptionDto"
@@ -4936,7 +4936,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "What the question asks: `emergency` (is the person in danger), `urgency` (how soon), `narrow` (which kind of help: inside the area in `about`, or which need area when `about` is null), `broaden` (more kinds inside the area in `about`, or every need area when `about` is null). `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`. Known values: `emergency`, `urgency`, `narrow`, `broaden`."
+            "description": "What the question asks: `emergency` (is the person in danger, and how soon do they need help), `urgency` (how soon), `narrow` (which kind of help: inside the area in `about`, or which need area when `about` is null), `broaden` (more kinds inside the area in `about`, or every need area when `about` is null). `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`. Known values: `emergency`, `urgency`, `narrow`, `broaden`."
           },
           "about": {
             "nullable": true,

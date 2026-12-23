@@ -1,7 +1,7 @@
 import { ELIGIBILITY_CUTOFFS } from './eligibility-settings';
 import { Hotline } from './types';
 
-export const RULES_VERSION = 'rules-2026-12-14.1';
+export const RULES_VERSION = 'rules-2026-12-22.1';
 
 const TIER1_USE = 0.8;
 const NEED_ASK = 0.12;
@@ -41,7 +41,6 @@ export const DEFAULT_HOTLINES: Hotline[] = [
 export const DEFAULT_TOP_AREAS = ['N-HOU', 'N-FOD', 'N-MON'];
 
 export const STEMS = {
-  emergency: 'Are you in danger right now?',
   urgencyAsk: 'How soon do you need help?',
   urgencyConfirm: 'Does this look right?',
   start: 'What do you need most?',
@@ -61,18 +60,12 @@ export const PHONE_LINE: Hotline = { label: STEMS.phoneLine, number: '211' };
 
 export const LABELS = {
   urgency: {
+    'U-0': "I'm in danger right now",
     'U-1': 'Today',
     'U-2': 'This week',
     'U-3': 'Later',
     'U-4': 'Planning ahead',
   } as Record<string, string>,
-  // Answers to STEMS.emergency, for the red popup and the orange soft card
-  // alike (Lucas 2026-11-13, question 24, option B2). Same urgency codes.
-  emergency: {
-    yes: "Yes, I'm in danger right now",
-    safeToday: "No, I'm safe, but I need help today",
-    safeSoon: "No, I'm safe, I need help soon (within a week)",
-  },
 };
 
 export interface EligibilityDemoteConfig {
