@@ -6,6 +6,7 @@ import {
   toPinsRequest,
   toResponsePins,
 } from './internal/search-pins';
+import { searchPastWindow } from './internal/search-past-window';
 import { withSpan } from 'src/common/tracing/with-span';
 import { EmbeddingSide, raceEmbeddings } from './internal/embedding-race';
 import {
@@ -1158,10 +1159,14 @@ export class HybridSearchService {
       : Promise.resolve(undefined);
     const [data, facetData] = await Promise.all([
       this.metrics.observeDownstream('elasticsearch', 'hybrid_search', () =>
-        this.elasticsearchService.search<
-          SearchSource,
-          Record<string, AggregationsStringTermsAggregate>
-        >(request),
+        searchPastWindow(
+          (part) =>
+            this.elasticsearchService.search<
+              SearchSource,
+              Record<string, AggregationsStringTermsAggregate>
+            >(part),
+          request,
+        ),
       ),
       facetRequest
         ? this.metrics

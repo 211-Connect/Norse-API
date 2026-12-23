@@ -519,6 +519,37 @@ describe('V2SearchService', () => {
     },
   );
 
+  describe('default order with no text', () => {
+    const coords: [number, number] = [-122.3, 47.6];
+    const sortOf = async (over: Partial<V2SearchQueryDto>) => {
+      const { service, searchHybrid, searchPins } = build({});
+      await service.search({ headers, query: dto({ query: '', ...over }) });
+      await service.pins({ headers, query: dto({ query: '', ...over }) });
+      const list = searchHybrid.mock.calls[0][0].query.sort;
+      expect(searchPins.mock.calls[0][0].query.sort).toBe(list);
+      return list;
+    };
+
+    it.each([
+      ['blank', {}, 'organization'],
+      ['blank with a point', { coords }, 'organization'],
+      ['taxonomy with a point', { taxonomy: ['BD-1800'], coords }, 'distance'],
+      ['taxonomy without a point', { taxonomy: ['BD-1800'] }, 'organization'],
+    ])('%s', async (_label, over, expected) => {
+      expect(await sortOf({ sort: 'relevance', ...over })).toBe(expected);
+    });
+
+    it('keeps a sort the caller chose', async () => {
+      expect(await sortOf({ sort: 'name', coords })).toBe('name');
+    });
+
+    it('keeps relevance for picked needs, which order by their lists', async () => {
+      expect(await sortOf({ sort: 'relevance', needs: ['N-HOU'] })).toBe(
+        'relevance',
+      );
+    });
+  });
+
   it('starts no early retrieval when there is no text', async () => {
     const { service, startEarlyRetrieval, searchHybrid } = build({});
     await service.search({ headers, query: dto({ query: '' }) });
