@@ -860,7 +860,7 @@ export class V2SearchService {
       fusionPlanFor: (judges, crisisPinned) =>
         fusionPlanOf(
           isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          callerNeeds.length > 0,
+          callerNeeds.some((code) => code !== 'N-X'),
         ),
       showsNothing: (judges, crisisPinned) =>
         callerNeeds.length === 0 && isWeak(judges, crisisPinned),

@@ -333,6 +333,8 @@ The answer names the list in `relevance_cutoff`.
   returns the locations down to 0.08 under the line. The margin brings the other
   locations of a kept service. If the read fails, the fused cut above runs, the
   answer is marked degraded and holds no `relevance_cutoff`.
+- **Tenant pins** and name claims follow the list: a service outside it is not
+  lifted into it. Crisis pins stay first.
 - **One set.** Total, pages, pins, filter counts, need tabs and every sort read
   the same services. They count services. `limit` counts services, and follower
   hits come on top. Need tabs read the cut of the whole list, not one of their own.

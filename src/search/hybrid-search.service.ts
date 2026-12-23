@@ -2528,7 +2528,9 @@ export class HybridSearchService {
           pageIds = undefined;
           pageFollowerIds = [];
           keptSetEmpty = false;
-          if (fusedCut && cutMode !== 'never') {
+          if (fusedCut && (cutMode !== 'never' || evidence)) {
+            evidence = undefined;
+            cutoff = undefined;
             probeFallback = true;
             await runCutoffProbe(boostActive ? boostTerms : undefined);
           }

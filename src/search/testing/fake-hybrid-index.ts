@@ -124,6 +124,8 @@ export class FakeHybridIndex {
               body._name,
             );
       }
+      case 'function_score':
+        return this.score(doc, body.query, names);
       case 'match_none':
         return undefined;
       default: {

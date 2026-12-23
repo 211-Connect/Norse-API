@@ -2387,6 +2387,14 @@ describe('V2SearchService.pins', () => {
       );
     });
 
+    it('needs=N-X is no pick, on the page and on the pins', async () => {
+      const { page, pins } = await calls('evidence', { needs: ['N-X'] });
+      const strong = { keyword_top: 100, vector_top: 0.8 };
+      expect(pins.fusionPlanFor(strong, false)).toEqual(
+        page.fusionPlanFor(strong, false),
+      );
+    });
+
     it('a search that shows no results has no pins', async () => {
       const { service, searchPins } = build({ cutoffWindow: 'evidence' });
       await service.pins({ headers, query: dto({ query: 'xq zzv' }) });

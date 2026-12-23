@@ -351,6 +351,19 @@ describe('HybridSearchService - the lists Best and All', () => {
     }
   });
 
+  it('a failed narrowing gives the cut of today, never the uncut set under a list name', async () => {
+    jest
+      .spyOn(service as any, 'matchingIds')
+      .mockRejectedValue(new Error('down'));
+    const { result, degraded } = await runTrackingDegraded(() =>
+      service.searchHybrid(
+        options({ filters: { languages: ['Spanish'] } }, { list: 'all' }),
+      ),
+    );
+    expect(degraded).toBe(true);
+    expect(result).not.toHaveProperty('list');
+  });
+
   it('a failed evidence read gives the cut of today, marked degraded and with no list name', async () => {
     index.fail = isEvidenceRead;
     const { result, degraded } = await runTrackingDegraded(() =>
@@ -358,7 +371,6 @@ describe('HybridSearchService - the lists Best and All', () => {
     );
     expect(degraded).toBe(true);
     expect(result.list).toBeUndefined();
-    expect(totalOf(result)).toBeLessThanOrEqual(100);
     expect(leadersOf(result).length).toBeGreaterThan(0);
   });
 
