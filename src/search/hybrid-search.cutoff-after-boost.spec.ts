@@ -97,8 +97,13 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
   const probeOwnTop = () =>
     requests.filter((r) => isTopCall(r) && !hasGauss(r));
   const mainTop = () => requests.filter((r) => isTopCall(r) && hasGauss(r));
+  const isKindMiles = (r: any) =>
+    r.track_total_hits === false && r.sort?.[0]?._geo_distance !== undefined;
   const isTaggedHead = (r: any) =>
-    r.size === 100 && Array.isArray(r._source) && r.min_score == null;
+    r.size === 100 &&
+    Array.isArray(r._source) &&
+    r.min_score == null &&
+    !isKindMiles(r);
   const isBaseHead = (r: any) => r._source === false && r.size === 21;
   const isProbeCall = (r: any) =>
     isBaseHead(r) ||
@@ -108,7 +113,11 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
   const probeCalls = () => requests.filter(isProbeCall);
   const mainRequest = () =>
     requests.find(
-      (r) => !isTopCall(r) && !isProbeCall(r) && r.size !== undefined,
+      (r) =>
+        !isTopCall(r) &&
+        !isProbeCall(r) &&
+        !isKindMiles(r) &&
+        r.size !== undefined,
     );
   const hasRankFeature = (r: any) =>
     JSON.stringify(r).includes('"linear":{},"boost"');
@@ -407,7 +416,8 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     expect(probeOwnTop()).toHaveLength(0);
     expect(mainTop()).toHaveLength(1);
     // main top score, pinned gate (v2, default mode boost), main search
-    expect(requests).toHaveLength(3);
+    expect(requests.filter(isKindMiles)).toHaveLength(1);
+    expect(requests.filter((r) => !isKindMiles(r))).toHaveLength(3);
   });
 
   it('5. v1 path unchanged: no probe boost, boost top score after the cut with the ids filter', async () => {
