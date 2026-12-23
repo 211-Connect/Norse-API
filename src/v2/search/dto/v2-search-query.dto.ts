@@ -210,7 +210,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule. Where `cutoff_window` is `evidence`, `on` is the list Best (the services that match well, up to 500) and `loose` is the list All (every relevant service: Best first, in the same order, then the rest). The answer names the list in `relevance_cutoff`. Elsewhere `loose` acts as `on`.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
   })
   @IsOptional()
   @IsIn(V2_RELEVANCE_CUTOFF_VALUES)

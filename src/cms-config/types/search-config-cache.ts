@@ -71,10 +71,9 @@ export interface SearchConfigCache {
   /**
    * v2 only: the tenant's relevance cutoff default for `/v2/search` when the
    * caller sends no `relevance_cutoff`. Only exactly `off` turns it off;
-   * absent, null or any other value is on. `evidence` is on with the lists Best
-   * and All (docs/relevance-cutoff.md). Payload does not write this field yet.
+   * absent, null or any other value is on. Payload does not write this field yet.
    */
-  cutoff_window?: 'on' | 'off' | 'evidence' | null;
+  cutoff_window?: 'on' | 'off' | null;
 
   /**
    * Tenant emergency hotlines, an ordered array written by Payload. Shown only

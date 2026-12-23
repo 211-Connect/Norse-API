@@ -73,7 +73,6 @@ type SearchOptions = {
   /** Set by the v2 pins route: the words of a named org of the kept set. Hybrid pins only. */
   nameWords?: string[];
   /** Set by the v2 pins route: false when the tenant's cutoff setting is off. Hybrid pins only. */
-  fusedCutoff?: boolean;
   /** Set by the v2 pins route: the picks and the need tab of the list. Hybrid pins only. */
   selectedNeeds?: string[];
   memberNeeds?: string[][];

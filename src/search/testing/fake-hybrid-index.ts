@@ -18,7 +18,11 @@ const TEXT_CLAUSES = [
   'prefix',
 ];
 
-const words = (text: string) => text.toLowerCase().split(/\W+/).filter(Boolean);
+/** rank_features keeps 8 bits after the first. */
+const storedWeight = (weight: number) => {
+  const step = 2 ** (Math.floor(Math.log2(weight)) - 8);
+  return Math.floor(weight / step) * step;
+};
 
 const sourceOf = (doc: FakeDoc) => ({
   name: doc.id,
@@ -39,6 +43,8 @@ const sourceOf = (doc: FakeDoc) => ({
 export class FakeHybridIndex {
   readonly requests: any[] = [];
   fail: (request: any) => boolean = () => false;
+  partial: (request: any) => boolean = () => false;
+  failTopics = false;
 
   constructor(private readonly docs: FakeDoc[]) {}
 
@@ -46,16 +52,23 @@ export class FakeHybridIndex {
     if (field === 'sune_needs') return Object.keys(doc.needs ?? {});
     if (field === 'taxonomies.code') return doc.topics ?? [];
     if (field === 'organization.id') return [`org-${doc.org ?? 'none'}`];
+    if (field === 'organization.name.raw') return [doc.org ?? 'none'];
+    if (field === 'service.name.raw') return [doc.service];
+    if (field === 'id') return [doc.id];
     if (field === 'tenant_id') return ['tenant-a'];
     const facet = /^facets\.(.+)\.keyword$/.exec(field)?.[1];
     return facet ? (doc.facets?.[facet] ?? []) : [];
   }
 
   /** The score of a matching document, or undefined. */
-  private score(doc: FakeDoc, query: any, names: string[]): number | undefined {
+  private score(
+    doc: FakeDoc,
+    query: any,
+    names: Record<string, number>,
+  ): number | undefined {
     const [kind, body] = Object.entries<any>(query)[0];
     const named = (value: number | undefined, name?: string) => {
-      if (value !== undefined && name) names.push(name);
+      if (value !== undefined && name) names[name] = value;
       return value;
     };
     switch (kind) {
@@ -83,31 +96,32 @@ export class FakeHybridIndex {
           : this.score(doc, body.organic, names);
       case 'constant_score':
         return named(
-          this.score(doc, body.filter, []) === undefined
+          this.score(doc, body.filter, {}) === undefined
             ? undefined
             : body.boost,
           body._name,
         );
-      case 'rank_feature':
-        return doc.needs?.[body.field.split('.')[1]];
+      case 'rank_feature': {
+        const weight = doc.needs?.[body.field.split('.')[1]];
+        return named(
+          weight && storedWeight(weight) * (body.boost ?? 1),
+          body._name,
+        );
+      }
       case 'script_score': {
         const base = this.score(doc, body.query, names);
         if (base === undefined) return undefined;
-        const { source, params } = body.script;
-        const total = source.includes('params.top')
-          ? base + doc.closeness / params.top
-          : source.startsWith('_score')
-            ? base + 0.001 * doc.closeness
-            : doc.closeness;
-        return total >= (body.min_score ?? 0) ? total : undefined;
+        return body.script.source.startsWith('_score')
+          ? base + 0.001 * doc.closeness
+          : doc.closeness;
       }
       case 'bool': {
         const must = [...(body.filter ?? []), ...(body.must ?? [])];
-        if (must.some((c: any) => this.score(doc, c, []) === undefined)) {
+        if (must.some((c: any) => this.score(doc, c, {}) === undefined)) {
           return undefined;
         }
         const mustNot = [body.must_not ?? []].flat();
-        if (mustNot.some((c: any) => this.score(doc, c, []) !== undefined)) {
+        if (mustNot.some((c: any) => this.score(doc, c, {}) !== undefined)) {
           return undefined;
         }
         const should = [body.should ?? []]
@@ -132,13 +146,6 @@ export class FakeHybridIndex {
         if (!TEXT_CLAUSES.includes(kind)) {
           throw new Error(`fake index: clause ${kind} is not known`);
         }
-        const [field, raw] = Object.entries<any>(body)[0];
-        if (field === 'organization.name.clean' && raw.operator === 'and') {
-          const name = words(doc.org ?? '');
-          return words(raw.query).every((w) => name.includes(w))
-            ? 0
-            : undefined;
-        }
         return doc.word;
       }
     }
@@ -152,6 +159,7 @@ export class FakeHybridIndex {
 
   search = (request: any): Promise<any> => {
     if (request.index === 'hybrid_taxonomies') {
+      if (this.failTopics) return Promise.reject(new Error('lookup failed'));
       return Promise.resolve({
         hits: { hits: [{ _score: 0.9, _source: { code: 'T-1', name: 'T' } }] },
       });
@@ -159,7 +167,7 @@ export class FakeHybridIndex {
     this.requests.push(request);
     if (this.fail(request)) return Promise.reject(new Error('read failed'));
     const matches = this.docs.flatMap((doc, position) => {
-      const names: string[] = [];
+      const names: Record<string, number> = {};
       const score = this.score(doc, request.query, names);
       return score === undefined ? [] : [{ doc, score, names, position }];
     });
@@ -179,7 +187,7 @@ export class FakeHybridIndex {
     const from = request.from ?? 0;
     return Promise.resolve({
       took: 1,
-      timed_out: false,
+      timed_out: this.partial(request),
       _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
       hits: {
         total: { value: matches.length, relation: 'eq' },
@@ -187,9 +195,12 @@ export class FakeHybridIndex {
           .slice(from, from + (request.size ?? 10))
           .map(({ doc, score, names }) => ({
             _index: 'hybrid',
-            _id: doc.id,
+            ...(request.stored_fields !== '_none_' && { _id: doc.id }),
+            ...(request.seq_no_primary_term && { _seq_no: 1 }),
             _score: score,
-            matched_queries: names,
+            matched_queries: request.include_named_queries_score
+              ? names
+              : Object.keys(names),
             ...(sort && { sort: [this.sortValue(doc, sort)] }),
             ...(request.docvalue_fields && {
               fields: Object.fromEntries(

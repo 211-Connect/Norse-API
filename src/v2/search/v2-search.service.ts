@@ -1,4 +1,4 @@
-import type { ResultList } from '../../search/internal/relevance-cutoff/evidence';
+import type { ResultList } from '../../search/internal/relevance-cutoff/fused-cut';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { ParameterBadRequestException } from '../../common/errors/api-error';
@@ -38,7 +38,10 @@ import {
   Hotline,
 } from '../rules/types';
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
-import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import {
+  V2RelevanceCutoffValue,
+  V2SearchQueryDto,
+} from './dto/v2-search-query.dto';
 import {
   V2NeedTabDto,
   V2SearchHitDto,
@@ -396,15 +399,12 @@ export function tenantCutoffWindow(
   return config?.cutoff_window !== 'off';
 }
 
-/** The same setting on `evidence`: the cut reads the evidence of every judge, and a caller picks the list Best or All. */
-export function tenantCutsByEvidence(
-  config: SearchConfigCache | null | undefined,
-): boolean {
-  return config?.cutoff_window === 'evidence';
-}
+const LIST_OF_CUTOFF: Partial<
+  Record<V2RelevanceCutoffValue, ResultList | undefined>
+> = { on: 'best', loose: 'all' };
 
-const resultListOf = (query: V2SearchQueryDto): ResultList =>
-  query.relevance_cutoff === 'loose' ? 'all' : 'best';
+const resultListOf = (query: V2SearchQueryDto): ResultList | undefined =>
+  LIST_OF_CUTOFF[query.relevance_cutoff ?? 'off'];
 
 /** The search itself knows `on` and `off`; `loose` is `on` with the list All. */
 const oneCutoffOf = (query: V2SearchQueryDto) =>
@@ -1010,9 +1010,9 @@ export class V2SearchService {
       this.withCutoffDefault(dto, searchConfig),
       resolution,
     );
-    const byEvidence = tenantCutsByEvidence(searchConfig) && !!ranked.trim();
+    const list = ranked.trim() ? resultListOf(placed) : undefined;
     const listRanking =
-      byEvidence && decided
+      list && decided
         ? await this.listRankingOf({
             decided,
             searched,
@@ -1051,13 +1051,12 @@ export class V2SearchService {
           ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
-        fusedCutoff: tenantCutoffWindow(searchConfig),
         groupBy: dto.group_by,
         ...(needScores && { needScores }),
         ...needFilter,
         ...(urgencyBoost && { urgencyBoost }),
         ...(orgWords.length > 0 && { nameWords: orgWords }),
-        ...(byEvidence && { list: resultListOf(placed) }),
+        ...(list && { list }),
         ...listRanking,
       })
       .then((pins) =>
@@ -1272,7 +1271,6 @@ export class V2SearchService {
         { ...args, query },
         span,
         tenantCutoffWindow(searchConfig),
-        tenantCutsByEvidence(searchConfig),
       );
       return isMarkedNotStorable(searchConfig)
         ? markNotStorable(result)
@@ -1296,7 +1294,6 @@ export class V2SearchService {
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
     cutoffWindow: boolean,
-    byEvidence: boolean,
   ): Promise<V2SearchResponseDto> {
     const { town: _town, ...withoutTown } = args.query;
     void _town;
@@ -1304,7 +1301,6 @@ export class V2SearchService {
       ...args,
       query: withoutTown as V2SearchQueryDto,
       cutoffWindow,
-      byEvidence,
       crisisPool: CRISIS_POOL,
       town: args.query.town === 'off' ? 'off' : 'auto',
     });
@@ -1312,7 +1308,7 @@ export class V2SearchService {
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const { result, degraded } = await runTrackingDegraded(() =>
-      this.run(args, span, cutoffWindow, byEvidence),
+      this.run(args, span),
     );
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
@@ -1335,8 +1331,6 @@ export class V2SearchService {
       body?: SearchResourcesBodyDto;
     },
     span: Span,
-    cutoffWindow: boolean,
-    byEvidence: boolean,
   ): Promise<V2SearchResponseDto> {
     // V2SearchQueryDto guarantees a string: an array or AND/OR object is a 400.
     const text = dto.query;
@@ -1368,6 +1362,7 @@ export class V2SearchService {
         ...v1Fields
       } = query;
       /* eslint-enable @typescript-eslint/no-unused-vars */
+      const list = ranked.trim() ? resultListOf(query) : undefined;
       return {
         headers,
         query: {
@@ -1382,8 +1377,7 @@ export class V2SearchService {
           ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2' as const,
-        fusedCutoff: cutoffWindow,
-        ...(byEvidence && { list: resultListOf(query) }),
+        ...(list && { list }),
         groupBy: group_by,
         ...(followers_per_service !== undefined && {
           followersPerService: followers_per_service,

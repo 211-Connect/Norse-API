@@ -55,7 +55,7 @@ describe('v2 search OpenAPI', () => {
     const cutoff = get.parameters.find(
       (p: unknown) => (p as { name: string }).name === 'relevance_cutoff',
     ) as { description: string };
-    expect(cutoff.description).toContain('dynamic ladder only');
+    expect(cutoff.description).toContain('the list Best');
     expect(cutoff.description).not.toContain('query_type');
     expect(doc.info.description).toContain('enableV2Api');
     expect(get.parameters).toEqual(

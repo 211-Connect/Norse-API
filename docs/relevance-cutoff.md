@@ -300,54 +300,53 @@ tenant that pinned a resource does not expect a relevance heuristic to drop it.
 
 ## Tenant setting `cutoff_window` (v2, default on)
 
-The fused cut is on by default. The tenant value `cutoff_window: "off"` in
-`search_config:<tenant>` is the off switch (any other value, or none, is on; `evidence` is the next section): the probe runs as before and an absent `relevance_cutoff`
-means `off`. With the cut on, a fused v2 search with `relevance_cutoff=on` cuts
-inside the fused top 100. The cut reads the scores the keyword and vector
-lists already returned, so there is no probe and no extra Elasticsearch call.
-The cut runs on the relevance order, before the crisis, named and gated pins
-are added, so pins always survive. The score is keyword score plus 100 x
-cosine, and the rule is the probe's: keep scores of at least
-min(0.2 x top, 21st score), and the fused top 20 always stay. If the fusion
-fails, or the keyword or vector list fails, the search falls back to the probe. A search that does not fuse (v1, browse, unranked) always uses
-the probe. With the switch off, the probe runs as before.
+The tenant value `cutoff_window: "off"` in `search_config:<tenant>` is the off
+switch: an absent `relevance_cutoff` then means `off`. Any other value, or none,
+is on. A caller that sends `on` or `loose` gets that list on every tenant.
 
-## The lists Best and All (`cutoff_window: "evidence"`, v2)
+## The lists Best and All (v2)
 
-With this tenant value a text search with the cut has two lists.
-`relevance_cutoff` picks one. `on`, or no value, is Best. `loose` (v2 only) is
-All. `off` has no lists. On a tenant without this value, `loose` acts as `on`.
-The answer names the list in `relevance_cutoff`.
+Every v2 text search has two lists. `relevance_cutoff` picks one: `on`, or no
+value, is Best. `loose` (v2 only) is All. `off` has no list and no cut. The
+answer names the list in `relevance_cutoff`.
 
-| List | Holds | Stops at |
+| Row of `CUT_TABLE` | Score needed | Stops at |
 |---|---|---|
-| Best (`on`) | evidence of 0.96 or more | 500 services |
-| All (`loose`) | evidence of 0.88 or more, so all of Best too | the 10,000 locations one read returns |
+| Best (`on`) | 0.96 | 500 services |
+| All (`loose`) | 0.88, so all of Best too | no stop |
+| uncut | none | 100 services |
 
-- **Evidence** = closeness in meaning as a share of the closest location, plus
-  0.15 for a tag of a clear need, 0.10 for a predicted topic and 0.03 for a word
-  match. A service has the evidence of its best location.
+The table is the only place where the lists differ.
+
+- **One read per judge.** The word, meaning, topic and need judges return
+  `JUDGE_ROWS` rows each, from doc values only. The list is cut from those rows.
+  No later Elasticsearch request decides which services match.
+- **Score** = closeness in meaning as a share of the closest service, plus the
+  marks of the other judges: 0.15 for a tag of a clear need, 0.10 for a
+  predicted topic, 0.03 for a word match. A service has the score of its best
+  location. A service that a full meaning list does not hold counts with the
+  lowest closeness of that list.
 - **Always in both lists:** the first 20 services of the ranking, and every
   service of an organization that the text names, when the search has no clear need.
-- **One read.** After the ranked lists (300 rows each), one Elasticsearch request
-  returns the locations down to 0.08 under the line. The margin brings the other
-  locations of a kept service. If the read fails, the fused cut above runs, the
-  answer is marked degraded and holds no `relevance_cutoff`.
-- **Tenant pins** and name claims follow the list: a service outside it is not
-  lifted into it. Crisis pins stay first.
+- **Failure.** When a judge or the topic lookup fails, or a judge answers in
+  part, the scores do not cut. The answer holds the first 100 services, is marked
+  degraded and names no list. When every judge fails, the probe above runs.
+- **Service key.** The key holds the summary, which has no doc value.
+  Norse-API keeps the key of each document version in the request cache and
+  opens a document only when its version is new.
+- **Tenant pins** and name claims follow Best: a service outside it is not
+  lifted. Crisis pins stay first.
 - **One set.** Total, pages, pins, filter counts, need tabs and every sort read
   the same services. They count services. `limit` counts services, and follower
   hits come on top. Need tabs read the cut of the whole list, not one of their own.
-- **Nearest first** has no stricter line here.
 - **Order of All** (relevance sort): the whole Best list in the same order,
   then the extra services in their own rank order. Name and distance sorts sort
   the whole list.
 - **Page order is set in code**, because `pinned` takes 100 ids at most.
-- **Undo:** remove the tenant value.
 
-Code: `src/search/internal/relevance-cutoff/evidence.ts`. The lines come from
-17 graded searches in 4 places (Washington 211, English) and belong to the
-embedding model bge-m3.
+Code: `src/search/internal/relevance-cutoff/fused-cut.ts`. The lines come from
+graded searches in Washington 211 (English) and belong to the embedding model
+bge-m3.
 
 ## Contract
 

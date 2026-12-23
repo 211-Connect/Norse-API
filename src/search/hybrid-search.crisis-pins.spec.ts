@@ -98,17 +98,14 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
-      if (
-        Array.isArray(req._source) &&
-        req._source.includes('elig_restrictions')
-      ) {
+      if (req.docvalue_fields?.includes('elig_restrictions')) {
         return Promise.resolve({
           hits: {
             hits: req.query.ids.values.map((id: string) => ({
               _id: id,
-              _source: restrictAll
+              fields: restrictAll
                 ? {
-                    elig_status: 'labelled',
+                    elig_status: ['labelled'],
                     elig_restrictions: ['E-DIS-05:hiv'],
                   }
                 : {},
@@ -595,9 +592,8 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         needScores: [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }],
         eligibility: { values: [] },
       });
-      const reads = requests.filter(
-        (r) =>
-          Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+      const reads = requests.filter((r) =>
+        r.docvalue_fields?.includes('elig_restrictions'),
       );
       expect(reads.some((r) => r.query.ids.values.includes('p1'))).toBe(true);
     });
@@ -678,10 +674,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         eligibility: { values: [] },
       });
       expect(
-        requests.some(
-          (r) =>
-            Array.isArray(r._source) && r._source.includes('elig_restrictions'),
-        ),
+        requests.some((r) => r.docvalue_fields?.includes('elig_restrictions')),
       ).toBe(true);
       expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
         'b',
@@ -744,7 +737,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       await run(
         {
           crisisPins: pins({ pool: { cutoff: 0.3, grade: 1 } }),
-          fusedCutoff: false,
         },
         { relevance_cutoff: 'on' },
       );
@@ -755,10 +747,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         );
         expect(idsFilterIn(r)).toBe(false);
       }
-      const ordinary = requests.filter(
-        (r) => isList(r) && !isPoolList(r) && !isCrisis(r),
-      );
-      expect(ordinary.some(idsFilterIn)).toBe(true);
     });
 
     it('counts graded', async () => {
