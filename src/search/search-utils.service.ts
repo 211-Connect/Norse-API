@@ -69,7 +69,7 @@ const andSpellings = (name: string): string[] => [
   ...new Set([
     name,
     name.replace(/\s+and\s+/gi, ' & '),
-    name.replace(/\s+&\s+/g, ' and '),
+    name.replace(/(?<=[^\s&])\s*&\s*(?=[^\s&])/g, ' and '),
   ]),
 ];
 
@@ -88,14 +88,24 @@ const LATIN_WORD = new RegExp(
   'u',
 );
 
+const DOTTED_INITIALS = /^(?:\p{L}\p{M}*\.)+\p{L}\p{M}*$/u;
+const BETWEEN_LETTERS = /(?<=\p{L}\p{M}*)(?=[\p{L}\u200c])/gu;
+
+/** 'YWCA' and 'Y.W.C.A' get the same pattern, which allows a period between any two letters. */
+const wordPattern = (word: string): string => {
+  const base = word.replace(POSSESSIVE_ENDING, '');
+  return (DOTTED_INITIALS.test(base) ? base.replace(/\./g, '') : base)
+    .replace(/[.,;:·]/g, '\\$&')
+    .replace(APOSTROPHE, `[${APOSTROPHES}]`)
+    .replace(BETWEEN_LETTERS, '\\.?');
+};
+
 const wordWithPossessive = (word: string): QueryDslIntervalsContainer => {
   if (!LATIN_WORD.test(word))
     return { match: { query: word, max_gaps: 0, ordered: true } };
-  const base = word
-    .replace(POSSESSIVE_ENDING, '')
-    .replace(/[.,;:·]/g, '\\$&')
-    .replace(APOSTROPHE, `[${APOSTROPHES}]`);
-  return { regexp: { pattern: `${base}([${APOSTROPHES}]s)?` } };
+  return {
+    regexp: { pattern: `${wordPattern(word)}([${APOSTROPHES}]s)?` },
+  };
 };
 
 /**
@@ -104,10 +114,11 @@ const wordWithPossessive = (word: string): QueryDslIntervalsContainer => {
  */
 const phraseWithPossessives = (
   words: string[],
+  maxGaps = 0,
 ): QueryDslIntervalsContainer => ({
   all_of: {
     ordered: true,
-    max_gaps: 0,
+    max_gaps: maxGaps,
     intervals: words.map(wordWithPossessive),
   },
 });
@@ -212,17 +223,6 @@ export class SearchUtilsService {
     lang,
   }: OrganizationNameFilter): QueryDslQueryContainer {
     const analyzer = nameIndexAnalyzer(lang);
-    const alternate = (
-      query: string,
-      phrase: QueryDslIntervalsContainer,
-    ): QueryDslQueryContainer =>
-      analyzer === 'english_text'
-        ? {
-            match_phrase: {
-              'organization.alternate_name': { query, analyzer },
-            },
-          }
-        : { intervals: { 'organization.alternate_name': phrase } };
     const otherEndings = (
       query: string,
       words: string[],
@@ -237,14 +237,32 @@ export class SearchUtilsService {
         ],
       },
     });
+    const alternateIntervals = (words: string[]): QueryDslQueryContainer[] => {
+      const held =
+        analyzer === 'english_text'
+          ? words.filter((word) => !SMALL_WORDS.has(word.toLowerCase()))
+          : words;
+      if (!held.length) return [];
+      const phrase = phraseWithPossessives(held, words.length - held.length);
+      return [{ intervals: { 'organization.alternate_name': phrase } }];
+    };
     const clauses = (spelling: string): QueryDslQueryContainer[] => {
       const words = spelling.match(INDEX_WORDS);
       if (!words) return [];
       const phrase = phraseWithPossessives(words);
       return [
         { intervals: { 'organization.name.clean': phrase } },
-        alternate(spelling, phrase),
-        ...(analyzer === 'english_text' ? [otherEndings(spelling, words)] : []),
+        ...alternateIntervals(words),
+        ...(analyzer === 'english_text'
+          ? [
+              {
+                match_phrase: {
+                  'organization.alternate_name': { query: spelling, analyzer },
+                },
+              },
+              otherEndings(spelling, words),
+            ]
+          : []),
       ];
     };
     const should = andSpellings(name.trim().replace(/^the\s+/i, '')).flatMap(
