@@ -8,15 +8,13 @@ import { zhHans } from './zh-hans';
 /** Raw strings of one language. Every key is optional: a missing key falls back to English. */
 export interface RawTable {
   stems: Partial<Record<StemKey, string>>;
-  /** U-1 .. U-4 */
+  /** U-0 (danger question only) .. U-4 */
   urgency: Record<string, string>;
-  emergency: Record<'yes' | 'safeToday' | 'safeSoon', string>;
   /** SUNE need code -> display name */
   needs: Record<string, string>;
 }
 
 export type StemKey =
-  | 'emergency'
   | 'urgencyAsk'
   | 'urgencyConfirm'
   | 'start'
@@ -50,7 +48,6 @@ const mark = (o: Record<string, string | undefined>) =>
 const build = (raw: RawTable): Table => ({
   stems: mark(raw.stems),
   urgency: mark(raw.urgency),
-  emergency: mark(raw.emergency),
   needs: mark(raw.needs),
 });
 

@@ -62,7 +62,7 @@ const emergencyQ = (importance: QuestionImportance): Question =>
     importance,
     reason: 'emergency_band',
     step: 0,
-    stem: STEMS.emergency,
+    stem: STEMS.urgencyAsk,
     options: [
       { label: 'Yes', parameter: 'urgency', value: 'U-0', results_count: null },
     ],

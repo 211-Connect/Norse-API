@@ -32,6 +32,10 @@ const EVENT_TABLES = [
   'search_event_needs',
   'search_events',
   'resource_fetch_events',
+  'resource_interaction_events',
+  'ui_events',
+  'search_step_events',
+  'visit_links',
 ];
 const DAILY_TABLES = [
   'search_daily',

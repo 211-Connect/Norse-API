@@ -93,34 +93,30 @@ class IsSelectableNeedCodeConstraint implements ValidatorConstraintInterface {
 
 const MARK_LISTS = ['needs', 'not_needed', 'unanswered'] as const;
 
-/** A need code carries one mark. */
+/** A need code carries one mark; the later list is the one at fault. */
 @ValidatorConstraint({ name: 'needsHaveOneMark', async: false })
 class NeedsHaveOneMarkConstraint implements ValidatorConstraintInterface {
-  private overlap(object: unknown): string | undefined {
-    const o = object as Record<string, unknown>;
+  private overlap(args: ValidationArguments): string | undefined {
+    const o = args.object as Record<string, unknown>;
     const codes = (key: string): string[] => {
       const v = o[key];
       return Array.isArray(v) ? (v as string[]) : [];
     };
-    const lists = MARK_LISTS.map((name) => ({
-      name,
-      codes: new Set(codes(name)),
-    }));
-    for (let i = 0; i < lists.length; i++) {
-      for (let j = i + 1; j < lists.length; j++) {
-        const code = [...lists[i].codes].find((c) => lists[j].codes.has(c));
-        if (code) {
-          return `${code} is in ${lists[i].name} and ${lists[j].name}; send each need code in one list`;
-        }
+    const own = new Set(codes(args.property));
+    for (const name of MARK_LISTS) {
+      if (name === args.property) break;
+      const code = codes(name).find((c) => own.has(c));
+      if (code) {
+        return `${code} is in ${name} and ${args.property}; send each need code in one list`;
       }
     }
     return undefined;
   }
   validate(_value: unknown, args: ValidationArguments): boolean {
-    return this.overlap(args.object) === undefined;
+    return this.overlap(args) === undefined;
   }
   defaultMessage(args: ValidationArguments): string {
-    return this.overlap(args.object) ?? 'a need code is in two lists';
+    return this.overlap(args) ?? 'a need code is in two lists';
   }
 }
 
@@ -233,7 +229,6 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   // prefix query over 1000 characters, and a cap keeps a pasted transcript out
   // of the logs and the embedding call. Classify still cuts to 512.
   @Validate(IsQueryWithinMaxLengthConstraint)
-  @Validate(NeedsHaveOneMarkConstraint)
   query: string = '';
 
   @ApiPropertyOptional({
@@ -259,6 +254,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @Transform(({ value }) => toCodeList(value))
   @IsArray()
   @Validate(IsSelectableNeedCodeConstraint)
+  @Validate(NeedsHaveOneMarkConstraint)
   not_needed?: string[];
 
   @ApiPropertyOptional({
@@ -270,6 +266,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @Transform(({ value }) => toCodeList(value))
   @IsArray()
   @Validate(IsSelectableNeedCodeConstraint)
+  @Validate(NeedsHaveOneMarkConstraint)
   unanswered?: string[];
 
   @ApiPropertyOptional({

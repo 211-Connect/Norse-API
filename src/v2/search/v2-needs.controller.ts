@@ -1,11 +1,4 @@
-import {
-  BadRequestException,
-  Controller,
-  Get,
-  Query,
-  UseGuards,
-  Version,
-} from '@nestjs/common';
+import { Controller, Get, Query, UseGuards, Version } from '@nestjs/common';
 import {
   ApiExcludeController,
   ApiOperation,
@@ -15,6 +8,7 @@ import {
 } from '@nestjs/swagger';
 import { SetCdnCacheTTL } from '../../common/decorators/cdn-cache-ttl.decorator';
 import { THIRTY_MINUTES } from '../../common/const/thirty-minutes';
+import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { parseExactLanguage } from '../../common/locales';
 import { needCatalog } from './answer/need-names';
 import { V2NeedCatalogDto } from './answer/answer.dto';
@@ -44,7 +38,10 @@ export class V2NeedsController {
   @ApiResponse({ status: 400, description: 'Missing or unsupported `locale`.' })
   list(@Query('locale') locale?: string): V2NeedCatalogDto {
     if (typeof locale !== 'string') {
-      throw new BadRequestException('`locale` is required.');
+      const message = '`locale` is required.';
+      throw new ParameterBadRequestException(message, [
+        { parameter: 'locale', code: 'missing', message },
+      ]);
     }
     return needCatalog(parseExactLanguage(locale));
   }

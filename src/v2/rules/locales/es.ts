@@ -3,7 +3,6 @@ import type { RawTable } from './index';
 // Machine-translated; Housing, Health Care, Transportation reuse Norse public/locales/es. Needs review by WA staff.
 export const es: RawTable = {
   stems: {
-    emergency: '¿Está en peligro en este momento?',
     urgencyAsk: '¿Qué tan pronto necesita ayuda?',
     urgencyConfirm: '¿Se ve bien así?',
     start: '¿Qué necesita más?',
@@ -17,15 +16,11 @@ export const es: RawTable = {
     phoneLine: 'Llame al 211',
   },
   urgency: {
+    'U-0': 'Estoy en peligro en este momento',
     'U-1': 'Hoy',
     'U-2': 'Esta semana',
     'U-3': 'Más adelante',
     'U-4': 'Planificando con anticipación',
-  },
-  emergency: {
-    yes: 'Sí, estoy en peligro en este momento',
-    safeToday: 'No, estoy a salvo, pero necesito ayuda hoy',
-    safeSoon: 'No, estoy a salvo, necesito ayuda pronto (dentro de una semana)',
   },
   needs: {
     'N-HOU': 'Vivienda',

@@ -1311,26 +1311,20 @@ describe('V2SearchService', () => {
       });
       const q = emergencyQ(res);
       expect(q).not.toHaveProperty('parameter');
-      expect(q.options).toEqual([
-        {
-          label: "Yes, I'm in danger right now",
+      expect(q.options).toEqual(
+        [
+          ['U-0', "I'm in danger right now"],
+          ['U-1', 'Today'],
+          ['U-2', 'This week'],
+          ['U-3', 'Later'],
+          ['U-4', 'Planning ahead'],
+        ].map(([value, label]) => ({
+          label,
           parameter: 'urgency',
-          value: 'U-0',
+          value,
           results_count: null,
-        },
-        {
-          label: "No, I'm safe, but I need help today",
-          parameter: 'urgency',
-          value: 'U-1',
-          results_count: null,
-        },
-        {
-          label: "No, I'm safe, I need help soon (within a week)",
-          parameter: 'urgency',
-          value: 'U-2',
-          results_count: null,
-        },
-      ]);
+        })),
+      );
       expect(q.hotlines.map((h) => h.number)).toEqual(['988', '911']);
     });
     it('strong band critical, soft band high, otherwise the same emergency question; no question has level; options carry results_count null', async () => {
@@ -2700,7 +2694,7 @@ describe('question contract v2 in the service', () => {
       about: '',
       type: 'emergency',
       placement: 'popup',
-      stem: '¿Está en peligro en este momento?',
+      stem: '¿Qué tan pronto necesita ayuda?',
       none_of_these: false,
       hotlines: DEFAULT_HOTLINES,
     });
@@ -3029,7 +3023,7 @@ describe('V2SearchService limited locales (full v2 only for en and es)', () => {
     });
     expect(ids(res)).toEqual(['emergency']);
     const q = res.clarification.questions[0];
-    expect(q.stem).toBe('지금 위험한 상황에 있으신가요?');
+    expect(q.stem).toBe('얼마나 빨리 도움이 필요하신가요?');
     expect(q.hotlines.map((h) => h.number)).toEqual(['988', '911']);
     expect(res.intent.needs).toEqual([]);
   });

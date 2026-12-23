@@ -39,15 +39,6 @@ const urgencyOption = (v: string): QuestionOption => ({
   parameter: 'urgency',
   value: v,
 });
-// Lucas 2026-11-17 (final): the emergency question has 3 answers, each
-// writes urgency: danger = U-0, safe but help today = U-1, safe but help
-// within a week = U-2. A caller U-1 to U-4 then hides the card (Decision 51).
-// ADR 0039 Decision 50 needs a follow-up line that lists the 3 answers.
-const EMERGENCY_OPTIONS: QuestionOption[] = [
-  { label: LABELS.emergency.yes, parameter: 'urgency', value: 'U-0' },
-  { label: LABELS.emergency.safeToday, parameter: 'urgency', value: 'U-1' },
-  { label: LABELS.emergency.safeSoon, parameter: 'urgency', value: 'U-2' },
-];
 /** A question never has fewer options than this (Lucas 2026-11-19: no 1-option questions). */
 export const MIN_OPTIONS = 2;
 
@@ -126,8 +117,8 @@ const hotlinesOf = (tenant: TenantContext) =>
   tenant.hotlines?.length ? tenant.hotlines : DEFAULT_HOTLINES;
 
 /**
- * Emergency question from the emergency band (ADR 0039 Decision 54). Both bands use the same stem and
- * labels. "Yes" sends `urgency=U-0` (the next call shows only the hotlines,
+ * Emergency question from the emergency band (ADR 0039 Decision 54). It asks danger and urgency in
+ * one question (d2612-a87c); both bands use the same stem and labels. "Yes" sends `urgency=U-0` (the next call shows only the hotlines,
  * callerU0EmergencyQuestion); "safe" writes nothing to the URL.
  */
 // Lucas 2026-11-13: "bring back the popup if the model is very sure". The
@@ -144,8 +135,8 @@ const bandEmergencyQuestion = (
     importance: band === 'popup' ? 'critical' : 'high',
     reason: 'emergency_band',
     step: 0,
-    stem: STEMS.emergency,
-    options: EMERGENCY_OPTIONS.map((o) => ({ ...o })),
+    stem: STEMS.urgencyAsk,
+    options: DANGER_CHOICES.map(urgencyOption),
     ...urgencyFlags,
     hotlines: hotlinesOf(tenant),
   });
@@ -164,7 +155,7 @@ export const callerU0EmergencyQuestion = (tenant: TenantContext): Question =>
     importance: 'critical',
     reason: 'emergency_band',
     step: 0,
-    stem: STEMS.emergency,
+    stem: STEMS.urgencyAsk,
     options: [],
     ...urgencyFlags,
     hotlines: hotlinesOf(tenant),
@@ -247,6 +238,7 @@ export function noMatchQuestion(
 }
 
 const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
+const DANGER_CHOICES = ['U-0', ...URGENCY_CHOICES];
 
 /**
  * The urgency question, built on every search (Lucas 2026-12-11). `ask`: the

@@ -10,6 +10,12 @@ export class ParameterBadRequestException extends BadRequestException {
   constructor(message: string | string[], errors: ApiErrorItem[]) {
     super({ statusCode: 400, message, error: 'Bad Request', errors });
   }
+
+  static naming(parameter: string, code: string, message: string) {
+    return new ParameterBadRequestException(message, [
+      { parameter, code, message },
+    ]);
+  }
 }
 
 export function apiErrorsOf(exception: unknown): ApiErrorItem[] | undefined {

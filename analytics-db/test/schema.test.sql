@@ -213,15 +213,144 @@ SELECT pg_temp.check_fails('analytics_writer',
 SELECT pg_temp.check_fails('analytics_migrator',
   $$SELECT analytics.rebuild_daily('2026-11-01', '2026-11-30')$$, 'P0001', 'rebuild_daily refuses days without raw events');
 
+-- Browser event tables (second migration): one valid row of each kind, then the checks.
+DO $$
+BEGIN
+  SET LOCAL ROLE analytics_writer;
+  INSERT INTO analytics.resource_interaction_events (event_id, ts, tenant_id, session_id, surface, event_version,
+    search_id, rank, event, client_ts, locale, service_at_location_id, entry, placement, favorite_list_id)
+  VALUES
+    ('00000000-0000-7000-8000-000000000b01', '2026-12-16 10:20Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     '00000000-0000-7000-8000-000000000001', 3, 'resource_viewed', '2026-12-16 10:19:59Z', 'en', 'sal-1', 'search_card', NULL, NULL),
+    ('00000000-0000-7000-8000-000000000b02', '2026-12-16 10:20Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     NULL, NULL, 'phone_click', '2026-12-16 10:20:01Z', 'en', 'sal-1', NULL, 'resource_page', NULL),
+    ('00000000-0000-7000-8000-000000000b03', '2026-12-16 10:20Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     NULL, NULL, 'favorite_add_to_list', '2026-12-16 10:20:02Z', 'es', 'sal-1', NULL, 'search_card', '42');
+  INSERT INTO analytics.ui_events (event_id, ts, tenant_id, session_id, surface, event_version, event, client_ts, locale,
+    destination_language, callout_type, title)
+  VALUES
+    ('00000000-0000-7000-8000-000000000b04', '2026-12-16 10:21Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     'language_switch', '2026-12-16 10:21Z', 'en', 'es', NULL, NULL),
+    ('00000000-0000-7000-8000-000000000b05', '2026-12-16 10:21Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     'alert_click', '2026-12-16 10:21Z', 'en', NULL, NULL, NULL);
+  INSERT INTO analytics.search_step_events (event_id, ts, tenant_id, session_id, surface, event_version, flow_id, step, client_ts, locale,
+    scenario, option_codes, preselected_codes, visible_options, selected_codes, toggles, seconds_to_answer, failure_reason)
+  VALUES
+    ('00000000-0000-7000-8000-000000000b06', '2026-12-16 10:22Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1, gen_random_uuid(),
+     'options_shown', '2026-12-16 10:22Z', 'en', 'clarify_low_info', '{N-FOD-01,N-HOU-05}', '{}', 2, NULL, NULL, NULL, NULL),
+    ('00000000-0000-7000-8000-000000000b07', '2026-12-16 10:22Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1, gen_random_uuid(),
+     'confirmed', '2026-12-16 10:22:20Z', 'en', 'clarify_low_info', NULL, NULL, NULL, '{N-FOD-01}', 1, 20.5, NULL),
+    ('00000000-0000-7000-8000-000000000b08', '2026-12-16 10:22Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1, gen_random_uuid(),
+     'prediction_failed', '2026-12-16 10:22Z', 'en', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'timeout');
+  INSERT INTO analytics.visit_links (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale,
+    visitor_hash, key_version, is_new_visitor)
+  VALUES ('00000000-0000-7000-8000-000000000b09', '2026-12-16 10:23Z', '00000000-0000-0000-0000-0000000000aa', 's1', 'website', 1,
+     '2026-12-16 10:23Z', 'en', repeat('ab', 32), 1, true);
+  RESET ROLE;
+  PERFORM pg_temp.check((SELECT count(*) = 9 FROM analytics.events
+    WHERE event_id::text LIKE '00000000-0000-7000-8000-000000000b%'), 'browser events appear in the events view');
+  PERFORM pg_temp.check((SELECT event = 'favorite_add_to_list' FROM analytics.events
+    WHERE event_id = '00000000-0000-7000-8000-000000000b03'), 'the view names a browser event by its event column');
+  PERFORM pg_temp.check((SELECT count(*) = 3 FROM analytics.events
+    WHERE event = 'search_step' AND flow_id IS NOT NULL
+      AND event_id::text LIKE '00000000-0000-7000-8000-000000000b%'), 'the view carries flow_id on search_step');
+  PERFORM pg_temp.check((SELECT bool_and(client_ts IS NOT NULL) FROM analytics.events
+    WHERE event_id::text LIKE '00000000-0000-7000-8000-000000000b%'), 'the view carries client_ts on browser events');
+  PERFORM pg_temp.check((SELECT bool_and(client_ts IS NULL AND flow_id IS NULL) FROM analytics.events
+    WHERE event IN ('search', 'resource_fetch')), 'server events have no client_ts or flow_id in the view');
+END $$;
+
+-- One INSERT per rule; each breaks only that rule. 23502: not null violation.
+CREATE FUNCTION pg_temp.check_interaction_fails(cols text, vals text, state text, what text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.check_fails('analytics_writer', format(
+    'INSERT INTO analytics.resource_interaction_events (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, %s)
+     VALUES (gen_random_uuid(), %L, gen_random_uuid(), %L, %L, 1, %L, %L, %s)',
+    cols, '2026-12-16', 's1', 'website', '2026-12-16', 'en', vals), state, what);
+END $$;
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, placement', $$'phone_click', 'sal-1', 'banner'$$,
+  '23514', 'unknown placement is rejected');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, placement', $$'phone_click', 'sal-1', NULL$$,
+  '23514', 'a click without a placement is rejected');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, entry', $$'resource_viewed', 'sal-1', 'deep_link'$$,
+  '23514', 'deep_link is not a browser entry');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id', $$'resource_viewed', 'sal-1'$$,
+  '23514', 'a view without an entry is rejected');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, entry, placement', $$'resource_viewed', 'sal-1', 'direct', 'resource_page'$$,
+  '23514', 'a view with a placement is rejected');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, placement', $$'favorite_add_to_list', 'sal-1', 'resource_page'$$,
+  '23514', 'a favourite without its list is rejected');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, placement, rank', $$'phone_click', 'sal-1', 'search_card', 2$$,
+  '23514', 'a rank without a search is rejected');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, entry, search_id, rank', $$'resource_viewed', 'sal-1', 'search_card', gen_random_uuid(), 0$$,
+  '23514', 'a rank below 1 is rejected');
+SELECT pg_temp.check_interaction_fails('event, service_at_location_id, placement', $$'page_view', 'sal-1', 'search_card'$$,
+  '23514', 'unknown interaction is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.resource_interaction_events (event_id, ts, tenant_id, surface, event_version, client_ts, locale, event, service_at_location_id, placement)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 'website', 1, '2026-12-16', 'en', 'phone_click', 'sal-1', 'search_card')$$,
+  '23502', 'a browser event without a session is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.ui_events (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, event)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'api', 1, '2026-12-16', 'en', 'sms_click')$$,
+  '23514', 'a browser event from surface api is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.ui_events (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, event)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'widget', 1, '2026-12-16', 'en', 'sms_click')$$,
+  '23514', 'a browser event from the widget is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.ui_events (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, event)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, '2026-12-16', 'en', 'language_switch')$$,
+  '23514', 'language_switch without a language is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.ui_events (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, event, title)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, '2026-12-16', 'en', 'sms_click', 'x')$$,
+  '23514', 'a title on another event is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_step_events (event_id, ts, tenant_id, session_id, surface, event_version, flow_id, client_ts, locale, step, scenario, toggles, seconds_to_answer)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, gen_random_uuid(), '2026-12-16', 'en', 'confirmed', 'clarify_low_info', 0, 1)$$,
+  '23514', 'confirmed without a selection is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_step_events (event_id, ts, tenant_id, session_id, surface, event_version, flow_id, client_ts, locale, step, failure_reason)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, gen_random_uuid(), '2026-12-16', 'en', 'skipped', 'timeout')$$,
+  '23514', 'a step mixing another step''s fields is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_step_events (event_id, ts, tenant_id, session_id, surface, event_version, flow_id, client_ts, locale, step, scenario, preselected_codes, visible_options)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, gen_random_uuid(), '2026-12-16', 'en', 'options_shown', 'clarify_low_info', '{}', 2)$$,
+  '23514', 'options_shown without its options is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_step_events (event_id, ts, tenant_id, session_id, surface, event_version, flow_id, client_ts, locale, step, scenario, seconds_to_answer)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, gen_random_uuid(), '2026-12-16', 'en', 'dismissed', 'clarify_low_info', 4)$$,
+  '23514', 'dismissed without toggles is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_step_events (event_id, ts, tenant_id, session_id, surface, event_version, flow_id, client_ts, locale, step, scenario, failure_reason)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, gen_random_uuid(), '2026-12-16', 'en', 'prediction_failed', 'clarify_low_info', 'error')$$,
+  '23514', 'prediction_failed with a scenario is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_step_events (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, step, failure_reason)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, '2026-12-16', 'en', 'prediction_failed', 'error')$$,
+  '23502', 'a search_step without its flow is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.visit_links (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, visitor_hash, key_version, is_new_visitor)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, '2026-12-16', 'en', 'not-a-hash', 1, false)$$,
+  '23514', 'a visitor hash that is not 64 hex characters is rejected');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$DELETE FROM analytics.visit_links$$, '42501', 'writer cannot delete browser events');
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.ui_events_2026_12 (event_id, ts, tenant_id, session_id, surface, event_version, client_ts, locale, event)
+    VALUES (gen_random_uuid(), '2026-12-16', gen_random_uuid(), 's1', 'website', 1, '2026-12-16', 'en', 'sms_click')$$,
+  '42501', 'writer cannot insert into a browser event partition directly');
+
 DO $$
 BEGIN
   SET LOCAL ROLE analytics_reader;
   PERFORM pg_temp.check((SELECT count(*) > 0 FROM analytics.events), 'reader can read the events view');
   PERFORM pg_temp.check((SELECT count(*) > 0 FROM analytics.search_daily), 'reader can read aggregates');
+  PERFORM pg_temp.check((SELECT count(*) > 0 FROM analytics.visit_links), 'reader can read browser event tables');
   RESET ROLE;
   PERFORM pg_temp.check((SELECT reloptions @> '{security_invoker=true}' FROM pg_class WHERE oid = 'analytics.events'::regclass),
     'events view runs with the caller''s rights');
-  PERFORM pg_temp.check((SELECT bool_and(n >= 25) AND count(*) = 3 FROM (SELECT count(*) n FROM pg_inherits i
+  PERFORM pg_temp.check((SELECT bool_and(n >= 25) AND count(*) = 7 FROM (SELECT count(*) n FROM pg_inherits i
     JOIN pg_class c ON c.oid = i.inhparent WHERE c.relnamespace = 'analytics'::regnamespace AND c.relkind = 'p'
     GROUP BY c.oid) x), 'each event table has at least 24 monthly partitions plus default');
 END $$;

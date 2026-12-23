@@ -19,30 +19,21 @@ describe('emergency question', () => {
   const soft = { status: 'ok' as const, score: 0.3, floor_hit: false };
   const emergencyOf = (d: ReturnType<typeof decide>) =>
     d.candidates.find((q) => q.kind === 'emergency');
-  it('popup: first, 3 options write U-0 / U-1 / U-2, carries hotlines (Lucas 2026-11-17)', () => {
+  it('popup: first, the 5 urgency choices with danger first, carries hotlines (d2612-a87c)', () => {
     const d = decide(req(), sig({}, { emergency: popup }));
     const q = d.candidates[0];
     expect(q.id).toBe('emergency');
     expect(q.step).toBe(0);
-    // Lucas 2026-11-13 (question 24, option B2): danger answers, same codes.
-    expect(q.options).toEqual([
-      {
-        label: "Yes, I'm in danger right now",
-        parameter: 'urgency',
-        value: 'U-0',
-      },
-      {
-        label: "No, I'm safe, but I need help today",
-        parameter: 'urgency',
-        value: 'U-1',
-      },
-      {
-        label: "No, I'm safe, I need help soon (within a week)",
-        parameter: 'urgency',
-        value: 'U-2',
-      },
-    ]);
-    expect(q.stem).toBe('Are you in danger right now?');
+    expect(q.options).toEqual(
+      [
+        ['U-0', "I'm in danger right now"],
+        ['U-1', 'Today'],
+        ['U-2', 'This week'],
+        ['U-3', 'Later'],
+        ['U-4', 'Planning ahead'],
+      ].map(([value, label]) => ({ label, parameter: 'urgency', value })),
+    );
+    expect(q.stem).toBe('How soon do you need help?');
     expect(q.hotlines).toEqual([
       { label: 'Crisis line', number: '988' },
       { label: 'Emergency', number: '911' },
@@ -96,7 +87,13 @@ describe('emergency question', () => {
     const d = decide(req(), sig({}, { emergency: soft }));
     expect(d.emergency_band).toBe('soft');
     const q = emergencyOf(d);
-    expect(q.options.map((o) => o.value)).toEqual(['U-0', 'U-1', 'U-2']);
+    expect(q.options.map((o) => o.value)).toEqual([
+      'U-0',
+      'U-1',
+      'U-2',
+      'U-3',
+      'U-4',
+    ]);
     expect(q.hotlines).toHaveLength(2);
   });
   it('soft band uses the same danger labels and stem as the popup (question 24, B2)', () => {
@@ -105,9 +102,11 @@ describe('emergency question', () => {
     expect(orange.stem).toBe(red.stem);
     expect(orange.options).toEqual(red.options);
     expect(orange.options.map((o) => o.label)).toEqual([
-      "Yes, I'm in danger right now",
-      "No, I'm safe, but I need help today",
-      "No, I'm safe, I need help soon (within a week)",
+      "I'm in danger right now",
+      'Today',
+      'This week',
+      'Later',
+      'Planning ahead',
     ]);
   });
   it('time questions keep the time labels (only the emergency question changes)', () => {

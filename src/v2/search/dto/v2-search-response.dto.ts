@@ -546,7 +546,7 @@ export class V2QuestionDto {
   @ApiProperty({
     type: [V2QuestionOptionDto],
     description:
-      'Emergency question: "Yes" adds `urgency=U-0`; the two "No, I am safe" answers add `urgency=U-1` (help today) or `urgency=U-2` (help within a week); empty for a caller `urgency=U-0`.',
+      'Emergency question: how soon the person needs help. "I\'m in danger right now" adds `urgency=U-0`; the other four answers add `urgency=U-1` (today) to `U-4` (planning ahead) and remove the question; empty for a caller `urgency=U-0`.',
   })
   options: V2QuestionOptionDto[];
   @ApiProperty() multi_select: boolean;

@@ -253,7 +253,7 @@ export class V2AnswerQuestionDto extends OmitType(V2QuestionDto, [
   @ApiProperty({
     type: String,
     description:
-      'What the question asks: `emergency` (is the person in danger), `urgency` (how soon), `narrow` (which kind of help: inside the area in `about`, or which need area when `about` is null), `broaden` (more kinds inside the area in `about`, or every need area when `about` is null). `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.' +
+      'What the question asks: `emergency` (is the person in danger, and how soon do they need help), `urgency` (how soon), `narrow` (which kind of help: inside the area in `about`, or which need area when `about` is null), `broaden` (more kinds inside the area in `about`, or every need area when `about` is null). `kind` can get new values: a client that does not know one shows the question from `stem`, the option labels and `parameter=value`, or shows the results; it never skips a question with `hotlines`.' +
       knownValues(ANSWER_QUESTION_KINDS),
   })
   kind: AnswerQuestionKind;

@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Param,
+  Query,
   Post,
   Version,
   Body,
@@ -32,6 +33,7 @@ import {
   SetCdnCacheTTL,
 } from 'src/common/decorators/cdn-cache-ttl.decorator';
 import { FIFTEEN_MINUTES } from 'src/common/const';
+import { ResourceViewQueryDto } from './dto/resource-view.query.dto';
 import { ResourceTitlesDto } from './dto/resource-titles.dto';
 import {
   ResourceBatchDto,
@@ -188,9 +190,13 @@ export class ResourceController {
   })
   async getResourcesBatch(
     @Body() dto: ResourceBatchDto,
+    @Query() query: ResourceViewQueryDto,
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
   ): Promise<ResourceBatchResponse> {
-    return this.resourceService.findManyByIds(dto.ids, { headers });
+    return this.resourceService.findManyByIds(dto.ids, {
+      headers,
+      view: query.view,
+    });
   }
 
   /**

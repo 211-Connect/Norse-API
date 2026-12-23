@@ -2,27 +2,62 @@ import {
   Controller,
   Get,
   INestApplication,
+  Post,
+  MiddlewareConsumer,
+  Module,
+  NestModule,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { CustomHeaders } from '../../common/decorators/CustomHeaders';
+import {
+  API_VERSION_MIDDLEWARE_ROUTES,
+  ApiVersionMiddleware,
+} from '../../common/middleware/ApiVersionMiddleware';
+import { LocaleMiddleware } from '../../common/middleware/LocaleMiddleware';
 import { HttpExceptionFilter } from '../../common/filters/global-exception.filter';
 import { GlobalValidationPipe } from '../../common/pipes/global-validation.pipe';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { configureHttp } from '../../common/http/configure-http';
+import { unknownRegionsError } from '../../region/internal/region.constants';
+import { resolveArea } from '../../search/internal/area/resolve-area';
+import { SearchUtilsService } from '../../search/search-utils.service';
+import { apiErrorsOf } from '../../common/errors/api-error';
+import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
 
-@Controller('probe')
+@Controller('v2/search')
 class ProbeController {
   @Get()
   @UseGuards(V2UrlMirrorsGuard, V2RepeatedParamsGuard)
-  get(@Query(new V2SearchQueryPipe()) query: V2SearchQueryDto) {
-    return { ok: query.limit };
+  get(
+    @Query(new V2SearchQueryPipe()) query: V2SearchQueryDto,
+    @CustomHeaders(new V2HeadersPipe()) headers: Record<string, string>,
+  ) {
+    return { ok: query.limit, locale: headers['accept-language'] };
+  }
+
+  @Post()
+  post() {
+    return { ok: true };
   }
 }
 
-const BASE = 'tenant_id=7c5a0e1e-0000-4000-8000-000000000000&locale=en';
+@Module({ controllers: [ProbeController] })
+class ProbeModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(ApiVersionMiddleware)
+      .forRoutes(API_VERSION_MIDDLEWARE_ROUTES);
+    consumer.apply(LocaleMiddleware).forRoutes(ProbeController);
+  }
+}
+
+const TENANT = '7c5a0e1e-0000-4000-8000-000000000000';
+const BASE = `tenant_id=${TENANT}&locale=en`;
 
 describe('v2 error answer contract (api-sw-errors)', () => {
   let app: INestApplication;
@@ -30,18 +65,21 @@ describe('v2 error answer contract (api-sw-errors)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [ProbeController],
+      imports: [ProbeModule],
     }).compile();
     app = moduleRef.createNestApplication();
+    configureHttp(app);
     app.useGlobalFilters(new HttpExceptionFilter());
     app.useGlobalPipes(new GlobalValidationPipe());
     await app.listen(0, '127.0.0.1');
-    base = `${await app.getUrl()}/probe`;
+    base = `${await app.getUrl()}/v2/search`;
   });
   afterAll(() => app.close());
 
-  const get = async (qs: string) => {
-    const res = await fetch(`${base}?${qs}`);
+  const get = async (qs: string, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${base}?${qs}`, {
+      headers: { 'x-tenant-id': TENANT, ...headers },
+    });
     return { status: res.status, body: await res.json() };
   };
 
@@ -80,6 +118,100 @@ describe('v2 error answer contract (api-sw-errors)', () => {
       );
     },
   );
+
+  it.each([
+    ['a region tag', `tenant_id=${TENANT}&locale=en-US`, {}, 'locale'],
+    ['an unknown language', `tenant_id=${TENANT}&locale=xx`, {}, 'locale'],
+    ['x-api-version 2', BASE, { 'x-api-version': '2' }, 'x-api-version'],
+  ])('%s names its parameter', async (_n, qs, headers, parameter) => {
+    const { status, body } = await get(qs, headers as Record<string, string>);
+    expect(status).toBe(400);
+    expect(body.errors).toEqual([
+      { parameter, code: 'unsupported_value', message: body.message },
+    ]);
+  });
+
+  it.each([
+    ['malformed JSON', '{', 'application/json', 400, 'invalid_value'],
+    ['a JSON array', '[1]', 'application/json', 400, 'invalid_value'],
+    ['a bare JSON string', '"a"', 'application/json', 400, 'invalid_value'],
+    [
+      'a body over the limit',
+      `{"a":"${'x'.repeat(200_000)}"}`,
+      'application/json',
+      413,
+      'too_long',
+    ],
+    [
+      'an unknown charset',
+      '{}',
+      'application/json; charset=zz',
+      415,
+      'unsupported_value',
+    ],
+  ])('%s names the body', async (_n, body, type, status, code) => {
+    const res = await fetch(`${base}?${BASE}`, {
+      method: 'POST',
+      headers: { 'content-type': type, origin: 'https://example.org' },
+      body,
+    });
+    const answer = await res.json();
+    expect(res.status).toBe(status);
+    expect(res.headers.get('x-request-id')).toBeTruthy();
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(answer.errors).toEqual([
+      { parameter: 'body', code, message: answer.message },
+    ]);
+  });
+
+  it.each([
+    ['needs=N-HOU&not_needed=N-HOU', 'not_needed'],
+    ['needs=N-HOU&unanswered=N-HOU', 'unanswered'],
+    ['not_needed=N-HOU&unanswered=N-HOU', 'unanswered'],
+  ])('%s names the second list', async (params, parameter) => {
+    const { status, body } = await get(`${BASE}&${params}`);
+    expect(status).toBe(400);
+    expect(body.errors).toEqual([
+      { parameter, code: 'invalid_value', message: body.message[0] },
+    ]);
+  });
+
+  it('a distance over the region limit names distance', async () => {
+    const error = await resolveArea(
+      { region: ['state:WA'], distance: 101 },
+      {} as never,
+      {} as never,
+      async () => ({}) as never,
+    ).catch((e: unknown) => e);
+    expect(apiErrorsOf(error)).toEqual([
+      expect.objectContaining({ parameter: 'distance' }),
+    ]);
+  });
+
+  it('an unknown region id names region', () => {
+    expect(apiErrorsOf(unknownRegionsError(['county:99999']))).toEqual([
+      expect.objectContaining({ parameter: 'region' }),
+    ]);
+  });
+
+  it('a boundary search without geometry names geometry', () => {
+    let thrown: unknown;
+    try {
+      SearchUtilsService.buildFilters(
+        {},
+        undefined,
+        0,
+        undefined,
+        'boundary',
+        undefined,
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(apiErrorsOf(thrown)).toEqual([
+      expect.objectContaining({ parameter: 'geometry' }),
+    ]);
+  });
 
   it('an unknown route is a 404 with parameter null', async () => {
     const res = await fetch(`${base}/nope`);

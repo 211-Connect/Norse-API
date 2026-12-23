@@ -120,12 +120,17 @@ describe('localizeClarification', () => {
     expect(localizeClarification(c, undefined)).toBe(c);
   });
 
-  it('es: emergency stem and the three answers are Spanish; urgency codes stay', () => {
+  it('es: the danger stem and the five answers are Spanish; urgency codes stay', () => {
     const out = localizeClarification(emergency(), 'es');
     const q = find(out, 'emergency');
-    expect(q.stem).toBe('¿Está en peligro en este momento?');
-    expect(q.options.map((o) => o.value)).toEqual(['U-0', 'U-1', 'U-2']);
-    expect(q.options[0].label).toBe('Sí, estoy en peligro en este momento');
+    expect(q.stem).toBe('¿Qué tan pronto necesita ayuda?');
+    expect(q.options.map((o) => o.label)).toEqual([
+      'Estoy en peligro en este momento',
+      'Hoy',
+      'Esta semana',
+      'Más adelante',
+      'Planificando con anticipación',
+    ]);
     expect(q.hotlines).toEqual(find(emergency(), 'emergency').hotlines);
   });
 
@@ -141,22 +146,30 @@ describe('localizeClarification', () => {
     );
   });
 
-  it('ko: the danger question is Korean; need and time questions stay English', () => {
+  it('ko: the danger question is Korean; need questions stay English', () => {
     const out = localizeClarification(
       { ...hand(), questions: [...emergency().questions, ...hand().questions] },
       'ko',
     );
-    expect(find(out, 'emergency').stem).toBe('지금 위험한 상황에 있으신가요?');
+    expect(find(out, 'emergency').stem).toBe(
+      '얼마나 빨리 도움이 필요하신가요?',
+    );
+    expect(find(out, 'emergency').options.map((o) => o.label)).toEqual([
+      '지금 위험한 상황입니다',
+      '오늘',
+      '이번 주',
+      '나중에',
+      '미리 계획 중',
+    ]);
     expect(find(out, 'area:N-FOD')).toEqual(find(hand(), 'area:N-FOD'));
-    expect(find(out, 'urgency')).toEqual(find(hand(), 'urgency'));
   });
 
   it('zh-hans: gets the Chinese table (full tag first)', () => {
     const out = localizeClarification(emergency(), 'zh-hans');
     expect(find(out, 'emergency').stem).toBe(
-      LOCALE_TABLES['zh-hans'].stems.emergency.text,
+      LOCALE_TABLES['zh-hans'].stems.urgencyAsk.text,
     );
-    expect(find(out, 'emergency').stem).toBe('您现在处于危险中吗？');
+    expect(find(out, 'emergency').stem).toBe('您多快需要帮助？');
     expect(localizeClarification(emergency(), 'ZH-Hans')).toEqual(out);
     expect(localizeClarification(emergency(), 'zh_hans')).toEqual(out);
   });
@@ -208,15 +221,12 @@ describe('localizeClarification', () => {
     expect(c).toEqual(before);
   });
 
-  it('es covers every stem, urgency, emergency answer and need code', () => {
+  it('es covers every stem, urgency and need code', () => {
     const codes = [...TIER1_CODES, ...TIER2_CODES];
     const t = LOCALE_TABLES.es;
     expect(Object.keys(t.stems).sort()).toEqual(Object.keys(STEMS).sort());
     expect(Object.keys(t.urgency).sort()).toEqual(
       Object.keys(LABELS.urgency).sort(),
-    );
-    expect(Object.keys(t.emergency).sort()).toEqual(
-      Object.keys(LABELS.emergency).sort(),
     );
     expect(codes.filter((c) => !t.needs[c])).toEqual([]);
   });
@@ -224,12 +234,11 @@ describe('localizeClarification', () => {
   it('vi ru ko am zh-hans hold the danger question and its answers only', () => {
     for (const lang of ['vi', 'ru', 'ko', 'am', 'zh-hans']) {
       const t = LOCALE_TABLES[lang];
-      expect(Object.keys(t.stems)).toEqual(['emergency']);
-      expect(Object.keys(t.urgency)).toEqual([]);
-      expect(Object.keys(t.needs)).toEqual([]);
-      expect(Object.keys(t.emergency).sort()).toEqual(
-        Object.keys(LABELS.emergency).sort(),
+      expect(Object.keys(t.stems)).toEqual(['urgencyAsk']);
+      expect(Object.keys(t.urgency).sort()).toEqual(
+        Object.keys(LABELS.urgency).sort(),
       );
+      expect(Object.keys(t.needs)).toEqual([]);
     }
     expect(Object.keys(LOCALE_TABLES).sort()).toEqual(
       ['am', 'es', 'ko', 'ru', 'vi', 'zh-hans'].sort(),

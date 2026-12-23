@@ -22,6 +22,7 @@ import {
 } from './dto/favorite-list.response.dto';
 import { SyncFavoriteListDto } from './dto/sync-favorite-list.dto';
 import { HeadersDto } from 'src/common/dto/headers.dto';
+import { ResourceView } from 'src/resource/dto/resource-view.query.dto';
 import { ResourceService } from 'src/resource/resource.service';
 import { TransformedResource } from 'src/resource/types/resource-response.types';
 
@@ -382,6 +383,7 @@ export class FavoriteListService {
   async findOne(
     id: string,
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<FavoriteListDetailResponseDto> {
     const tenantId = headers['x-tenant-id'];
 
@@ -402,6 +404,7 @@ export class FavoriteListService {
       resourceIds,
       headers,
       id,
+      view,
     );
 
     return {
@@ -426,6 +429,7 @@ export class FavoriteListService {
     resourceIds: string[],
     headers: HeadersDto,
     favoriteListId: string,
+    view?: ResourceView,
   ): Promise<TransformedResource[]> {
     if (resourceIds.length === 0) {
       return [];
@@ -433,7 +437,7 @@ export class FavoriteListService {
 
     const { data, errors } = await this.resourceService.findManyByIds(
       resourceIds,
-      { headers },
+      { headers, view },
     );
 
     if (errors.length > 0) {
