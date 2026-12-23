@@ -1,5 +1,6 @@
 import { Job, UnrecoverableError } from 'bullmq';
 import { DatabaseError, Pool } from 'pg';
+import { ANALYTICS_EVENT_NAMES } from '../../contract/analytics-event.constants';
 import { log } from './log';
 import * as metrics from './metrics';
 import { Event } from './rows';
@@ -82,7 +83,7 @@ export class Writer {
   }
 }
 
-const KNOWN_EVENTS: unknown[] = ['search', 'resource_fetch'];
+const KNOWN_EVENTS: readonly unknown[] = ANALYTICS_EVENT_NAMES;
 
 /**
  * The job's events. One with an unknown `event` would go to no table and be lost without a
