@@ -34,7 +34,7 @@ const list = (): NeedList => ({
   strong: ['a'],
   labelled: ['a', 'b'],
   rows: new Map([['a', { service: 's', org: 'o', orgId: '1' }]]),
-  facts: new Map([['a', { key: 'k1', elig_status: 'open' }]]),
+  facts: new Map([['a', { docId: 'a', key: 'k1', elig_status: 'open' }]]),
 });
 
 describe('need list cache', () => {

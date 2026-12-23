@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -158,10 +159,10 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         return Promise.resolve({
           hits: {
             hits: (req.query.ids ?? req.query.bool.filter[0].ids).values
-              .filter((id: string) => eligibilityDocs[id])
+              .filter((id: string) => !req.query.ids || eligibilityDocs[id])
               .map((id: string) => ({
                 _id: id,
-                _source: eligibilityDocs[id],
+                _source: eligibilityDocs[id] ?? {},
               })),
           },
         });
@@ -305,7 +306,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn((req: any) =>
               req?.query?.term?.elig_status
                 ? Promise.resolve({

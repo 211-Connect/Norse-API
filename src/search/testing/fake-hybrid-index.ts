@@ -26,7 +26,11 @@ const storedWeight = (weight: number) => {
   return Math.floor(weight / step) * step;
 };
 
+/** As after an incremental sync: the `id` field is not the `_id`. */
+const idFieldOf = (doc: FakeDoc) => `field-${doc.id}`;
+
 const sourceOf = (doc: FakeDoc) => ({
+  id: idFieldOf(doc),
   name: doc.id,
   service_id: doc.service,
   organization: { id: `org-${doc.org ?? 'none'}`, name: doc.org ?? 'none' },
@@ -59,7 +63,7 @@ export class FakeHybridIndex {
     if (field === 'organization.name.raw') return [doc.org ?? 'none'];
     if (field === 'service.name.raw') return [doc.service];
     if (field === 'elig_status') return [doc.card ? 'labelled' : 'open'];
-    if (field === 'id') return [doc.id];
+    if (field === 'id') return [idFieldOf(doc)];
     if (field === 'tenant_id') return ['tenant-a'];
     const facet = /^facets\.(.+)\.keyword$/.exec(field)?.[1];
     return facet ? (doc.facets?.[facet] ?? []) : [];
