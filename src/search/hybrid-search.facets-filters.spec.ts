@@ -301,10 +301,6 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     },
   );
 
-  const word = (base: string) => ({
-    regexp: { pattern: `${base}(['\u2019\u2018\uff07]s)?` },
-  });
-
   it.each([
     ['Army, &', [word('Army')]],
     [
