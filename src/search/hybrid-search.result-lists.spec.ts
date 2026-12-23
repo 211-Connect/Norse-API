@@ -254,6 +254,41 @@ describe('HybridSearchService - the lists Best and All', () => {
       expect(new Set(pins.map(serviceOf))).toEqual(new Set(leadersOf(tab)));
     });
 
+    it('a filter count of a need list equals its services after the click', async () => {
+      const needList = (filters: Record<string, string[]> = {}) =>
+        service.searchHybrid(
+          options(
+            { limit: 300, filters },
+            {
+              list,
+              selectedNeeds: [NEED],
+              needScores: [
+                { code: NEED, tier: 'tier2', score: 1, picked: true },
+              ],
+              memberNeeds: [[NEED]],
+              memberStrong: true,
+            },
+          ),
+        );
+      await build(
+        DOCS.map((doc) =>
+          doc.id.startsWith('best') && doc.id.endsWith('-1')
+            ? { ...doc, needs: {}, facets: { languages: ['Somali'] } }
+            : doc,
+        ),
+      );
+      const counts = (await needList()).facets[0].values;
+      expect(counts.map(({ en }: any) => en).sort()).toEqual([
+        'Spanish',
+        'Thai',
+      ]);
+      for (const { en, doc_count } of counts) {
+        expect(leadersOf(await needList({ languages: [en] }))).toHaveLength(
+          doc_count,
+        );
+      }
+    });
+
     it('names the list in the answer', async () => {
       const answer = await service.searchHybrid(options({}, { list }));
       expect(answer.list).toBe(list);

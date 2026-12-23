@@ -154,6 +154,7 @@ type NeedTabDef = {
 
 type NeedTabRead = Pick<NeedTabDef, 'key' | 'areas' | 'coversAll'> & {
   count: number | null;
+  facets: V2SearchResponseDto['facets'];
   hits: V2SearchHitDto[];
 };
 
@@ -234,7 +235,7 @@ const hasUnansweredArea = (
 const needTabsReply = (
   main: V2SearchHitDto[],
   tabs: NeedTabRead[],
-  all: { count: number | null } | undefined,
+  all: Pick<NeedTabRead, 'count' | 'facets'> | undefined,
   waiting: boolean,
 ): { need_tabs: V2NeedTabDto[]; hits: V2SearchHitDto[] } => {
   const cards = new Map<string, V2SearchHitDto>(
@@ -269,6 +270,7 @@ const needTabsReply = (
               key: ALL_RESULTS_TAB,
               areas: [],
               count: all.count,
+              facets: all.facets,
               ids: main.map((hit) => hit._id),
               default: !tabs.some(opens),
             },
@@ -278,6 +280,7 @@ const needTabsReply = (
         key: tab.key,
         areas: tab.areas,
         count: tab.count,
+        facets: tab.facets,
         ids: tab.hits.map((hit) => hit._id),
         default: opens(tab),
       })),
@@ -938,6 +941,7 @@ export class V2SearchService {
         areas: defs[i].areas,
         coversAll: defs[i].coversAll,
         count,
+        facets: run.value.facets as NeedTabRead['facets'],
         hits,
       });
     });
@@ -1677,7 +1681,7 @@ export class V2SearchService {
         response.search.hits.hits as V2SearchHitDto[],
         tabRun.tabs,
         dto.need_tab === undefined || dto.need_tab === ALL_RESULTS_TAB
-          ? { count: counts.total }
+          ? { count: counts.total, facets: response.facets }
           : undefined,
         hasUnansweredArea(decision.needs, [
           ...selectedNeeds,
