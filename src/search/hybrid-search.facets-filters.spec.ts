@@ -271,78 +271,100 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
   });
   const salvationArmy = inOrder(word('Salvation'), word('Army'));
 
+  const altName = (query: string) => ({
+    match_phrase: {
+      'organization.alternate_name': { query, analyzer: 'english_text' },
+    },
+  });
+  const otherEndings = (query: string, ...smallWords: string[]) => ({
+    bool: {
+      must: [
+        {
+          match_phrase: {
+            'organization.name': { query, analyzer: 'english_text' },
+          },
+        },
+        ...smallWords.map((w) => ({
+          match: { 'organization.name.clean': w },
+        })),
+      ],
+    },
+  });
   const orgNameClause = {
     bool: {
       should: [
         { intervals: { 'organization.name.clean': salvationArmy } },
-        {
-          match_phrase: {
-            'organization.alternate_name': {
-              query: 'Salvation Army',
-              analyzer: 'english_text',
-            },
-          },
-        },
+        altName('Salvation Army'),
+        otherEndings('Salvation Army'),
       ],
       minimum_should_match: 1,
     },
   };
 
-  it.each(["Salvation Army's", 'Salvation Army\u2019s'])(
-    'organization_name %s: a typed possessive also finds the name without it',
-    (name) => {
-      expect(
-        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }),
-      ).toMatchObject({
-        bool: {
-          should: [
-            { intervals: { 'organization.name.clean': salvationArmy } },
-            expect.anything(),
-          ],
-        },
+  it.each([
+    ['Boys and Girls Club', ['Boys and Girls Club', 'Boys & Girls Club']],
+    ['Food & Shelter', ['Food & Shelter', 'Food and Shelter']],
+    ['AT&T Andover', ['AT&T Andover']],
+  ])(
+    'organization_name %s: both spellings of "and", each by exact words and by other endings',
+    (name, spellings) => {
+      const filter = SearchUtilsService.buildOrganizationNameFilter({
+        name,
+        lang: 'en',
       });
+      expect(filter.bool?.should).toHaveLength(spellings.length * 3);
+      for (const spelling of spellings)
+        expect(filter.bool?.should).toContainEqual(altName(spelling));
     },
   );
 
   it.each([
-    ['Army, &', inOrder(word('Army'))],
+    ['Plan A', ['a']],
+    ['In Home Care', ['in']],
+    ['Volunteers of America', ['of']],
+  ])(
+    'organization_name %s: other endings still require the small words the analyzer drops',
+    (name, smallWords) => {
+      expect(
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' })
+          .bool?.should,
+      ).toContainEqual(otherEndings(name, ...smallWords));
+    },
+  );
+
+  it.each([
+    ['Army, &', [word('Army')]],
     [
       "Big-Brothers U.S. O'Brien",
-      inOrder(
+      [
         word('Big'),
         word('Brothers'),
         word('U\\.S'),
         word("O['\u2019\u2018\uff07]Brien"),
-      ),
+      ],
     ],
+    ['Women\u2018s', [word('Women')]],
+    ['mi\u200cshe', [word('mi\u200cshe')]],
     [
       '\u6551\u4e16\u8ecd',
-      inOrder({
-        match: { query: '\u6551\u4e16\u8ecd', max_gaps: 0, ordered: true },
-      }),
+      [{ match: { query: '\u6551\u4e16\u8ecd', max_gaps: 0, ordered: true } }],
     ],
-    ['Women\u2018s', inOrder(word('Women'))],
-    ['Women\uff07s', inOrder(word('Women'))],
-    ['mi\u200cshe', inOrder(word('mi\u200cshe'))],
   ])(
-    'organization_name %s: the words the index holds, in order',
-    (name, phrase) => {
+    'organization_name %s in another language: the words the index holds, in order',
+    (name, intervals) => {
       expect(
-        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }),
-      ).toMatchObject({
-        bool: {
-          should: [
-            { intervals: { 'organization.name.clean': phrase } },
-            expect.anything(),
-          ],
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'es' }),
+      ).toHaveProperty(['bool', 'should', 0, 'intervals'], {
+        'organization.name.clean': {
+          all_of: { ordered: true, max_gaps: 0, intervals },
         },
       });
     },
   );
 
-  it('organization_name: punctuation alone matches nothing', () => {
+  it('organization_name: punctuation alone matches nothing without an English analyzer', () => {
     expect(
-      SearchUtilsService.buildOrganizationNameFilter({ name: '&', lang: 'en' }),
+      SearchUtilsService.buildOrganizationNameFilter({ name: '&', lang: 'es' }),
     ).toEqual({ match_none: {} });
   });
 
