@@ -1,22 +1,32 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Event, fetchRow, needRows, searchRow, tableRows } from '../rows';
+import { fixture } from '../../../contract/testing/contract-fixtures';
+import {
+  Event,
+  fetchRow,
+  needRows,
+  resourceInteractionRow,
+  searchRow,
+  searchStepRow,
+  tableRows,
+  uiRow,
+  visitLinkRow,
+} from '../rows';
 import { sampleBatch } from '../testing/events';
 
 const MIGRATIONS_DIR = join(
   __dirname,
   '../../../../../analytics-db/migrations',
 );
-// The schema itself: the column test below fails when the migration and rows.ts drift apart.
-const SCHEMA_SQL = readFileSync(
-  join(
-    MIGRATIONS_DIR,
-    readdirSync(MIGRATIONS_DIR).find((f) =>
-      f.endsWith('_create_analytics_schema.sql'),
-    )!,
-  ),
-  'utf8',
-);
+// The schema itself, all migrations: the column test below fails when they and rows.ts drift apart.
+const SCHEMA_SQL = readdirSync(MIGRATIONS_DIR)
+  .filter((f) => f.endsWith('.sql'))
+  .sort()
+  .map(
+    (f) =>
+      readFileSync(join(MIGRATIONS_DIR, f), 'utf8').split('-- migrate:down')[0],
+  )
+  .join('\n');
 
 function tableColumns(table: string): string[] {
   const body = new RegExp(
@@ -65,6 +75,7 @@ describe('writer rows', () => {
       'search_events',
       'search_event_needs',
       'resource_fetch_events',
+      ...BROWSER_TABLES,
     ]);
   });
 
@@ -75,6 +86,7 @@ describe('writer rows', () => {
       ['search_events', true],
       ['search_event_needs', false],
       ['resource_fetch_events', true],
+      ...BROWSER_TABLES.map((table) => [table, true]),
     ]);
   });
 
@@ -88,5 +100,76 @@ describe('writer rows', () => {
     expect(Object.keys(fetchRow(resourceFetch)).sort()).toEqual(
       tableColumns('resource_fetch_events').sort(),
     );
+    for (const [table, toRow, name] of [
+      [
+        'resource_interaction_events',
+        resourceInteractionRow,
+        'favorite_add_to_list',
+      ],
+      ['ui_events', uiRow, 'alert_click'],
+      ['search_step_events', searchStepRow, 'search_step.confirmed'],
+      ['visit_links', visitLinkRow, 'visit_link'],
+    ] as const) {
+      expect(Object.keys(toRow(fixture(name) as Event)).sort()).toEqual(
+        tableColumns(table).sort(),
+      );
+    }
+  });
+
+  it('puts each browser event in its table', () => {
+    const names = [
+      'resource_viewed.search-card',
+      'phone_click.search-card',
+      'favorite_add_to_list',
+      'language_switch',
+      'sms_click',
+      'highlight_click',
+      'search_step.options-shown',
+      'search_step.prediction-failed',
+      'visit_link',
+    ];
+    const byTable = Object.fromEntries(
+      tableRows(names.map((name) => fixture(name) as Event)).map(
+        ({ table, rows }) => [table, rows.length],
+      ),
+    );
+    expect(byTable).toEqual({
+      search_events: 0,
+      search_event_needs: 0,
+      resource_fetch_events: 0,
+      resource_interaction_events: 3,
+      ui_events: 3,
+      search_step_events: 2,
+      visit_links: 1,
+    });
+  });
+
+  it('maps a browser event: header, user place, nulls for fields it lacks', () => {
+    const viewed = fixture('resource_viewed.search-card') as Event;
+    const row = resourceInteractionRow(viewed);
+    expect(row).toMatchObject({
+      session_id: viewed.sessionId,
+      client_ts: viewed.clientTs,
+      locale: 'en',
+      user_county_fips: '53077',
+      entry: 'search_card',
+      placement: null,
+      favorite_list_id: null,
+    });
+    const step = searchStepRow(fixture('search_step.dismissed') as Event);
+    expect(step).toMatchObject({
+      user_zip: null,
+      search_id: null,
+      option_codes: null,
+      toggles: 2,
+      seconds_to_answer: 41.25,
+    });
   });
 });
+
+const BROWSER_TABLES = [
+  'resource_interaction_events',
+  'ui_events',
+  'search_step_events',
+  'visit_links',
+];

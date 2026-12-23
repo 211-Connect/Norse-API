@@ -1,6 +1,12 @@
+import {
+  AnalyticsEventName,
+  RESOURCE_INTERACTION_EVENTS,
+  UI_EVENTS,
+} from '../../contract/analytics-event.constants';
+
 /** An event as queued by Norse-API; `event` names its table. */
 export interface Event extends Record<string, unknown> {
-  event: 'search' | 'resource_fetch';
+  event: AnalyticsEventName;
 }
 
 /** Column name to value. Column names follow analytics-db/migrations. */
@@ -115,14 +121,99 @@ export function fetchRow(event: Event): Row {
   };
 }
 
+/** The columns every browser event table starts with. */
+function browserHeader(event: Event): Row {
+  return {
+    event_id: event.eventId,
+    ts: event.ts,
+    tenant_id: event.tenantId,
+    session_id: event.sessionId,
+    surface: event.surface,
+    consumer_id: event.consumerId ?? null,
+    event_version: event.eventVersion,
+    website_id: event.websiteId ?? null,
+    client_ts: event.clientTs,
+    locale: event.locale,
+  };
+}
+
+function userPlaceColumns(event: Event): Row {
+  const { userPlace } = event;
+  return {
+    user_zip: nested(userPlace, 'zip'),
+    user_city: nested(userPlace, 'city'),
+    user_county: nested(userPlace, 'county'),
+    user_county_fips: nested(userPlace, 'countyFips'),
+    user_state: nested(userPlace, 'state'),
+  };
+}
+
+export function resourceInteractionRow(event: Event): Row {
+  return {
+    ...browserHeader(event),
+    ...userPlaceColumns(event),
+    event: event.event,
+    search_id: event.searchId ?? null,
+    rank: event.rank ?? null,
+    service_at_location_id: event.serviceAtLocationId,
+    entry: event.entry ?? null,
+    placement: event.placement ?? null,
+    favorite_list_id: event.favoriteListId ?? null,
+  };
+}
+
+export function uiRow(event: Event): Row {
+  return {
+    ...browserHeader(event),
+    ...userPlaceColumns(event),
+    event: event.event,
+    search_id: event.searchId ?? null,
+    destination_language: event.destinationLanguage ?? null,
+    callout_type: event.calloutType ?? null,
+    title: event.title ?? null,
+  };
+}
+
+export function searchStepRow(event: Event): Row {
+  return {
+    ...browserHeader(event),
+    ...userPlaceColumns(event),
+    step: event.step,
+    flow_id: event.flowId,
+    search_id: event.searchId ?? null,
+    scenario: event.scenario ?? null,
+    option_codes: event.optionCodes ?? null,
+    preselected_codes: event.preselectedCodes ?? null,
+    visible_options: event.visibleOptions ?? null,
+    selected_codes: event.selectedCodes ?? null,
+    toggles: event.toggles ?? null,
+    seconds_to_answer: event.secondsToAnswer ?? null,
+    failure_reason: event.failureReason ?? null,
+  };
+}
+
+export function visitLinkRow(event: Event): Row {
+  return {
+    ...browserHeader(event),
+    visitor_hash: event.visitorHash,
+    key_version: event.keyVersion,
+    is_new_visitor: event.isNewVisitor,
+  };
+}
+
+const RESOURCE_INTERACTIONS: readonly string[] = RESOURCE_INTERACTION_EVENTS;
+const UI: readonly string[] = UI_EVENTS;
+
 /**
- * Rows per table, in the fixed insert order: searches, needs, resource fetches. The order
- * matters: a need's aggregate trigger reads its search, and every writer and rebuild_daily
- * take locks in this order, so they cannot deadlock.
+ * Rows per table, in the fixed insert order: searches, needs, resource fetches, then the
+ * browser event tables. The order matters: a need's aggregate trigger reads its search, and
+ * every writer and rebuild_daily take locks in this order, so they cannot deadlock.
  */
 export function tableRows(events: Event[]): TableRows[] {
-  const searches = events.filter((event) => event.event === 'search');
-  const fetches = events.filter((event) => event.event === 'resource_fetch');
+  const of = (match: (name: string) => boolean) =>
+    events.filter((event) => match(event.event));
+  const searches = of((name) => name === 'search');
+  const fetches = of((name) => name === 'resource_fetch');
   return [
     {
       table: 'search_events',
@@ -137,6 +228,28 @@ export function tableRows(events: Event[]): TableRows[] {
     {
       table: 'resource_fetch_events',
       rows: fetches.map(fetchRow),
+      countsEvents: true,
+    },
+    {
+      table: 'resource_interaction_events',
+      rows: of((name) => RESOURCE_INTERACTIONS.includes(name)).map(
+        resourceInteractionRow,
+      ),
+      countsEvents: true,
+    },
+    {
+      table: 'ui_events',
+      rows: of((name) => UI.includes(name)).map(uiRow),
+      countsEvents: true,
+    },
+    {
+      table: 'search_step_events',
+      rows: of((name) => name === 'search_step').map(searchStepRow),
+      countsEvents: true,
+    },
+    {
+      table: 'visit_links',
+      rows: of((name) => name === 'visit_link').map(visitLinkRow),
       countsEvents: true,
     },
   ];

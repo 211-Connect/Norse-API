@@ -10,6 +10,7 @@ import {
   cacheHitSearchEvent as cacheHit,
   INGEST_TEST_TENANT as TENANT,
 } from '../../../common/testing/analytics-events';
+import { fixture } from '../../contract/testing/contract-fixtures';
 import { SearchPlaceService } from '../events/search-place.service';
 import { AnalyticsIngestService } from './analytics-ingest.service';
 
@@ -386,7 +387,8 @@ describe('AnalyticsIngestService', () => {
   });
 
   it.each([
-    ['an unknown event name', { event: 'resource_viewed' }],
+    ['an unknown event name', { event: 'page_view' }],
+    ['a visit_link (its HMAC comes in ISS-3178)', { event: 'visit_link' }],
     ['a search Norse-API answered', { servedFrom: 'norse_api' }],
     ['a resource_fetch', { event: 'resource_fetch' }],
   ])('rejects %s with 400', (_name, overrides) => {
@@ -422,5 +424,148 @@ describe('AnalyticsIngestService', () => {
     expect(() =>
       service.ingest(TENANT, 'norse-web', [cacheHit({ tenantId: undefined })]),
     ).toThrow(BadRequestException);
+  });
+
+  describe('browser events', () => {
+    /** A browser event as Norse posts it: the stored fixture without the server's fields and userPlace. */
+    const browser = (
+      name: string,
+      overrides: Record<string, unknown> = {},
+    ): Record<string, unknown> => {
+      const event: Record<string, unknown> = {
+        ...fixture(name),
+        tenantId: TENANT,
+        userCoordinates: [-120.5059, 46.6021],
+      };
+      delete event.ts;
+      delete event.consumerId;
+      delete event.userPlace;
+      return { ...event, ...overrides };
+    };
+    const YAKIMA = {
+      zip: '98902',
+      city: 'Yakima',
+      county: 'Yakima',
+      countyFips: '53077',
+      state: 'WA',
+    };
+
+    it.each([
+      'resource_viewed.search-card',
+      'phone_click.search-card',
+      'favorite_add_to_list',
+      'language_switch',
+      'safe_exit_click',
+      'callout_click',
+      'alert_click',
+      'search_step.options-shown',
+      'search_step.confirmed',
+      'search_step.dismissed',
+      'search_step.query-edited',
+      'search_step.prediction-failed',
+    ])('queues %s with userPlace, never userCoordinates', async (name) => {
+      userPlace.mockResolvedValue(YAKIMA);
+      await ingest(TENANT, 'norse-web', [browser(name)]);
+
+      expect(userPlace).toHaveBeenCalledWith([-120.51, 46.6]);
+      const [event] = queued(queue);
+      expect(event.userPlace).toEqual(YAKIMA);
+      expect(event).not.toHaveProperty('userCoordinates');
+      expect(event.consumerId).toBe('norse-web');
+      expect(event.event).toBe(fixture(name).event);
+    });
+
+    it('stores userPlace null without coordinates or when nothing is found', async () => {
+      await ingest(TENANT, 'norse-web', [
+        browser('phone_click.search-card', { userCoordinates: null }),
+        browser('language_switch'),
+      ]);
+      expect(queued(queue).map((event) => event.userPlace)).toEqual([
+        null,
+        null,
+      ]);
+      expect(userPlace).toHaveBeenCalledTimes(1);
+    });
+
+    it('geocodes each visitor point once per batch', async () => {
+      userPlace.mockResolvedValue(YAKIMA);
+      await ingest(TENANT, 'norse-web', [
+        browser('resource_viewed.search-card'),
+        browser('phone_click.search-card', {
+          userCoordinates: [-120.5061, 46.6019],
+        }),
+        browser('language_switch', { userCoordinates: [-122.33, 47.61] }),
+      ]);
+      expect(userPlace.mock.calls).toEqual([
+        [[-120.51, 46.6]],
+        [[-122.33, 47.61]],
+      ]);
+      expect(queued(queue)).toHaveLength(3);
+    });
+
+    it('takes a mixed batch of cache hits and browser events', async () => {
+      await ingest(TENANT, 'norse-web', [
+        cacheHit(),
+        browser('search_step.confirmed'),
+      ]);
+      expect(queued(queue).map((event) => event.event)).toEqual([
+        'search',
+        'search_step',
+      ]);
+    });
+
+    it('rejects a userPlace sent by Norse, bad coordinates and contract errors, naming the field', () => {
+      const messages = messagesOf(() =>
+        service.ingest(TENANT, 'norse-web', [
+          browser('phone_click.search-card', { userPlace: YAKIMA }),
+          browser('phone_click.search-card', { userCoordinates: [1] }),
+          browser('phone_click.search-card', { placement: 'map' }),
+          browser('resource_viewed.search-card', { sessionId: null }),
+          browser('search_step.skipped', { step: 'question_shown' }),
+        ]),
+      );
+      expect(messages).toEqual(
+        expect.arrayContaining([
+          'events[0].userPlace: set by Norse-API from userCoordinates',
+          expect.stringMatching(/^events\[1\]\.userCoordinates: /),
+          expect.stringMatching(/^events\[2\]\.placement: /),
+          expect.stringMatching(/^events\[3\]\.sessionId: /),
+          expect.stringMatching(/^events\[4\]\.event: not accepted here/),
+        ]),
+      );
+      expect(queue.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('rejects a NUL character in any string, at any depth, before the contract', () => {
+      const messages = messagesOf(() =>
+        service.ingest(TENANT, 'norse-web', [
+          browser('alert_click', { title: 'a\u0000b' }),
+          browser('search_step.confirmed', {
+            selectedCodes: ['N-FOD-01', 'N-\u0000'],
+          }),
+          cacheHit({ query: 'food\u0000' }),
+        ]),
+      );
+      expect(messages).toEqual([
+        'events[0].title: contains a NUL character',
+        'events[1].selectedCodes[1]: contains a NUL character',
+        'events[2].query: contains a NUL character',
+      ]);
+      expect(queue.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('a failed lookup never stops the batch: the event goes with userPlace null', async () => {
+      userPlace.mockRejectedValueOnce(new Error('opencage down'));
+      await ingest(TENANT, 'norse-web', [
+        browser('phone_click.search-card'),
+        browser('language_switch', { userCoordinates: null }),
+      ]);
+      expect(
+        queued(queue).map(({ event, userPlace }) => [event, userPlace]),
+      ).toEqual([
+        ['phone_click', null],
+        ['language_switch', null],
+      ]);
+    });
   });
 });
