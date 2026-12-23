@@ -51,6 +51,12 @@ class V1SearchStubController {
   }
 }
 
+const serviceAnswer = () => ({
+  route: 'v2',
+  search: { hits: { total: 0, hits: [] } },
+  clarification: { rules_version: 'r', questions: [] },
+});
+
 const TENANT = '11111111-1111-4111-8111-111111111111';
 /** The URL copies of the x-tenant-id and accept-language headers. */
 const M = `tenant_id=${TENANT}&locale=en`;
@@ -161,11 +167,7 @@ describe('v2 search versioning (e2e)', () => {
 
   beforeEach(() => {
     searchMock.mockReset();
-    searchMock.mockResolvedValue({
-      route: 'v2',
-      search: { hits: { total: 0, hits: [] } },
-      clarification: { rules_version: 'r' },
-    });
+    searchMock.mockResolvedValue(serviceAnswer());
     pinsMock.mockReset();
     pinsMock.mockResolvedValue({ route: 'v2-pins' });
     tenantConfig.getSearchConfig.mockClear();
@@ -281,18 +283,15 @@ describe('v2 search versioning (e2e)', () => {
     });
 
     it('/v2/search never stores an answer the service marked', async () => {
-      searchMock.mockResolvedValue(
-        markNotStorable({
-          route: 'v2',
-          search: { hits: { total: 0, hits: [] } },
-          clarification: { rules_version: 'r' },
-        }),
-      );
+      searchMock.mockResolvedValue(markNotStorable(serviceAnswer()));
       const res = await get(`/v2/search?query=rent&${M}`);
       expect(res.headers['cache-control']).toBe(NO_STORE);
       expect(res.body.route).toBe('v2');
       expect(res.body.total_items).toBe(0);
+      expect(res.body.results).toEqual([]);
+      expect(res.body.questions).toEqual([]);
       expect(res.body.search).toBeUndefined();
+      expect(res.body.clarification).toBeUndefined();
     });
 
     it.each(['/search?query=rent', '/v1/search?query=rent'])(
