@@ -493,6 +493,37 @@ describe('HybridSearchService - the lists Best and All', () => {
     expect(cardReads).toEqual([]);
   });
 
+  it.each(['best', 'all'])(
+    'a second search reads the same list %s from the stored need list',
+    async (list) => {
+      await build([
+        ...services('top', 30, () => ({ closeness: TOP })),
+        ...services('tagged', 60, (i) => ({
+          closeness: 0.85 * TOP,
+          needs: { [NEED]: 0.95 },
+          card: i % 2 ? ['E-VET'] : undefined,
+        })),
+      ]);
+      const search = async () =>
+        leadersOf(
+          await service.searchHybrid(
+            options(
+              { limit: 300 },
+              {
+                list,
+                memberNeeds: [[NEED]],
+                memberStrong: true,
+                eligibility: { values: [] },
+              },
+            ),
+          ),
+        );
+      const first = await search();
+      expect(first).toHaveLength(60);
+      expect(await search()).toEqual(first);
+    },
+  );
+
   it('a location that no judge returned is on the map and can be the nearest', async () => {
     const far = services('far', JUDGE_ROWS, () => ({
       closeness: TOP,

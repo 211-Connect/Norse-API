@@ -947,6 +947,9 @@ type StoredNeedList = {
   itemWeights: [string, number][];
   keys?: [string, string][];
   strong: string[];
+  labelled?: string[];
+  rows?: [string, JudgeRow][];
+  facts?: [string, DocumentFacts][];
 };
 
 export const packNeedList = (list: RankedList): StoredNeedList => ({
@@ -958,6 +961,9 @@ export const packNeedList = (list: RankedList): StoredNeedList => ({
   itemWeights: [...(list.itemWeights ?? [])],
   ...(list.keys && { keys: [...list.keys] }),
   strong: [...(list.strong ?? [])],
+  ...(list.labelled && { labelled: list.labelled }),
+  ...(list.rows && { rows: [...list.rows] }),
+  ...(list.facts && { facts: [...list.facts] }),
 });
 
 export const unpackNeedList = (stored: unknown): RankedList | undefined => {
@@ -983,6 +989,9 @@ export const unpackNeedList = (stored: unknown): RankedList | undefined => {
     itemWeights: new Map(list.itemWeights),
     strong: list.strong,
     ...(list.keys && { keys: new Map(list.keys) }),
+    ...(list.labelled && { labelled: list.labelled }),
+    ...(list.rows && { rows: new Map(list.rows) }),
+    ...(list.facts && { facts: new Map(list.facts) }),
   };
 };
 
@@ -994,7 +1003,7 @@ export const needListCacheKey = (
   strongAreas: string[][] = [],
   listSize: number = RRF_LIST_SIZE,
 ): string =>
-  `needlist:v3:${createHash('sha256')
+  `needlist:v4:${createHash('sha256')
     .update(
       JSON.stringify([
         index,
