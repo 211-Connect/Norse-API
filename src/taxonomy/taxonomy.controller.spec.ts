@@ -1,3 +1,4 @@
+import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { Test, TestingModule } from '@nestjs/testing';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { TaxonomyController } from './taxonomy.controller';
@@ -12,6 +13,7 @@ describe('TaxonomyController', () => {
       controllers: [TaxonomyController],
       providers: [
         TaxonomyService,
+        { provide: ElasticsearchService, useValue: {} },
         {
           provide: MetricsService,
           useValue: createMetricsServiceMock(),
