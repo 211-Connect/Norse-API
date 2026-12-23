@@ -264,7 +264,7 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
   });
 
   const word = (base: string) => ({
-    regexp: { pattern: `${base}(['\u2019]s)?` },
+    regexp: { pattern: `${base}(['\u2019\u2018\uff07]s)?` },
   });
   const inOrder = (...intervals: object[]) => ({
     all_of: { ordered: true, max_gaps: 0, intervals },
@@ -312,7 +312,7 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
         word('Big'),
         word('Brothers'),
         word('U\\.S'),
-        word("O['\u2019]Brien"),
+        word("O['\u2019\u2018\uff07]Brien"),
       ),
     ],
     [
@@ -321,6 +321,9 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
         match: { query: '\u6551\u4e16\u8ecd', max_gaps: 0, ordered: true },
       }),
     ],
+    ['Women\u2018s', inOrder(word('Women'))],
+    ['Women\uff07s', inOrder(word('Women'))],
+    ['mi\u200cshe', inOrder(word('mi\u200cshe'))],
   ])(
     'organization_name %s: the words the index holds, in order',
     (name, phrase) => {

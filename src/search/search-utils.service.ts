@@ -62,19 +62,29 @@ export type OrganizationNameFilter = { name: string; lang: string };
 const alternateNameAnalyzer = (lang: string): string =>
   lang.toLowerCase() === 'en' ? 'english_text' : 'default';
 
+const APOSTROPHES = "'’‘＇";
+const LETTERS = '[\\p{L}\\p{M}\\p{N}\\p{Cf}_]';
+
 /** The word boundaries of the index's `standard` tokenizer. */
-const INDEX_WORDS =
-  /[\p{L}\p{M}\p{N}_]+(?:(?:(?<=\p{L})['’.:·](?=\p{L})|(?<=\p{N})['’.,;](?=\p{N}))[\p{L}\p{M}\p{N}_]+)*/gu;
-const LATIN_WORD = /^[\p{Script=Latin}\p{M}\p{N}_'’.,;:·]+$/u;
+const INDEX_WORDS = new RegExp(
+  `${LETTERS}+(?:(?:(?<=\\p{L})[${APOSTROPHES}.:·](?=\\p{L})|(?<=\\p{N})[${APOSTROPHES}.,;](?=\\p{N}))${LETTERS}+)*`,
+  'gu',
+);
+const POSSESSIVE_ENDING = new RegExp(`[${APOSTROPHES}]s$`, 'iu');
+const APOSTROPHE = new RegExp(`[${APOSTROPHES}]`, 'g');
+const LATIN_WORD = new RegExp(
+  `^[\\p{Script=Latin}\\p{M}\\p{N}\\p{Cf}_${APOSTROPHES}.,;:·]+$`,
+  'u',
+);
 
 const wordWithPossessive = (word: string): QueryDslIntervalsContainer => {
   if (!LATIN_WORD.test(word))
     return { match: { query: word, max_gaps: 0, ordered: true } };
   const base = word
-    .replace(/['’]s$/iu, '')
+    .replace(POSSESSIVE_ENDING, '')
     .replace(/[.,;:·]/g, '\\$&')
-    .replace(/['’]/g, "['’]");
-  return { regexp: { pattern: `${base}(['’]s)?` } };
+    .replace(APOSTROPHE, `[${APOSTROPHES}]`);
+  return { regexp: { pattern: `${base}([${APOSTROPHES}]s)?` } };
 };
 
 /**
