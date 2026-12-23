@@ -130,18 +130,19 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   // The filter of the main page request, whatever the sort made of the query.
   const mainFilterOf = (r: any) =>
     r.query.pinned ? r.query.pinned.organic.bool.filter : r.query.bool.filter;
+  const queryOf = (r: any) => r.query.bool?.must?.[0] ?? r.query;
   const kindOf = (r: any) =>
-    r.query.script_score
-      ? r.query.script_score.query.bool.should
+    queryOf(r).script_score
+      ? queryOf(r).script_score.query.bool.should
         ? 'taxonomy'
         : 'vector'
-      : r.query.bool.should?.[0]?.rank_feature
+      : queryOf(r).bool.should?.[0]?.rank_feature
         ? 'need'
         : 'keyword';
   const filterOf = (r: any) =>
-    r.query.script_score
-      ? r.query.script_score.query.bool.filter
-      : r.query.bool.filter;
+    queryOf(r).script_score
+      ? queryOf(r).script_score.query.bool.filter
+      : queryOf(r).bool.filter;
 
   const build = async () => {
     requests = [];
