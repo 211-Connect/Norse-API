@@ -33,7 +33,11 @@ import {
   SearchResponse,
   SearchSource,
 } from './dto/search-response.dto';
-import { HYBRID_SORT_FIELDS, SearchUtilsService } from './search-utils.service';
+import {
+  HYBRID_SORT_FIELDS,
+  organizationNameOf,
+  SearchUtilsService,
+} from './search-utils.service';
 import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from 'src/v2/search/v2-answer-cache';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import { tier1Of } from 'src/v2/rules/sune';
@@ -68,11 +72,7 @@ import {
   requestCacheLimitEnabled,
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
-import {
-  FUSION_DISTANCE_WEIGHT_EXACT,
-  FUSION_DISTANCE_WEIGHT_REGION,
-  orderByDistanceScore,
-} from './internal/ranking/distance-score';
+import { orderByDistanceScore } from './internal/ranking/distance-score';
 import { envFlag } from 'src/common/config/configuration';
 import type { ReachGeometry } from './internal/area/area-match';
 import {
@@ -90,6 +90,7 @@ import {
   milesToOutlines,
   orderByRegion,
   orderByRegionHybrid,
+  outlineCentre,
   orderByRegionDistance,
   REGION_PROXIMITY_WEIGHT,
 } from './internal/area/region-distance';
@@ -116,30 +117,23 @@ import {
 import { MetricsService } from 'src/metrics/metrics.service';
 import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-cache-key';
 import {
-  bestPerGroup,
-  cutFused,
-  floorByTopScore,
-  FusedCutScores,
-  keptCutShare,
-  NEAREST_CUT_FLOOR,
-  NEAREST_CUT_FRACTION,
-  NEAREST_SCORE_FLOOR_FRACTION,
-  NO_LEXICAL_LIST_SCORES,
+  bestPerService,
+  CUT_TABLE,
+  cutTo,
+  JUDGE_ROWS,
+  type ListScores,
+  lowestShareKept,
+  type ResultList,
   scoredHits,
+  serviceScores,
 } from './internal/relevance-cutoff/fused-cut';
 import {
-  EVIDENCE_HELD_SERVICES,
-  EVIDENCE_LIMITS,
-  EVIDENCE_LINES,
-  EVIDENCE_LIST_SIZE,
-  EVIDENCE_READ_LIMIT,
-  type EvidenceCut,
-  evidenceQuery,
-  keptByEvidence,
-  leadingFirst,
-  type ResultList,
-  toEvidenceRows,
-} from './internal/relevance-cutoff/evidence';
+  docValueOf,
+  docValuesOnly,
+  serviceKeyCacheKey,
+  tagWeightsOf,
+  withIds,
+} from './internal/ranking/doc-value-rows';
 import {
   countTermsPerService,
   type FacetValueReads,
@@ -189,6 +183,7 @@ import {
   selectGatedPinnedIds,
   v2RankingPinnedMode,
 } from './internal/ranking/pinned-gate';
+import { holdsAllWords } from './internal/text-matching/word-match';
 import { normalizeQueryText } from './internal/query-text';
 import { queryEmbeddingCacheKey } from './internal/cache-key/query-embedding-cache-key';
 import { packEmbedding, unpackEmbedding } from './internal/embedding-codec';
@@ -300,7 +295,7 @@ export const hasLabelWeight = (
   });
 
 /** The needs that give a need mark: the kinds of help when one is clear, else the areas. */
-export const evidenceNeedsOf = (terms: NeedScore[]): NeedScore[] => {
+export const markNeedsOf = (terms: NeedScore[]): NeedScore[] => {
   const kinds = terms.filter((term) => term.tier === 'tier2');
   return kinds.length > 0
     ? kinds
@@ -314,12 +309,6 @@ const inOrderOf = <T extends { _id?: string }>(
   if (!ids) return hits;
   const byId = new Map(hits.map((hit) => [hit._id, hit]));
   return ids.flatMap((id) => byId.get(id) ?? []);
-};
-
-/** `members` in the order of `order`; the ones it does not hold follow. */
-const inOrder = (order: string[], members: string[]): string[] => {
-  const wanted = new Set(members);
-  return [...new Set([...order.filter((key) => wanted.has(key)), ...members])];
 };
 
 const topNeedAreaOf = (code: string): string =>
@@ -481,7 +470,7 @@ export type HybridSearchResult = SearchResponse & {
   pinsFailed?: true;
   /** v2 only, internal. Present when the hits are one per service. */
   groupedBy?: 'service';
-  /** v2 only. The list the evidence decided; absent when another rule did. */
+  /** v2 only. The list the scores decided; absent when another rule did. */
   list?: ResultList;
 };
 
@@ -530,6 +519,38 @@ type RankedList = {
   keys?: Map<string, string>;
   /** Need lists only: the hits that carry a picked need at label weight (the `matched_needs` rule). */
   strong?: string[];
+  /** Need lists of a list search only: the hits that get the need mark. */
+  labelled?: string[];
+  /** List searches only: the names of each hit. */
+  rows?: Map<string, JudgeRow>;
+};
+
+const namesOf = (lists: RankedList[], ids: string[]): string[] => [
+  ...new Set(
+    ids.flatMap(
+      (id) =>
+        lists.find(({ rows }) => rows?.has(id))?.rows!.get(id)?.service ?? [],
+    ),
+  ),
+];
+
+type CutInput = {
+  closeness: ListScores;
+  taxonomy: RankedList | undefined;
+  keyword: RankedList | undefined;
+  need: RankedList | undefined;
+  held: string[];
+};
+
+type JudgeRow = { service?: string; org?: string; orgId?: string };
+
+/** What the cut of one list decided. The need lists of a request read it too. */
+export type ListCut = {
+  list: ResultList;
+  keys: ReadonlySet<string>;
+  /** The services of Best. They open All, in the order of Best. */
+  best: ReadonlySet<string>;
+  examined: number;
 };
 
 export type PinnedGate = {
@@ -595,7 +616,7 @@ export type HybridSearchOptions = {
   withPins?: boolean;
   /**
    * v2 only. Which list a text search with the cut returns: `best` or `all`,
-   * each to its last page. Absent: at most 100 services and the older cut.
+   * each to its last page. Absent: `best`.
    */
   list?: ResultList;
   /** v2 pins of a need tab only: the needs of the whole list, which decide its services. */
@@ -667,11 +688,6 @@ export type HybridSearchOptions = {
    * of embedding again. undefined result = lexical-only fallback.
    */
   queryVector?: Promise<number[] | undefined>;
-  /**
-   * v2 only. false: a requested cutoff uses the probe, not the fused cut (the
-   * tenant's cutoff setting is off). Absent: the fused cut.
-   */
-  fusedCutoff?: boolean;
   /** An area search, as `SearchService` settled it. */
   area?: AreaFilter;
   /**
@@ -750,6 +766,11 @@ const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
 // services on 2026-11-16.
 const RRF_SERVICE_NAME_LIST_WEIGHT = 2;
+const SERVICE_NAME_FIELD = 'service.name.raw';
+const ORG_NAME_FIELD = 'organization.name.raw';
+const ORG_ID_FIELD = 'organization.id';
+const JUDGE_ROW_FIELDS = [SERVICE_NAME_FIELD, ORG_NAME_FIELD, ORG_ID_FIELD];
+const SERVICE_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 const NEED_LIST_SOURCE = {
   includes: ['sune_need_weights', 'sune_urgency_weights'],
 };
@@ -760,11 +781,13 @@ const NEARBY_EDGE_MILES = 25;
 const METERS_PER_MILE = 1609.344;
 // Any sort value at or above this means the doc has no `location.point`.
 const NO_POINT_METERS = 1e12;
+const KIND_LOCATIONS = 100;
 
 const hasNoPoint = (sortValue: unknown): boolean =>
   sortValue === 'Infinity' ||
   (typeof sortValue === 'number' && sortValue >= NO_POINT_METERS);
 const SERVICE_COPIES_LIMIT = 1000;
+const NAMED_COPIES_LIMIT = 10_000;
 
 const BM25_NAME_BOOST = 15;
 const BM25_SERVICE_NAME_BOOST = 10;
@@ -1736,6 +1759,7 @@ export class HybridSearchService {
     const queryStr = typeof query === 'string' ? query : String(query);
     assertQueryLength(queryStr);
     const hardScopeCodes = q.taxonomy ?? [];
+    const organizationName = v2 ? organizationNameOf(q) : undefined;
 
     const index = await this.resolveHybridIndex(tenantId, lang);
     const identity: SearchIdentity = {
@@ -1749,6 +1773,7 @@ export class HybridSearchService {
       age,
       geoType: geo_type,
       organizationId: organization_id,
+      organizationName,
       geometry,
       area: options.area,
     };
@@ -1784,11 +1809,12 @@ export class HybridSearchService {
       queryStr,
       browsesWithPicks,
     });
-    const fusedCut =
-      cutoffRequested && options.fusedCutoff !== false && fuseEligible;
-    const probeCut = cutoffRequested && !fusedCut;
-    const list = fusedCut && hasQuery ? options.list : undefined;
-    const listSize = list ? EVIDENCE_LIST_SIZE : RRF_LIST_SIZE;
+    const list: ResultList | undefined =
+      cutoffRequested && fuseEligible && hasQuery
+        ? (options.list ?? 'best')
+        : undefined;
+    const probeCut = cutoffRequested && !list;
+    const listSize = list && JUDGE_ROWS;
 
     // buildFilters keeps the existing geo semantics: service_area "contains" AND
     // (within `distance` of location.point OR no location.point). In proximity
@@ -1807,6 +1833,7 @@ export class HybridSearchService {
         organization_id,
         options.area,
         v2 ? 'or-within-facet' : 'and',
+        organizationName && { name: organizationName, lang },
       );
       scope.unshift({ term: { tenant_id: tenantId } });
       if (hardScopeCodes.length > 0) {
@@ -1834,7 +1861,7 @@ export class HybridSearchService {
     const facetFilters = Object.values(facetGroups).flat();
 
     const startLists = fuseEligible && !probeCut;
-    const listFilters = fusedCut ? cutFilters : baseFilters;
+    const listFilters = list ? cutFilters : baseFilters;
     const dedupe =
       fuseEligible &&
       hasQuery &&
@@ -1911,8 +1938,9 @@ export class HybridSearchService {
     }));
     const taxonomyPromise: Promise<RankedList | undefined> | undefined =
       startLists
-        ? taxonomyStart.then(({ queryVector, predicted }) =>
-            queryVector
+        ? taxonomyStart.then(({ queryVector, predicted }) => {
+            if (!predicted) throw new Error('taxonomy code lookup failed');
+            return queryVector
               ? this.fetchTaxonomyList({
                   index,
                   preference,
@@ -1923,8 +1951,8 @@ export class HybridSearchService {
                   dedupe,
                   listSize,
                 })
-              : undefined,
-          )
+              : undefined;
+          })
         : undefined;
     // The stage or fetchFusedOrder handles a rejection. These side branches
     // only keep a request that nobody awaits from being reported as unhandled,
@@ -1986,7 +2014,7 @@ export class HybridSearchService {
           facetGroups,
         )
       : undefined;
-    const { predicted: predictedTaxonomies } = await taxonomyStart;
+    const { predicted: predictedTaxonomies = [] } = await taxonomyStart;
 
     this.logger.log(
       `[Hybrid search] - query: ${describeQueryForLog(queryStr)} | predicted codes: [${predictedTaxonomies
@@ -2011,9 +2039,7 @@ export class HybridSearchService {
       gateActive,
       wordRarity,
       keyword,
-      cutoffRequested,
       probeCut,
-      fusedCut,
       fuseEligible,
       dedupe,
       list,
@@ -2057,9 +2083,7 @@ export class HybridSearchService {
       gateActive,
       wordRarity,
       keyword,
-      cutoffRequested,
       probeCut,
-      fusedCut,
       fuseEligible,
       dedupe,
       list,
@@ -2081,7 +2105,7 @@ export class HybridSearchService {
     ];
     const { facetFilters } = stage1;
     const scopeFilters = [...cutFilters];
-    const listFilters = fusedCut ? cutFilters : baseFilters;
+    const listFilters = list ? cutFilters : baseFilters;
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -2227,6 +2251,7 @@ export class HybridSearchService {
       coords !== undefined &&
       coords.length === 2 &&
       !options.area?.regionIds.length;
+    const bestFirst = orderedByFusion && !(sort === 'distance' && outlines);
     const nearestStrict = distanceWithPoint === true;
     const wantsMeters =
       (nearYou || distanceWithPoint === true) &&
@@ -2344,7 +2369,7 @@ export class HybridSearchService {
     let nameHits: NameHits | undefined;
     let dedupeInfo: DedupeInfo | undefined;
     let claimOrder: string[] | undefined;
-    let evidence: EvidenceCut | undefined;
+    let listCut: ListCut | undefined;
     let listedIds: string[] = [];
     const strongOut: { ids?: string[]; failed?: true } = {};
     if (fuseEligible) {
@@ -2370,7 +2395,7 @@ export class HybridSearchService {
           dedupe,
           list,
           listSize,
-          fusedCut,
+          bestFirst,
           distance,
           ...(outlines && {
             outlines,
@@ -2419,52 +2444,15 @@ export class HybridSearchService {
         }),
       );
       options.batch?.batch.copies.skip(options.batch.party);
-      evidence = fusedOrder.evidence;
-      const cutMode = evidence ? 'never' : (fusedOrder.plan?.cut ?? 'always');
-      if (evidence) cutoff = this.evidenceCutoff(evidence);
+      listCut = fusedOrder.listCut;
+      if (listCut) cutoff = this.listCutoff(listCut);
       fusedIds = fusedOrder.ids;
       dedupeInfo = fusedOrder.dedupe;
       nameHits = fusedOrder.names;
       claimOrder = fusedOrder.claimIds;
-      if (fusedCut && cutMode !== 'never') {
-        if (fusedOrder.cutScores === undefined) {
-          probeFallback = true;
-          await runCutoffProbe(boostActive ? boostTerms : undefined);
-        } else {
-          const cut = cutFused({
-            ids: fusedOrder.relevanceIds ?? fusedOrder.ids ?? [],
-            ...fusedOrder.cutScores,
-            vectorWeight: VECTOR_SCORE_WEIGHT,
-            ...(nearestStrict && {
-              fraction: NEAREST_CUT_FRACTION,
-              floor: NEAREST_CUT_FLOOR,
-            }),
-          });
-          cutoff = cut.cutoff;
-          if (fusedOrder.ids !== undefined) {
-            const keep = new Set(cut.kept);
-            fusedIds = fusedOrder.ids.filter((id) => keep.has(id));
-            claimOrder = claimOrder?.filter((id) => keep.has(id));
-          }
-        }
-      }
-      if (
-        nearestStrict &&
-        cutoffRequested &&
-        cutMode !== 'never' &&
-        queryStr.trim() &&
-        fusedOrder.relevanceScores
-      ) {
-        const keep = new Set(
-          floorByTopScore({
-            ids: fusedIds ?? [],
-            scores: fusedOrder.relevanceScores,
-            fraction: NEAREST_SCORE_FLOOR_FRACTION,
-          }),
-        );
-        fusedIds = fusedIds?.filter((id) => keep.has(id));
-        claimOrder = claimOrder?.filter((id) => keep.has(id));
-        if (cutoff && fusedIds) cutoff = { ...cutoff, kept: fusedIds.length };
+      if (list && fusedOrder.failed) {
+        probeFallback = true;
+        await runCutoffProbe(boostActive ? boostTerms : undefined);
       }
       if (list && dedupeInfo) {
         listedIds = [...new Set([...dedupeInfo.copiesByKey.values()].flat())];
@@ -2475,7 +2463,7 @@ export class HybridSearchService {
       baseFilters.push(...strongFilter);
       scopeFilters.push(...strongFilter);
       const narrowsByFacet =
-        (fusedCut && facetFilters.length > 0) ||
+        (list !== undefined && facetFilters.length > 0) ||
         sharedStageMembers.length > 0 ||
         strongFilter.length > 0;
       if (
@@ -2528,8 +2516,8 @@ export class HybridSearchService {
           pageIds = undefined;
           pageFollowerIds = [];
           keptSetEmpty = false;
-          if (fusedCut && (cutMode !== 'never' || evidence)) {
-            evidence = undefined;
+          if (listCut) {
+            listCut = undefined;
             cutoff = undefined;
             probeFallback = true;
             await runCutoffProbe(boostActive ? boostTerms : undefined);
@@ -2593,17 +2581,15 @@ export class HybridSearchService {
     const tabMembers = strongOut.ids && new Set(strongOut.ids);
     const inTab = (ids: string[]) =>
       tabMembers ? ids.filter((id) => tabMembers.has(id)) : ids;
-    const listedKeys =
-      evidence &&
-      dedupeInfo &&
-      new Set((fusedIds ?? []).map((id) => dedupeInfo!.keyOfDoc.get(id)));
-    const inList = (ids: string[]) =>
-      listedKeys
-        ? ids.filter((id) =>
-            listedKeys.has(dedupeInfo!.keyOfDoc.get(id) ?? gateKeys.get(id)),
-          )
-        : ids;
-    const gatedOnlyIds = inList(inTab(gateIds));
+    const keyOf = (id: string) =>
+      dedupeInfo?.keyOfDoc.get(id) ?? gateKeys.get(id) ?? id;
+    const bestKeys = listCut?.best;
+    const shownBest = new Set(
+      (fusedIds ?? []).map(keyOf).filter((key) => bestKeys?.has(key)),
+    );
+    const liftable = (ids: string[]) =>
+      bestKeys ? ids.filter((id) => shownBest.has(keyOf(id))) : ids;
+    const gatedOnlyIds = liftable(inTab(gateIds));
     const nameClaim =
       nameHits && (options.nameWords ?? []).length > 0
         ? claimName({
@@ -2616,7 +2602,7 @@ export class HybridSearchService {
     // The claim holds on every sort; only a relevance order is changed by it.
     const namedIds =
       (sort ?? 'relevance') === 'relevance'
-        ? inList(inTab(nameClaim?.pins ?? []))
+        ? liftable(inTab(nameClaim?.pins ?? []))
         : [];
     const crisisRead = await crisisPromise;
     if (dedupeInfo) {
@@ -2646,6 +2632,11 @@ export class HybridSearchService {
         nameHits?.keys?.get(id),
       crisisSet,
     ).slice(0, RRF_LIST_SIZE);
+    let extras: string[] = [];
+    if (bestKeys && bestFirst && fusedIds !== undefined) {
+      extras = fusedIds.filter((id) => !bestKeys.has(keyOf(id)));
+      fusedIds = fusedIds.filter((id) => bestKeys.has(keyOf(id)));
+    }
     if (gatedPinnedIds.length > 0 && fusedIds !== undefined) {
       const gated = new Set(gatedPinnedIds);
       const pinnedKeys = new Set<string>();
@@ -2659,10 +2650,13 @@ export class HybridSearchService {
         const key = dedupeInfo?.keyOfDoc.get(id);
         return key !== undefined && pinnedKeys.has(key);
       };
-      fusedIds = [
-        ...gatedPinnedIds,
-        ...fusedIds.filter((id) => !gated.has(id) && !sameServiceAsPinned(id)),
-      ].slice(0, list ? undefined : RRF_LIST_SIZE);
+      const unpinned = (id: string) =>
+        !gated.has(id) && !sameServiceAsPinned(id);
+      extras = extras.filter(unpinned);
+      fusedIds = [...gatedPinnedIds, ...fusedIds.filter(unpinned)].slice(
+        0,
+        list ? undefined : RRF_LIST_SIZE,
+      );
       const farCandidates = gatedPinnedIds.filter((id) => !crisisSet.has(id));
       if (
         this.pinLocalityEnabled &&
@@ -2704,6 +2698,7 @@ export class HybridSearchService {
         }
       }
     }
+    fusedIds = fusedIds && [...fusedIds, ...extras];
     if (keptSetEmpty && fusedIds?.length === 0) {
       baseFilters.push({ ids: { values: [] } });
     }
@@ -3030,7 +3025,7 @@ export class HybridSearchService {
       ...(listPage &&
         !foldsPage &&
         serviceIds && { serviceTotal: serviceIds.length }),
-      ...(evidence && { list: evidence.list }),
+      ...(listCut && { list: listCut.list }),
       tenantFacets,
       cutoff,
       lang,
@@ -3148,18 +3143,41 @@ export class HybridSearchService {
     const typos = names
       ? nameTypoClauses(queryStr, wordRarity?.unknown ?? [])
       : [];
-    return this.runRankedList(
-      args,
-      'hybrid_rrf_keyword',
-      {
-        bool: {
-          filter: filters,
-          should: [...lexical, ...typos],
-          minimum_should_match: 1,
-        },
+    const query: QueryDslQueryContainer = {
+      bool: {
+        filter: filters,
+        should: [...lexical, ...typos],
+        minimum_should_match: 1,
       },
-      names,
-    );
+    };
+    if (!args.listSize || !names) {
+      return this.runRankedList(args, 'hybrid_rrf_keyword', query, names);
+    }
+    return Promise.all([
+      this.runRankedList(args, 'hybrid_rrf_keyword', query),
+      this.fetchNameHits(args, query),
+    ]).then(([list, nameHits]) => ({ ...list, names: nameHits }));
+  }
+
+  /** The name match reads text of the stored document, so a list search asks for its first rows apart. */
+  private async fetchNameHits(
+    args: { index: string; preference: string; dedupe?: boolean },
+    query: QueryDslQueryContainer,
+  ): Promise<NameHits> {
+    const { index, preference, dedupe } = args;
+    try {
+      const { names } = await this.runRankedList(
+        { index, preference, dedupe },
+        'hybrid_rrf_names',
+        query,
+        true,
+      );
+      return names!;
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(`Name read failed: ${(error as Error).message}`);
+      return { state: 'failed', hits: [] };
+    }
   }
 
   /** The vector list: cosine similarity to the query vector. Rejects like the keyword list. */
@@ -3227,6 +3245,7 @@ export class HybridSearchService {
     coords: number[] | undefined,
   ): { filters: QueryDslQueryContainer[]; served?: QueryDslQueryContainer } {
     const { headers, query: q } = options;
+    const organizationName = organizationNameOf(q);
     const filters = SearchUtilsService.buildFilters(
       q.filters,
       undefined,
@@ -3237,6 +3256,10 @@ export class HybridSearchService {
       q.organization_id,
       options.area,
       'or-within-facet',
+      organizationName && {
+        name: organizationName,
+        lang: headers['accept-language'] || 'en',
+      },
     );
     filters.unshift({ term: { tenant_id: headers['x-tenant-id'] } });
     const hardScopeCodes = q.taxonomy ?? [];
@@ -3346,7 +3369,6 @@ export class HybridSearchService {
     const fused = await this.fetchFusedOrder({
       ...args,
       filters,
-      fusedCut: false,
       nearYou: false,
       wantsMeters: false,
       strictDistance: false,
@@ -3575,7 +3597,12 @@ export class HybridSearchService {
       {
         bool: {
           filter: filters,
-          should: this.needRankFeatureClauses(needs, 1),
+          should: this.needRankFeatureClauses(needs, 1).map((clause) => ({
+            rank_feature: {
+              ...clause.rank_feature!,
+              ...(args.listSize && { _name: clause.rank_feature!.field }),
+            },
+          })),
           minimum_should_match: 1,
         },
       },
@@ -3651,7 +3678,7 @@ export class HybridSearchService {
     return fresh;
   }
 
-  private fetchRankedList(
+  private async fetchRankedList(
     args: {
       index: string;
       preference: string;
@@ -3668,6 +3695,11 @@ export class HybridSearchService {
     const dedupe = args.dedupe === true;
     const listSize = args.listSize ?? RRF_LIST_SIZE;
     const keyed = dedupe || names;
+    const boosts = new Map(
+      (needTerms ? this.needRankFeatureClauses(needTerms, 1) : []).map(
+        ({ rank_feature: clause }) => [clause!.field, clause!.boost!],
+      ),
+    );
     const source = keyed
       ? needTerms
         ? { includes: [...NEED_LIST_SOURCE.includes, ...SERVICE_KEY_SOURCE] }
@@ -3685,29 +3717,37 @@ export class HybridSearchService {
           index: args.index,
           preference: args.preference,
           size: listSize,
-          _source: source,
+          ...(args.listSize
+            ? {
+                ...docValuesOnly(JUDGE_ROW_FIELDS),
+                seq_no_primary_term: true,
+                ...(needTerms && { include_named_queries_score: true }),
+              }
+            : { _source: source }),
           track_total_hits: false,
           query,
           ...(sort && { sort }),
         }),
       )
-      .then((response) => {
+      .then(async (response) => {
         const itemWeights = new Map<string, number>();
         const strong: string[] = [];
-        const hits = response.hits.hits.filter((h) => {
+        const labelled: string[] = [];
+        const markNeeds = markNeedsOf(needTerms ?? []);
+        const read = args.listSize
+          ? withIds(response.hits.hits)
+          : response.hits.hits;
+        const hits = read.filter((h) => {
           if (!needTerms) return true;
           if (h._id === undefined) return false;
-          const multiplier = needTagMultiplier(
-            h._source as NeedTagSource,
-            needTerms,
-          );
+          const tags = (
+            args.listSize ? tagWeightsOf(h, boosts) : h._source
+          ) as NeedTagSource;
+          const multiplier = needTagMultiplier(tags, needTerms);
+          if (hasLabelWeight(tags, markNeeds)) labelled.push(h._id);
           if (multiplier > 0) itemWeights.set(h._id, multiplier);
           if (
-            hasLabelWeightInEachArea(
-              h._source as NeedTagSource,
-              needTerms,
-              args.strongAreas ?? [],
-            )
+            hasLabelWeightInEachArea(tags, needTerms, args.strongAreas ?? [])
           ) {
             strong.push(h._id);
           }
@@ -3715,6 +3755,7 @@ export class HybridSearchService {
         });
         if (
           needTerms &&
+          !args.listSize &&
           response.hits.hits.length > 0 &&
           response.hits.hits.every((h) => h._source === undefined)
         ) {
@@ -3724,22 +3765,36 @@ export class HybridSearchService {
         }
         const partial = isPartialElasticsearchResult(response);
         if (partial) noteDegraded();
-        const keys = new Map<string, string>();
-        if (keyed) {
+        const keys = args.listSize
+          ? await this.serviceKeysOf(args, withIds(hits))
+          : new Map<string, string>();
+        if (keyed && !args.listSize) {
           for (const h of hits) {
             if (h._id !== undefined)
               keys.set(h._id, serviceKeyOf(h._id, h._source));
           }
         }
         return {
-          ...(needTerms && { itemWeights, strong }),
+          ...(needTerms && { itemWeights, strong, labelled }),
           ...(keyed && { keys }),
+          ...(args.listSize && {
+            rows: new Map(
+              withIds(hits).map((h) => [
+                h._id,
+                {
+                  service: docValueOf(h, SERVICE_NAME_FIELD),
+                  org: docValueOf(h, ORG_NAME_FIELD),
+                  orgId: docValueOf(h, ORG_ID_FIELD),
+                },
+              ]),
+            ),
+          }),
           ids: hits
             .map((h) => h._id)
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
-          ...scoredHits(response.hits.hits, listSize, partial),
+          ...scoredHits(read, listSize, partial),
           partial,
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
@@ -3756,6 +3811,134 @@ export class HybridSearchService {
           }),
         };
       });
+  }
+
+  /**
+   * The service key of each hit. The key holds the summary, which has no doc
+   * value, so it is stored per version of the document and only an unknown
+   * version opens the document.
+   */
+  private async serviceKeysOf(
+    args: { index: string; preference: string },
+    hits: (EsHit<unknown> & { _id: string })[],
+  ): Promise<Map<string, string>> {
+    const cacheKeys = hits.map(serviceKeyCacheKey);
+    const stored = await this.requestCacheService.getMany<string>(cacheKeys);
+    const keys = new Map<string, string>();
+    const missing = new Map<string, string>();
+    hits.forEach((hit, i) => {
+      const known = stored[i];
+      if (known) keys.set(hit._id, known);
+      else missing.set(hit._id, cacheKeys[i]);
+    });
+    if (missing.size === 0) return keys;
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_service_keys',
+      () =>
+        this.elasticsearchService.search({
+          index: args.index,
+          preference: args.preference,
+          size: missing.size,
+          _source: SERVICE_KEY_SOURCE,
+          track_total_hits: false,
+          query: {
+            bool: { filter: [{ ids: { values: [...missing.keys()] } }] },
+          },
+        }),
+    );
+    if (isPartialElasticsearchResult(response)) {
+      throw new Error('partial service key read');
+    }
+    const fresh: Record<string, string> = {};
+    for (const hit of withIds(response.hits.hits)) {
+      const key = serviceKeyOf(hit._id, hit._source);
+      keys.set(hit._id, key);
+      fresh[missing.get(hit._id)!] = key;
+    }
+    void this.requestCacheService.setMany(fresh, SERVICE_KEY_TTL_MS);
+    return keys;
+  }
+
+  private async fetchKindMiles(args: {
+    index: string;
+    preference: string;
+    filters: QueryDslQueryContainer[];
+    queryStr: string;
+    wordRarity: WordRarity;
+    keyword: boolean;
+    needs: NeedScore[];
+    coords: number[] | undefined;
+    nearYou: boolean;
+    dedupe?: boolean;
+    outlines?: ReachGeometry[];
+    sortByOutline?: boolean;
+  }): Promise<number[] | undefined> {
+    const { filters, outlines, keyword, queryStr } = args;
+    const point =
+      args.nearYou && args.coords?.length === 2
+        ? ([args.coords[0], args.coords[1]] as const)
+        : undefined;
+    const from =
+      point ?? (args.dedupe && outlines ? outlineCentre(outlines) : undefined);
+    if (!from || args.sortByOutline) return undefined;
+    const needs = args.needs.filter((n) => n.tier !== 'urgency');
+    const kind =
+      needs.length > 0
+        ? this.needRankFeatureClauses(needs, 1)
+        : keyword && queryStr.trim().length > 0
+          ? this.buildLexicalShouldClauses(queryStr, args.wordRarity)
+          : [];
+    try {
+      const response = await this.metrics.observeDownstream(
+        'elasticsearch',
+        'hybrid_kind_miles',
+        () =>
+          this.elasticsearchService.search({
+            index: args.index,
+            preference: args.preference,
+            size: KIND_LOCATIONS,
+            _source: [...SERVICE_KEY_SOURCE, 'location.point'],
+            track_total_hits: false,
+            query: {
+              bool: {
+                filter: [...filters, { exists: { field: 'location.point' } }],
+                ...(kind.length > 0 && {
+                  should: kind,
+                  minimum_should_match: 1,
+                }),
+              },
+            },
+            sort: [SearchUtilsService.getGeoDistanceSort([...from])],
+          }),
+      );
+      if (isPartialElasticsearchResult(response)) {
+        throw new Error('partial response');
+      }
+      const nearest = new Map<string, number>();
+      for (const hit of response.hits.hits) {
+        const lonLat = lonLatOf(
+          (hit._source as { location?: { point?: unknown } } | undefined)
+            ?.location?.point,
+        );
+        if (hit._id === undefined || !lonLat) continue;
+        const miles = point
+          ? Number(hit.sort?.[0]) / METERS_PER_MILE
+          : milesToOutlines(lonLat, outlines!);
+        const key = serviceKeyOf(hit._id, hit._source);
+        const known = nearest.get(key);
+        if (Number.isFinite(miles) && (known === undefined || miles < known)) {
+          nearest.set(key, miles);
+        }
+      }
+      return nearest.size > 0 ? [...nearest.values()] : undefined;
+    } catch (error) {
+      noteDegraded();
+      this.logger.warn(
+        `Kind distance failed, using the ranked services: ${(error as Error).message}`,
+      );
+      return undefined;
+    }
   }
 
   /**
@@ -3792,9 +3975,9 @@ export class HybridSearchService {
     coords: number[] | undefined;
     nearYou: boolean;
     dedupe?: boolean;
+    bestFirst?: boolean;
     list?: ResultList;
     listSize?: number;
-    fusedCut: boolean;
     distance?: number;
     outlines?: ReachGeometry[];
     outlineBandMiles?: number;
@@ -3817,12 +4000,9 @@ export class HybridSearchService {
     names: NameHits;
     dedupe?: DedupeInfo;
     meters?: ReadonlyMap<string, number>;
-    relevanceIds?: string[];
     scores?: ReadonlyMap<string, number>;
-    relevanceScores?: ReadonlyMap<string, number>;
     failed?: true;
-    cutScores?: FusedCutScores;
-    evidence?: EvidenceCut;
+    listCut?: ListCut;
   }> {
     const { filters, needs, earlyLists, queryVector } = args;
     let names: NameHits = { state: 'failed', hits: [] };
@@ -3843,6 +4023,9 @@ export class HybridSearchService {
           : undefined;
       const need =
         needs.length > 0 ? this.fetchNeedList(args, filters, needs) : undefined;
+      const kindMiles = this.fusionHybridEnabled
+        ? this.fetchKindMiles(args)
+        : undefined;
 
       const base = args.browse
         ? this.runRankedList(
@@ -3953,13 +4136,6 @@ export class HybridSearchService {
         this.logger.warn('RRF every list failed, using summed ranking');
         return { names, failed: true as const };
       }
-      const cutScores: FusedCutScores | undefined =
-        keywordRes.status === 'fulfilled' && vectorList !== undefined
-          ? {
-              keyword: keywordList ?? NO_LEXICAL_LIST_SCORES,
-              vector: vectorList,
-            }
-          : undefined;
       const rawLift = args.nameWords?.length
         ? serviceLift(args.nameWords, names)
         : [];
@@ -3978,21 +4154,23 @@ export class HybridSearchService {
           : undefined,
       );
       if (args.dedupe) {
-        const cutByEvidence =
-          args.list && plan?.cut !== 'never'
-            ? (order: string[], idsOf: (key: string) => string[]) =>
-                this.evidenceCutOf({
-                  args,
-                  list: args.list!,
-                  vectorList,
-                  names,
-                  hasClearNeed: clearNeeds.length > 0,
-                  order,
-                  idsOf,
-                })
-            : undefined;
+        const judgeFailed = [keywordRes, vectorRes, taxonomyRes, needRes].some(
+          (res) => res.status === 'rejected' || res.value?.partial,
+        );
+        const cuts = args.list && plan?.cut !== 'never';
+        if (cuts && (judgeFailed || !vectorList)) noteDegraded();
+        const closeness = cuts && !judgeFailed ? vectorList : undefined;
         const fused = await this.fuseByService({
-          cutByEvidence,
+          cutsBy: closeness && {
+            closeness,
+            taxonomy: taxonomyList,
+            keyword: keywordList,
+            need: needList,
+            held:
+              clearNeeds.length > 0
+                ? []
+                : this.namedOrgRows(args, names, rankedLists),
+          },
           args,
           nameLift,
           filters,
@@ -4005,21 +4183,9 @@ export class HybridSearchService {
           distance: args.distance,
           outlines: args.outlines,
           outlineBandMiles: args.outlineBandMiles ?? 0,
-          cutScores,
           needIds: needList?.ids,
-          cutApplies: args.fusedCut && plan?.cut !== 'never',
+          kindMiles: await kindMiles,
         });
-        if (fused.evidence && args.strongOut) {
-          args.strongOut.ids = fused.evidence.rows
-            .filter((row) =>
-              hasLabelWeightInEachArea(
-                row.source as NeedTagSource,
-                needs,
-                args.strongAreas ?? [],
-              ),
-            )
-            .map((row) => row.id);
-        }
         return { ...fused, judges, names, plan };
       }
       const lift = nameLift;
@@ -4053,7 +4219,7 @@ export class HybridSearchService {
         liftedTieScores,
       );
       const kept = keptScored.map((e) => e.id);
-      if (kept.length === 0) return { judges, names, cutScores, plan };
+      if (kept.length === 0) return { judges, names, plan };
 
       let ordered = kept;
       if (args.sortByOutline && args.outlines) {
@@ -4099,14 +4265,8 @@ export class HybridSearchService {
             const milesById = new Map<string, number>(
               proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
             );
+            const nearKind = await kindMiles;
             const needKeys = new Set(needList?.ids ?? []);
-            const cutShare = this.cutShareOf({
-              cutScores,
-              ids: kept,
-              scores: new Map(keptScored.map((e) => [e.id, e.score])),
-              strict: args.strictDistance,
-              applies: args.fusedCut && plan?.cut !== 'never',
-            });
             const nearer = (scored: { id: string; score: number }[]) =>
               orderByDistanceScore({
                 order: scored.map((e) => e.id),
@@ -4114,8 +4274,7 @@ export class HybridSearchService {
                   scored.map((e) => [e.id, e.score]),
                 ),
                 miles: milesById,
-                weight: FUSION_DISTANCE_WEIGHT_EXACT,
-                cutShare,
+                kindMiles: nearKind,
                 needKeys,
               });
             ordered = nearer(keptScored);
@@ -4161,21 +4320,7 @@ export class HybridSearchService {
         judges,
         names,
         ...(args.wantsMeters && meters && { meters }),
-        relevanceIds: kept,
-        cutScores,
         scores: new Map(keptScored.map((e) => [e.id, e.score])),
-        relevanceScores: new Map(
-          (lift.length > 0
-            ? reciprocalRankFusionScored(
-                lists,
-                RRF_K,
-                weights,
-                itemWeights,
-                tieScores,
-              )
-            : keptScored
-          ).map((e) => [e.id, e.score]),
-        ),
         plan,
       };
     } catch (error) {
@@ -4187,42 +4332,86 @@ export class HybridSearchService {
     }
   }
 
-  private cutShareOf(input: {
-    cutScores: FusedCutScores | undefined;
-    ids: string[];
-    scores: ReadonlyMap<string, number>;
-    strict: boolean;
-    applies: boolean;
-  }): number {
-    const { cutScores, ids, scores, strict, applies } = input;
-    if (!applies || cutScores === undefined) return 0;
-    const top = Math.max(0, ...ids.map((id) => scores.get(id) ?? 0)) || 1;
-    return keptCutShare({
-      ids,
-      shares: new Map(ids.map((id) => [id, (scores.get(id) ?? 0) / top])),
-      ...cutScores,
-      vectorWeight: VECTOR_SCORE_WEIGHT,
-      ...(strict && {
-        fraction: NEAREST_CUT_FRACTION,
-        floor: NEAREST_CUT_FLOOR,
-      }),
-    });
+  /** The hits of an organization that the search text names. */
+  private namedOrgRows(
+    args: { nameWords?: string[]; wordRarity: WordRarity },
+    names: NameHits,
+    lists: RankedList[],
+  ): string[] {
+    const words = args.nameWords ?? [];
+    if (words.length === 0) return [];
+    const claimed = new Set(
+      claimName({
+        words,
+        list: names,
+        unknownWords: args.wordRarity?.unknown ?? null,
+        fusedIds: undefined,
+      }).org_ids,
+    );
+    if (claimed.size === 0) return [];
+    return lists.flatMap(({ rows }) =>
+      [...(rows ?? [])]
+        .filter(
+          ([, { org = '', orgId = '' }]) =>
+            claimed.has(orgId) || holdsAllWords(words, org),
+        )
+        .map(([id]) => id),
+    );
+  }
+
+  /**
+   * The services of one list. A need list keeps the cut of the whole list, so
+   * it holds no service that the whole list does not hold.
+   */
+  private async cutToList(
+    args: { list?: ResultList; batch?: BatchSeat },
+    order: string[],
+    cutsBy: CutInput | undefined,
+    keys: ReadonlyMap<string, string>,
+  ): Promise<ListCut | undefined> {
+    const { list, batch } = args;
+    if (batch && batch.party !== MAIN_PARTY) return batch.batch.cut.read();
+    const cut = (): ListCut | undefined => {
+      if (!list || !cutsBy) return undefined;
+      const services = (ids: readonly string[] = []) =>
+        new Set(toServiceList(ids, keys));
+      const input = {
+        order,
+        scores: serviceScores({
+          keys: order,
+          closeness: bestPerService(cutsBy.closeness, keys),
+          marked: {
+            need: services(cutsBy.need?.labelled),
+            topic: services(cutsBy.taxonomy?.ids),
+            word: services(cutsBy.keyword?.ids),
+          },
+        }),
+        held: services(cutsBy.held),
+      };
+      return {
+        list,
+        keys: new Set(cutTo(list, input)),
+        best: new Set(cutTo('best', input)),
+        examined: order.length,
+      };
+    };
+    const decided = cut();
+    batch?.batch.cut.settle(decided);
+    return decided;
   }
 
   private async fuseByService(input: {
-    cutByEvidence?: (
-      order: string[],
-      idsOf: (key: string) => string[],
-    ) => Promise<EvidenceCut | undefined>;
+    cutsBy?: CutInput;
     nameLift: string[];
     nameLiftWeight: number;
     args: {
       index: string;
       preference: string;
+      list?: ResultList;
       coords: number[] | undefined;
       nearYou: boolean;
       strictDistance: boolean;
-      sort?: SearchResourcesQueryDto['sort'];
+      bestFirst?: boolean;
       sortByOutline?: boolean;
       wantsMeters: boolean;
       batch?: BatchSeat;
@@ -4237,21 +4426,17 @@ export class HybridSearchService {
     distance: number | undefined;
     outlines?: ReachGeometry[];
     outlineBandMiles?: number;
-    cutScores: FusedCutScores | undefined;
     needIds?: string[];
-    cutApplies: boolean;
+    kindMiles?: number[];
   }): Promise<{
     ids?: string[];
-    relevanceIds?: string[];
-    cutScores?: FusedCutScores;
     dedupe?: DedupeInfo;
     scores?: ReadonlyMap<string, number>;
-    relevanceScores?: ReadonlyMap<string, number>;
     meters?: ReadonlyMap<string, number>;
-    evidence?: EvidenceCut;
+    listCut?: ListCut;
   }> {
     const {
-      cutByEvidence,
+      cutsBy,
       args,
       filters,
       lists,
@@ -4262,11 +4447,10 @@ export class HybridSearchService {
       distance,
       nameLift,
       nameLiftWeight,
-      cutScores,
       outlines,
       outlineBandMiles,
       needIds,
-      cutApplies,
+      kindMiles,
     } = input;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
@@ -4303,45 +4487,19 @@ export class HybridSearchService {
       serviceItemWeights,
       serviceTieScores,
     );
-    const firstKeys = scored.slice(0, RRF_LIST_SIZE).map((e) => e.id);
-    const evidence = await cutByEvidence?.(
-      scored.map((e) => e.id),
-      (key) => listedOrder.filter((id) => keyOf(id) === key),
-    );
-    if (args.batch?.party === MAIN_PARTY) args.batch.batch.cut.settle(evidence);
-    for (const row of evidence?.rows ?? []) keys.set(row.id, row.key);
-    const keptKeys = evidence
-      ? inOrder(
-          scored.map((e) => e.id),
-          evidence.keys,
-        )
-      : firstKeys;
-    if (keptKeys.length === 0) return { evidence };
-    const docOrder = [
-      ...new Set([
-        ...listedOrder,
-        ...(evidence?.rows ?? []).map((row) => row.id),
-      ]),
-    ];
+    const order = scored.map((e) => e.id);
+    const listCut = await this.cutToList(args, order, cutsBy, keys);
+    const keptKeys = listCut
+      ? order.filter((key) => listCut.keys.has(key))
+      : order.slice(0, CUT_TABLE.uncut.stopsAt);
+    if (keptKeys.length === 0) return { listCut };
     const scoreOfKey = new Map(scored.map((e) => [e.id, e.score]));
-    const relevanceOfKey = liftActive
-      ? new Map(
-          reciprocalRankFusionScored(
-            serviceLists.slice(0, lists.length),
-            RRF_K,
-            weights,
-            serviceItemWeights.slice(0, lists.length),
-            serviceTieScores.slice(0, lists.length),
-          ).map((e) => [e.id, e.score]),
-        )
-      : scoreOfKey;
     const inKept = new Set(keptKeys);
-    const readKeys = new Set([...keptKeys, ...firstKeys]);
 
     const seenByKey = new Map<string, string[]>();
-    for (const id of docOrder) {
+    for (const id of listedOrder) {
       const key = keyOf(id);
-      if (!readKeys.has(key)) continue;
+      if (!inKept.has(key)) continue;
       const seen = seenByKey.get(key);
       if (seen) seen.push(id);
       else seenByKey.set(key, [id]);
@@ -4349,15 +4507,14 @@ export class HybridSearchService {
 
     let copies: Map<string, ServiceCopies> | undefined;
     try {
-      const seenDocIds = [...readKeys].flatMap(
-        (key) => seenByKey.get(key) ?? [],
-      );
+      const seenDocIds = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
       copies = await this.fetchServiceCopies(
         args,
         filters,
         seenDocIds,
         coords,
         outlines,
+        args.list && namesOf(rankedLists, seenDocIds),
       );
       if (keptKeys.some((key) => !copies!.has(key))) {
         throw new Error('a kept service has no copy');
@@ -4371,17 +4528,14 @@ export class HybridSearchService {
     }
 
     const needKeys = new Set(toServiceList(needIds ?? [], keys));
-    const cutShare = this.cutShareOf({
-      cutScores: cutScores && {
-        keyword: bestPerGroup(cutScores.keyword, seenByKey),
-        vector: bestPerGroup(cutScores.vector, seenByKey),
-      },
-      ids: firstKeys,
-      scores: scoreOfKey,
-      strict: args.strictDistance,
-      applies: cutApplies,
-    });
-    let orderedKeys = keptKeys;
+    const cutShare = listCut
+      ? lowestShareKept(
+          order.slice(0, CUT_TABLE.uncut.stopsAt),
+          scoreOfKey,
+          listCut.best,
+        )
+      : 0;
+    let arrange = (part: string[]): string[] => part;
     if (args.nearYou && coords) {
       if (this.fusionHybridEnabled) {
         try {
@@ -4389,20 +4543,20 @@ export class HybridSearchService {
             args,
             filters,
             coords,
-            keptKeys: [...readKeys],
+            keptKeys,
             seenByKey,
             keys,
             copies,
           });
-          orderedKeys = orderByDistanceScore({
-            order: keptKeys,
-            relevance: scoreOfKey,
-            miles: milesByKey,
-            weight: FUSION_DISTANCE_WEIGHT_EXACT,
-            cutShare,
-            needKeys,
-            scaleKeys: firstKeys,
-          });
+          arrange = (part) =>
+            orderByDistanceScore({
+              order: part,
+              relevance: scoreOfKey,
+              miles: milesByKey,
+              kindMiles,
+              cutShare,
+              needKeys,
+            });
         } catch (error) {
           this.logger.warn(
             `Distance score failed, using relevance fusion: ${(error as Error).message}`,
@@ -4444,15 +4598,17 @@ export class HybridSearchService {
           noteDegraded();
         }
         if (proximity.length > 0) {
-          orderedKeys = reciprocalRankFusionScored(
+          const nearer = reciprocalRankFusionScored(
             [...serviceLists, proximity],
             RRF_K,
             [...fuseWeights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
             [...serviceItemWeights, undefined],
             [...serviceTieScores, undefined],
-          )
-            .map((e) => e.id)
-            .filter((key) => inKept.has(key));
+          ).map((e) => e.id);
+          arrange = (part) => {
+            const members = new Set(part);
+            return nearer.filter((key) => members.has(key));
+          };
         }
       }
     }
@@ -4460,34 +4616,37 @@ export class HybridSearchService {
     if (outlines && copies) {
       const found = copies;
       const regionMiles = new Map(
-        [...readKeys].map((key) => [key, found.get(key)?.nearestOutlineMiles]),
+        keptKeys.map((key) => [key, found.get(key)?.nearestOutlineMiles]),
       );
-      orderedKeys = args.sortByOutline
-        ? orderByRegionDistance({ order: orderedKeys, miles: regionMiles })
-        : this.fusionHybridEnabled
-          ? orderByRegionHybrid({
-              order: orderedKeys,
-              relevance: scoreOfKey,
-              miles: regionMiles,
-              bandMiles: outlineBandMiles ?? 0,
-              weight: FUSION_DISTANCE_WEIGHT_REGION,
-              cutShare,
-              needKeys,
-              scaleKeys: firstKeys,
-            })
-          : orderByRegion({
-              order: orderedKeys,
-              relevance: scoreOfKey,
-              miles: regionMiles,
-              bandMiles: outlineBandMiles ?? 0,
-              weight: REGION_PROXIMITY_WEIGHT,
-              k: RRF_K,
-            });
+      const near = arrange;
+      arrange = (part) =>
+        args.sortByOutline
+          ? orderByRegionDistance({ order: near(part), miles: regionMiles })
+          : this.fusionHybridEnabled
+            ? orderByRegionHybrid({
+                order: near(part),
+                relevance: scoreOfKey,
+                miles: regionMiles,
+                bandMiles: outlineBandMiles ?? 0,
+                kindMiles,
+                cutShare,
+                needKeys,
+              })
+            : orderByRegion({
+                order: near(part),
+                relevance: scoreOfKey,
+                miles: regionMiles,
+                bandMiles: outlineBandMiles ?? 0,
+                weight: REGION_PROXIMITY_WEIGHT,
+                k: RRF_K,
+              });
     }
-
-    if (evidence?.leadKeys && ordersByFusion(args.sort, coords)) {
-      orderedKeys = leadingFirst(orderedKeys, evidence.leadKeys);
-    }
+    const opensWithBest = (key: string) =>
+      !args.bestFirst || !listCut || listCut.best.has(key);
+    const orderedKeys = [
+      ...arrange(keptKeys.filter(opensWithBest)),
+      ...arrange(keptKeys.filter((key) => !opensWithBest(key))),
+    ];
 
     const alsoAtByKey = new Map<string, number>();
     const keyOfDoc = new Map<string, string>();
@@ -4542,9 +4701,6 @@ export class HybridSearchService {
     for (const [id, key] of keys) {
       if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
     }
-    const scoredDocs = new Map(
-      keptKeys.map((key) => [shownByKey.get(key)!, seenByKey.get(key) ?? []]),
-    );
     const meters =
       args.wantsMeters && coords && copies
         ? new Map(
@@ -4556,15 +4712,7 @@ export class HybridSearchService {
         : undefined;
     return {
       ids,
-      relevanceIds: [...scoredDocs.keys()],
-      cutScores: cutScores && {
-        keyword: bestPerGroup(cutScores.keyword, scoredDocs),
-        vector: bestPerGroup(cutScores.vector, scoredDocs),
-      },
       scores,
-      relevanceScores: new Map(
-        ids.map((id, i) => [id, relevanceOfKey.get(orderedKeys[i]) ?? 0]),
-      ),
       ...(meters && { meters }),
       dedupe: {
         alsoAtByKey,
@@ -4573,144 +4721,18 @@ export class HybridSearchService {
         followersByKey,
         degraded: copies === undefined,
       },
-      evidence,
+      listCut,
     };
   }
 
-  /**
-   * The services of one list: evidence at or above its line, the first
-   * services of the ranking, and every service of an organization the text
-   * names. A need tab reads the cut of the whole list. Undefined, and marked
-   * degraded, when the evidence cannot be read: the older cut then runs.
-   */
-  private async evidenceCutOf(input: {
-    args: {
-      index: string;
-      preference: string;
-      filters: QueryDslQueryContainer[];
-      queryStr: string;
-      queryVector: number[] | undefined;
-      predicted: PredictedTaxonomy[];
-      wordRarity: WordRarity;
-      needs: NeedScore[];
-      nameWords?: string[];
-      batch?: BatchSeat;
-    };
-    list: ResultList;
-    vectorList: RankedList | undefined;
-    names: NameHits;
-    hasClearNeed: boolean;
-    order: string[];
-    idsOf: (key: string) => string[];
-  }): Promise<EvidenceCut | undefined> {
-    const { args, list, vectorList, order, idsOf } = input;
-    if (args.batch && args.batch.party !== MAIN_PARTY) {
-      return args.batch.batch.cut.read();
-    }
-    const { queryVector } = args;
-    if (!queryVector || !vectorList || vectorList.partial || !vectorList.top) {
-      noteDegraded();
-      return undefined;
-    }
-    const line = EVIDENCE_LINES[list];
-    const needTerms = evidenceNeedsOf(args.needs);
-    const firstIds = order.slice(0, EVIDENCE_HELD_SERVICES).flatMap(idsOf);
-    try {
-      const response = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_evidence',
-        () =>
-          this.elasticsearchService.search({
-            index: args.index,
-            preference: args.preference,
-            size: EVIDENCE_READ_LIMIT,
-            _source: [...SERVICE_KEY_SOURCE, 'sune_need_weights'],
-            track_total_hits: false,
-            query: evidenceQuery({
-              filters: args.filters,
-              queryVector,
-              topCloseness: vectorList.top,
-              line,
-              lexical: this.buildLexicalShouldClauses(
-                args.queryStr,
-                args.wordRarity,
-              ),
-              topicCodes: args.predicted.map((topic) => topic.code),
-              needCodes: needTerms.map((term) => term.code),
-              held: [
-                { ids: { values: firstIds } },
-                ...(input.hasClearNeed
-                  ? []
-                  : this.namedOrgClauses(args, input.names)),
-              ],
-            }),
-          }),
-      );
-      if (isPartialElasticsearchResult(response)) {
-        throw new Error('partial response');
-      }
-      const rows = toEvidenceRows(response.hits.hits, (source) =>
-        hasLabelWeight(source as NeedTagSource, needTerms),
-      );
-      const keptOf = (of: ResultList) =>
-        keptByEvidence({
-          order,
-          rows,
-          line: EVIDENCE_LINES[of],
-          limit: EVIDENCE_LIMITS[of],
-        });
-      return {
-        list,
-        line,
-        rows,
-        keys: keptOf(list),
-        ...(list === 'all' && { leadKeys: new Set(keptOf('best')) }),
-        examined: new Set([...order, ...rows.map((row) => row.key)]).size,
-      };
-    } catch (error) {
-      noteDegraded();
-      this.logger.warn(
-        `Evidence read failed, using the older cut: ${(error as Error).message}`,
-      );
-      return undefined;
-    }
-  }
-
-  private namedOrgClauses(
-    args: { nameWords?: string[]; wordRarity: WordRarity },
-    names: NameHits,
-  ): QueryDslQueryContainer[] {
-    const words = args.nameWords ?? [];
-    if (words.length === 0) return [];
-    const claim = claimName({
-      words,
-      list: names,
-      unknownWords: args.wordRarity?.unknown ?? null,
-      fusedIds: undefined,
-    });
-    if (claim.org_ids.length === 0) return [];
-    return [
-      { terms: { 'organization.id': claim.org_ids } },
-      {
-        match: {
-          'organization.name.clean': {
-            query: words.join(' '),
-            operator: 'and',
-          },
-        },
-      },
-    ];
-  }
-
-  private evidenceCutoff(evidence: EvidenceCut): RelevanceCutoffDto {
-    const { keys, line, examined } = evidence;
-    const applied = keys.length < examined;
+  private listCutoff({ list, keys, examined }: ListCut): RelevanceCutoffDto {
+    const applied = keys.size < examined;
     return {
       applied,
       reason: applied ? null : 'no_elbow',
-      kept: keys.length,
+      kept: keys.size,
       matched_before_cutoff: examined,
-      cutoff_score: applied ? line : null,
+      cutoff_score: applied ? CUT_TABLE[list].line : null,
       candidates_examined: examined,
     };
   }
@@ -5079,6 +5101,7 @@ export class HybridSearchService {
     coords: number[] | undefined,
     outlines: ReachGeometry[] | undefined,
     idCount: number,
+    lean: boolean,
   ) {
     return this.metrics.observeDownstream(
       'elasticsearch',
@@ -5087,10 +5110,20 @@ export class HybridSearchService {
         this.elasticsearchService.search({
           index: args.index,
           preference: args.preference,
-          size: Math.max(SERVICE_COPIES_LIMIT, idCount),
-          _source: outlines
-            ? [...SERVICE_KEY_SOURCE, 'location.point']
-            : SERVICE_KEY_SOURCE,
+          size: Math.max(
+            lean ? NAMED_COPIES_LIMIT : SERVICE_COPIES_LIMIT,
+            idCount,
+          ),
+          ...(lean
+            ? {
+                ...docValuesOnly([SERVICE_NAME_FIELD, 'location.point']),
+                seq_no_primary_term: true,
+              }
+            : {
+                _source: outlines
+                  ? [...SERVICE_KEY_SOURCE, 'location.point']
+                  : SERVICE_KEY_SOURCE,
+              }),
           track_total_hits: true,
           query,
           sort: coords
@@ -5109,18 +5142,46 @@ export class HybridSearchService {
     if (totalCount === undefined || totalCount > response.hits.hits.length) {
       throw new Error('copies cut short');
     }
-    return response.hits.hits;
+    return withIds(response.hits.hits);
+  }
+
+  /** The locations of `ids`, and with `names` every location of a service with such a name. */
+  private copiesQuery(
+    filters: QueryDslQueryContainer[],
+    ids: string[],
+    names: string[] | undefined,
+    should: QueryDslQueryContainer[] = [],
+  ): QueryDslQueryContainer {
+    const byId = { ids: { values: ids } };
+    const wanted = names
+      ? {
+          bool: {
+            should: [byId, { terms: { [SERVICE_NAME_FIELD]: names } }],
+            minimum_should_match: 1,
+          },
+        }
+      : byId;
+    return {
+      bool: {
+        filter: [...filters, wanted],
+        ...(should.length > 0 && { should }),
+      },
+    };
   }
 
   private async readCopies(
     request: CopiesRequest,
   ): Promise<EsCopies['hits']['hits']> {
-    const { filters, ids, coords, outlines } = request;
-    const query = {
-      bool: { filter: [...filters, { ids: { values: ids } }] },
-    };
+    const { filters, ids, names, coords, outlines } = request;
     return this.checkCopies(
-      await this.searchCopies(request, query, coords, outlines, ids.length),
+      await this.searchCopies(
+        request,
+        this.copiesQuery(filters, ids, names),
+        coords,
+        outlines,
+        ids.length,
+        names !== undefined,
+      ),
     );
   }
 
@@ -5130,12 +5191,17 @@ export class HybridSearchService {
     const { base, folded, alone } = foldable(
       requests,
       (r) => r.filters,
-      (r) => [r.index, r.preference, r.coords, r.outlines],
+      (r) => [r.index, r.preference, r.coords, r.outlines, !r.names],
     );
     const union = [
       ...new Set([...folded.keys()].flatMap((p) => requests.get(p)!.ids)),
     ];
-    if (union.length > SERVICE_COPIES_LIMIT) {
+    const unionNames = base.names && [
+      ...new Set([...folded.keys()].flatMap((p) => requests.get(p)!.names!)),
+    ];
+    if (
+      union.length > (unionNames ? NAMED_COPIES_LIMIT : SERVICE_COPIES_LIMIT)
+    ) {
       alone.push(...folded.keys());
       folded.clear();
     }
@@ -5157,15 +5223,11 @@ export class HybridSearchService {
       }
       const shared = this.searchCopies(
         base,
-        {
-          bool: {
-            filter: [...base.filters, { ids: { values: union } }],
-            ...(should.length > 0 && { should }),
-          },
-        },
+        this.copiesQuery(base.filters, union, unionNames, should),
         base.coords,
         base.outlines,
         union.length,
+        unionNames !== undefined,
       );
       const checked = shared.then((response) => this.checkCopies(response));
       const replyTo = (
@@ -5174,13 +5236,17 @@ export class HybridSearchService {
         extra: QueryDslQueryContainer[],
       ): CopiesReply => {
         const request = requests.get(party)!;
-        const wanted = new Set(request.ids);
+        const ids = new Set(request.ids);
+        const names = new Set(request.names);
+        const isWanted = (hit: (typeof hits)[number]) =>
+          ids.has(hit._id as string) ||
+          names.has(docValueOf(hit, SERVICE_NAME_FIELD) ?? '');
         const matches = (hit: (typeof hits)[number], query: string) =>
           (hit.matched_queries as string[] | undefined)?.includes(query) ===
           true;
         const own = hits.filter(
           (hit) =>
-            wanted.has(hit._id as string) &&
+            isWanted(hit) &&
             (extra.length === 0 || matches(hit, `copies${party}`)),
         );
         const more = narrowExtra.get(party);
@@ -5191,7 +5257,7 @@ export class HybridSearchService {
               hits
                 .filter(
                   (hit) =>
-                    wanted.has(hit._id as string) &&
+                    isWanted(hit) &&
                     (more.length === 0 || matches(hit, `narrow${party}`)),
                 )
                 .map((hit) => hit._id as string),
@@ -5226,12 +5292,14 @@ export class HybridSearchService {
     seenDocIds: string[],
     coords: number[] | undefined,
     outlines?: ReachGeometry[],
+    names?: string[],
   ): Promise<Map<string, ServiceCopies>> {
     const request: CopiesRequest = {
       index: args.index,
       preference: args.preference,
       filters,
       ids: seenDocIds,
+      names,
       coords,
       outlines,
       narrow: args.batch && args.narrowFilters?.(),
@@ -5239,10 +5307,11 @@ export class HybridSearchService {
     const hits =
       (await args.batch?.batch.joinCopies(args.batch.party, request))?.hits ??
       (await this.readCopies(request));
+    const keys = names && (await this.serviceKeysOf(args, withIds(hits)));
     const found = new Map<string, ServiceCopies>();
     for (const hit of hits) {
       if (hit._id === undefined) continue;
-      const key = serviceKeyOf(hit._id, hit._source);
+      const key = keys?.get(hit._id) ?? serviceKeyOf(hit._id, hit._source);
       let entry = found.get(key);
       if (!entry) {
         entry = { docs: [], meters: new Map() };
@@ -5252,7 +5321,8 @@ export class HybridSearchService {
       if (outlines) {
         const point = lonLatOf(
           (hit._source as { location?: { point?: unknown } } | undefined)
-            ?.location?.point,
+            ?.location?.point ??
+            (hit.fields?.['location.point'] as unknown[] | undefined)?.[0],
         );
         const miles = point ? milesToOutlines(point, outlines) : undefined;
         if (
@@ -5315,12 +5385,19 @@ export class HybridSearchService {
               preference: args.preference,
               size: ids.length,
               track_total_hits: false,
-              _source: [...ELIGIBILITY_SOURCE_FIELDS],
+              ...docValuesOnly(ELIGIBILITY_SOURCE_FIELDS),
               query: { ids: { values: ids } },
             }),
         );
-        const fields = new Map<string, EligibilityFields | undefined>(
-          res.hits.hits.map((h) => [h._id as string, h._source]),
+        const fields = new Map<string, EligibilityFields>(
+          withIds(res.hits.hits).map((h) => [
+            h._id,
+            {
+              elig_status: docValueOf(h, 'elig_status'),
+              elig_restrictions: h.fields?.elig_restrictions as
+                string[] | undefined,
+            },
+          ]),
         );
         if (args.eligibility.unavailable) {
           if ([...fields.values()].some((f) => f?.elig_restrictions?.length)) {
@@ -6145,7 +6222,7 @@ export class HybridSearchService {
     tenantId: string,
     preference: string,
     exact: boolean,
-  ): Promise<PredictedTaxonomy[]> {
+  ): Promise<PredictedTaxonomy[] | undefined> {
     try {
       const result = await this.metrics.observeDownstream(
         'elasticsearch',
@@ -6202,7 +6279,7 @@ export class HybridSearchService {
       this.logger.warn(
         `Taxonomy code lookup failed, continuing without boost: ${error.message}`,
       );
-      return [];
+      return undefined;
     }
   }
 

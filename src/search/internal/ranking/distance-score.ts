@@ -1,21 +1,24 @@
-export const FUSION_DISTANCE_WEIGHT_EXACT = 0.5;
-export const FUSION_DISTANCE_WEIGHT_REGION = 0.5;
-const NEAR_COUNT = 5;
-const MIN_NEAR_MILES = 0.5;
-const MAX_NEAR_MILES = 50;
-const SCALE_FACTOR = 4;
-const MIN_SCALE_MILES = 1;
-const NO_POINT_SCORE = 0.5;
+const LEAVING_LOSS = 0.1;
+const DROP_LOSS = 0.2;
+const LOSS_PER_TURN = 0.1;
+const KIND_COUNT = 20;
+const MIN_TURN_MILES = 2;
+const MAX_TURN_MILES = 50;
+const DOUBT_TURNS = 2;
+const CLEARLY_MORE_RELEVANT = 0.5;
 
-export function densityScaleMiles(miles: readonly number[]): number {
-  const sorted = miles.filter(Number.isFinite).sort((a, b) => a - b);
-  const nearest = sorted[Math.min(sorted.length, NEAR_COUNT) - 1] ?? 0;
-  const clipped = Math.min(MAX_NEAR_MILES, Math.max(MIN_NEAR_MILES, nearest));
-  return Math.max(MIN_SCALE_MILES, SCALE_FACTOR * clipped);
+export function turnMiles(kindMiles: readonly number[]): number {
+  const sorted = kindMiles.filter(Number.isFinite).sort((a, b) => a - b);
+  const reach =
+    sorted[Math.min(sorted.length, KIND_COUNT) - 1] ?? MAX_TURN_MILES;
+  return Math.min(MAX_TURN_MILES, Math.max(MIN_TURN_MILES, reach));
 }
 
-export function distanceScore(miles: number, scaleMiles: number): number {
-  return Math.exp(-Math.max(0, miles) / scaleMiles);
+export function distanceLoss(miles: number, turn: number, doubt = 0): number {
+  const leaving = 1 - 1 / (1 + miles);
+  const turns = miles / turn + doubt;
+  const drop = 1 - 1 / (1 + turns ** 4);
+  return LEAVING_LOSS * leaving + DROP_LOSS * drop + LOSS_PER_TURN * turns;
 }
 
 export function stretchedRelevance(share: number, cutShare: number): number {
@@ -23,47 +26,44 @@ export function stretchedRelevance(share: number, cutShare: number): number {
   return Math.max(0, (share - cut) / (1 - cut));
 }
 
+type Scored = { key: string; relevance: number; score: number };
+
+function bestFirstAfterClearlyMoreRelevant(rows: readonly Scored[]): string[] {
+  const byRelevance = [...rows].sort((a, b) => b.relevance - a.relevance);
+  const placed = new Set<string>();
+  while (placed.size < rows.length) {
+    const waiting = byRelevance.filter((row) => !placed.has(row.key));
+    const open = waiting.filter(
+      (row) => row.relevance > waiting[0].relevance - CLEARLY_MORE_RELEVANT,
+    );
+    placed.add(open.reduce((a, b) => (b.score > a.score ? b : a)).key);
+  }
+  return [...placed];
+}
+
 export function orderByDistanceScore(input: {
   order: readonly string[];
   relevance: ReadonlyMap<string, number>;
   miles: ReadonlyMap<string, number | undefined>;
-  weight: number;
+  kindMiles?: readonly number[];
   cutShare?: number;
   needKeys?: ReadonlySet<string>;
-  /** The services the distance scale is read from; default: `order`. */
-  scaleKeys?: readonly string[];
 }): string[] {
-  const {
-    order,
-    relevance,
-    miles,
-    weight,
-    cutShare = 0,
-    needKeys,
-    scaleKeys = order,
-  } = input;
+  const { order, relevance, miles, cutShare = 0, needKeys } = input;
+  const listMiles = order.flatMap((key) => miles.get(key) ?? []);
+  const turn = turnMiles(input.kindMiles ?? listMiles);
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
-  const scale = densityScaleMiles(
-    scaleKeys.flatMap((key) => {
-      const d = miles.get(key);
-      return d === undefined ? [] : [d];
-    }),
-  );
-  const position = new Map(order.map((key, i) => [key, i]));
-  const score = new Map<string, number>();
-  for (const key of order) {
+  const rows = order.map((key) => {
     const stretched = stretchedRelevance(
       (relevance.get(key) ?? 0) / top,
       cutShare,
     );
-    const d = miles.get(key);
-    const near = d === undefined ? NO_POINT_SCORE : distanceScore(d, scale);
-    const carriesNeed = needKeys !== undefined && needKeys.has(key);
-    const distanceShare = carriesNeed ? 1 : stretched;
-    score.set(key, stretched + weight * near * distanceShare);
-  }
-  return [...order].sort(
-    (a, b) =>
-      score.get(b)! - score.get(a)! || position.get(a)! - position.get(b)!,
-  );
+    const doubt = needKeys?.has(key) ? 0 : DOUBT_TURNS * (1 - stretched);
+    return {
+      key,
+      relevance: stretched,
+      score: stretched - distanceLoss(miles.get(key) ?? turn, turn, doubt),
+    };
+  });
+  return bestFirstAfterClearlyMoreRelevant(rows);
 }

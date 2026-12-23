@@ -97,6 +97,8 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
   const probeOwnTop = () =>
     requests.filter((r) => isTopCall(r) && !hasGauss(r));
   const mainTop = () => requests.filter((r) => isTopCall(r) && hasGauss(r));
+  const isMilesRead = (r: any) =>
+    Array.isArray(r._source) && r._source.includes('location.point');
   const isTaggedHead = (r: any) =>
     r.size === 100 && Array.isArray(r._source) && r.min_score == null;
   const isBaseHead = (r: any) => r._source === false && r.size === 21;
@@ -107,9 +109,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     (r.min_score != null && Array.isArray(r._source));
   const probeCalls = () => requests.filter(isProbeCall);
   const mainRequest = () =>
-    requests.find(
-      (r) => !isTopCall(r) && !isProbeCall(r) && r.size !== undefined,
-    );
+    requests.find((r) => !isTopCall(r) && !isProbeCall(r) && r.size > 0);
   const hasRankFeature = (r: any) =>
     JSON.stringify(r).includes('"linear":{},"boost"');
   const withoutPreference = (r: any) => {
@@ -143,8 +143,10 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
       // The fused lists are not under test here: they fail, so the search keeps
       // the summed request this spec reads. They are not recorded.
       if (
-        req.size === 100 &&
-        (req._source === false || Array.isArray(req._source?.includes))
+        req.stored_fields === '_none_' ||
+        isMilesRead(req) ||
+        (req.size === 100 &&
+          (req._source === false || Array.isArray(req._source?.includes)))
       ) {
         return Promise.reject(new Error('lists not under test'));
       }
@@ -267,9 +269,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     const stage = (service as any).runClassifyIndependentStage.bind(service);
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
-      .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
-      );
+      .mockImplementation((o: any, r: any) => stage(o, r));
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
@@ -442,7 +442,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     expect(cacheKeys[0]).toBe(cacheKeys[1]);
   });
 
-  it('7. the base head, the tagged head and the main top-score call start before any is awaited', async () => {
+  it('7. the base head and the tagged head start before any is awaited', async () => {
     let release!: () => void;
     gate = new Promise<void>((r) => (release = r));
     headGate = gate;
@@ -453,7 +453,6 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     expect(requests.filter(isBaseHead)).toHaveLength(1);
     expect(requests.filter(isTaggedHead)).toHaveLength(1);
     expect(probeOwnTop()).toHaveLength(0); // no size-1 own-top call
-    expect(mainTop()).toHaveLength(1);
     // nothing past the heads yet
     expect(probeCalls().filter((r) => r.min_score != null)).toHaveLength(0);
 

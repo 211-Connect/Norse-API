@@ -91,7 +91,18 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         : {};
   const pointOf = (id: string) =>
     DOCS[id]?.point ? { location: { point: DOCS[id].point } } : {};
-  const isCopies = (r: any) => r.size === 1000;
+  const isLeanCopies = (r: any) =>
+    r.size === 10000 && r.stored_fields === '_none_';
+  const isKeyRead = (r: any) =>
+    Array.isArray(r._source) &&
+    r._source.includes('service_id') &&
+    r.query?.bool?.filter?.length === 1 &&
+    r.query.bool.filter[0].ids !== undefined &&
+    r.track_total_hits === false;
+  const isCopies = (r: any) =>
+    isLeanCopies(r) || (r.size === 1000 && r.stored_fields !== '_none_');
+  const isKindMiles = (r: any) =>
+    r.size === 100 && r.sort?.[0]?._geo_distance !== undefined && !!r._source;
   const isProximity = (r: any) =>
     r._source === false &&
     Array.isArray(r.sort) &&
@@ -115,7 +126,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   const isCrisis = (r: any) =>
     r.size === 100 && JSON.stringify(r.query).includes('"RP-1500"');
   const isList = (r: any) =>
-    r.size === 100 &&
+    (r.size === 100 || (r.size === 1000 && r.stored_fields === '_none_')) &&
     !Array.isArray(r.sort) &&
     !isCrisis(r) &&
     (r._source === false ||
@@ -131,7 +142,9 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         : 'keyword';
   const mainRequest = () =>
     requests.find(
-      (r) => r.size === 25 || (r.query?.pinned && r.track_total_hits === true),
+      (r) =>
+        r.size === 25 ||
+        (r.track_total_hits === true && (r.query?.pinned || r.from === 0)),
     );
   const mainIds = () => {
     const r = mainRequest();
@@ -144,6 +157,11 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
   const distanceOf = (id: string) => DOCS[id]?.meters ?? 1e13;
 
+  let kindMiles: number[] | 'reject' | undefined;
+  afterEach(() => {
+    kindMiles = undefined;
+  });
+
   const build = async () => {
     requests = [];
     const esSearch = jest.fn((req: any) => {
@@ -151,17 +169,41 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (isKindMiles(req) && kindMiles) {
+        return kindMiles === 'reject'
+          ? Promise.reject(new Error('kind down'))
+          : Promise.resolve({
+              hits: {
+                hits: kindMiles.map((lat, i) => ({
+                  _id: `kind${i}`,
+                  _source: { location: { point: { lat, lon: -122.45 } } },
+                  sort: [0],
+                })),
+              },
+            });
+      }
       const withKey = Array.isArray(req._source)
         ? req._source.includes('service_id')
         : Array.isArray(req._source?.includes) &&
           req._source.includes.includes('service_id');
 
+      if (isKeyRead(req) && req.from === undefined) {
+        return Promise.resolve({
+          hits: {
+            hits: req.query.bool.filter[0].ids.values.map((id: string) => ({
+              _id: id,
+              _source: sourceOf(id, true),
+            })),
+          },
+        });
+      }
       if (isCopies(req)) {
         if (copiesMode === 'reject') {
           return Promise.reject(new Error('copies down'));
         }
         const filter = req.query.bool.filter;
-        const wanted: string[] = filter[filter.length - 1].ids.values;
+        const last = filter[filter.length - 1];
+        const wanted: string[] = (last.bool?.should[0] ?? last).ids.values;
         const geo = req.sort?.[0]?._geo_distance !== undefined;
         const ids = universe.filter((id) => {
           const key = DOCS[id].service ?? id;
@@ -180,7 +222,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
               _source: {
                 ...sourceOf(id, true),
                 ...(DOCS[id].point &&
-                  req._source.includes('location.point') && {
+                  req._source?.includes?.('location.point') && {
                     location: { point: DOCS[id].point },
                   }),
               },
@@ -323,7 +365,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       }
       if (
         req.size === 25 ||
-        (req.query?.pinned && req.track_total_hits === true)
+        (req.track_total_hits === true && (req.query?.pinned || req.from === 0))
       ) {
         const all: string[] = req.query.pinned
           ? req.query.pinned.ids
@@ -498,12 +540,6 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect((await run({ coords: COORDS })).nearby).toBe('some');
     });
 
-    it('still says none when the cut runs as a separate probe', async () => {
-      far(40);
-      const response = await run({ coords: COORDS, relevance_cutoff: 'on' });
-      expect(response.nearby).toBe('none');
-    });
-
     it('sends nothing when the copies read fails', async () => {
       far(40);
       copiesMode = 'reject';
@@ -562,14 +598,62 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect(ids(await run({}, { area: area() }))[0]).toBe('b');
     });
 
-    it('makes no extra Elasticsearch call', async () => {
+    it('makes one extra Elasticsearch call: the nearest services of the kind, from the middle of the outline', async () => {
       setup();
       await run({}, {});
       const before = requests.length;
+      expect(requests.filter(isKindMiles)).toHaveLength(0);
       requests = [];
       await run({}, { area: area() });
-      expect(requests.length).toBe(before);
+      expect(requests.length).toBe(before + 1);
       expect(requests.filter(isCopies)[0]._source).toContain('location.point');
+      const [kind] = requests.filter(isKindMiles);
+      expect(kind.query.bool.filter).toContainEqual({
+        exists: { field: 'location.point' },
+      });
+      expect(kind.query.bool.minimum_should_match).toBe(1);
+      expect(kind.query.bool.filter).toContainEqual({
+        term: { tenant_id: expect.any(String) },
+      });
+    });
+
+    it('a far service keeps its place where the kind is rare, and loses it where the kind is near', async () => {
+      setup();
+      const between = Array.from({ length: 16 }, (_, i) => `x${i}`);
+      universe = ['far', ...between, 'in'];
+      keyword = universe;
+      vector = universe;
+      for (const id of between) DOCS[id] = { service: id };
+      const farFirst = async () => {
+        const order = leaders(await run({}, { area: area() })).map(
+          (h: any) => h._id,
+        );
+        return order.indexOf('far') < order.indexOf('in');
+      };
+      kindMiles = [48.6];
+      expect(await farFirst()).toBe(true);
+      kindMiles = [inTown.lat];
+      expect(await farFirst()).toBe(false);
+    });
+
+    it.each([
+      ['fails', 'reject' as const],
+      ['finds nothing', []],
+    ])(
+      'orders by the distances of the list when the kind read %s',
+      async (_, read) => {
+        setup();
+        kindMiles = read;
+        expect(
+          leaders(await run({}, { area: area() })).map((h: any) => h._id),
+        ).toEqual(['in', 'far']);
+      },
+    );
+
+    it('asks for no kind distance when the list is sorted by distance from the outline', async () => {
+      setup();
+      await run({ sort: 'distance' }, { area: area() });
+      expect(requests.filter(isKindMiles)).toHaveLength(0);
     });
 
     it('gives each hit its miles from the outline: 0 inside, miles outside', async () => {
@@ -1184,8 +1268,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
   describe('facet filters on followers', () => {
     const facetRequestOf = () =>
-      requests.find((r) =>
-        Object.keys(r.aggs ?? {}).some((k) => k.startsWith('scope_')),
+      requests.find(
+        (r) => r.aggs && r.query?.bool?.filter?.some?.((f: any) => f.ids),
       );
     const filtered = (extra: Record<string, unknown> = {}) =>
       run({
@@ -1240,7 +1324,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       const response = await filtered();
 
       expect(ids(response)).toEqual(['a', 'b', 'c']);
-      expect(response.search.hits.total.value).toBe(3);
+      expect(response.search.hits.total.value).toBe(2);
     });
 
     it('counts followers in the facet scope without a facet filter', async () => {
@@ -1350,51 +1434,6 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       const withPins = await run({ coords: COORDS }, { withPins: true });
       expect(ids(withPins)).toEqual(ids(plain));
       expect(withPins.search.hits.total).toEqual(plain.search.hits.total);
-    });
-  });
-
-  describe('relevance cut on the grouped fused search', () => {
-    const manyServices = (count: number, score: number, prefix: string) =>
-      Array.from({ length: count }, (_, i) => {
-        const [id] = addGroup(`${prefix}${i}x`, 1, 100);
-        keywordScores[id] = score;
-        return id;
-      });
-
-    it('drops the weak services the cut reports as dropped', async () => {
-      universe = [];
-      const strong = manyServices(21, 100, 's');
-      const weak = manyServices(4, 1, 'w');
-      keyword = [...strong, ...weak];
-      vector = [];
-
-      const response = await run({ relevance_cutoff: 'on' });
-
-      expect(ids(response).sort()).toEqual([...strong].sort());
-      expect(response.relevance_cutoff).toMatchObject({
-        applied: true,
-        kept: 21,
-        matched_before_cutoff: 25,
-      });
-    });
-
-    it('scores a service by its best location, not the shown one', async () => {
-      universe = [];
-      const strong = manyServices(21, 100, 's');
-      const [near, far] = addGroup('G', 2, 10);
-      keywordScores[near] = 1;
-      keywordScores[far] = 100;
-      const weak = manyServices(4, 1, 'w');
-      keyword = [...strong, far, near, ...weak];
-      vector = [];
-
-      const response = await run({
-        relevance_cutoff: 'on',
-        coords: COORDS,
-      });
-
-      expect(leaders(response).map((h) => h._id)).toContain(near);
-      expect(response.relevance_cutoff).toMatchObject({ applied: true });
     });
   });
 });

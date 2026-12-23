@@ -337,9 +337,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     const stage = (service as any).runClassifyIndependentStage.bind(service);
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
-      .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
-      );
+      .mockImplementation((o: any, r: any) => stage(o, r));
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
@@ -696,6 +694,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       requests.filter(
         (r: any) =>
           r.size !== 0 &&
+          r.sort === undefined &&
           Array.isArray(r._source) &&
           r._source.includes('location.point'),
       );
@@ -809,15 +808,6 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     const main = mainRequest();
     expect(main.query.pinned.ids).not.toContain('p1');
     expect(JSON.stringify(main.query)).not.toContain('10000');
-  });
-
-  it('10. v2 with relevance_cutoff on: the probe keeps its pinned bonus; the gate sees the cut ids filter', async () => {
-    await run({ coords: SEA, relevance_cutoff: 'on' });
-    const probe = requests.find((r) => r._source === false && r.size === 21);
-    expect(JSON.stringify(probe.query)).toContain('"pinned":true');
-    const gateFilter = gates()[0].query.function_score.query.bool
-      .filter as any[];
-    expect(gateFilter.some((f) => f.ids)).toBe(true);
   });
 
   describe('name match (nameWords, question rule v1)', () => {

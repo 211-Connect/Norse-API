@@ -431,19 +431,6 @@ describe('V2SearchService', () => {
         'on',
       );
     });
-    it('tenant off, caller on: the probe, not the fused cut', async () => {
-      const { service, searchHybrid } = build({ cutoffWindow: off });
-      await service.search({
-        headers,
-        query: dto({ query: 'rent help', relevance_cutoff: 'on' }),
-      });
-      expect(searchHybrid.mock.calls[0][0].fusedCutoff).toBe(false);
-    });
-    it('tenant on or unset: the fused cut', async () => {
-      const { service, searchHybrid } = build({});
-      await service.search({ headers, query: dto({ query: 'rent help' }) });
-      expect(searchHybrid.mock.calls[0][0].fusedCutoff).toBe(true);
-    });
     it('failed tenant config read: default on, and the answer is not stored', async () => {
       const write = jest.fn().mockResolvedValue(undefined);
       const { service, searchHybrid } = build({
@@ -2331,8 +2318,8 @@ describe('V2SearchService.pins', () => {
 
   describe('the lists Best and All', () => {
     const calls = async (
-      cutoffWindow: string | undefined,
       params: Record<string, unknown>,
+      cutoffWindow?: string,
     ) => {
       const { service, searchHybrid, searchPins } = build({
         cutoffWindow,
@@ -2354,29 +2341,36 @@ describe('V2SearchService.pins', () => {
     ])(
       'relevance_cutoff=%s asks the page and the pins for %s',
       async (relevance_cutoff, wanted) => {
-        const { page, pins } = await calls('evidence', { relevance_cutoff });
+        const { page, pins } = await calls({ relevance_cutoff });
         expect([page.list, pins.list]).toEqual([wanted, wanted]);
         expect(page.query.relevance_cutoff).toBe('on');
         expect(pins.query.relevance_cutoff).toBe('on');
       },
     );
 
-    it.each([undefined, 'on', 'off'])(
-      'cutoff_window=%s: loose keeps the one list of today and acts as on',
-      async (cutoffWindow) => {
-        const { page, pins } = await calls(cutoffWindow, {
-          relevance_cutoff: 'loose',
-        });
-        expect(page).not.toHaveProperty('list');
-        expect(pins).not.toHaveProperty('list');
-        expect(pins).not.toHaveProperty('showsNothing');
-        expect(page.query.relevance_cutoff).toBe('on');
-        expect(pins.query.relevance_cutoff).toBe('on');
+    it.each([
+      ['on', 'best'],
+      ['loose', 'all'],
+    ])(
+      'a tenant with cutoff_window off has the same list for relevance_cutoff=%s',
+      async (relevance_cutoff, wanted) => {
+        const { page, pins } = await calls({ relevance_cutoff }, 'off');
+        expect([page.list, pins.list]).toEqual([wanted, wanted]);
       },
     );
 
+    it.each([
+      ['relevance_cutoff=off', { relevance_cutoff: 'off' }, undefined],
+      ['cutoff_window=off', {}, 'off'],
+    ])('%s has no list', async (_name, params, cutoffWindow) => {
+      const { page, pins } = await calls(params, cutoffWindow);
+      expect(page).not.toHaveProperty('list');
+      expect(pins).not.toHaveProperty('list');
+      expect(page.query.relevance_cutoff).toBe('off');
+    });
+
     it('the pins rank and cut with what the page reads', async () => {
-      const { page, pins } = await calls('evidence', { needs: ['N-FOD'] });
+      const { page, pins } = await calls({ needs: ['N-FOD'] });
       expect(pins.needScores).toEqual(page.needScores);
       expect(pins.selectedNeeds).toEqual(page.selectedNeeds);
       expect(pins.eligibility).toEqual(page.eligibility);
@@ -2388,7 +2382,7 @@ describe('V2SearchService.pins', () => {
     });
 
     it('needs=N-X is no pick, on the page and on the pins', async () => {
-      const { page, pins } = await calls('evidence', { needs: ['N-X'] });
+      const { page, pins } = await calls({ needs: ['N-X'] });
       const strong = { keyword_top: 100, vector_top: 0.8 };
       expect(pins.fusionPlanFor(strong, false)).toEqual(
         page.fusionPlanFor(strong, false),
@@ -2396,7 +2390,7 @@ describe('V2SearchService.pins', () => {
     });
 
     it('a search that shows no results has no pins', async () => {
-      const { service, searchPins } = build({ cutoffWindow: 'evidence' });
+      const { service, searchPins } = build({});
       await service.pins({ headers, query: dto({ query: 'xq zzv' }) });
       const { showsNothing } = searchPins.mock.calls[0][0];
       const none = { keyword_top: 0, vector_top: 0.1 };
@@ -2407,7 +2401,7 @@ describe('V2SearchService.pins', () => {
     });
 
     it('a blank search has no list to pick', async () => {
-      const { page, pins } = await calls('evidence', { query: '' });
+      const { page, pins } = await calls({ query: '' });
       expect(page.query.relevance_cutoff).toBe('off');
       expect(pins).not.toHaveProperty('list');
     });
@@ -2465,7 +2459,6 @@ describe('V2SearchService.pins', () => {
       const sent = await sentFor({ need_tab: 'N-FOD' });
       expect(sent).not.toHaveProperty('memberNeeds');
       expect(sent).not.toHaveProperty('selectedNeeds');
-      expect(sent).not.toHaveProperty('fusionPlanFor');
     });
   });
 

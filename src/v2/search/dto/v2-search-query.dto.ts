@@ -11,6 +11,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   Validate,
   ValidateIf,
   ValidationArguments,
@@ -39,6 +40,8 @@ export const V2_CRISIS_VALUES = ['yes', 'no', 'unanswered'] as const;
 export const V2_CLARIFY_VALUES = ['auto', 'step', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 export const V2_AUTOCORRECT_VALUES = ['auto', 'off'] as const;
+const MAX_ORGANIZATION_NAME_LENGTH = 200;
+
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
@@ -207,11 +210,24 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule. Where `cutoff_window` is `evidence`, `on` is the list Best (the services that match well, up to 500) and `loose` is the list All (every relevant service: Best first, in the same order, then the rest). The answer names the list in `relevance_cutoff`. Elsewhere `loose` acts as `on`.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
   })
   @IsOptional()
   @IsIn(V2_RELEVANCE_CUTOFF_VALUES)
   relevance_cutoff?: V2RelevanceCutoffValue;
+
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: MAX_ORGANIZATION_NAME_LENGTH,
+    description:
+      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, "&" or "and", a leading "The", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.',
+    example: 'Salvation Army',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/\S/, { message: 'organization_name must not be empty' })
+  @MaxLength(MAX_ORGANIZATION_NAME_LENGTH)
+  organization_name?: string;
 
   // v1 also takes a string array or an AND/OR object. v2 has no use for them:
   // they reached the search as "food,rent" or "[object Object]" (break run
