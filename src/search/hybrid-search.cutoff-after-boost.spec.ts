@@ -113,11 +113,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
   const probeCalls = () => requests.filter(isProbeCall);
   const mainRequest = () =>
     requests.find(
-      (r) =>
-        !isTopCall(r) &&
-        !isProbeCall(r) &&
-        !isKindMiles(r) &&
-        r.size > 0,
+      (r) => !isTopCall(r) && !isProbeCall(r) && !isKindMiles(r) && r.size > 0,
     );
   const hasRankFeature = (r: any) =>
     JSON.stringify(r).includes('"linear":{},"boost"');
@@ -153,7 +149,6 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
       // the summed request this spec reads. They are not recorded.
       if (
         req.stored_fields === '_none_' ||
-        isKindMiles(req) ||
         (req.size === 100 &&
           (req._source === false || Array.isArray(req._source?.includes)))
       ) {
