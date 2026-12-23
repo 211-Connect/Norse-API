@@ -188,7 +188,7 @@ export class V2AnswerNoticeDto {
   organization_name?: string;
   @ApiPropertyOptional({
     description:
-      '`organization_named` only: the words of the text that name the organization.',
+      '`organization_named` only: the words of the searched text (`corrected_query` when present) that name the organization.',
   })
   words?: string;
 }

@@ -3282,6 +3282,7 @@ describe('V2SearchService name match (question rule v1)', () => {
         page({
           nameClaim: claim({
             named: {
+              typed: ['compass', 'housing'],
               words: ['compass', 'housing'],
               names: ['Compass Housing Alliance'],
             },

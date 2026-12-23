@@ -88,8 +88,8 @@ export type NameClaim = {
   veto: 'generic' | 'topic' | null;
   /** The ids that lead a relevance order, in the fused order. */
   pins: string[];
-  /** Only with a claim: the words that matched (a typo put right) and the claimed orgs' names. */
-  named?: { words: string[]; names: string[] };
+  /** Only with a claim: the words read, the words that matched (a typo put right) and the claimed orgs' names. */
+  named?: { typed: string[]; words: string[]; names: string[] };
 };
 
 /** `organization_name` is the value of the next request; `words` are the words of the text. */
@@ -367,6 +367,7 @@ export function claimName(i: {
     ...none,
     org_ids: named.org_ids,
     named: {
+      typed: queryTokens(i.words),
       words: queryTokens(words),
       names: candidates
         .filter((c) => ids.has(c.id))
@@ -377,14 +378,12 @@ export function claimName(i: {
 }
 
 const phraseOf = (text: string): string =>
-  ` ${queryWords(text)
-    .filter((w) => w !== 'and')
-    .join(' ')} `;
+  ` ${queryWords(text.replace(/&/g, ' and ')).join(' ')} `;
 
-/** The text from its first to its last word that is no request word. */
-function nameSpan(text: string): string {
+/** The text from its first to its last word that the claim read. */
+function nameSpan(text: string, typed: string[]): string {
   const parts = text.trim().split(/\s+/);
-  const named = parts.map((p) => queryTokens(queryWords(p)).length > 0);
+  const named = parts.map((p) => queryWords(p).some((w) => typed.includes(w)));
   if (!named.includes(true)) return '';
   return parts
     .slice(named.indexOf(true), named.lastIndexOf(true) + 1)
@@ -401,7 +400,7 @@ export function namedOrganization(
   claim: NameClaim | undefined,
 ): NamedOrganization | undefined {
   if (!claim?.named) return undefined;
-  const words = nameSpan(text);
+  const words = nameSpan(text, claim.named.typed);
   const names = claim.named.names.map(phraseOf);
   const organization_name = [words, claim.named.words.join(' ')].find(
     (value) =>

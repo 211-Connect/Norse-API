@@ -932,4 +932,21 @@ describe('namedOrganization: the organization the answer offers to filter by', (
   it('no claim gives none', () => {
     expect(namedOrganization('Salvation Army', undefined)).toBeUndefined();
   });
+
+  it('words the claim does not read are not part of the name', () => {
+    expect(
+      offer('where is catholic charities', [svc('Catholic Charities')]),
+    ).toEqual({
+      organization_name: 'catholic charities',
+      words: 'catholic charities',
+    });
+  });
+
+  it('a name with "and" needs it in the words; "&" counts as "and"', () => {
+    const club = [svc('Boys and Girls Club')];
+    expect(offer('boys girls club', club)).toBeUndefined();
+    expect(offer('boys & girls club', club)?.organization_name).toBe(
+      'boys & girls club',
+    );
+  });
 });

@@ -5035,7 +5035,7 @@
           },
           "words": {
             "type": "string",
-            "description": "`organization_named` only: the words of the text that name the organization."
+            "description": "`organization_named` only: the words of the searched text (`corrected_query` when present) that name the organization."
           }
         },
         "required": [
