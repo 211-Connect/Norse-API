@@ -620,13 +620,19 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect(await farFirst()).toBe(false);
     });
 
-    it('orders by the distances of the list when the kind read fails', async () => {
-      setup();
-      kindMiles = 'reject';
-      expect(
-        leaders(await run({}, { area: area() })).map((h: any) => h._id),
-      ).toEqual(['in', 'far']);
-    });
+    it.each([
+      ['fails', 'reject' as const],
+      ['finds nothing', []],
+    ])(
+      'orders by the distances of the list when the kind read %s',
+      async (_, read) => {
+        setup();
+        kindMiles = read;
+        expect(
+          leaders(await run({}, { area: area() })).map((h: any) => h._id),
+        ).toEqual(['in', 'far']);
+      },
+    );
 
     it('asks for no kind distance when the list is sorted by distance from the outline', async () => {
       setup();

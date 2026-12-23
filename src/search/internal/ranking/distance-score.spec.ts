@@ -103,6 +103,18 @@ describe('orderByDistanceScore', () => {
       'weakerNear',
     ]);
   });
+  it('one far, strong service does not disturb the distance order of the weaker ones after it', () => {
+    const rows = [
+      { key: 'strongFar', share: 1, miles: 300 },
+      { key: 'weakMid', share: 0.55, miles: 40 },
+      { key: 'weakNear', share: 0.5, miles: 0 },
+    ];
+    expect(rank(rows, { kindMiles: kindAt(0) })).toEqual([
+      'strongFar',
+      'weakNear',
+      'weakMid',
+    ]);
+  });
   it('weak services added at the end of the list do not change the order above', () => {
     const rows = [
       { key: 'a', share: 1, miles: 30 },

@@ -26,20 +26,17 @@ export function stretchedRelevance(share: number, cutShare: number): number {
 
 type Scored = { key: string; relevance: number; score: number };
 
-function keepBelowClearlyMoreRelevant(rows: readonly Scored[]): Scored[] {
+function bestFirstAfterClearlyMoreRelevant(rows: readonly Scored[]): string[] {
   const byRelevance = [...rows].sort((a, b) => b.relevance - a.relevance);
-  let ceiling = Number.POSITIVE_INFINITY;
-  let next = 0;
-  return byRelevance.map((row) => {
-    while (
-      byRelevance[next].relevance >=
-      row.relevance + CLEARLY_MORE_RELEVANT
-    ) {
-      ceiling = Math.min(ceiling, byRelevance[next].score);
-      next++;
-    }
-    return { ...row, score: Math.min(row.score, ceiling) };
-  });
+  const placed = new Set<string>();
+  while (placed.size < rows.length) {
+    const waiting = byRelevance.filter((row) => !placed.has(row.key));
+    const open = waiting.filter(
+      (row) => row.relevance > waiting[0].relevance - CLEARLY_MORE_RELEVANT,
+    );
+    placed.add(open.reduce((a, b) => (b.score > a.score ? b : a)).key);
+  }
+  return [...placed];
 }
 
 export function orderByDistanceScore(input: {
@@ -54,7 +51,6 @@ export function orderByDistanceScore(input: {
   const listMiles = order.flatMap((key) => miles.get(key) ?? []);
   const turn = turnMiles(input.kindMiles ?? listMiles);
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
-  const position = new Map(order.map((key, i) => [key, i]));
   const rows = order.map((key) => {
     const stretched = stretchedRelevance(
       (relevance.get(key) ?? 0) / top,
@@ -69,12 +65,5 @@ export function orderByDistanceScore(input: {
       score: stretched - distanceLoss(turns + doubt),
     };
   });
-  return keepBelowClearlyMoreRelevant(rows)
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        b.relevance - a.relevance ||
-        position.get(a.key)! - position.get(b.key)!,
-    )
-    .map((row) => row.key);
+  return bestFirstAfterClearlyMoreRelevant(rows);
 }

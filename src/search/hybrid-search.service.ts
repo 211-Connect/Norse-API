@@ -3539,6 +3539,7 @@ export class HybridSearchService {
     needs: NeedScore[];
     coords: number[] | undefined;
     nearYou: boolean;
+    dedupe?: boolean;
     outlines?: ReachGeometry[];
     sortByOutline?: boolean;
   }): Promise<number[] | undefined> {
@@ -3547,7 +3548,8 @@ export class HybridSearchService {
       args.nearYou && args.coords?.length === 2
         ? ([args.coords[0], args.coords[1]] as const)
         : undefined;
-    const from = point ?? (outlines && outlineCentre(outlines));
+    const from =
+      point ?? (args.dedupe && outlines ? outlineCentre(outlines) : undefined);
     if (!from || args.sortByOutline) return undefined;
     const needs = args.needs.filter((n) => n.tier !== 'urgency');
     const kind =
@@ -3598,7 +3600,7 @@ export class HybridSearchService {
           nearest.set(key, miles);
         }
       }
-      return [...nearest.values()];
+      return nearest.size > 0 ? [...nearest.values()] : undefined;
     } catch (error) {
       noteDegraded();
       this.logger.warn(
