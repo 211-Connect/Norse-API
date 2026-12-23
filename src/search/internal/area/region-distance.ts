@@ -106,6 +106,24 @@ export function milesToOutlines(
   return Math.min(...outlines.map((outline) => milesToOutline(point, outline)));
 }
 
+export function outlineCentre(
+  outlines: readonly ReachGeometry[],
+): [number, number] | undefined {
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (const [outer] of outlines.flatMap(polygonsOf)) {
+    for (const [lon, lat] of outer) {
+      west = Math.min(west, lon);
+      east = Math.max(east, lon);
+      south = Math.min(south, lat);
+      north = Math.max(north, lat);
+    }
+  }
+  return west <= east ? [(west + east) / 2, (south + north) / 2] : undefined;
+}
+
 const proximityVotes = (
   keys: readonly string[],
   miles: ReadonlyMap<string, number | undefined>,
@@ -186,30 +204,27 @@ export function orderByRegionHybrid(input: {
   relevance: ReadonlyMap<string, number>;
   miles: ReadonlyMap<string, number | undefined>;
   bandMiles: number;
-  weight: number;
+  kindMiles?: readonly number[];
   cutShare?: number;
   needKeys?: ReadonlySet<string>;
-  scaleKeys?: readonly string[];
 }): string[] {
-  const { order, relevance, miles, bandMiles, weight, cutShare, needKeys } =
+  const { order, relevance, miles, bandMiles, kindMiles, cutShare, needKeys } =
     input;
   const inBand = (key: string) => {
     const d = miles.get(key);
     return bandMiles <= 0 || d === undefined || d <= bandMiles;
   };
-  const rank = (keys: string[], within: (key: string) => boolean) =>
+  const rank = (keys: string[]) =>
     orderByDistanceScore({
       order: keys,
       relevance,
       miles,
-      weight,
+      kindMiles,
       cutShare,
       needKeys,
-      scaleKeys: input.scaleKeys?.filter(within),
     });
-  const outOfBand = (key: string) => !inBand(key);
   return [
-    ...rank(order.filter(inBand), inBand),
-    ...rank(order.filter(outOfBand), outOfBand),
+    ...rank(order.filter(inBand)),
+    ...rank(order.filter((k) => !inBand(k))),
   ];
 }

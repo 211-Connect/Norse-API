@@ -152,14 +152,10 @@ Everything here is v2 with a text query. v1 and an empty query do not change.
   (0.5) proximity list joins the fusion. Services with no map point get no
   vote. Region searches have no such list.
 - **Nearest first (2026-12-02):** v2
-  `sort=distance` with `coords` first cuts the fused top 100 with a stricter
-  version of the fused cut (keep score >= 0.5 of the top score, at least the
-  first 10 ids stay; relevance sort keeps 0.2 and 20), then sorts the kept set
-  by pure miles (`_geo_distance`; services with no map point last). On 212
-  labelled searches this lifted P@10 from .265 to .421, with no search under
-  10 results (median kept 39 of 100). The relevance sort has no distance
-  bands: near-you stays a low-weight nudge. The cut also
-  needs the tenant `cutoff_window` on and `relevance_cutoff` not `off`.
+  `sort=distance` with `coords` sorts the whole chosen list (Best or All, see
+  `docs/relevance-cutoff.md`) by pure miles (`_geo_distance`; services with no
+  map point last). It has no stricter cut of its own. The relevance sort has no
+  distance bands: near-you stays a low-weight nudge.
 - **`nearby` notice:** with a point and no region, in both sorts,
   `nearby` is `none` when no service of the kept (cut) set with a map point is
   under 25 miles (Norse shows "We didn't find good matches nearby."), else

@@ -1,7 +1,7 @@
 import {
   RESULT_LISTS,
   type ResultList,
-} from '../../../search/internal/relevance-cutoff/evidence';
+} from '../../../search/internal/relevance-cutoff/fused-cut';
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   DocumentFacets,

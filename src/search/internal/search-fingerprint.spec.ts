@@ -25,6 +25,12 @@ describe('resource search shard preference', () => {
     );
   });
 
+  it('separates searches by organization name', () => {
+    expect(
+      searchFingerprint({ ...search, organizationName: 'Salvation Army' }),
+    ).not.toBe(searchFingerprint(search));
+  });
+
   it('separates search paths that share an identity', () => {
     expect(shardPreference('keyword', searchFingerprint(search))).not.toBe(
       shardPreference('hybrid', searchFingerprint(search)),

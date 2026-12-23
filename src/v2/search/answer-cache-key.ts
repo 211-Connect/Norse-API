@@ -21,7 +21,6 @@ export interface AnswerCacheRequest {
   query: V2SearchQueryDto;
   body?: SearchResourcesBodyDto;
   cutoffWindow: boolean;
-  byEvidence?: boolean;
   crisisPool: CrisisPoolSettings;
   town?: string;
 }
@@ -55,7 +54,6 @@ export const answerCacheKey = ({
   query,
   body,
   cutoffWindow,
-  byEvidence,
   crisisPool,
   town,
 }: AnswerCacheRequest): string => {
@@ -64,7 +62,6 @@ export const answerCacheKey = ({
       keyVersion: ANSWER_CACHE_KEY_VERSION,
       rulesVersion: RULES_VERSION,
       cutoffWindow,
-      ...(byEvidence && { byEvidence }),
       eligibility: eligibilityDemoteDigest(),
       crisisPoolCutoff: crisisPool.cutoff,
       crisisPoolGrade: crisisPool.grade,

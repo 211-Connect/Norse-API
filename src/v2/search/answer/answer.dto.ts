@@ -326,7 +326,15 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   'location_note',
   'resolved_location',
   'relevance_cutoff',
+  'list',
 ] as const) {
+  @ApiPropertyOptional({
+    enum: ['on', 'loose'],
+    description:
+      'The list this answer holds, when relevance decided it: `on` is Best, `loose` is All (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: the search has one list, so offer no choice between Best and All. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time.',
+  })
+  relevance_cutoff?: 'on' | 'loose';
+
   @ApiProperty({ type: V2AnswerLocationDto }) location: V2AnswerLocationDto;
 
   @ApiProperty({

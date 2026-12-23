@@ -3,7 +3,6 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsDefined,
-  IsEnum,
   IsInt,
   IsIn,
   Max,
@@ -12,6 +11,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   Validate,
   ValidateIf,
   ValidationArguments,
@@ -23,11 +23,7 @@ import {
   SearchResourcesQueryDto,
 } from '../../../search/dto/search-query.dto';
 import { ValidatedByRoutePipe } from '../../../common/pipes/global-validation.pipe';
-import {
-  RELEVANCE_CUTOFF_VALUES,
-  RelevanceCutoffValue,
-} from '../../../search/internal/relevance-cutoff/types';
-import { RESULT_LISTS } from '../../../search/internal/relevance-cutoff/evidence';
+import { RELEVANCE_CUTOFF_VALUES } from '../../../search/internal/relevance-cutoff/types';
 import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { NX, isKnownCode, isTier1, isTier2 } from '../../rules/sune';
 
@@ -44,6 +40,8 @@ export const V2_CRISIS_VALUES = ['yes', 'no', 'unanswered'] as const;
 export const V2_CLARIFY_VALUES = ['auto', 'step', 'never'] as const;
 export const V2_TOWN_VALUES = ['auto', 'off'] as const;
 export const V2_AUTOCORRECT_VALUES = ['auto', 'off'] as const;
+const MAX_ORGANIZATION_NAME_LENGTH = 200;
+
 const toCount = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? Number.NaN : Number(value);
 
@@ -136,6 +134,13 @@ export function toCodeList(value: unknown): unknown {
   return Array.from(new Set(codes));
 }
 
+export const V2_RELEVANCE_CUTOFF_VALUES = [
+  ...RELEVANCE_CUTOFF_VALUES,
+  'loose',
+] as const;
+export type V2RelevanceCutoffValue =
+  (typeof V2_RELEVANCE_CUTOFF_VALUES)[number];
+
 /**
  * Query of `GET /v2/search`: the v1 search parameters (location, paging, sort,
  * cutoff, filters) minus `query_type` (v2 always runs hybrid), plus the v2-only
@@ -203,23 +208,26 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   limit: number = 25;
 
   @ApiPropertyOptional({
-    enum: RELEVANCE_CUTOFF_VALUES,
+    enum: V2_RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
   })
   @IsOptional()
-  @IsEnum(RELEVANCE_CUTOFF_VALUES)
-  relevance_cutoff?: RelevanceCutoffValue;
+  @IsIn(V2_RELEVANCE_CUTOFF_VALUES)
+  relevance_cutoff?: V2RelevanceCutoffValue;
 
   @ApiPropertyOptional({
-    enum: RESULT_LISTS,
-    default: 'best',
+    type: String,
+    maxLength: MAX_ORGANIZATION_NAME_LENGTH,
     description:
-      'Which list a text search returns. `best`: the services that match well, up to 500. `all`: every relevant service, the ones of `best` included. Total, pages, pins, filters, need tabs and sorts follow the list. For the size of the other list, send the same request with that `list` and `limit=1`. It has an effect only when the answer holds `list`: a tenant with the setting `cutoff_window` on `evidence`, and a query text that is cut by relevance.',
+      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, "&" or "and" (with or without spaces), periods in initials ("Y.W.C.A." or "YWCA"), a leading "The", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.',
+    example: 'Salvation Army',
   })
   @IsOptional()
-  @IsIn(RESULT_LISTS)
-  list?: (typeof RESULT_LISTS)[number];
+  @IsString()
+  @Matches(/\S/, { message: 'organization_name must not be empty' })
+  @MaxLength(MAX_ORGANIZATION_NAME_LENGTH)
+  organization_name?: string;
 
   // v1 also takes a string array or an AND/OR object. v2 has no use for them:
   // they reached the search as "food,rent" or "[object Object]" (break run

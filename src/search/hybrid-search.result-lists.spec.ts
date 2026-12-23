@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
 import { MAIN_PARTY } from './tab-batch';
+import { JUDGE_ROWS } from './internal/relevance-cutoff/fused-cut';
 import { FakeDoc, FakeHybridIndex } from './testing/fake-hybrid-index';
 import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -47,12 +48,22 @@ const DOCS: FakeDoc[] = [
   ...services('more', MORE, (i) => ({
     closeness: 0.91 * TOP - 0.0001 * i,
     facets: { languages: ['Spanish'] },
+    word: i < 5 ? 9 : undefined,
   })),
   ...services('noise', 60, () => ({ closeness: 0.3 * TOP, word: 0.1 })),
 ];
 
-const isEvidenceRead = (request: any) =>
-  request.query?.script_score?.min_score !== undefined;
+const sizeOf = (request: any) => request.size;
+const listReads = (requests: any[]) =>
+  requests.filter((r) => sizeOf(r) === JUDGE_ROWS && r.stored_fields);
+const JUDGES: Record<string, (request: any) => boolean> = {
+  word: (r) => r.query?.bool?.should?.some((c: any) => !c.rank_feature),
+  meaning: (r) =>
+    r.query?.script_score?.script.source.startsWith('Math.max') === true,
+  topic: (r) =>
+    r.query?.script_score?.script.source.startsWith('_score') === true,
+  need: (r) => r.query?.bool?.should?.some((c: any) => c.rank_feature),
+};
 
 describe('HybridSearchService - the lists Best and All', () => {
   let index: FakeHybridIndex;
@@ -60,6 +71,7 @@ describe('HybridSearchService - the lists Best and All', () => {
 
   const build = async (docs: FakeDoc[] = DOCS) => {
     index = new FakeHybridIndex(docs);
+    const cache = new Map<string, unknown>();
     const module = await Test.createTestingModule({
       providers: [
         HybridSearchService,
@@ -87,7 +99,8 @@ describe('HybridSearchService - the lists Best and All', () => {
           useValue: {
             getFacets: () =>
               Promise.resolve([{ facet: 'languages', name: 'Languages' }]),
-            getSearchConfig: () => Promise.resolve({}),
+            getSearchConfig: () =>
+              Promise.resolve({ pinned_resources_mode: 'boost' }),
           },
         },
         {
@@ -95,8 +108,11 @@ describe('HybridSearchService - the lists Best and All', () => {
           useValue: {
             getOrSet: (_key: string, read: () => unknown) => read(),
             getMany: (keys: string[]) =>
-              Promise.resolve(keys.map(() => undefined)),
-            setMany: () => Promise.resolve(),
+              Promise.resolve(keys.map((key) => cache.get(key))),
+            setMany: (entries: Record<string, unknown>) => {
+              for (const entry of Object.entries(entries)) cache.set(...entry);
+              return Promise.resolve();
+            },
           },
         },
         { provide: MetricsService, useValue: createMetricsServiceMock() },
@@ -104,6 +120,13 @@ describe('HybridSearchService - the lists Best and All', () => {
     }).compile();
     service = module.get(HybridSearchService);
     jest.spyOn(service, 'embedQuery').mockResolvedValue([1]);
+    jest.spyOn(service as any, 'getWordRarity').mockResolvedValue({
+      words: {},
+      splits: [],
+      typoClauses: false,
+      unknown: [],
+      docs: {},
+    });
     jest
       .spyOn((service as any).logger, 'warn')
       .mockImplementation(() => undefined);
@@ -262,13 +285,18 @@ describe('HybridSearchService - the lists Best and All', () => {
     });
   });
 
-  it('All opens with the order of Best', async () => {
-    const query = { coords: [-122, 47] };
-    const best = (await everyPage(query, { list: 'best' })).seen;
-    const all = (await everyPage(query, { list: 'all' })).seen;
-    const inBest = new Set(best);
-    expect(all.filter((key) => inBest.has(key))).toEqual(best);
-  });
+  it.each([
+    ['with a place', { coords: [-122, 47] }],
+    ['with no place', {}],
+  ])(
+    'All starts with the whole Best list in the same order, %s',
+    async (_, query) => {
+      const best = (await everyPage(query, { list: 'best' })).seen;
+      const all = (await everyPage(query, { list: 'all' })).seen;
+      expect(all.length).toBeGreaterThan(best.length);
+      expect(all.slice(0, best.length)).toEqual(best);
+    },
+  );
 
   it('group_by=location lists every location, and the total counts them', async () => {
     const answer = await service.searchHybrid(
@@ -300,7 +328,6 @@ describe('HybridSearchService - the lists Best and All', () => {
         },
       ),
     );
-    expect(index.requests.some(isEvidenceRead)).toBe(false);
     expect(answer.list).toBeUndefined();
     expect(totalOf(answer)).toBe(100);
   });
@@ -370,15 +397,186 @@ describe('HybridSearchService - the lists Best and All', () => {
     }
   });
 
-  it('a failed evidence read gives the cut of today, marked degraded and with no list name', async () => {
-    index.fail = isEvidenceRead;
+  it('a failed narrowing gives the cut of today, never the uncut set under a list name', async () => {
+    jest
+      .spyOn(service as any, 'matchingIds')
+      .mockRejectedValue(new Error('down'));
     const { result, degraded } = await runTrackingDegraded(() =>
-      service.searchHybrid(options({}, { list: 'all' })),
+      service.searchHybrid(
+        options({ filters: { languages: ['Spanish'] } }, { list: 'all' }),
+      ),
     );
     expect(degraded).toBe(true);
-    expect(result.list).toBeUndefined();
-    expect(totalOf(result)).toBeLessThanOrEqual(100);
-    expect(leadersOf(result).length).toBeGreaterThan(0);
+    expect(result).not.toHaveProperty('list');
+  });
+
+  describe('a judge that is', () => {
+    const answerWith = async (list = 'best') =>
+      runTrackingDegraded(() => service.searchHybrid(options({}, { list })));
+
+    it.each(Object.keys(JUDGES))(
+      'failed (%s) gives 100 services, marked degraded and with no list name',
+      async (judge) => {
+        index.fail = (r) => sizeOf(r) === JUDGE_ROWS && JUDGES[judge](r);
+        const { result, degraded } = await answerWith();
+        expect(degraded).toBe(true);
+        expect(result.list).toBeUndefined();
+        expect(totalOf(result)).toBe(100);
+      },
+    );
+
+    it('partial counts as failed', async () => {
+      index.partial = (r) => sizeOf(r) === JUDGE_ROWS && JUDGES.need(r);
+      const { result, degraded } = await answerWith();
+      expect(degraded).toBe(true);
+      expect(result.list).toBeUndefined();
+    });
+
+    it('failed before it starts (the topic lookup) counts as failed', async () => {
+      index.failTopics = true;
+      const { result, degraded } = await answerWith();
+      expect(degraded).toBe(true);
+      expect(result.list).toBeUndefined();
+      expect(totalOf(result)).toBe(100);
+    });
+
+    it('silent gives a normal list', async () => {
+      const { result, degraded } = await runTrackingDegraded(() =>
+        service.searchHybrid(options({}, { list: 'all', needScores: [] })),
+      );
+      expect(degraded).toBe(false);
+      expect(result.list).toBe('all');
+      expect(totalOf(result)).toBe(BEST + MORE);
+    });
+
+    it('full counts a service it does not hold with its lowest closeness', async () => {
+      await build(
+        services('s', JUDGE_ROWS + 200, (i) => ({
+          closeness: i < JUDGE_ROWS ? TOP : 0.9 * TOP,
+          word: i < JUDGE_ROWS ? undefined : 5,
+        })),
+      );
+      const { result } = await answerWith('all');
+      expect(totalOf(result)).toBe(JUDGE_ROWS + 200);
+    });
+  });
+
+  it('no request after the judges decides who is in the list', async () => {
+    await service.searchHybrid(options({ limit: 5 }, { list: 'all' }));
+    const after = index.requests.slice(
+      index.requests.lastIndexOf(listReads(index.requests).pop()) + 1,
+    );
+    const named = (r: any) =>
+      /"(ids|service\.name\.raw)":|location\.point/.test(
+        JSON.stringify(r.query),
+      );
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.filter((r) => !named(r))).toEqual([]);
+  });
+
+  it('every judge reads the same number of rows and no stored document', async () => {
+    await service.searchHybrid(options({}, { list: 'all' }));
+    const judges = Object.values(JUDGES).map((is) =>
+      listReads(index.requests).filter(is),
+    );
+    expect(judges.map((reads) => reads.length)).toEqual([1, 1, 1, 1]);
+    for (const [read] of judges) expect(read._source).toBe(false);
+  });
+
+  it('a second search opens no document for its service keys', async () => {
+    const opened = () =>
+      index.requests.filter(
+        (r) => Array.isArray(r._source) && r._source.includes('service_id'),
+      ).length;
+    await service.searchHybrid(options({}, { list: 'best' }));
+    const first = opened();
+    expect(first).toBeGreaterThan(0);
+    await service.searchHybrid(options({}, { list: 'all' }));
+    expect(opened()).toBe(first);
+  });
+
+  it('a location that no judge returned is on the map and can be the nearest', async () => {
+    const far = services('far', JUDGE_ROWS, () => ({
+      closeness: TOP,
+      meters: 90_000,
+    }));
+    const near = { ...far[0], id: 'far0-near', closeness: 0.1, meters: 10 };
+    await build([...far, near]);
+    const query = { coords: [-122, 47] };
+    const answer = await service.searchHybrid(
+      options({ ...query, limit: 500 }, { list: 'best', needScores: [] }),
+    );
+    const ids = answer.search.hits.hits.map((hit: any) => hit._id);
+    expect(ids).toContain('far0-near');
+    expect(ids).not.toContain('far0-0');
+    expect(await pinned(query, { list: 'best', needScores: [] })).toContain(
+      'far0-near',
+    );
+  });
+
+  describe('All opens with the Best list when', () => {
+    const orders = async (query: any, extra: any) => {
+      const best = (await everyPage(query, { ...extra, list: 'best' })).seen;
+      const all = (await everyPage(query, { ...extra, list: 'all' })).seen;
+      return { best, all };
+    };
+    const place = { coords: [-122, 47], distance: 10 };
+    const gate = (ids: string[]) =>
+      jest
+        .spyOn(service as any, 'fetchPinnedGate')
+        .mockImplementation((args: any) => {
+          for (const id of ids) args.keysOut.set(id, serviceOf(id));
+          return Promise.resolve({ ids });
+        });
+
+    it.each([
+      ['an extra service is near', () => undefined],
+      ['a tenant pin is between the two lines', () => gate(['more7-0'])],
+      ['a tenant pin is in Best', () => gate(['best9-0'])],
+      ['a far pin moves back', () => gate(['best128-0', 'more3-0'])],
+    ])('%s', async (_name, arrange) => {
+      await build(
+        DOCS.map((doc) => ({
+          ...doc,
+          meters: doc.service.startsWith('more')
+            ? 5
+            : doc.service === 'best128'
+              ? 900_000
+              : doc.meters,
+        })),
+      );
+      arrange();
+      const { best, all } = await orders(place, {});
+      expect(best).toHaveLength(BEST);
+      expect(all).toHaveLength(BEST + MORE);
+      expect(all.slice(0, BEST)).toEqual(best);
+    });
+
+    it('every signal differs from service to service', async () => {
+      const mixed = (i: number, n: number) => (i * 7919 + n * 104729) % 101;
+      await build(
+        services('s', 400, (i) => ({
+          closeness: (0.8 + mixed(i, 1) / 505) * TOP,
+          word: mixed(i, 2) > 60 ? mixed(i, 3) : undefined,
+          topics: mixed(i, 4) > 70 ? ['T-1'] : [],
+          needs: mixed(i, 5) > 80 ? { [NEED]: 0.95 } : {},
+          meters: 100 + mixed(i, 6) ** 2 * 40,
+        })),
+      );
+      const { best, all } = await orders(place, {});
+      expect(best.length).toBeGreaterThan(20);
+      expect(all.length).toBeGreaterThan(best.length + 20);
+      expect(all.slice(0, best.length)).toEqual(best);
+    });
+
+    it('a filter narrows both', async () => {
+      const { best, all } = await orders(
+        { ...place, filters: { languages: ['Spanish'] } },
+        {},
+      );
+      expect(all.slice(0, best.length)).toEqual(best);
+      expect(all.length).toBeGreaterThan(best.length);
+    });
   });
 
   it('Best stops at 500 services', async () => {
@@ -388,10 +586,18 @@ describe('HybridSearchService - the lists Best and All', () => {
     expect([totalOf(best), totalOf(all)]).toEqual([500, 620]);
   });
 
-  it('without the tenant setting nothing reads evidence and 100 services stay', async () => {
-    const answer = await service.searchHybrid(options());
-    expect(index.requests.some(isEvidenceRead)).toBe(false);
+  it('relevance_cutoff=off keeps the 100 services of today', async () => {
+    const answer = await service.searchHybrid(
+      options({ relevance_cutoff: 'off' }),
+    );
+    expect(listReads(index.requests)).toEqual([]);
     expect(answer.list).toBeUndefined();
-    expect(answer.serviceTotal ?? totalOf(answer)).toBeLessThanOrEqual(100);
+    expect(new Set(leadersOf(answer)).size).toBeLessThanOrEqual(100);
+    expect(answer.serviceTotal).toBeLessThanOrEqual(100);
+  });
+
+  it('a search that names no list gets Best', async () => {
+    const answer = await service.searchHybrid(options());
+    expect(answer.list).toBe('best');
   });
 });

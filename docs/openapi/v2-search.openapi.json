@@ -196,26 +196,24 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
             "schema": {
               "enum": [
                 "off",
-                "on"
+                "on",
+                "loose"
               ],
               "type": "string"
             }
           },
           {
-            "name": "list",
+            "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Which list a text search returns. `best`: the services that match well, up to 500. `all`: every relevant service, the ones of `best` included. Total, pages, pins, filters, need tabs and sorts follow the list. For the size of the other list, send the same request with that `list` and `limit=1`. It has an effect only when the answer holds `list`: a tenant with the setting `cutoff_window` on `evidence`, and a query text that is cut by relevance.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
-              "default": "best",
-              "enum": [
-                "best",
-                "all"
-              ],
+              "maxLength": 200,
+              "example": "Salvation Army",
               "type": "string"
             }
           },
@@ -2016,26 +2014,24 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
             "schema": {
               "enum": [
                 "off",
-                "on"
+                "on",
+                "loose"
               ],
               "type": "string"
             }
           },
           {
-            "name": "list",
+            "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Which list a text search returns. `best`: the services that match well, up to 500. `all`: every relevant service, the ones of `best` included. Total, pages, pins, filters, need tabs and sorts follow the list. For the size of the other list, send the same request with that `list` and `limit=1`. It has an effect only when the answer holds `list`: a tenant with the setting `cutoff_window` on `evidence`, and a query text that is cut by relevance.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
-              "default": "best",
-              "enum": [
-                "best",
-                "all"
-              ],
+              "maxLength": 200,
+              "example": "Salvation Army",
               "type": "string"
             }
           },
@@ -3829,26 +3825,24 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` trims low-relevance results; `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. On a fused search the cut keeps scores of at least 0.2 of the top score (keyword score plus 100 x cosine over the fused top 100) and never fewer than the top 20; the cut then looks at 100 results at most, and `matched_before_cutoff` is at most 100. A search that cannot be cut this way uses the dynamic ladder only (0.2 of the top score, tightened stepwise up to 0.5 when more than 1,000 results would survive). There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77). The fused cut does not add the need or taxonomy boost; the ladder does (Decision 58). When a cutoff applies, `hits.total` reports the kept count and `relevance_cutoff.matched_before_cutoff` keeps the original.",
+            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
             "schema": {
               "enum": [
                 "off",
-                "on"
+                "on",
+                "loose"
               ],
               "type": "string"
             }
           },
           {
-            "name": "list",
+            "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Which list a text search returns. `best`: the services that match well, up to 500. `all`: every relevant service, the ones of `best` included. Total, pages, pins, filters, need tabs and sorts follow the list. For the size of the other list, send the same request with that `list` and `limit=1`. It has an effect only when the answer holds `list`: a tenant with the setting `cutoff_window` on `evidence`, and a query text that is cut by relevance.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
-              "default": "best",
-              "enum": [
-                "best",
-                "all"
-              ],
+              "maxLength": 200,
+              "example": "Salvation Army",
               "type": "string"
             }
           },
@@ -4167,7 +4161,7 @@
   },
   "info": {
     "title": "Norse API: v2 search (draft)",
-    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.\n\nAdded 2026-12-22: `clarify=step` returns only the next question.\nAdded 2026-12-23: `list` (`best` or `all`) for a tenant with `cutoff_window` on `evidence`.",
+    "description": "Draft contract of `/v2/search`, generated from the code. The main Swagger document leaves it out until the v2 ADR (ISS-2493) is accepted.\n\nConfirmed by David, 2026-11-18 (ADR 0039 Decisions 77-81):\n- `relevance_cutoff` uses the dynamic ladder only; there is no `relevance_cutoff_fraction` parameter.\n- Classification always runs; there is no `classify` parameter. `clarify` (`auto` or `never`) stays.\n- The need boost is on by default.\n- For v2 tenants, Norse-API writes tenant scorecard overrides to `sune_scorecard`.\n- Payload has a tenant boolean `enableV2Api` (pushed to Redis) and a search engine option `v2`, refused unless `enableV2Api` is on. Both choose the search Norse's own pages use.\n\nChanged 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.\n\nAdded 2026-12-22: `clarify=step` returns only the next question.\nAdded 2026-12-23: `relevance_cutoff=loose` (the list All); `on` is the list Best.",
     "version": "2.0.0-draft",
     "contact": {}
   },
@@ -5167,14 +5161,6 @@
             ],
             "description": "The unit of `search.hits`, `facets` and the need counts in `questions`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations."
           },
-          "list": {
-            "type": "string",
-            "enum": [
-              "best",
-              "all"
-            ],
-            "description": "The list this answer holds, when relevance decided it (request `list`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: the search has one list, so offer no choice between `best` and `all`. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time."
-          },
           "corrected_query": {
             "type": "string",
             "description": "The text that was searched, when the typed text had a misspelled word. Search the typed text with `autocorrect=off`."
@@ -5203,6 +5189,14 @@
           },
           "rules_version": {
             "type": "string"
+          },
+          "relevance_cutoff": {
+            "type": "string",
+            "enum": [
+              "on",
+              "loose"
+            ],
+            "description": "The list this answer holds, when relevance decided it: `on` is Best, `loose` is All (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: the search has one list, so offer no choice between Best and All. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time."
           },
           "location": {
             "$ref": "#/components/schemas/V2AnswerLocationDto"

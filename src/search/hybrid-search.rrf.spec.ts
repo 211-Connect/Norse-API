@@ -79,7 +79,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   let service: HybridSearchService;
   let requests: any[];
   let mode: Mode;
-  let fusedCutoffFlag = false;
   let narrowKeeps: string[] = [];
   let narrowFails = false;
   let facetFails = false;
@@ -109,11 +108,12 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     },
   });
   const isEligibilityRead = (r: any) =>
-    Array.isArray(r._source) && r._source.includes('elig_restrictions');
+    r.docvalue_fields?.includes('elig_restrictions') === true;
   const isNarrow = (r: any) =>
     r._source === false &&
     r.track_total_hits === false &&
     r.size !== 100 &&
+    r.stored_fields !== '_none_' &&
     r.query?.bool?.filter?.some?.((f: any) => f.ids);
   const isProximity = (r: any) =>
     r._source === false &&
@@ -124,8 +124,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     (r._source === false ||
       Array.isArray(r._source?.includes) ||
       (Array.isArray(r._source) && r._source.includes('organization.name'))) &&
-    r.size === 100 &&
-    !Array.isArray(r.sort);
+    (r.size === 100 || r.stored_fields === '_none_') &&
+    !Array.isArray(r.sort) &&
+    !isEligibilityRead(r);
   // The filter of the main page request, whatever the sort made of the query.
   const mainFilterOf = (r: any) =>
     r.query.pinned ? r.query.pinned.organic.bool.filter : r.query.bool.filter;
@@ -158,7 +159,15 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
           hits: {
             hits: req.query.ids.values
               .filter((id: string) => eligibilityDocs[id])
-              .map((id: string) => ({ _id: id, _source: eligibilityDocs[id] })),
+              .map((id: string) => ({
+                _id: id,
+                fields: Object.fromEntries(
+                  Object.entries(eligibilityDocs[id]).map(([k, v]) => [
+                    k,
+                    [v].flat(),
+                  ]),
+                ),
+              })),
           },
         });
       }
@@ -354,9 +363,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     const stage = (service as any).runClassifyIndependentStage.bind(service);
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
-      .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: fusedCutoffFlag }, r),
-      );
+      .mockImplementation((o: any, r: any) => stage(o, r));
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
@@ -371,7 +378,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
   const lists = () => requests.filter(isList);
   const mainRequest = () =>
-    requests.find((r) => r.size === 25 && r.min_score == null);
+    requests.find(
+      (r) =>
+        r.min_score == null &&
+        (r.size === 25 || (r.from === 0 && r.track_total_hits === true)),
+    );
   const run = (
     queryOverrides: Record<string, unknown> = {},
     extra: Record<string, unknown> = {},
@@ -385,7 +396,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
 
   beforeEach(async () => {
     mode = 'ok';
-    fusedCutoffFlag = false;
     narrowKeeps = [];
     narrowFails = false;
     facetFails = false;
@@ -841,10 +851,10 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     });
   });
 
-  it('5b. v2 fused with an active need boost, cutoff on: need list sent; every kept doc is pinned, so no scoring clauses', async () => {
+  it('5b. v2 fused with an active need boost: need list sent; every kept doc is pinned, so no scoring clauses', async () => {
     enabled = 'true';
     await build();
-    await run({ relevance_cutoff: 'on' }, { needScores: NEEDS });
+    await run({}, { needScores: NEEDS });
 
     expect(lists().map(kindOf)).toContain('need');
     expect(lists()).toHaveLength(4);
@@ -1210,49 +1220,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(ids.slice(0, 2)).toEqual(['n2', 'n1']);
     });
 
-    it('a name lift keeps tied need ranks in the Nearest first floor', async () => {
-      (service as any).runClassifyIndependentStage.mockRestore();
-      const tied = Array.from({ length: 80 }, (_, i) => ({
-        ...taggedHit,
-        id: `n${i + 1}`,
-        score: 3,
-      }));
-      overrides = {
-        need: tied,
-        keyword: ['e'],
-        vector: [],
-        taxonomy: [],
-        keywordSource: {
-          e: {
-            name: 'HIV Housing',
-            organization: { id: 'o1', name: 'Bailey Boushay House' },
-          },
-        },
-      };
-      await run(
-        {
-          coords: [-93.1, 44.9],
-          distance: 25,
-          sort: 'distance',
-          relevance_cutoff: 'on',
-        },
-        {
-          needScores: PICK,
-          nameWords: ['bailey', 'boushay', 'house'],
-          fusionPlanFor: jest.fn().mockReturnValue({
-            textWeight: 1,
-            needWeight: 10,
-            tieAwareNeeds: true,
-            cut: 'always',
-          }),
-        },
-      );
-      expect(
-        (mainRequest().query.bool.filter as any[]).find((f) => f.ids).ids
-          .values,
-      ).toContain('n80');
-    });
-
     it('the plan reads the judges and whether crisis pins lead', async () => {
       const fusionPlanFor = planOf(1, 'always');
       await run({}, { fusionPlanFor });
@@ -1279,61 +1246,15 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect([...ids].sort()).toEqual([...FUSED].sort());
     });
 
-    describe('sort=distance with a point: the strong-match floor follows the relevance cut', () => {
-      const NEAREST = { coords: [-93.1, 44.9], distance: 25, sort: 'distance' };
-      const keptIds = () =>
-        mainRequest().query.bool.filter.find((f: any) => f.ids).ids.values;
-
-      beforeEach(() => {
-        (service as any).runClassifyIndependentStage.mockRestore();
-        overrides = {
-          keyword: ['b', 'a', 'c', 'd'],
-          vector: ['b', 'a'],
-          taxonomy: ['b'],
-        };
-      });
-
-      it('cut on: a service far below the top fused score drops out', async () => {
-        await run({ ...NEAREST, relevance_cutoff: 'on' });
-        expect(keptIds()).not.toContain('d');
-      });
-
-      it('cut off: the floor does not apply and the weak service stays', async () => {
-        await run(NEAREST);
-        expect([...keptIds()].sort()).toEqual([...FUSED].sort());
-      });
-
-      it('one strong name match does not lift the floor over the other results', async () => {
-        overrides = {
-          keyword: ['x1', 'e', 'x2'],
-          vector: ['x1', 'e', 'x2'],
-          taxonomy: ['e'],
-          keywordSource: {
-            e: {
-              name: 'HIV Housing',
-              organization: { id: 'o1', name: 'Bailey Boushay House' },
-            },
-          },
-        };
-        const response = await run(
-          { ...NEAREST, relevance_cutoff: 'on' },
-          { nameWords: ['bailey', 'boushay', 'house'] },
-        );
-        expect([...keptIds()].sort()).toEqual(
-          expect.arrayContaining(['e', 'x1', 'x2']),
-        );
-        expect(response.relevance_cutoff.kept).toBe(keptIds().length);
-      });
-    });
-
     it('cut never: no cut is applied or reported', async () => {
       (service as any).runClassifyIndependentStage.mockRestore();
       const response = await run(
         { relevance_cutoff: 'on' },
-        { fusionPlanFor: planOf(1, 'never') },
+        { fusionPlanFor: planOf(1, 'never'), groupBy: 'service' },
       );
       expect(response.relevance_cutoff).toBeUndefined();
-      expect(fusedIds()).toEqual(FUSED);
+      const shown = mainFilterOf(mainRequest()).find((f: any) => f.ids);
+      expect(shown.ids.values).toEqual(FUSED);
     });
   });
 
@@ -1523,30 +1444,14 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     });
   });
 
-  it('8. v2 with relevance_cutoff on: the lists carry the cutoff ids filter', async () => {
-    await run({ relevance_cutoff: 'on' });
-
-    const sent = lists();
-    expect(sent).toHaveLength(3);
-    const mainFilter = mainRequest().query.pinned.organic.bool.filter;
-    const idsFilter = mainFilter.find((f: any) => f.ids);
-    expect(idsFilter).toBeDefined();
-    for (const req of sent) {
-      const filter = filterOf(req);
-      // The cutoff ids filter, not the kept ids the main request adds last.
-      expect(
-        filter.filter((f: any) => f.ids).map((f: any) => f.ids.values),
-      ).toHaveLength(1);
-      expect(filter.find((f: any) => f.ids).ids.values).not.toEqual(FUSED);
-    }
-  });
-
   it('9. v2 fused cut with a facet filter: lists run without it, the fused ids are narrowed after', async () => {
-    fusedCutoffFlag = true;
     narrowKeeps = ['a', 'c'];
     const facet = { focus_population: 'Single Women' };
 
-    const res = await run({ relevance_cutoff: 'on', filters: facet });
+    const res = await run(
+      { relevance_cutoff: 'on', filters: facet },
+      { groupBy: 'service' },
+    );
 
     const facetOf = (r: any) => JSON.stringify(r).includes('Single Women');
     expect(lists().length).toBeGreaterThan(0);
@@ -1559,31 +1464,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(mainIds.ids.values).toEqual(['a', 'c']);
   });
 
-  it('9c. v2 fused cut with a facet filter: the facet counts run over the cut ids, not narrowed by the facet', async () => {
-    fusedCutoffFlag = true;
-    narrowKeeps = ['a'];
-    jest
-      .spyOn((service as any).tenantConfigService, 'getFacets')
-      .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
-
-    const res = await run({
-      relevance_cutoff: 'on',
-      filters: { focus_population: 'Single Women' },
-    });
-
-    const facetRequest = requests.find(
-      (r) => r.size === 0 && r.aggs?.scope_focus_population,
-    );
-    const ids = facetRequest.query.bool.filter.find((f: any) => f.ids);
-    expect(ids.ids.values).toEqual(['b', 'a', 'c', 'd']);
-    expect(JSON.stringify(facetRequest.query)).not.toContain('Single Women');
-    const mainIds = mainFilterOf(mainRequest()).find((f: any) => f.ids);
-    expect(mainIds.ids.values).toEqual(['a']);
-    expect(res.facets).toEqual([]);
-  });
-
   it('9d. v2 fused search with no cut and a facet filter: the facet counts run over the page ids', async () => {
-    fusedCutoffFlag = false;
     jest
       .spyOn((service as any).tenantConfigService, 'getFacets')
       .mockResolvedValue([{ facet: 'focus_population', name: 'Population' }]);
@@ -1603,7 +1484,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
 
   it('9e. v2 fused cut: a failed narrowing call marks the response degraded and keeps the facet filter', async () => {
-    fusedCutoffFlag = true;
     narrowFails = true;
 
     const { result, degraded } = await degradedScope.runTrackingDegraded(() =>
@@ -1665,9 +1545,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
 
   it('9b. v2 fused cut without a facet filter: no narrowing call', async () => {
-    fusedCutoffFlag = true;
-
-    await run({ relevance_cutoff: 'on' });
+    await run({ relevance_cutoff: 'on' }, { groupBy: 'service' });
 
     expect(requests.filter(isNarrow)).toHaveLength(0);
   });

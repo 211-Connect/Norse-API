@@ -94,6 +94,24 @@ describe('v2 error answer contract (api-sw-errors)', () => {
       'missing',
     ],
     ['bad tenant_id', 'tenant_id=abc&locale=en', 'tenant_id', 'invalid_value'],
+    [
+      'empty organization_name',
+      `${BASE}&organization_name=`,
+      'organization_name',
+      'invalid_value',
+    ],
+    [
+      'blank organization_name',
+      `${BASE}&organization_name=%20%20`,
+      'organization_name',
+      'invalid_value',
+    ],
+    [
+      'too long organization_name',
+      `${BASE}&organization_name=${'x'.repeat(201)}`,
+      'organization_name',
+      'too_long',
+    ],
   ])(
     '%s: 400 with the old fields and errors[]',
     async (_n, qs, parameter, code) => {
