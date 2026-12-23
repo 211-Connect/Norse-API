@@ -372,6 +372,34 @@ describe('HybridSearchService - the lists Best and All', () => {
     }
   });
 
+  it.each([
+    [
+      'keeps the crisis pins',
+      { count: 2, more: 0, pool: {} },
+      ['line0', 'line1'],
+    ],
+    ['leaves an empty page', undefined, []],
+  ])(
+    'a filter that empties the list %s',
+    async (_name, crisisPins, expected) => {
+      await build([
+        ...DOCS,
+        ...services('line', 2, () => ({ closeness: 0.2, meters: 9e6 })),
+      ]);
+      jest
+        .spyOn(service as any, 'fetchCrisisPool')
+        .mockResolvedValue(['line0-0', 'line1-0']);
+      const answer = await service.searchHybrid(
+        options(
+          { filters: { languages: ['Klingon'] } },
+          { list: 'best', ...(crisisPins && { crisisPins }) },
+        ),
+      );
+      expect(leadersOf(answer)).toEqual(expected);
+      expect(totalOf(answer)).toBe(expected.length);
+    },
+  );
+
   it('a failed narrowing gives the cut of today, never the uncut set under a list name', async () => {
     jest
       .spyOn(service as any, 'matchingIds')
