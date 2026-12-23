@@ -1,3 +1,4 @@
+import { SearchUtilsService } from './search-utils.service';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -262,10 +263,18 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     ]);
   });
 
+  const word = (base: string) => ({
+    regexp: { pattern: `${base}(['\u2019]s)?` },
+  });
+  const inOrder = (...intervals: object[]) => ({
+    all_of: { ordered: true, max_gaps: 0, intervals },
+  });
+  const salvationArmy = inOrder(word('Salvation'), word('Army'));
+
   const orgNameClause = {
     bool: {
       should: [
-        { match_phrase: { 'organization.name.clean': 'Salvation Army' } },
+        { intervals: { 'organization.name.clean': salvationArmy } },
         {
           match_phrase: {
             'organization.alternate_name': {
@@ -278,6 +287,61 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
       minimum_should_match: 1,
     },
   };
+
+  it.each(["Salvation Army's", 'Salvation Army\u2019s'])(
+    'organization_name %s: a typed possessive also finds the name without it',
+    (name) => {
+      expect(
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }),
+      ).toMatchObject({
+        bool: {
+          should: [
+            { intervals: { 'organization.name.clean': salvationArmy } },
+            expect.anything(),
+          ],
+        },
+      });
+    },
+  );
+
+  it.each([
+    ['Army, &', inOrder(word('Army'))],
+    [
+      "Big-Brothers U.S. O'Brien",
+      inOrder(
+        word('Big'),
+        word('Brothers'),
+        word('U\\.S'),
+        word("O['\u2019]Brien"),
+      ),
+    ],
+    [
+      '\u6551\u4e16\u8ecd',
+      inOrder({
+        match: { query: '\u6551\u4e16\u8ecd', max_gaps: 0, ordered: true },
+      }),
+    ],
+  ])(
+    'organization_name %s: the words the index holds, in order',
+    (name, phrase) => {
+      expect(
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }),
+      ).toMatchObject({
+        bool: {
+          should: [
+            { intervals: { 'organization.name.clean': phrase } },
+            expect.anything(),
+          ],
+        },
+      });
+    },
+  );
+
+  it('organization_name: punctuation alone matches nothing', () => {
+    expect(
+      SearchUtilsService.buildOrganizationNameFilter({ name: '&', lang: 'en' }),
+    ).toEqual({ match_none: {} });
+  });
 
   it.each([
     ['plain', {}],
@@ -306,14 +370,19 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     },
   );
 
-  it('organization_name: another language matches the alternate name with the default analyzer', async () => {
+  it('organization_name: another language matches the alternate name by the same word forms', async () => {
     await service.searchHybrid({
       headers: { ...headers, 'accept-language': 'es' },
       query: { ...baseQuery, organization_name: 'Salvation Army' },
       rankingVersion: 'v2',
     } as any);
-    expect(JSON.stringify(requests)).toContain('"analyzer":"default"');
-    expect(JSON.stringify(requests)).not.toContain('english_text');
+    const sent = JSON.stringify(requests);
+    expect(sent).toContain(
+      JSON.stringify({
+        intervals: { 'organization.alternate_name': salvationArmy },
+      }),
+    );
+    expect(sent).not.toContain('english_text');
   });
 
   it('organization_name: the pins request carries it', async () => {
