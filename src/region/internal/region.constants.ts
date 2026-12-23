@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { ValidationArguments } from 'class-validator';
 
 /**
@@ -38,5 +38,9 @@ export function regionIdMessage({ property, value }: ValidationArguments) {
 }
 
 export function unknownRegionsError(ids: readonly string[]) {
-  return new BadRequestException(`Unknown Region id(s): ${ids.join(', ')}`);
+  return ParameterBadRequestException.naming(
+    'region',
+    'invalid_value',
+    `Unknown Region id(s): ${ids.join(', ')}`,
+  );
 }

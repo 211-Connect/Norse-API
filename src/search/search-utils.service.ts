@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { ParameterBadRequestException } from '../common/errors/api-error';
 import {
   AggregationsStringTermsAggregate,
   AggregationsStringTermsBucketKeys,
@@ -208,7 +208,9 @@ export class SearchUtilsService {
 
     if (geoType === 'boundary') {
       if (!geometry) {
-        throw new BadRequestException(
+        throw ParameterBadRequestException.naming(
+          'geometry',
+          'invalid_value',
           'Geometry is required for boundary search',
         );
       }
