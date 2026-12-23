@@ -584,10 +584,10 @@ function isPlaceOnly(
 ): boolean {
   if (resolution?.kind !== 'apply') return false;
   if (decision?.emergency_band !== 'none') return false;
-  const rest = withoutTownText(
+  const rest = withoutPlaceWords(
     text,
-    resolution.matched_text,
-    resolution.region.state,
+    { matched_text: resolution.matched_text, state: resolution.region.state },
+    lang,
   );
   const functionWords = functionWordsFor(lang);
   return allWords(rest).every(
@@ -596,34 +596,63 @@ function isPlaceOnly(
 }
 const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
   en: new Set(['in', 'near', 'for', 'at']),
-  es: new Set(['en', 'para', 'cerca', 'de']),
+  es: new Set(['en', 'para']),
 };
+
+/** Narrower than the lead words: at the end of a text "for" or "cerca" carry meaning ("apply for", "mi cerca"). */
+const TRAILING_PLACE_PHRASES: Readonly<Record<string, readonly string[]>> = {
+  en: ['in', 'near'],
+  es: ['en', 'cerca de'],
+};
+
+function withoutTrailingPlacePhrases(text: string, lang: string): string {
+  const phrases = TRAILING_PLACE_PHRASES[lang] ?? [];
+  const tokens = text.split(/\s+/).filter((token) => foldName(token));
+  let end = tokens.length;
+  for (;;) {
+    const tail = ` ${foldName(tokens.slice(0, end).join(' '))}`;
+    const found = phrases.find((phrase) => tail.endsWith(` ${phrase}`));
+    if (!found) break;
+    end -= found.split(' ').length;
+  }
+  return end === tokens.length ? text : tokens.slice(0, end).join(' ');
+}
 
 function hasPickedPlace(dto: Pick<V2SearchQueryDto, 'region' | 'coords'>) {
   return Boolean(dto.region?.length || dto.coords);
 }
 
+/** The text with the typed town, the words that led to it and the trailing place words out. It can be empty. */
+function withoutPlaceWords(
+  text: string,
+  town: QuickTown | undefined,
+  lang: string,
+): string {
+  const code = lang.slice(0, 2).toLowerCase();
+  const leads = PLACE_LEAD_WORDS[code];
+  const untowned = town
+    ? withoutTownText(
+        text,
+        town.matched_text,
+        town.state,
+        (word) => leads?.has(word) ?? false,
+      )
+    : text;
+  return withoutTrailingPlacePhrases(untowned, code);
+}
+
 /**
- * The text every search and model reader gets: the typed town is out, and so
- * are the words that only led to the town or to the place picked in the
- * location box. A text with nothing else stays whole.
+ * The text every search and model reader gets, without the typed town or the
+ * words that only connect it, or the location box place, to the search. A text
+ * with nothing else stays whole.
  */
 function textWithoutPlace(
   text: string,
   place: { town?: QuickTown; picked: boolean },
   lang: string,
 ): string {
-  const { town, picked } = place;
-  if (!town && !picked) return text;
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
-  const isLead = (word: string) => leads?.has(word) ?? false;
-  const untowned = town
-    ? withoutTownText(text, town.matched_text, town.state, isLead)
-    : text;
-  const words = untowned.split(/\s+/).filter(Boolean);
-  let end = words.length;
-  while (end > 0 && isLead(foldName(words[end - 1]))) end--;
-  const rest = end === words.length ? untowned : words.slice(0, end).join(' ');
+  if (!place.town && !place.picked) return text;
+  const rest = withoutPlaceWords(text, place.town, lang);
   return hasContentWord(rest, lang) ? rest : text;
 }
 

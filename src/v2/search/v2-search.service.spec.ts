@@ -4304,10 +4304,30 @@ describe('V2SearchService typed town (G6)', () => {
         'drop-in',
         'in',
         'i want to end my life',
+        'what can i apply for',
+        'where can i check in for',
       ])('keeps the words of %s', async (query) => {
         const got = await run(query, { kind: 'none' }, picked);
         expect(got.ranked).toBe(query);
         expect(got.pinned).toBe(query);
+      });
+
+      it.each([
+        ['food in ?', 'en', 'food'],
+        ['comida cerca de', 'es', 'comida'],
+        ['ayuda para reparar mi cerca', 'es', 'ayuda para reparar mi cerca'],
+      ])('picked place: %s', async (query, lang, rest) => {
+        const got = await run(query, { kind: 'none' }, picked, lang);
+        expect(got.ranked).toBe(rest);
+      });
+
+      it.each([
+        ['near Spokane', 'en'],
+        ['cerca de Spokane', 'es'],
+      ])('lists the area for %s', async (query, lang) => {
+        const got = await run(query, apply, {}, lang);
+        expect(got.ranked).toBe('');
+        expect(got.pinned).toBe('');
       });
 
       it('keeps the last word when no place is given', async () => {
