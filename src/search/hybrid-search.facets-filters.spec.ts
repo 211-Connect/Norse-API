@@ -271,33 +271,64 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
   });
   const salvationArmy = inOrder(word('Salvation'), word('Army'));
 
-  const phrase = (field: string, query: string) => ({
-    match_phrase: { [field]: { query, analyzer: 'english_text' } },
+  const altName = (query: string) => ({
+    match_phrase: {
+      'organization.alternate_name': { query, analyzer: 'english_text' },
+    },
   });
-  const bothNames = (query: string) => [
-    phrase('organization.name', query),
-    phrase('organization.alternate_name', query),
-  ];
+  const otherEndings = (query: string, ...smallWords: string[]) => ({
+    bool: {
+      must: [
+        {
+          match_phrase: {
+            'organization.name': { query, analyzer: 'english_text' },
+          },
+        },
+        ...smallWords.map((w) => ({
+          match: { 'organization.name.clean': w },
+        })),
+      ],
+    },
+  });
   const orgNameClause = {
-    bool: { should: bothNames('Salvation Army'), minimum_should_match: 1 },
+    bool: {
+      should: [
+        { intervals: { 'organization.name.clean': salvationArmy } },
+        altName('Salvation Army'),
+        otherEndings('Salvation Army'),
+      ],
+      minimum_should_match: 1,
+    },
   };
 
   it.each([
-    ['Salvation Army\u2019s', ['Salvation Army\u2019s']],
     ['Boys and Girls Club', ['Boys and Girls Club', 'Boys & Girls Club']],
     ['Food & Shelter', ['Food & Shelter', 'Food and Shelter']],
     ['AT&T Andover', ['AT&T Andover']],
   ])(
-    'organization_name %s: English leaves the word forms to the index analyzer and tries both spellings of "and"',
+    'organization_name %s: both spellings of "and", each by exact words and by other endings',
     (name, spellings) => {
-      expect(
-        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }),
-      ).toEqual({
-        bool: {
-          should: spellings.flatMap(bothNames),
-          minimum_should_match: 1,
-        },
+      const filter = SearchUtilsService.buildOrganizationNameFilter({
+        name,
+        lang: 'en',
       });
+      expect(filter.bool?.should).toHaveLength(spellings.length * 3);
+      for (const spelling of spellings)
+        expect(filter.bool?.should).toContainEqual(altName(spelling));
+    },
+  );
+
+  it.each([
+    ['Plan A', ['a']],
+    ['In Home Care', ['in']],
+    ['Volunteers of America', ['of']],
+  ])(
+    'organization_name %s: other endings still require the small words the analyzer drops',
+    (name, smallWords) => {
+      expect(
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' })
+          .bool?.should,
+      ).toContainEqual(otherEndings(name, ...smallWords));
     },
   );
 
