@@ -130,9 +130,20 @@ describe('HybridSearchService, complete lists with no text', () => {
       .filter((sent) => sent._source === false);
     expect(skips.map((sent) => sent.size)).toEqual([1, 5_600]);
     expect(skips.map((sent) => sent.filter_path)).toEqual([
-      'hits.hits.sort',
-      'hits.hits.sort',
+      'hits.hits.sort,timed_out,_shards.failed',
+      'hits.hits.sort,timed_out,_shards.failed',
     ]);
+  });
+
+  it.each([
+    ['timed out', { timed_out: true }],
+    ['lost a shard', { _shards: { failed: 1 } }],
+  ])('fails a deep page when a skip read %s', async (_label, partial) => {
+    search.mockImplementation(async (sent: any) => {
+      const response = await fakeSearch(sent);
+      return sent._source === false ? { ...response, ...partial } : response;
+    });
+    await expect(pageOf(157, 100)).rejects.toThrow('partial');
   });
 
   it('gives an empty page with the total past the end', async () => {

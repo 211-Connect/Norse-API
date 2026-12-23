@@ -3,6 +3,7 @@ import {
   SearchResponse,
   SortResults,
 } from '@elastic/elasticsearch/lib/api/types';
+import { isPartialElasticsearchResult } from 'src/common/degraded/degraded-scope';
 import { ES_MAX_RESULT_WINDOW } from 'src/common/dto/es-result-window.validator';
 
 type Search<TResponse> = (request: SearchRequest) => Promise<TResponse>;
@@ -33,8 +34,11 @@ export const searchPastWindow = async <TResponse extends SearchResponse<any>>(
       ...(after ? { size, search_after: after } : { from: size - 1, size: 1 }),
       _source: false,
       track_total_hits: false,
-      filter_path: 'hits.hits.sort',
+      filter_path: 'hits.hits.sort,timed_out,_shards.failed',
     } as SearchRequest);
+    if (isPartialElasticsearchResult(response)) {
+      throw new Error('A partial read gives no place to continue from');
+    }
     const hits = response.hits?.hits ?? [];
     if (hits.length < (after ? size : 1)) {
       return search({ ...request, from: 0, size: 0 });
