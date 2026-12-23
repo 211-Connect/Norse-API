@@ -72,7 +72,10 @@ import {
   requestCacheLimitEnabled,
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
-import { orderByDistanceScore } from './internal/ranking/distance-score';
+import {
+  KIND_COUNT,
+  orderByDistanceScore,
+} from './internal/ranking/distance-score';
 import { envFlag } from 'src/common/config/configuration';
 import type { ReachGeometry } from './internal/area/area-match';
 import {
@@ -793,6 +796,7 @@ const METERS_PER_MILE = 1609.344;
 // Any sort value at or above this means the doc has no `location.point`.
 const NO_POINT_METERS = 1e12;
 const KIND_LOCATIONS = 100;
+const KIND_LOCATIONS_MANY_SITES = 1000;
 
 const hasNoPoint = (sortValue: unknown): boolean =>
   sortValue === 'Infinity' ||
@@ -3947,63 +3951,77 @@ export class HybridSearchService {
     sortByOutline?: boolean;
   }): Promise<number[] | undefined> {
     const { filters, outlines, keyword, queryStr } = args;
-    const point =
-      args.nearYou && args.coords?.length === 2
-        ? ([args.coords[0], args.coords[1]] as const)
-        : undefined;
-    const from =
-      point ?? (args.dedupe && outlines ? outlineCentre(outlines) : undefined);
-    if (!from || args.sortByOutline) return undefined;
-    const needs = args.needs.filter((n) => n.tier !== 'urgency');
-    const kind =
-      needs.length > 0
-        ? this.needRankFeatureClauses(needs, 1)
-        : keyword && queryStr.trim().length > 0
-          ? this.buildLexicalShouldClauses(queryStr, args.wordRarity)
-          : [];
     try {
-      const response = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_kind_miles',
-        () =>
-          this.elasticsearchService.search({
-            index: args.index,
-            preference: args.preference,
-            size: KIND_LOCATIONS,
-            _source: [...SERVICE_KEY_SOURCE, 'location.point'],
-            track_total_hits: false,
-            query: {
-              bool: {
-                filter: [...filters, { exists: { field: 'location.point' } }],
-                ...(kind.length > 0 && {
-                  should: kind,
-                  minimum_should_match: 1,
-                }),
+      const point =
+        args.nearYou && args.coords?.length === 2
+          ? ([args.coords[0], args.coords[1]] as const)
+          : undefined;
+      const from =
+        point ??
+        (args.dedupe && outlines ? outlineCentre(outlines) : undefined);
+      if (!from || args.sortByOutline) return undefined;
+      const needs = args.needs.filter((n) => n.tier !== 'urgency');
+      const kind =
+        needs.length > 0
+          ? this.needRankFeatureClauses(needs, 1)
+          : keyword && queryStr.trim().length > 0
+            ? this.buildLexicalShouldClauses(queryStr, args.wordRarity)
+            : [];
+      const read = async (size: number) => {
+        const response = await this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_kind_miles',
+          () =>
+            this.elasticsearchService.search({
+              index: args.index,
+              preference: args.preference,
+              size,
+              _source: [...SERVICE_KEY_SOURCE, 'location.point'],
+              track_total_hits: false,
+              query: {
+                bool: {
+                  filter: [...filters, { exists: { field: 'location.point' } }],
+                  ...(kind.length > 0 && {
+                    should: kind,
+                    minimum_should_match: 1,
+                  }),
+                },
               },
-            },
-            sort: [SearchUtilsService.getGeoDistanceSort([...from])],
-          }),
-      );
-      if (isPartialElasticsearchResult(response)) {
-        throw new Error('partial response');
-      }
-      const nearest = new Map<string, number>();
-      for (const hit of response.hits.hits) {
-        const lonLat = lonLatOf(
-          (hit._source as { location?: { point?: unknown } } | undefined)
-            ?.location?.point,
+              sort: [SearchUtilsService.getGeoDistanceSort([...from])],
+            }),
         );
-        if (hit._id === undefined || !lonLat) continue;
-        const miles = point
-          ? Number(hit.sort?.[0]) / METERS_PER_MILE
-          : milesToOutlines(lonLat, outlines!);
-        const key = serviceKeyOf(hit._id, hit._source);
-        const known = nearest.get(key);
-        if (Number.isFinite(miles) && (known === undefined || miles < known)) {
-          nearest.set(key, miles);
+        if (isPartialElasticsearchResult(response)) {
+          throw new Error('partial response');
         }
+        const nearest = new Map<string, number>();
+        for (const hit of response.hits.hits) {
+          const lonLat = lonLatOf(
+            (hit._source as { location?: { point?: unknown } } | undefined)
+              ?.location?.point,
+          );
+          if (hit._id === undefined || !lonLat) continue;
+          const miles = point
+            ? Number(hit.sort?.[0]) / METERS_PER_MILE
+            : milesToOutlines(lonLat, outlines!);
+          const key = serviceKeyOf(hit._id, hit._source);
+          const known = nearest.get(key);
+          if (
+            Number.isFinite(miles) &&
+            (known === undefined || miles < known)
+          ) {
+            nearest.set(key, miles);
+          }
+        }
+        return {
+          miles: [...nearest.values()],
+          full: response.hits.hits.length === size,
+        };
+      };
+      let found = await read(KIND_LOCATIONS);
+      if (found.full && found.miles.length < KIND_COUNT) {
+        found = await read(KIND_LOCATIONS_MANY_SITES);
       }
-      return nearest.size > 0 ? [...nearest.values()] : undefined;
+      return found.miles.length > 0 ? found.miles : undefined;
     } catch (error) {
       noteDegraded();
       this.logger.warn(
