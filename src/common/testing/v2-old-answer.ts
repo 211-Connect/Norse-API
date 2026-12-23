@@ -152,6 +152,7 @@ export const oldAnswer = (over: Record<string, unknown> = {}): OldAnswer =>
         areas: ['N-HOU'],
         ids: ['id-1'],
         default: true,
+        facets: [],
       },
     ],
     intent: {

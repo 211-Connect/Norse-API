@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -132,7 +133,7 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },

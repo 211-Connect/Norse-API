@@ -953,8 +953,7 @@ export class V2SearchService {
    * codes, region, and for a text query the same kept set), one lat and lng
    * pair, as the pins in the answer. A text query classifies, so the need list matches `search`; an
    * empty query makes no classify call. The region is resolved by
-   * `SearchService.searchPins`, the same `resolveArea` as `search`. Weak match
-   * is not checked on pins (known limit).
+   * `SearchService.searchPins`, the same `resolveArea` as `search`.
    */
   async pins(args: {
     headers: HeadersDto;

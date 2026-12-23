@@ -270,8 +270,18 @@ describe('HybridSearchService - the lists Best and All', () => {
             },
           ),
         );
+      await build(
+        DOCS.map((doc) =>
+          doc.id.startsWith('best') && doc.id.endsWith('-1')
+            ? { ...doc, needs: {}, facets: { languages: ['Somali'] } }
+            : doc,
+        ),
+      );
       const counts = (await needList()).facets[0].values;
-      expect(counts.length).toBe(2);
+      expect(counts.map(({ en }: any) => en).sort()).toEqual([
+        'Spanish',
+        'Thai',
+      ]);
       for (const { en, doc_count } of counts) {
         expect(leadersOf(await needList({ languages: [en] }))).toHaveLength(
           doc_count,
@@ -305,6 +315,28 @@ describe('HybridSearchService - the lists Best and All', () => {
     expect(totalOf(answer)).toBe(2 * BEST);
     expect(answer.search.hits.hits).toHaveLength(2 * BEST);
     expect(answer.groupedBy).toBeUndefined();
+  });
+
+  it('group_by=location: a filter count equals the locations after the click', async () => {
+    const search = (filters = {}) =>
+      service.searchHybrid(
+        options({ limit: 300, filters }, { list: 'best', groupBy: 'location' }),
+      );
+    const counts = (await search()).facets[0].values;
+    expect(counts.length).toBe(2);
+    for (const { en, doc_count } of counts) {
+      expect(totalOf(await search({ languages: [en] }))).toBe(doc_count);
+    }
+  });
+
+  it('filter counts that Elasticsearch read in part are not shown or cached', async () => {
+    index.partial = (request) =>
+      request.docvalue_fields?.includes('facets.languages.keyword');
+    const { result, degraded } = await runTrackingDegraded(() =>
+      service.searchHybrid(options({}, { list: 'best' })),
+    );
+    expect(result.facets).toEqual([]);
+    expect(degraded).toBe(true);
   });
 
   it('group_by=location keeps the order of the sort', async () => {
@@ -509,6 +541,28 @@ describe('HybridSearchService - the lists Best and All', () => {
     );
     expect(judges.map((reads) => reads.length)).toEqual([1, 1, 1, 1]);
     for (const [read] of judges) expect(read._source).toBe(false);
+  });
+
+  it('a document written between two reads is left out, and the answer is not cached', async () => {
+    const { search } = index;
+    jest
+      .spyOn((service as any).elasticsearchService, 'search')
+      .mockImplementation(async (request: any) => {
+        const answer = await search(request);
+        if (request.query?.bool?.filter?.[0]?.terms?.id) {
+          answer.hits.hits = answer.hits.hits.filter(
+            (hit: any) => hit._id !== 'best0-0',
+          );
+        }
+        return answer;
+      });
+    const { result, degraded } = await runTrackingDegraded(() =>
+      service.searchHybrid(options({ limit: 300 }, { list: 'best' })),
+    );
+    const ids = result.search.hits.hits.map((hit: any) => hit._id);
+    expect(ids).toContain('best0-1');
+    expect(ids).not.toContain('best0-0');
+    expect(degraded).toBe(true);
   });
 
   it('a second search opens no document for its service keys', async () => {

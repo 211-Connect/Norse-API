@@ -137,7 +137,6 @@ import {
   docValuesOnly,
   documentFactsCacheKey,
   tagWeightsOf,
-  withIds,
 } from './internal/ranking/doc-value-rows';
 import {
   countTermsPerService,
@@ -532,7 +531,9 @@ type RankedList = {
   rows?: Map<string, JudgeRow>;
 };
 
-type DocumentFacts = EligibilityFields & { key: string };
+type DocumentFacts = EligibilityFields & { docId: string; key: string };
+
+type HitWithFacts<T> = T & { _id: string; facts: DocumentFacts };
 
 const keysOf = (
   facts: ReadonlyMap<string, DocumentFacts> = new Map(),
@@ -1280,6 +1281,12 @@ export class HybridSearchService {
                 Record<string, AggregationsStringTermsAggregate>
               >(facetRequest),
             )
+            .then((counts) => {
+              if (isPartialElasticsearchResult(counts)) {
+                throw new Error('partial response');
+              }
+              return counts;
+            })
             .catch((error: Error) => {
               noteDegraded();
               this.logger.warn(`facet counts failed: ${error.message}`);
@@ -2904,7 +2911,7 @@ export class HybridSearchService {
             lang,
             groups: facetGroups,
             ids: [...new Set([...inTab(listedIds), ...crisisIds])],
-            info: dedupeInfo,
+            keyOf: foldsPage ? dedupeInfo.keyOfDoc : new Map(),
           })
         : undefined;
     const facetRequest: SearchRequest | undefined =
@@ -3771,9 +3778,11 @@ export class HybridSearchService {
         const strong: string[] = [];
         const labelled: string[] = [];
         const markNeeds = markNeedsOf(needTerms ?? []);
-        const read = args.listSize
-          ? withIds(response.hits.hits)
-          : response.hits.hits;
+        const opened = args.listSize
+          ? await this.withFacts(args, response.hits.hits)
+          : undefined;
+        const read = opened ?? response.hits.hits;
+        const lost = response.hits.hits.length - read.length;
         const hits = read.filter((h) => {
           if (!needTerms) return true;
           if (h._id === undefined) return false;
@@ -3802,9 +3811,10 @@ export class HybridSearchService {
         }
         const partial = isPartialElasticsearchResult(response);
         if (partial) noteDegraded();
-        const facts = args.listSize
-          ? await this.documentFactsOf(args, withIds(hits))
-          : undefined;
+        const kept = new Set(hits.map((h) => h._id));
+        const openedHits = opened?.filter((h) => kept.has(h._id));
+        const facts =
+          openedHits && new Map(openedHits.map((h) => [h._id, h.facts]));
         const keys = keysOf(facts);
         if (keyed && !args.listSize) {
           for (const h of hits) {
@@ -3816,9 +3826,9 @@ export class HybridSearchService {
           ...(needTerms && { itemWeights, strong, labelled }),
           ...(keyed && { keys }),
           ...(facts && { facts }),
-          ...(args.listSize && {
+          ...(openedHits && {
             rows: new Map(
-              withIds(hits).map((h) => [
+              openedHits.map((h) => [
                 h._id,
                 {
                   service: docValueOf(h, SERVICE_NAME_FIELD),
@@ -3833,7 +3843,7 @@ export class HybridSearchService {
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
-          ...scoredHits(read, listSize, partial),
+          ...scoredHits(read, listSize - lost, partial),
           partial,
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
@@ -3853,56 +3863,81 @@ export class HybridSearchService {
   }
 
   /**
-   * What the lists need of each hit and no doc value holds: the service key
-   * (its summary) and the eligibility card. It is stored per version of the
-   * document, so only an unknown version opens the document.
+   * Gives each hit what the lists need and no doc value holds: its `_id`, the
+   * service key (its summary) and the eligibility card. It is stored per
+   * version of the document, so only an unknown version opens the document. A
+   * hit whose document changed since the read is left out.
    */
-  private async documentFactsOf(
+  private async withFacts<T extends EsHit<unknown>>(
     args: { index: string; preference: string },
-    hits: (EsHit<unknown> & { _id: string })[],
-  ): Promise<Map<string, DocumentFacts>> {
-    const cacheKeys = hits.map(documentFactsCacheKey);
-    const stored =
-      await this.requestCacheService.getMany<DocumentFacts>(cacheKeys);
-    const facts = new Map<string, DocumentFacts>();
-    const missing = new Map<string, string>();
-    hits.forEach((hit, i) => {
-      const known = stored[i];
-      if (known) facts.set(hit._id, known);
-      else missing.set(hit._id, cacheKeys[i]);
+    hits: T[],
+  ): Promise<HitWithFacts<T>[]> {
+    const rows = hits.flatMap((hit) => {
+      const id = docValueOf(hit, 'id');
+      return id === undefined
+        ? []
+        : [{ hit, id, cacheKey: documentFactsCacheKey(hit, id) }];
     });
-    if (missing.size === 0) return facts;
+    const stored = await this.requestCacheService.getMany<DocumentFacts>(
+      rows.map(({ cacheKey }) => cacheKey),
+    );
+    const unknown = rows.filter((_, i) => !stored[i]);
+    const read = await this.readFacts(
+      args,
+      unknown.map(({ id }) => id),
+    );
+    const fresh = unknown.flatMap(({ id, cacheKey }) => {
+      const facts = read.get(id);
+      return facts ? [[cacheKey, facts] as const] : [];
+    });
+    if (fresh.length < unknown.length) noteDegraded();
+    void this.requestCacheService.setMany(
+      Object.fromEntries(fresh),
+      DOCUMENT_FACTS_TTL_MS,
+    );
+    return rows.flatMap(({ hit, id }, i) => {
+      const facts = stored[i] ?? read.get(id);
+      return facts ? [{ ...hit, _id: facts.docId, facts }] : [];
+    });
+  }
+
+  /** The facts of each document, by its `id` field. */
+  private async readFacts(
+    args: { index: string; preference: string },
+    ids: string[],
+  ): Promise<Map<string, DocumentFacts>> {
+    if (ids.length === 0) return new Map();
     const response = await this.metrics.observeDownstream(
       'elasticsearch',
       'hybrid_document_facts',
       () =>
-        this.elasticsearchService.search<EligibilityFields>({
+        this.elasticsearchService.search<EligibilityFields & { id: string }>({
           index: args.index,
           preference: args.preference,
-          size: missing.size,
-          _source: [...SERVICE_KEY_SOURCE, ...ELIGIBILITY_SOURCE_FIELDS],
+          size: ids.length,
+          _source: ['id', ...SERVICE_KEY_SOURCE, ...ELIGIBILITY_SOURCE_FIELDS],
           track_total_hits: false,
-          query: {
-            bool: { filter: [{ ids: { values: [...missing.keys()] } }] },
-          },
+          query: { bool: { filter: [{ terms: { id: ids } }] } },
         }),
     );
     if (isPartialElasticsearchResult(response)) {
       throw new Error('partial document facts read');
     }
-    const fresh: Record<string, DocumentFacts> = {};
-    for (const hit of withIds(response.hits.hits)) {
-      const { elig_status, elig_restrictions } = hit._source ?? {};
-      const read = {
-        key: serviceKeyOf(hit._id, hit._source),
-        elig_status,
-        elig_restrictions,
-      };
-      facts.set(hit._id, read);
-      fresh[missing.get(hit._id)!] = read;
-    }
-    void this.requestCacheService.setMany(fresh, DOCUMENT_FACTS_TTL_MS);
-    return facts;
+    return new Map(
+      response.hits.hits.map((hit) => {
+        const { id, elig_status, elig_restrictions } = hit._source!;
+        const docId = hit._id as string;
+        return [
+          id,
+          {
+            docId,
+            key: serviceKeyOf(docId, hit._source),
+            elig_status,
+            elig_restrictions,
+          },
+        ];
+      }),
+    );
   }
 
   private async fetchKindMiles(args: {
@@ -4909,7 +4944,7 @@ export class HybridSearchService {
     };
   }
 
-  /** Filter counts in services: how many cards each value leaves after a click. */
+  /** How many cards each filter value leaves after a click. A document with no key is its own card. */
   private serviceFacetsOf(args: {
     index: string;
     preference: string;
@@ -4917,9 +4952,9 @@ export class HybridSearchService {
     lang: string;
     groups: Record<string, QueryDslQueryContainer[]>;
     ids: string[];
-    info: DedupeInfo;
+    keyOf: ReadonlyMap<string, string>;
   }) {
-    const { index, preference, tenantFacets, lang, groups, ids, info } = args;
+    const { index, preference, tenantFacets, lang, groups, ids } = args;
     if (tenantFacets.length === 0 || ids.length === 0) return undefined;
     const values: FacetValueReads = {};
     const labels: FacetValueReads[string] = {};
@@ -4934,7 +4969,7 @@ export class HybridSearchService {
         reads.filter((read) => !isLabel(read)),
       );
     }
-    const keyOf = new Map(info.keyOfDoc);
+    const keyOf = new Map(args.keyOf);
     return {
       request: {
         index,
@@ -5207,7 +5242,7 @@ export class HybridSearchService {
     if (totalCount === undefined || totalCount > response.hits.hits.length) {
       throw new Error('copies cut short');
     }
-    return withIds(response.hits.hits);
+    return response.hits.hits;
   }
 
   /** The locations of `ids`, and with `names` every location of a service with such a name. */
@@ -5238,7 +5273,7 @@ export class HybridSearchService {
     request: CopiesRequest,
   ): Promise<EsCopies['hits']['hits']> {
     const { filters, ids, names, coords, outlines } = request;
-    return this.checkCopies(
+    const hits = this.checkCopies(
       await this.searchCopies(
         request,
         this.copiesQuery(filters, ids, names),
@@ -5248,6 +5283,7 @@ export class HybridSearchService {
         names !== undefined,
       ),
     );
+    return names ? this.withFacts(request, hits) : hits;
   }
 
   private runCopiesBatch(
@@ -5294,7 +5330,10 @@ export class HybridSearchService {
         union.length,
         unionNames !== undefined,
       );
-      const checked = shared.then((response) => this.checkCopies(response));
+      const checked = shared.then((response) => {
+        const hits = this.checkCopies(response);
+        return unionNames ? this.withFacts(base, hits) : hits;
+      });
       const replyTo = (
         hits: EsCopies['hits']['hits'],
         party: number,
@@ -5372,12 +5411,12 @@ export class HybridSearchService {
     const hits =
       (await args.batch?.batch.joinCopies(args.batch.party, request))?.hits ??
       (await this.readCopies(request));
-    const keys =
-      names && keysOf(await this.documentFactsOf(args, withIds(hits)));
     const found = new Map<string, ServiceCopies>();
     for (const hit of hits) {
       if (hit._id === undefined) continue;
-      const key = keys?.get(hit._id) ?? serviceKeyOf(hit._id, hit._source);
+      const key =
+        (hit as Partial<HitWithFacts<typeof hit>>).facts?.key ??
+        serviceKeyOf(hit._id, hit._source);
       let entry = found.get(key);
       if (!entry) {
         entry = { docs: [], meters: new Map() };

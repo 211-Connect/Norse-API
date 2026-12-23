@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -192,7 +193,7 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             // No per-tenant hybrid alias: searches read the shared name.
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
