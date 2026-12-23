@@ -1,0 +1,149 @@
+import { scoredHits } from './fused-cut';
+import {
+  JUDGE_LIMIT,
+  MEANING_PAGE,
+  isCutShort,
+  readMeaningRows,
+  withCloseness,
+  withRowCloseness,
+} from './judge-depth';
+
+const LINE = 0.88;
+
+const meaningOf = (closeness: number[]) => {
+  const froms: number[] = [];
+  const fetchPage = async (from: number) => {
+    froms.push(from);
+    return {
+      hits: closeness
+        .slice(from, from + MEANING_PAGE)
+        .map((score, i) => ({ _id: `m${from + i}`, _score: score })),
+      partial: false,
+    };
+  };
+  return { froms, fetchPage };
+};
+
+const rows = (count: number, score: (i: number) => number) =>
+  Array.from({ length: count }, (_, i) => score(i));
+
+describe('readMeaningRows', () => {
+  it('stops after a short page, and the list is complete', async () => {
+    const index = meaningOf(rows(300, () => 0.6));
+    const read = await readMeaningRows(index.fetchPage, LINE);
+    expect(index.froms).toEqual([0]);
+    expect(scoredHits(read.hits, read.size).complete).toBe(true);
+    expect(read.cutShort).toBe(false);
+  });
+
+  it('stops at a full page whose last row is under the line', async () => {
+    const index = meaningOf(rows(3000, (i) => (i < 900 ? 0.6 : 0.5)));
+    const read = await readMeaningRows(index.fetchPage, LINE);
+    expect(index.froms).toEqual([0]);
+    expect(read.hits).toHaveLength(MEANING_PAGE);
+    expect(scoredHits(read.hits, read.size).complete).toBe(false);
+  });
+
+  it('reads on while the last row is at or above the line of the best row', async () => {
+    const index = meaningOf(
+      rows(5000, (i) => (i < 2000 ? 0.6 : i < 2500 ? 0.55 : 0.4)),
+    );
+    const read = await readMeaningRows(index.fetchPage, LINE);
+    expect(index.froms).toEqual([0, 1000, 2000]);
+    expect(read.hits).toHaveLength(3000);
+  });
+
+  it('counts as cut short at the limit', async () => {
+    const index = meaningOf(rows(JUDGE_LIMIT + 500, () => 0.6));
+    const read = await readMeaningRows(index.fetchPage, LINE);
+    expect(index.froms).toHaveLength(JUDGE_LIMIT / MEANING_PAGE);
+    expect(read.cutShort).toBe(true);
+    expect(scoredHits(read.hits, read.size).complete).toBe(false);
+  });
+
+  it('stops at a partial page and says so', async () => {
+    let calls = 0;
+    const read = await readMeaningRows(async () => {
+      calls += 1;
+      return {
+        hits: rows(MEANING_PAGE, () => 0.6).map((s, i) => ({
+          _id: `${calls}-${i}`,
+          _score: s,
+        })),
+        partial: true,
+      };
+    }, LINE);
+    expect(calls).toBe(1);
+    expect(read.partial).toBe(true);
+  });
+});
+
+describe('isCutShort', () => {
+  it('is true only when a judge returns the limit', () => {
+    expect(isCutShort(JUDGE_LIMIT - 1)).toBe(false);
+    expect(isCutShort(JUDGE_LIMIT)).toBe(true);
+  });
+});
+
+describe('withCloseness', () => {
+  const judge = {
+    bool: { should: [{ term: { a: 1 } }], minimum_should_match: 1 },
+  };
+
+  it('adds the clause beside the query, so it matches nothing more', () => {
+    const query = withCloseness(judge, [1, 0]);
+    expect(query.bool!.must).toEqual([judge]);
+    expect(query.bool!.should).toEqual([
+      {
+        script_score: {
+          _name: 'closeness',
+          query: { match_all: {} },
+          script: {
+            source:
+              "0.000001 * Math.max(0, cosineSimilarity(params.qv, 'embedding'))",
+            params: { qv: [1, 0] },
+          },
+        },
+      },
+    ]);
+  });
+
+  it('leaves the query as it is without a query vector', () => {
+    expect(withCloseness(judge, undefined)).toBe(judge);
+  });
+});
+
+describe('withRowCloseness', () => {
+  const meaning = scoredHits(
+    [
+      { _id: 'a', _score: 0.6 },
+      { _id: 'b', _score: 0.5 },
+    ],
+    2,
+  );
+
+  it('gives a row the meaning judge does not hold its own closeness', () => {
+    const list = withRowCloseness(meaning, [
+      { _id: 'c', matched_queries: { closeness: 0.41e-6 } },
+    ]);
+    expect(list.scores.get('c')).toBeCloseTo(0.41, 6);
+    expect(list.scores.get('a')).toBe(0.6);
+    expect(list.floor).toBe(0.5);
+    expect(list.complete).toBe(false);
+  });
+
+  it('keeps the meaning score of a row that both hold', () => {
+    const list = withRowCloseness(meaning, [
+      { _id: 'a', matched_queries: { closeness: 0.59999e-6 } },
+    ]);
+    expect(list.scores.get('a')).toBe(0.6);
+  });
+
+  it('adds nothing for a row without the clause', () => {
+    const list = withRowCloseness(meaning, [
+      { _id: 'c', matched_queries: ['closeness'] },
+      { _id: 'd' },
+    ]);
+    expect([...list.scores.keys()]).toEqual(['a', 'b']);
+  });
+});
