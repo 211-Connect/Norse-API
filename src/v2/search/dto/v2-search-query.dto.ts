@@ -217,7 +217,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     type: String,
     maxLength: MAX_ORGANIZATION_NAME_LENGTH,
     description:
-      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents and a leading "The" do not matter. Composes with `organization_id`, the place and the filters.',
+      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, a leading "The" and a possessive ending do not matter. Composes with `organization_id`, the place and the filters.',
     example: 'Salvation Army',
   })
   @IsOptional()

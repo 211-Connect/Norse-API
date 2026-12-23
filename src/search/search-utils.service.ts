@@ -2,6 +2,7 @@ import { ParameterBadRequestException } from '../common/errors/api-error';
 import {
   AggregationsStringTermsAggregate,
   AggregationsStringTermsBucketKeys,
+  QueryDslIntervalsContainer,
   QueryDslQueryContainer,
   Sort,
   SortCombinations,
@@ -60,6 +61,45 @@ export type OrganizationNameFilter = { name: string; lang: string };
 /** The index analyzer of `alternate_name` per dagster's hybrid mappings: it has no synonyms, unlike the search analyzer. */
 const alternateNameAnalyzer = (lang: string): string =>
   lang.toLowerCase() === 'en' ? 'english_text' : 'default';
+
+const APOSTROPHES = "'’‘＇";
+const LETTERS = '[\\p{L}\\p{M}\\p{N}\\p{Cf}_]';
+
+/** The word boundaries of the index's `standard` tokenizer. */
+const INDEX_WORDS = new RegExp(
+  `${LETTERS}+(?:(?:(?<=\\p{L})[${APOSTROPHES}.:·](?=\\p{L})|(?<=\\p{N})[${APOSTROPHES}.,;](?=\\p{N}))${LETTERS}+)*`,
+  'gu',
+);
+const POSSESSIVE_ENDING = new RegExp(`[${APOSTROPHES}]s$`, 'iu');
+const APOSTROPHE = new RegExp(`[${APOSTROPHES}]`, 'g');
+const LATIN_WORD = new RegExp(
+  `^[\\p{Script=Latin}\\p{M}\\p{N}\\p{Cf}_${APOSTROPHES}.,;:·]+$`,
+  'u',
+);
+
+const wordWithPossessive = (word: string): QueryDslIntervalsContainer => {
+  if (!LATIN_WORD.test(word))
+    return { match: { query: word, max_gaps: 0, ordered: true } };
+  const base = word
+    .replace(POSSESSIVE_ENDING, '')
+    .replace(/[.,;:·]/g, '\\$&')
+    .replace(APOSTROPHE, `[${APOSTROPHES}]`);
+  return { regexp: { pattern: `${base}([${APOSTROPHES}]s)?` } };
+};
+
+/**
+ * The words together and in order, each with or without a possessive ending, for fields whose analyzer keeps it.
+ * One regexp per word: Elasticsearch expands an `any_of` per word into every combination and fails on long names.
+ */
+const phraseWithPossessives = (
+  words: string[],
+): QueryDslIntervalsContainer => ({
+  all_of: {
+    ordered: true,
+    max_gaps: 0,
+    intervals: words.map(wordWithPossessive),
+  },
+});
 
 export class SearchUtilsService {
   static readonly FIELDS_TO_QUERY: string[] = [
@@ -156,19 +196,22 @@ export class SearchUtilsService {
     name,
     lang,
   }: OrganizationNameFilter): QueryDslQueryContainer {
-    const words = name.trim().replace(/^the\s+/i, '');
+    const trimmed = name.trim().replace(/^the\s+/i, '');
+    const words = trimmed.match(INDEX_WORDS);
+    if (!words) return { match_none: {} };
+    const phrase = phraseWithPossessives(words);
+    const analyzer = alternateNameAnalyzer(lang);
     return {
       bool: {
         should: [
-          { match_phrase: { 'organization.name.clean': words } },
-          {
-            match_phrase: {
-              'organization.alternate_name': {
-                query: words,
-                analyzer: alternateNameAnalyzer(lang),
+          { intervals: { 'organization.name.clean': phrase } },
+          analyzer === 'default'
+            ? { intervals: { 'organization.alternate_name': phrase } }
+            : {
+                match_phrase: {
+                  'organization.alternate_name': { query: trimmed, analyzer },
+                },
               },
-            },
-          },
         ],
         minimum_should_match: 1,
       },
