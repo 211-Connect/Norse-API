@@ -8,7 +8,7 @@ import { toDebug } from './debug';
 import { PlaceRequest, toLocation } from './location';
 import { OldRequestName } from '../old-request-names';
 import { needNamesOf } from './need-names';
-import { noticesOf } from './notices';
+import { NoticeSource, noticesOf } from './notices';
 import { toAnswerQuestion } from './questions';
 import { toResult } from './results';
 
@@ -16,6 +16,7 @@ export type InternalAnswer = V2SearchResponseDto & {
   partial?: true;
   relevance_cutoff?: unknown;
   optional_questions_off?: true;
+  named_organization?: NoticeSource['named_organization'];
 };
 
 const totalOf = (answer: V2SearchResponseDto): number => {
@@ -49,6 +50,7 @@ export function toSwitchDayAnswer(
     nearby: _nearby,
     need_tabs_failed: _tabsFailed,
     location_used: _locationUsed,
+    named_organization: _namedOrganization,
     location_note: _locationNote,
     resolved_location: _resolved,
     ...rest
@@ -61,6 +63,7 @@ export function toSwitchDayAnswer(
     _nearby,
     _tabsFailed,
     _locationUsed,
+    _namedOrganization,
     _locationNote,
     _resolved,
   ];

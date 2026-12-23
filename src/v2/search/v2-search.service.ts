@@ -18,7 +18,10 @@ import {
 import { MAIN_PARTY, TabBatch } from 'src/search/tab-batch';
 import * as rules from '../rules';
 import { MATCH, Match, matchOf } from '../rules/match';
-import { nameWords } from 'src/search/internal/name-match/name-match';
+import {
+  namedOrganization,
+  nameWords,
+} from 'src/search/internal/name-match/name-match';
 import { hitText } from 'src/search/internal/text-matching/hit-text';
 import { needDescription } from '../rules/need-text';
 import { toContractClarification } from '../rules/contract';
@@ -1755,6 +1758,10 @@ export class V2SearchService {
       source: decision.urgency.source,
       state: decision.urgency.state,
     };
+    const namedOrg =
+      dto.organization_name || placeOnly
+        ? undefined
+        : namedOrganization(rankingText(searched, resolution, lang), nameClaim);
     const result: V2SearchResponseDto = {
       ...response,
       grouped_by: groupedBy ?? 'location',
@@ -1769,6 +1776,7 @@ export class V2SearchService {
         }),
       ...(tabRun?.failed && { need_tabs_failed: true as const }),
       weak_match: weak,
+      ...(namedOrg && { named_organization: namedOrg }),
       ...(partial && { partial: true as const }),
       ...(aiClassification === 'off' && {
         optional_questions_off: true as const,

@@ -1,3 +1,4 @@
+import type { NamedOrganization } from '../../../search/internal/name-match/name-match';
 import { oldNameNotices, OldRequestName } from '../old-request-names';
 import type { V2NoticeDto } from '../dto/v2-search-response.dto';
 import { V2AnswerNoticeDto } from './answer.dto';
@@ -16,6 +17,8 @@ export const NOTICE_TEXT = {
     'The typed place could not be looked up. The search ran without it.',
   group_size_unknown:
     'The other locations of some services could not be read. A missing `group_size` never means one location.',
+  organization_named:
+    'The text names an organization. Send `organization_name` to list only its services.',
 } as const;
 
 type Hit = { group_key?: unknown; group_size?: unknown } & {
@@ -29,6 +32,7 @@ export type NoticeSource = {
   nearby?: 'some' | 'none';
   need_tabs_failed?: true;
   corrected_query?: string;
+  named_organization?: NamedOrganization;
   grouped_by?: string;
   location_used?: { town_lookup_failed?: true };
   search?: { hits?: { hits?: unknown[] } };
@@ -85,6 +89,15 @@ export function noticesOf(
       .filter(([applies]) => applies)
       .map(([, code, text]) => ({ code, text })),
     ...(doubt ? [{ code: doubt.kind, text: doubt.text }] : []),
+    ...(answer.named_organization
+      ? [
+          {
+            code: 'organization_named',
+            text: NOTICE_TEXT.organization_named,
+            ...answer.named_organization,
+          },
+        ]
+      : []),
     ...oldNameNotices(oldNames),
   ];
 }
