@@ -19,7 +19,10 @@ import type { Request } from 'express';
 
 import { afterResponse } from '../../../common/http/after-response';
 import { NotTenantScoped } from '../../../auth/gateway/gateway-principal';
-import { AnalyticsIngestService } from './analytics-ingest.service';
+import {
+  AnalyticsIngestService,
+  type IngestResult,
+} from './analytics-ingest.service';
 import { IngestEventsDto } from './dto/ingest-events.dto';
 import { NorseWebGuard } from './norse-web.guard';
 
@@ -42,18 +45,23 @@ export class AnalyticsIngestController {
   @ApiOperation({ summary: 'Record a batch of analytics events from Norse' })
   @ApiHeader({ name: 'x-tenant-id', required: true })
   @ApiBody({ type: IngestEventsDto })
-  @ApiResponse({ status: 202, description: 'Every event was accepted.' })
+  @ApiResponse({
+    status: 202,
+    description:
+      'The events that keep their contract are recorded; `rejected` lists the problems of the ones left out (`events[i].field: message`).',
+  })
   @ApiResponse({
     status: 400,
-    description: 'An event breaks its contract; nothing was recorded.',
+    description:
+      'The batch is malformed, or no event keeps its contract; nothing was recorded.',
   })
   @ApiResponse({
     status: 403,
     description:
       'The caller is not norse-web, or an event is for another tenant.',
   })
-  ingest(@Req() req: Request, @Body() body: IngestEventsDto): void {
-    this.ingestService.ingest(
+  ingest(@Req() req: Request, @Body() body: IngestEventsDto): IngestResult {
+    return this.ingestService.ingest(
       req.tenantId,
       req.analyticsContext?.consumerId ?? null,
       body.events,
