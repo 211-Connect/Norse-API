@@ -436,7 +436,10 @@ describe('HybridSearchService - the lists Best and All', () => {
           closeness: i < 200 ? TOP : 0.85 * TOP,
           word: i < 200 ? 9 : undefined,
         })),
-        ...services('weak', 1, () => ({ closeness: 0.6 * TOP, word: 5 })),
+        ...services('weak', 1, () => ({
+          closeness: 0.6 * TOP,
+          needs: { [NEED]: 0.95 },
+        })),
         ...services('labelled', 1, () => ({
           closeness: 0.84 * TOP,
           needs: { [NEED]: 0.95 },
