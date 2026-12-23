@@ -42,22 +42,41 @@ export const withCloseness = (
       }
     : query;
 
-const closenessOf = (row: Row): number | undefined => {
-  const named = row.matched_queries;
-  if (!named || Array.isArray(named)) return undefined;
-  const score = named[CLOSENESS];
-  return score === undefined ? undefined : score / CLOSENESS_SCALE;
+const namedOf = (row: Row): Record<string, number> =>
+  !row.matched_queries || Array.isArray(row.matched_queries)
+    ? {}
+    : row.matched_queries;
+
+export const rowCloseness = (rows: readonly Row[]): Map<string, number> =>
+  new Map(
+    rows.flatMap((row) => {
+      const score = namedOf(row)[CLOSENESS];
+      return row._id && score !== undefined
+        ? [[row._id, score / CLOSENESS_SCALE] as const]
+        : [];
+    }),
+  );
+
+/** The score the row has without the closeness clause, so ties stay ties. */
+export const scoreWithoutCloseness = <T extends Row>(row: T): T => {
+  const named = namedOf(row);
+  if (!(CLOSENESS in named)) return row;
+  const rest = Object.entries(named).filter(([name]) => name !== CLOSENESS);
+  return {
+    ...row,
+    _score: Math.fround(rest.reduce((sum, [, score]) => sum + score, 0)),
+  };
 };
 
+/** A row the meaning judge does not hold counts with its own closeness. */
 export const withRowCloseness = (
   meaning: ListScores,
-  rows: readonly Row[],
+  judges: readonly (ReadonlyMap<string, number> | undefined)[],
 ): ListScores => {
   const scores = new Map(meaning.scores);
-  for (const row of rows) {
-    const closeness = closenessOf(row);
-    if (row._id && closeness !== undefined && !scores.has(row._id)) {
-      scores.set(row._id, closeness);
+  for (const judge of judges) {
+    for (const [id, closeness] of judge ?? []) {
+      if (!scores.has(id)) scores.set(id, closeness);
     }
   }
   return { ...meaning, scores };

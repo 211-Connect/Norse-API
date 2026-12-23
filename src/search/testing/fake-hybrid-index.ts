@@ -108,18 +108,26 @@ export class FakeHybridIndex {
           body._name,
         );
       }
+      case 'match_all':
+        return 0;
       case 'script_score': {
         const base = this.score(doc, body.query, names);
         if (base === undefined) return undefined;
+        if (body._name) {
+          return named(0.000001 * doc.closeness, body._name);
+        }
         return body.script.source.startsWith('_score')
           ? base + 0.001 * doc.closeness
           : doc.closeness;
       }
       case 'bool': {
-        const must = [...(body.filter ?? []), ...(body.must ?? [])];
-        if (must.some((c: any) => this.score(doc, c, {}) === undefined)) {
-          return undefined;
-        }
+        const filtered = [body.filter ?? []]
+          .flat()
+          .some((c: any) => this.score(doc, c, {}) === undefined);
+        const required = [body.must ?? []]
+          .flat()
+          .map((c: any) => this.score(doc, c, names));
+        if (filtered || required.includes(undefined)) return undefined;
         const mustNot = [body.must_not ?? []].flat();
         if (mustNot.some((c: any) => this.score(doc, c, {}) !== undefined)) {
           return undefined;
@@ -130,11 +138,14 @@ export class FakeHybridIndex {
           .filter((s: number | undefined) => s !== undefined);
         const least =
           body.minimum_should_match ??
-          (must.length === 0 && body.should?.length ? 1 : 0);
+          (!body.filter && !body.must && body.should?.length ? 1 : 0);
         return should.length < least
           ? undefined
           : named(
-              should.reduce((a: number, b: number) => a + b, 0),
+              [...(required as number[]), ...should].reduce(
+                (a: number, b: number) => a + b,
+                0,
+              ),
               body._name,
             );
       }

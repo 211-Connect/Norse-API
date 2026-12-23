@@ -1,9 +1,6 @@
 export const RESULT_LISTS = ['best', 'all'] as const;
 export type ResultList = (typeof RESULT_LISTS)[number];
 
-/** How many rows every judge of a list search returns. */
-export const JUDGE_ROWS = 1000;
-
 /**
  * The only place where the lists differ. `line` is the least score a service
  * needs, `stopsAt` the most services. `uncut` serves a search the scores must

@@ -3,7 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
 import { MAIN_PARTY } from './tab-batch';
-import { JUDGE_ROWS } from './internal/relevance-cutoff/fused-cut';
+import {
+  JUDGE_LIMIT,
+  MEANING_PAGE,
+} from './internal/relevance-cutoff/judge-depth';
 import { FakeDoc, FakeHybridIndex } from './testing/fake-hybrid-index';
 import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -53,16 +56,19 @@ const DOCS: FakeDoc[] = [
   ...services('noise', 60, () => ({ closeness: 0.3 * TOP, word: 0.1 })),
 ];
 
-const sizeOf = (request: any) => request.size;
-const listReads = (requests: any[]) =>
-  requests.filter((r) => sizeOf(r) === JUDGE_ROWS && r.stored_fields);
+const isJudgeRead = (r: any) =>
+  (r.size === JUDGE_LIMIT || r.size === MEANING_PAGE) && !!r.stored_fields;
+const listReads = (requests: any[]) => requests.filter(isJudgeRead);
+const queryOf = (r: any) => r.query?.bool?.must?.[0] ?? r.query;
 const JUDGES: Record<string, (request: any) => boolean> = {
-  word: (r) => r.query?.bool?.should?.some((c: any) => !c.rank_feature),
+  word: (r) =>
+    queryOf(r)?.bool?.should?.some((c: any) => !c.rank_feature) === true,
   meaning: (r) =>
-    r.query?.script_score?.script.source.startsWith('Math.max') === true,
+    queryOf(r)?.script_score?.script.source.startsWith('Math.max') === true,
   topic: (r) =>
-    r.query?.script_score?.script.source.startsWith('_score') === true,
-  need: (r) => r.query?.bool?.should?.some((c: any) => c.rank_feature),
+    queryOf(r)?.script_score?.script.source.startsWith('_score') === true,
+  need: (r) =>
+    queryOf(r)?.bool?.should?.some((c: any) => c.rank_feature) === true,
 };
 
 describe('HybridSearchService - the lists Best and All', () => {
@@ -392,7 +398,7 @@ describe('HybridSearchService - the lists Best and All', () => {
     it.each(Object.keys(JUDGES))(
       'failed (%s) gives 100 services, marked degraded and with no list name',
       async (judge) => {
-        index.fail = (r) => sizeOf(r) === JUDGE_ROWS && JUDGES[judge](r);
+        index.fail = (r) => isJudgeRead(r) && JUDGES[judge](r);
         const { result, degraded } = await answerWith();
         expect(degraded).toBe(true);
         expect(result.list).toBeUndefined();
@@ -401,7 +407,7 @@ describe('HybridSearchService - the lists Best and All', () => {
     );
 
     it('partial counts as failed', async () => {
-      index.partial = (r) => sizeOf(r) === JUDGE_ROWS && JUDGES.need(r);
+      index.partial = (r) => isJudgeRead(r) && JUDGES.need(r);
       const { result, degraded } = await answerWith();
       expect(degraded).toBe(true);
       expect(result.list).toBeUndefined();
@@ -424,15 +430,93 @@ describe('HybridSearchService - the lists Best and All', () => {
       expect(totalOf(result)).toBe(BEST + MORE);
     });
 
-    it('full counts a service it does not hold with its lowest closeness', async () => {
+    it('a row the meaning judge does not return counts with its own closeness', async () => {
+      await build([
+        ...services('s', MEANING_PAGE, (i) => ({
+          closeness: i < 200 ? TOP : 0.85 * TOP,
+          word: i < 200 ? 9 : undefined,
+        })),
+        ...services('weak', 1, () => ({ closeness: 0.6 * TOP, word: 5 })),
+        ...services('labelled', 1, () => ({
+          closeness: 0.84 * TOP,
+          needs: { [NEED]: 0.95 },
+        })),
+      ]);
+      const { seen } = await everyPage({ limit: 500 }, { list: 'best' });
+      expect(seen).toContain('labelled0');
+      expect(seen).not.toContain('weak0');
+    });
+  });
+
+  describe('each judge reads to the end of its matches', () => {
+    const froms = () =>
+      listReads(index.requests)
+        .filter(JUDGES.meaning)
+        .map((r) => r.from ?? 0);
+
+    it('the meaning judge reads on while the last row is at the All line', async () => {
       await build(
-        services('s', JUDGE_ROWS + 200, (i) => ({
-          closeness: i < JUDGE_ROWS ? TOP : 0.9 * TOP,
-          word: i < JUDGE_ROWS ? undefined : 5,
+        services('s', MEANING_PAGE + 200, () => ({ closeness: TOP })),
+      );
+      const answer = await service.searchHybrid(options({}, { list: 'all' }));
+      expect(froms()).toEqual([0, MEANING_PAGE]);
+      expect(totalOf(answer)).toBe(MEANING_PAGE + 200);
+    });
+
+    it('the meaning judge stops after a page that ends under the line', async () => {
+      await build(
+        services('s', MEANING_PAGE + 200, (i) => ({
+          closeness: i < 200 ? TOP : 0.5 * TOP,
         })),
       );
-      const { result } = await answerWith('all');
-      expect(totalOf(result)).toBe(JUDGE_ROWS + 200);
+      await service.searchHybrid(options({}, { list: 'all' }));
+      expect(froms()).toEqual([0]);
+    });
+
+    it('the need judge gives the mark past one page of rows', async () => {
+      await build(
+        services('s', MEANING_PAGE + 200, () => ({
+          closeness: TOP,
+          needs: { [NEED]: 0.95 },
+        })),
+      );
+      const answer = await service.searchHybrid(options({}, { list: 'all' }));
+      const [need] = listReads(index.requests).filter(JUDGES.need);
+      expect(need.size).toBe(JUDGE_LIMIT);
+      expect(totalOf(answer)).toBe(MEANING_PAGE + 200);
+    });
+
+    it('a judge at the limit is logged', async () => {
+      await build(
+        services('s', JUDGE_LIMIT + 1, (i) => ({
+          closeness: i < 100 ? TOP : 0.3 * TOP,
+          needs: { [NEED]: 0.95 },
+        })),
+      );
+      const answer = await service.searchHybrid(options({}, { list: 'best' }));
+      expect((service as any).logger.warn).toHaveBeenCalledWith(
+        `hybrid_rrf_need cut short at ${JUDGE_LIMIT} rows`,
+      );
+      expect(answer.search.hits.hits.length).toBeGreaterThan(0);
+    }, 30_000);
+
+    it('a second search with a stored need list keeps the need marks', async () => {
+      await build([
+        ...services('top', 30, () => ({ closeness: TOP })),
+        ...services('lifted', 50, () => ({
+          closeness: 0.85 * TOP,
+          needs: { [NEED]: 0.95 },
+        })),
+      ]);
+      const extra = {
+        list: 'best',
+        memberStrong: true,
+        memberNeeds: [[NEED]],
+      };
+      const first = totalOf(await service.searchHybrid(options({}, extra)));
+      const second = totalOf(await service.searchHybrid(options({}, extra)));
+      expect(first).toBe(50);
+      expect(second).toBe(first);
     });
   });
 
@@ -449,7 +533,7 @@ describe('HybridSearchService - the lists Best and All', () => {
     expect(after.filter((r) => !named(r))).toEqual([]);
   });
 
-  it('every judge reads the same number of rows and no stored document', async () => {
+  it('one read per judge for a small area, with and no stored document', async () => {
     await service.searchHybrid(options({}, { list: 'all' }));
     const judges = Object.values(JUDGES).map((is) =>
       listReads(index.requests).filter(is),
@@ -471,7 +555,7 @@ describe('HybridSearchService - the lists Best and All', () => {
   });
 
   it('a location that no judge returned is on the map and can be the nearest', async () => {
-    const far = services('far', JUDGE_ROWS, () => ({
+    const far = services('far', MEANING_PAGE, () => ({
       closeness: TOP,
       meters: 90_000,
     }));

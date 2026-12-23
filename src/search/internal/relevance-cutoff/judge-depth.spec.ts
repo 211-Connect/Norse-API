@@ -4,6 +4,8 @@ import {
   MEANING_PAGE,
   isCutShort,
   readMeaningRows,
+  rowCloseness,
+  scoreWithoutCloseness,
   withCloseness,
   withRowCloseness,
 } from './judge-depth';
@@ -113,6 +115,30 @@ describe('withCloseness', () => {
   });
 });
 
+describe('rowCloseness', () => {
+  it('reads the closeness of each row that carries the clause', () => {
+    const rows = rowCloseness([
+      { _id: 'c', matched_queries: { closeness: 0.41e-6 } },
+      { _id: 'd', matched_queries: ['closeness'] },
+      { _id: 'e' },
+    ]);
+    expect([...rows.keys()]).toEqual(['c']);
+    expect(rows.get('c')).toBeCloseTo(0.41, 6);
+  });
+});
+
+describe('scoreWithoutCloseness', () => {
+  it('gives two rows of one weight one score', () => {
+    const row = (closeness: number) =>
+      scoreWithoutCloseness({
+        _score: Math.fround(4.5 + closeness),
+        matched_queries: { 'w.N-1': 4.5, closeness },
+      })._score;
+    expect(row(0.9e-6)).toBe(4.5);
+    expect(row(0.1e-6)).toBe(4.5);
+  });
+});
+
 describe('withRowCloseness', () => {
   const meaning = scoredHits(
     [
@@ -122,28 +148,20 @@ describe('withRowCloseness', () => {
     2,
   );
 
-  it('gives a row the meaning judge does not hold its own closeness', () => {
+  it('adds rows the meaning judge does not hold and keeps its own', () => {
     const list = withRowCloseness(meaning, [
-      { _id: 'c', matched_queries: { closeness: 0.41e-6 } },
+      new Map([
+        ['a', 0.59],
+        ['c', 0.41],
+      ]),
+      undefined,
     ]);
-    expect(list.scores.get('c')).toBeCloseTo(0.41, 6);
-    expect(list.scores.get('a')).toBe(0.6);
+    expect([...list.scores]).toEqual([
+      ['a', 0.6],
+      ['b', 0.5],
+      ['c', 0.41],
+    ]);
     expect(list.floor).toBe(0.5);
     expect(list.complete).toBe(false);
-  });
-
-  it('keeps the meaning score of a row that both hold', () => {
-    const list = withRowCloseness(meaning, [
-      { _id: 'a', matched_queries: { closeness: 0.59999e-6 } },
-    ]);
-    expect(list.scores.get('a')).toBe(0.6);
-  });
-
-  it('adds nothing for a row without the clause', () => {
-    const list = withRowCloseness(meaning, [
-      { _id: 'c', matched_queries: ['closeness'] },
-      { _id: 'd' },
-    ]);
-    expect([...list.scores.keys()]).toEqual(['a', 'b']);
   });
 });
