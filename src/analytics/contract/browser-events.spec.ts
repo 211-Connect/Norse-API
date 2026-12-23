@@ -43,8 +43,20 @@ describe('browser events contract', () => {
 
     it('a malformed locale or clientTs', () => {
       const viewed = () => fixture('resource_viewed.search-card');
-      for (const locale of ['EN', 'es-MX', 'e', 'engl', 'e1']) {
+      for (const locale of [
+        'EN',
+        'es-MX',
+        'es-mx',
+        'zh-Hant',
+        'e',
+        'engl',
+        'e1',
+      ]) {
         expect(isValid({ ...viewed(), locale })).toBe(false);
+      }
+      // As Norse's analyticsLocale() gives it: a script is kept.
+      for (const locale of ['en', 'yue', 'zh-hant', 'zh-hans']) {
+        expect(isValid({ ...viewed(), locale })).toBe(true);
       }
       for (const clientTs of ['2027-01-07', '2027-02-30T10:00:00Z', 'now']) {
         expect(isValid({ ...viewed(), clientTs })).toBe(false);
@@ -135,6 +147,12 @@ describe('browser events contract', () => {
       expect(
         isValid({ ...fixture('language_switch'), destinationLanguage: 'ES' }),
       ).toBe(false);
+      expect(
+        isValid({
+          ...fixture('language_switch'),
+          destinationLanguage: 'zh-hant',
+        }),
+      ).toBe(true);
       const payload = fixture('language_switch');
       delete payload.destinationLanguage;
       expect(isValid(payload)).toBe(false);
