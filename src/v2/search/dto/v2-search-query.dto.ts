@@ -149,7 +149,20 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   'query',
   'coords',
   'relevance_cutoff',
+  'page',
 ] as const) {
+  @ApiPropertyOptional({
+    minimum: 1,
+    default: 1,
+    description:
+      'Page number. No upper limit: every result is reachable, past 10,000 rows too. A page past the end has no hits.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
   @ApiPropertyOptional({
     type: Number,
     minimum: -90,

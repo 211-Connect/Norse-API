@@ -6,6 +6,8 @@ import {
   toPinsRequest,
   toResponsePins,
 } from './internal/search-pins';
+import { noTextOrder } from './internal/list-order';
+import { searchPastWindow } from './internal/search-past-window';
 import { withSpan } from 'src/common/tracing/with-span';
 import { EmbeddingSide, raceEmbeddings } from './internal/embedding-race';
 import {
@@ -1162,10 +1164,14 @@ export class HybridSearchService {
       : Promise.resolve(undefined);
     const [data, facetData] = await Promise.all([
       this.metrics.observeDownstream('elasticsearch', 'hybrid_search', () =>
-        this.elasticsearchService.search<
-          SearchSource,
-          Record<string, AggregationsStringTermsAggregate>
-        >(request),
+        searchPastWindow(
+          (part) =>
+            this.elasticsearchService.search<
+              SearchSource,
+              Record<string, AggregationsStringTermsAggregate>
+            >(part),
+          request,
+        ),
       ),
       facetRequest
         ? this.metrics
@@ -1977,7 +1983,17 @@ export class HybridSearchService {
     const listFilters = fusedCut ? cutFilters : baseFilters;
     const preCutFilters = [...baseFilters];
     const { query: q } = options;
-    const { page, limit, coords, distance, sort } = q;
+    const { page, limit, coords, distance } = q;
+    const sort =
+      v2 && !queryStr.trim()
+        ? noTextOrder({
+            sort: q.sort,
+            picks: options.selectedNeeds,
+            taxonomy: q.taxonomy,
+            coords,
+            regionIds: options.area?.regionIds,
+          })
+        : q.sort;
 
     // Stage 2: everything below depends on needScores, the cutoff probe or the
     // selected needs.

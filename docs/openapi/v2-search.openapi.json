@@ -8,17 +8,6 @@
         "description": "Hybrid search plus classification and a rules engine. Behind the `V2_SEARCH_ENABLED` flag; the request and response shapes are a draft until the v2 ADR (ISS-2493).",
         "parameters": [
           {
-            "name": "page",
-            "required": false,
-            "in": "query",
-            "description": "Result offset must stay within Elasticsearch max_result_window: page * limit may not exceed 10000 (ES can only return the first 10000 hits), e.g. with the default limit of 25 the highest page is 400.",
-            "schema": {
-              "minimum": 1,
-              "default": 1,
-              "type": "integer"
-            }
-          },
-          {
             "name": "region",
             "required": false,
             "in": "query",
@@ -166,6 +155,17 @@
                 "organization"
               ],
               "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number. No upper limit: every result is reachable, past 10,000 rows too. A page past the end has no hits.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
             }
           },
           {
@@ -1825,17 +1825,6 @@
         "description": "Same as `GET`, with the v1 POST body (`geometry`). Behind the `V2_SEARCH_ENABLED` flag; the shapes are a draft until the v2 ADR (ISS-2493).",
         "parameters": [
           {
-            "name": "page",
-            "required": false,
-            "in": "query",
-            "description": "Result offset must stay within Elasticsearch max_result_window: page * limit may not exceed 10000 (ES can only return the first 10000 hits), e.g. with the default limit of 25 the highest page is 400.",
-            "schema": {
-              "minimum": 1,
-              "default": 1,
-              "type": "integer"
-            }
-          },
-          {
             "name": "region",
             "required": false,
             "in": "query",
@@ -1983,6 +1972,17 @@
                 "organization"
               ],
               "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number. No upper limit: every result is reachable, past 10,000 rows too. A page past the end has no hits.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
             }
           },
           {
@@ -3635,17 +3635,6 @@
         "description": "The locations of a v2 search independent of list pagination, up to 10,000. Same membership as `GET /v2/search` (child taxonomy codes, `region`); urgency and clarify are ignored. The query text is classified, as in the list, so need boosts apply to the pins. `needs` rank and cut the pins as they do the list, and `need_tab` keeps only the members of that need tab. Matches without coordinates are left out. Behind the `V2_SEARCH_ENABLED` flag.",
         "parameters": [
           {
-            "name": "page",
-            "required": false,
-            "in": "query",
-            "description": "Result offset must stay within Elasticsearch max_result_window: page * limit may not exceed 10000 (ES can only return the first 10000 hits), e.g. with the default limit of 25 the highest page is 400.",
-            "schema": {
-              "minimum": 1,
-              "default": 1,
-              "type": "integer"
-            }
-          },
-          {
             "name": "region",
             "required": false,
             "in": "query",
@@ -3793,6 +3782,17 @@
                 "organization"
               ],
               "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number. No upper limit: every result is reachable, past 10,000 rows too. A page past the end has no hits.",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "integer"
             }
           },
           {
