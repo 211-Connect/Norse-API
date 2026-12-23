@@ -114,10 +114,11 @@ const wordWithPossessive = (word: string): QueryDslIntervalsContainer => {
  */
 const phraseWithPossessives = (
   words: string[],
+  maxGaps = 0,
 ): QueryDslIntervalsContainer => ({
   all_of: {
     ordered: true,
-    max_gaps: 0,
+    max_gaps: maxGaps,
     intervals: words.map(wordWithPossessive),
   },
 });
@@ -236,13 +237,22 @@ export class SearchUtilsService {
         ],
       },
     });
+    const alternateIntervals = (words: string[]): QueryDslQueryContainer[] => {
+      const held =
+        analyzer === 'english_text'
+          ? words.filter((word) => !SMALL_WORDS.has(word.toLowerCase()))
+          : words;
+      if (!held.length) return [];
+      const phrase = phraseWithPossessives(held, words.length - held.length);
+      return [{ intervals: { 'organization.alternate_name': phrase } }];
+    };
     const clauses = (spelling: string): QueryDslQueryContainer[] => {
       const words = spelling.match(INDEX_WORDS);
       if (!words) return [];
       const phrase = phraseWithPossessives(words);
       return [
         { intervals: { 'organization.name.clean': phrase } },
-        { intervals: { 'organization.alternate_name': phrase } },
+        ...alternateIntervals(words),
         ...(analyzer === 'english_text'
           ? [
               {

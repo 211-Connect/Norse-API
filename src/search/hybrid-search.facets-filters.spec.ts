@@ -322,6 +322,36 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     },
   );
 
+  it('organization_name: initials in an alternate name leave room for the small words the analyzer drops', () => {
+    expect(
+      SearchUtilsService.buildOrganizationNameFilter({
+        name: 'Y.W.C.A. of Lake',
+        lang: 'en',
+      }).bool?.should,
+    ).toContainEqual({
+      intervals: {
+        'organization.alternate_name': {
+          all_of: {
+            ordered: true,
+            max_gaps: 1,
+            intervals: [
+              {
+                regexp: {
+                  pattern: "Y\\.?W\\.?C\\.?A(['\u2019\u2018\uff07]s)?",
+                },
+              },
+              {
+                regexp: {
+                  pattern: "L\\.?a\\.?k\\.?e(['\u2019\u2018\uff07]s)?",
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+  });
+
   it.each([
     ['Plan A', ['a']],
     ['In Home Care', ['in']],
