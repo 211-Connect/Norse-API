@@ -7,7 +7,7 @@
 --   client_ts is the browser's clock, only to order browser events within a session (one ingest
 --   batch shares one ts), never to compare with a server event's ts; ts, set by Norse-API, is
 --   what partitions and reports use.
---   locale is the page language (primary subtag).
+--   locale is the page language (lower case, a script kept: es, zh-hant).
 -- No daily aggregates yet: they come with the Analytics API in M3.
 
 CREATE TABLE analytics.resource_interaction_events (

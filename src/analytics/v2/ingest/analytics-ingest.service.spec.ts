@@ -54,10 +54,11 @@ describe('AnalyticsIngestService', () => {
     consumerId: string | null,
     events: Record<string, unknown>[],
   ) => {
-    service.ingest(tenantId, consumerId, events, (task) => {
+    const result = service.ingest(tenantId, consumerId, events, (task) => {
       deferred.push(task());
     });
     await Promise.all(deferred);
+    return result;
   };
 
   beforeEach(async () => {
@@ -332,9 +333,9 @@ describe('AnalyticsIngestService', () => {
     queue.enqueue.mockImplementation(() => {
       throw new Error('queue down');
     });
-    await expect(
-      ingest(TENANT, 'norse-web', [cacheHit()]),
-    ).resolves.toBeUndefined();
+    await expect(ingest(TENANT, 'norse-web', [cacheHit()])).resolves.toEqual({
+      rejected: [],
+    });
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('cache-hit search event failed'),
     );
@@ -401,22 +402,38 @@ describe('AnalyticsIngestService', () => {
     ]);
   });
 
-  it('rejects the whole batch with 400 when one event breaks its contract, naming the field', () => {
-    const messages = messagesOf(() =>
-      service.ingest(TENANT, 'norse-web', [
-        cacheHit(),
-        cacheHit({ requestId: '01a2ee42-cddc-7dde-a1dd-0ba00ab4946b' }),
-        cacheHit({ page: '1' }),
-      ]),
-    );
-    expect(messages).toEqual(
+  it('leaves out only the events that break their contract, naming the field, and queues the rest', async () => {
+    const result = await ingest(TENANT, 'norse-web', [
+      cacheHit(),
+      cacheHit({ requestId: '01a2ee42-cddc-7dde-a1dd-0ba00ab4946b' }),
+      cacheHit({ page: '1' }),
+    ]);
+    expect(result.rejected).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/^events\[1\]\.requestId: /),
         expect.stringMatching(/^events\[2\]\.page: /),
       ]),
     );
-    expect(messages.some((m) => m.startsWith('events[0]'))).toBe(false);
-    expect(loggedEvents(debug)).toHaveLength(0);
+    expect(result.rejected.some((m) => m.startsWith('events[0]'))).toBe(false);
+    expect(queued(queue)).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Analytics events left out: 2 of 3'),
+    );
+  });
+
+  it('rejects the batch with 400 when no event keeps its contract', () => {
+    const messages = messagesOf(() =>
+      service.ingest(TENANT, 'norse-web', [
+        cacheHit({ page: '1' }),
+        cacheHit({ limit: 'x' }),
+      ]),
+    );
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^events\[0\]\.page: /),
+        expect.stringMatching(/^events\[1\]\.limit: /),
+      ]),
+    );
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
