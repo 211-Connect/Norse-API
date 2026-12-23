@@ -141,6 +141,8 @@ const ASSERTED: Record<string, (value: unknown, out: Out) => void> = {
   need_tabs_failed: (v, out) => noticed('need_tabs_failed', v, out),
   'location_used.town_lookup_failed': (v, out) =>
     noticed('town_lookup_failed', v, out),
+  list: (v, out) =>
+    at(out, 'relevance_cutoff') === (v === 'all' ? 'loose' : 'on'),
   'location_used.source': (v, out) => {
     const { typed, selected } = out.location;
     const used = v === 'query' ? typed : selected;

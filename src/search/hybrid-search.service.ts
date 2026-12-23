@@ -136,6 +136,7 @@ import {
   type EvidenceCut,
   evidenceQuery,
   keptByEvidence,
+  leadingFirst,
   type ResultList,
   toEvidenceRows,
 } from './internal/relevance-cutoff/evidence';
@@ -2081,7 +2082,6 @@ export class HybridSearchService {
     const { facetFilters } = stage1;
     const scopeFilters = [...cutFilters];
     const listFilters = fusedCut ? cutFilters : baseFilters;
-    const preCutFilters = [...baseFilters];
     const { query: q } = options;
     const { page, limit, coords, distance, sort } = q;
 
@@ -4220,6 +4220,7 @@ export class HybridSearchService {
       coords: number[] | undefined;
       nearYou: boolean;
       strictDistance: boolean;
+      sort?: SearchResourcesQueryDto['sort'];
       sortByOutline?: boolean;
       wantsMeters: boolean;
       batch?: BatchSeat;
@@ -4482,6 +4483,10 @@ export class HybridSearchService {
             });
     }
 
+    if (evidence?.leadKeys && ordersByFusion(args.sort, coords)) {
+      orderedKeys = leadingFirst(orderedKeys, evidence.leadKeys);
+    }
+
     const alsoAtByKey = new Map<string, number>();
     const keyOfDoc = new Map<string, string>();
     const copiesByKey = new Map<string, string[]>();
@@ -4645,16 +4650,19 @@ export class HybridSearchService {
       const rows = toEvidenceRows(response.hits.hits, (source) =>
         hasLabelWeight(source as NeedTagSource, needTerms),
       );
+      const keptOf = (of: ResultList) =>
+        keptByEvidence({
+          order,
+          rows,
+          line: EVIDENCE_LINES[of],
+          limit: EVIDENCE_LIMITS[of],
+        });
       return {
         list,
         line,
         rows,
-        keys: keptByEvidence({
-          order,
-          rows,
-          line,
-          limit: EVIDENCE_LIMITS[list],
-        }),
+        keys: keptOf(list),
+        ...(list === 'all' && { leadKeys: new Set(keptOf('best')) }),
         examined: new Set([...order, ...rows.map((row) => row.key)]).size,
       };
     } catch (error) {

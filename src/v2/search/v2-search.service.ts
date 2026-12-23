@@ -1,3 +1,4 @@
+import type { ResultList } from '../../search/internal/relevance-cutoff/evidence';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { ParameterBadRequestException } from '../../common/errors/api-error';
@@ -401,6 +402,13 @@ export function tenantCutsByEvidence(
 ): boolean {
   return config?.cutoff_window === 'evidence';
 }
+
+const resultListOf = (query: V2SearchQueryDto): ResultList =>
+  query.relevance_cutoff === 'loose' ? 'all' : 'best';
+
+/** The search itself knows `on` and `off`; `loose` is `on` with the list All. */
+const oneCutoffOf = (query: V2SearchQueryDto) =>
+  query.relevance_cutoff === 'loose' ? { relevance_cutoff: 'on' as const } : {};
 
 const MAX_HOTLINES = 4;
 
@@ -1028,7 +1036,6 @@ export class V2SearchService {
       include_pins,
       tabs,
       need_tab,
-      list,
       ...v1Fields
     } = placed;
     /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -1040,6 +1047,7 @@ export class V2SearchService {
           // The same text form as the list, so the pins keep the same set.
           ...(text.trim().length > 0 && { query: modelText(ranked) }),
           query_type: 'hybrid',
+          ...oneCutoffOf(placed),
           ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2',
@@ -1049,7 +1057,7 @@ export class V2SearchService {
         ...needFilter,
         ...(urgencyBoost && { urgencyBoost }),
         ...(orgWords.length > 0 && { nameWords: orgWords }),
-        ...(byEvidence && { list: list ?? 'best' }),
+        ...(byEvidence && { list: resultListOf(placed) }),
         ...listRanking,
       })
       .then((pins) =>
@@ -1357,7 +1365,6 @@ export class V2SearchService {
         include_pins,
         tabs,
         need_tab,
-        list,
         ...v1Fields
       } = query;
       /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -1370,12 +1377,13 @@ export class V2SearchService {
           // 40 queries even after the models were normalized (ISS-2797, 2026-11-18).
           ...(hasText && { query: modelText(ranked) }),
           query_type: 'hybrid',
+          ...oneCutoffOf(query),
           // A browse has nothing to trim, so it stays off.
           ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2' as const,
         fusedCutoff: cutoffWindow,
-        ...(byEvidence && { list: list ?? ('best' as const) }),
+        ...(byEvidence && { list: resultListOf(query) }),
         groupBy: group_by,
         ...(followers_per_service !== undefined && {
           followersPerService: followers_per_service,

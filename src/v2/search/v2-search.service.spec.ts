@@ -2349,22 +2349,29 @@ describe('V2SearchService.pins', () => {
 
     it.each([
       [undefined, 'best'],
-      ['best', 'best'],
-      ['all', 'all'],
-    ])('list=%s asks the page and the pins for %s', async (list, wanted) => {
-      const { page, pins } = await calls('evidence', { list });
-      expect([page.list, pins.list]).toEqual([wanted, wanted]);
-      expect(page.query).not.toHaveProperty('list');
-      expect(pins.query).not.toHaveProperty('list');
-    });
+      ['on', 'best'],
+      ['loose', 'all'],
+    ])(
+      'relevance_cutoff=%s asks the page and the pins for %s',
+      async (relevance_cutoff, wanted) => {
+        const { page, pins } = await calls('evidence', { relevance_cutoff });
+        expect([page.list, pins.list]).toEqual([wanted, wanted]);
+        expect(page.query.relevance_cutoff).toBe('on');
+        expect(pins.query.relevance_cutoff).toBe('on');
+      },
+    );
 
     it.each([undefined, 'on', 'off'])(
-      'cutoff_window=%s keeps the one list of today',
+      'cutoff_window=%s: loose keeps the one list of today and acts as on',
       async (cutoffWindow) => {
-        const { page, pins } = await calls(cutoffWindow, { list: 'all' });
+        const { page, pins } = await calls(cutoffWindow, {
+          relevance_cutoff: 'loose',
+        });
         expect(page).not.toHaveProperty('list');
         expect(pins).not.toHaveProperty('list');
         expect(pins).not.toHaveProperty('showsNothing');
+        expect(page.query.relevance_cutoff).toBe('on');
+        expect(pins.query.relevance_cutoff).toBe('on');
       },
     );
 

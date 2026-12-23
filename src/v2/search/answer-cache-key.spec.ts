@@ -75,7 +75,7 @@ describe('answerCacheKey', () => {
     ['filters', { filters: { county: ['King'] } }],
     ['region', { region: 'king' }],
     ['relevance_cutoff', { relevance_cutoff: 'on' }],
-    ['list', { list: 'all' }],
+    ['relevance_cutoff loose', { relevance_cutoff: 'loose' }],
     ['a field added later', { brand_new_param: 'x' }],
   ])('changes with %s', (_name, over) => {
     expect(answerCacheKey(withQuery(over))).not.toBe(answerCacheKey(base()));

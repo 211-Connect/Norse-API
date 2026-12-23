@@ -41,6 +41,8 @@ export type EvidenceCut = {
   list: ResultList;
   line: number;
   keys: string[];
+  /** All only: the services of Best, which open All. */
+  leadKeys?: ReadonlySet<string>;
   rows: EvidenceRow[];
   examined: number;
 };
@@ -160,4 +162,15 @@ export function keptByEvidence(args: {
   return [...new Set([...args.order, ...byEvidence.map(([key]) => key)])]
     .filter((key) => (best.get(key) ?? 0) >= args.line)
     .slice(0, args.limit);
+}
+
+/** A stable split: the leading services first, each part in the order it had. */
+export function leadingFirst(
+  order: readonly string[],
+  lead: ReadonlySet<string>,
+): string[] {
+  return [
+    ...order.filter((key) => lead.has(key)),
+    ...order.filter((key) => !lead.has(key)),
+  ];
 }

@@ -314,13 +314,15 @@ the probe. With the switch off, the probe runs as before.
 
 ## The lists Best and All (`cutoff_window: "evidence"`, v2)
 
-With this tenant value a text search with the cut has two lists. The request
-field `list` picks one; without it the answer is `best`.
+With this tenant value a text search with the cut has two lists.
+`relevance_cutoff` picks one. `on`, or no value, is Best. `loose` (v2 only) is
+All. `off` has no lists. On a tenant without this value, `loose` acts as `on`.
+The answer names the list in `relevance_cutoff`.
 
-| `list` | Holds | Stops at |
+| List | Holds | Stops at |
 |---|---|---|
-| `best` | evidence of 0.96 or more | 500 services |
-| `all` | evidence of 0.88 or more, so all of `best` too | the 10,000 locations one read returns |
+| Best (`on`) | evidence of 0.96 or more | 500 services |
+| All (`loose`) | evidence of 0.88 or more, so all of Best too | the 10,000 locations one read returns |
 
 - **Evidence** = closeness in meaning as a share of the closest location, plus
   0.15 for a tag of a clear need, 0.10 for a predicted topic and 0.03 for a word
@@ -330,11 +332,14 @@ field `list` picks one; without it the answer is `best`.
 - **One read.** After the ranked lists (300 rows each), one Elasticsearch request
   returns the locations down to 0.08 under the line. The margin brings the other
   locations of a kept service. If the read fails, the fused cut above runs, the
-  answer is marked degraded and holds no `list`.
+  answer is marked degraded and holds no `relevance_cutoff`.
 - **One set.** Total, pages, pins, filter counts, need tabs and every sort read
   the same services. They count services. `limit` counts services, and follower
   hits come on top. Need tabs read the cut of the whole list, not one of their own.
 - **Nearest first** has no stricter line here.
+- **Order of All** (relevance sort): the whole Best list in the same order,
+  then the extra services in their own rank order. Name and distance sorts sort
+  the whole list.
 - **Page order is set in code**, because `pinned` takes 100 ids at most.
 - **Undo:** remove the tenant value.
 

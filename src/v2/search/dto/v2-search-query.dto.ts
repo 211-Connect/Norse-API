@@ -3,7 +3,6 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsDefined,
-  IsEnum,
   IsInt,
   IsIn,
   Max,
@@ -23,11 +22,7 @@ import {
   SearchResourcesQueryDto,
 } from '../../../search/dto/search-query.dto';
 import { ValidatedByRoutePipe } from '../../../common/pipes/global-validation.pipe';
-import {
-  RELEVANCE_CUTOFF_VALUES,
-  RelevanceCutoffValue,
-} from '../../../search/internal/relevance-cutoff/types';
-import { RESULT_LISTS } from '../../../search/internal/relevance-cutoff/evidence';
+import { RELEVANCE_CUTOFF_VALUES } from '../../../search/internal/relevance-cutoff/types';
 import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { NX, isKnownCode, isTier1, isTier2 } from '../../rules/sune';
 
@@ -136,6 +131,13 @@ export function toCodeList(value: unknown): unknown {
   return Array.from(new Set(codes));
 }
 
+export const V2_RELEVANCE_CUTOFF_VALUES = [
+  ...RELEVANCE_CUTOFF_VALUES,
+  'loose',
+] as const;
+export type V2RelevanceCutoffValue =
+  (typeof V2_RELEVANCE_CUTOFF_VALUES)[number];
+
 /**
  * Query of `GET /v2/search`: the v1 search parameters (location, paging, sort,
  * cutoff, filters) minus `query_type` (v2 always runs hybrid), plus the v2-only
@@ -203,23 +205,13 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   limit: number = 25;
 
   @ApiPropertyOptional({
-    enum: RELEVANCE_CUTOFF_VALUES,
+    enum: V2_RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. See v1 for the rule. Where `cutoff_window` is `evidence`, `on` is the list Best (the services that match well, up to 500) and `loose` is the list All (every relevant service: Best first, in the same order, then the rest). The answer names the list in `relevance_cutoff`. Elsewhere `loose` acts as `on`.',
   })
   @IsOptional()
-  @IsEnum(RELEVANCE_CUTOFF_VALUES)
-  relevance_cutoff?: RelevanceCutoffValue;
-
-  @ApiPropertyOptional({
-    enum: RESULT_LISTS,
-    default: 'best',
-    description:
-      'Which list a text search returns. `best`: the services that match well, up to 500. `all`: every relevant service, the ones of `best` included. Total, pages, pins, filters, need tabs and sorts follow the list. For the size of the other list, send the same request with that `list` and `limit=1`. It has an effect only when the answer holds `list`: a tenant with the setting `cutoff_window` on `evidence`, and a query text that is cut by relevance.',
-  })
-  @IsOptional()
-  @IsIn(RESULT_LISTS)
-  list?: (typeof RESULT_LISTS)[number];
+  @IsIn(V2_RELEVANCE_CUTOFF_VALUES)
+  relevance_cutoff?: V2RelevanceCutoffValue;
 
   // v1 also takes a string array or an AND/OR object. v2 has no use for them:
   // they reached the search as "food,rent" or "[object Object]" (break run

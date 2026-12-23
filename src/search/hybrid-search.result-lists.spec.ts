@@ -47,6 +47,7 @@ const DOCS: FakeDoc[] = [
   ...services('more', MORE, (i) => ({
     closeness: 0.91 * TOP - 0.0001 * i,
     facets: { languages: ['Spanish'] },
+    word: i < 5 ? 9 : undefined,
   })),
   ...services('noise', 60, () => ({ closeness: 0.3 * TOP, word: 0.1 })),
 ];
@@ -237,13 +238,18 @@ describe('HybridSearchService - the lists Best and All', () => {
     });
   });
 
-  it('All opens with the order of Best', async () => {
-    const query = { coords: [-122, 47] };
-    const best = (await everyPage(query, { list: 'best' })).seen;
-    const all = (await everyPage(query, { list: 'all' })).seen;
-    const inBest = new Set(best);
-    expect(all.filter((key) => inBest.has(key))).toEqual(best);
-  });
+  it.each([
+    ['with a place', { coords: [-122, 47] }],
+    ['with no place', {}],
+  ])(
+    'All starts with the whole Best list in the same order, %s',
+    async (_, query) => {
+      const best = (await everyPage(query, { list: 'best' })).seen;
+      const all = (await everyPage(query, { list: 'all' })).seen;
+      expect(all.length).toBeGreaterThan(best.length);
+      expect(all.slice(0, best.length)).toEqual(best);
+    },
+  );
 
   it('group_by=location lists every location, and the total counts them', async () => {
     const answer = await service.searchHybrid(
