@@ -31,9 +31,9 @@ export function withIds<T extends Hit>(hits: T[]): (T & { _id: string })[] {
   });
 }
 
-/** `_seq_no` changes with every write, so a stored key never outlives its text. */
-export const serviceKeyCacheKey = (hit: Hit & { _id: string }): string =>
-  `svckey:v1:${hit._index}:${hit._id}:${hit._seq_no}`;
+/** `_seq_no` changes with every write, so stored facts never outlive the document. */
+export const documentFactsCacheKey = (hit: Hit & { _id: string }): string =>
+  `docfacts:v1:${hit._index}:${hit._id}:${hit._seq_no}`;
 
 /**
  * A rank_features weight keeps 8 bits after the first, rounded down. This is

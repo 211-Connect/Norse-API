@@ -2,9 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   Equals,
-  IsAlpha,
   IsISO8601,
-  IsLowercase,
   IsOptional,
   IsRFC3339,
   IsString,
@@ -13,7 +11,11 @@ import {
   Matches,
   ValidateNested,
 } from 'class-validator';
-import { BrowserEventName, ID_MAX_LENGTH } from '../analytics-event.constants';
+import {
+  BROWSER_LOCALE_PATTERN,
+  BrowserEventName,
+  ID_MAX_LENGTH,
+} from '../analytics-event.constants';
 import { AnalyticsEventHeaderDto } from './analytics-event-payload.dto';
 import { UserPlaceDto } from './search-parts.dto';
 
@@ -57,12 +59,10 @@ export abstract class BrowserEventDto extends AnalyticsEventHeaderDto {
     maxLength: 3,
     example: 'es',
     description:
-      'Language of the page: the primary subtag of the locale the visitor chose (es-MX -> es).',
+      'Language of the page, as Norse analyticsLocale() gives it: lower case, the region dropped, a script kept (es-MX -> es, zh-Hant -> zh-hant).',
   })
   @IsString()
-  @IsAlpha()
-  @IsLowercase()
-  @Length(2, 3)
+  @Matches(BROWSER_LOCALE_PATTERN)
   locale: string;
 
   @ApiProperty({

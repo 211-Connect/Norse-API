@@ -495,6 +495,60 @@ describe('HybridSearchService - the lists Best and All', () => {
     expect(opened()).toBe(first);
   });
 
+  it('a service that is not open to the person moves down, with no read of its own', async () => {
+    const card = ['E-VET'];
+    await build(
+      DOCS.map((doc) => (doc.service === 'best1' ? { ...doc, card } : doc)),
+    );
+    const placeFor = async (values: string[]) => {
+      const { result, degraded } = await runTrackingDegraded(() =>
+        service.searchHybrid(
+          options({}, { list: 'best', eligibility: { values } }),
+        ),
+      );
+      expect(degraded).toBe(false);
+      return leadersOf(result).indexOf('best1');
+    };
+    expect(await placeFor([])).toBeGreaterThan(await placeFor(['E-VET']));
+    const cardReads = index.requests.filter(
+      (r) =>
+        JSON.stringify(r._source ?? '').includes('elig_restrictions') &&
+        !JSON.stringify(r._source).includes('service_id'),
+    );
+    expect(cardReads).toEqual([]);
+  });
+
+  it.each(['best', 'all'])(
+    'a second search reads the same list %s from the stored need list',
+    async (list) => {
+      await build([
+        ...services('top', 30, () => ({ closeness: TOP })),
+        ...services('tagged', 60, (i) => ({
+          closeness: 0.85 * TOP,
+          needs: { [NEED]: 0.95 },
+          card: i % 2 ? ['E-VET'] : undefined,
+        })),
+      ]);
+      const search = async () =>
+        leadersOf(
+          await service.searchHybrid(
+            options(
+              { limit: 300 },
+              {
+                list,
+                memberNeeds: [[NEED]],
+                memberStrong: true,
+                eligibility: { values: [] },
+              },
+            ),
+          ),
+        );
+      const first = await search();
+      expect(first).toHaveLength(60);
+      expect(await search()).toEqual(first);
+    },
+  );
+
   it('a location that no judge returned is on the map and can be the nearest', async () => {
     const far = services('far', JUDGE_ROWS, () => ({
       closeness: TOP,

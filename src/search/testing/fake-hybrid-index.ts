@@ -8,6 +8,8 @@ export type FakeDoc = {
   needs?: Record<string, number>;
   facets?: Record<string, string[]>;
   meters?: number;
+  /** The eligibility items of a labelled service. */
+  card?: string[];
 };
 
 const TEXT_CLAUSES = [
@@ -31,6 +33,8 @@ const sourceOf = (doc: FakeDoc) => ({
   sune_needs: Object.keys(doc.needs ?? {}),
   sune_need_weights: doc.needs ?? {},
   facets: doc.facets ?? {},
+  elig_status: doc.card ? 'labelled' : 'open',
+  elig_restrictions: doc.card ?? [],
   ...(doc.meters !== undefined && {
     location: { point: { lat: 47, lon: -122 } },
   }),
@@ -54,6 +58,7 @@ export class FakeHybridIndex {
     if (field === 'organization.id') return [`org-${doc.org ?? 'none'}`];
     if (field === 'organization.name.raw') return [doc.org ?? 'none'];
     if (field === 'service.name.raw') return [doc.service];
+    if (field === 'elig_status') return [doc.card ? 'labelled' : 'open'];
     if (field === 'id') return [doc.id];
     if (field === 'tenant_id') return ['tenant-a'];
     const facet = /^facets\.(.+)\.keyword$/.exec(field)?.[1];
@@ -165,6 +170,9 @@ export class FakeHybridIndex {
       });
     }
     this.requests.push(request);
+    if (request.docvalue_fields?.includes('elig_restrictions')) {
+      return Promise.reject(new Error('elig_restrictions has no doc values'));
+    }
     if (this.fail(request)) return Promise.reject(new Error('read failed'));
     const matches = this.docs.flatMap((doc, position) => {
       const names: Record<string, number> = {};
