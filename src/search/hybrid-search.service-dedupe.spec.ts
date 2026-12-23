@@ -603,7 +603,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
     it('a far service keeps its place where the kind is rare, and loses it where the kind is near', async () => {
       setup();
-      const between = ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'];
+      const between = Array.from({ length: 16 }, (_, i) => `x${i}`);
       universe = ['far', ...between, 'in'];
       keyword = universe;
       vector = universe;

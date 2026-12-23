@@ -25,21 +25,28 @@ const rank = (
 const kindAt = (miles: number) => Array<number>(20).fill(miles);
 
 describe('distanceLoss', () => {
-  const at = Array.from({ length: 4001 }, (_, i) => distanceLoss(i / 20));
-
-  it('is 0 at the place and grows with every step, at any distance', () => {
-    expect(at[0]).toBe(0);
-    at.slice(1).forEach((loss, i) => expect(loss).toBeGreaterThan(at[i]));
+  it.each([2, 12, 50])(
+    'is 0 at the place and grows with every mile (turning point %d miles)',
+    (turn) => {
+      const at = Array.from({ length: 3001 }, (_, i) =>
+        distanceLoss(i / 5, turn),
+      );
+      expect(at[0]).toBe(0);
+      at.slice(1).forEach((loss, i) => expect(loss).toBeGreaterThan(at[i]));
+    },
+  );
+  it('is never flat: far away every turn costs the same amount', () => {
+    const perTurn = (x: number) =>
+      distanceLoss((x + 1) * 10, 10) - distanceLoss(x * 10, 10);
+    expect(perTurn(8)).toBeGreaterThanOrEqual(0.1);
+    expect(perTurn(60)).toBeCloseTo(0.1, 3);
   });
-  it('is never flat: far away every turn still costs the same amount', () => {
-    const perTurn = (x: number) => distanceLoss(x + 1) - distanceLoss(x);
-    expect(perTurn(20)).toBeCloseTo(0.075, 3);
-    expect(perTurn(150)).toBeCloseTo(0.075, 3);
-  });
-  it('drops most around the turning point, not next to the place', () => {
-    const step = (x: number) => distanceLoss(x + 0.1) - distanceLoss(x);
-    expect(step(0.8)).toBeGreaterThan(4 * step(0));
-    expect(step(0.8)).toBeGreaterThan(3 * step(3));
+  it('costs little just outside and drops most around the turning point', () => {
+    const perMile = (x: number) =>
+      distanceLoss(x + 1, 20) - distanceLoss(x, 20);
+    expect(distanceLoss(1, 20)).toBeLessThan(0.06);
+    expect(perMile(15)).toBeGreaterThan(1.5 * perMile(5));
+    expect(perMile(15)).toBeGreaterThan(2 * perMile(60));
   });
 });
 
@@ -84,17 +91,27 @@ describe('orderByDistanceScore', () => {
     ];
     expect(rank(rows, { kindMiles: kindAt(0) })).toEqual(['in', 'out']);
   });
-  it('thin place: the same 6 miles cost almost nothing', () => {
+  it('thin place: the same 6 miles cost little', () => {
     const rows = [
-      { key: 'out', share: 1, miles: 6 },
-      { key: 'in', share: 0.9, miles: 0 },
+      { key: 'out', share: 0.96, miles: 5.6 },
+      { key: 'in', share: 0.74, miles: 0 },
     ];
     expect(rank(rows, { kindMiles: kindAt(60) })).toEqual(['out', 'in']);
   });
+  it.each([0, 60])(
+    'a service in the place stays above an about equal one outside (kind at %d miles)',
+    (kind) => {
+      const rows = [
+        { key: 'out', share: 1, miles: 5 },
+        { key: 'in', share: 0.92, miles: 0 },
+      ];
+      expect(rank(rows, { kindMiles: kindAt(kind) })).toEqual(['in', 'out']);
+    },
+  );
   it('a near service never passes one that is much more relevant, however far', () => {
     const rows = [
       { key: 'strongFar', share: 1, miles: 300 },
-      { key: 'weakNear', share: 0.5, miles: 0 },
+      { key: 'weakNear', share: 0.45, miles: 0 },
       { key: 'weakerNear', share: 0.3, miles: 0 },
     ];
     expect(rank(rows, { kindMiles: kindAt(0) })).toEqual([
@@ -106,8 +123,8 @@ describe('orderByDistanceScore', () => {
   it('one far, strong service does not disturb the distance order of the weaker ones after it', () => {
     const rows = [
       { key: 'strongFar', share: 1, miles: 300 },
-      { key: 'weakMid', share: 0.55, miles: 40 },
-      { key: 'weakNear', share: 0.5, miles: 0 },
+      { key: 'weakMid', share: 0.45, miles: 40 },
+      { key: 'weakNear', share: 0.4, miles: 0 },
     ];
     expect(rank(rows, { kindMiles: kindAt(0) })).toEqual([
       'strongFar',
