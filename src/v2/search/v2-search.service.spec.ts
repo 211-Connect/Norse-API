@@ -5882,6 +5882,34 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     });
   });
 
+  it('each tab carries the filter counts of its own list', async () => {
+    const counted = (name: string) => ({
+      ...page(name),
+      facets: [{ key: name, values: [] }],
+    });
+    const search = jest
+      .fn()
+      .mockResolvedValueOnce(counted('all'))
+      .mockResolvedValueOnce(counted('both'))
+      .mockResolvedValueOnce(counted('food'))
+      .mockResolvedValue(counted('housing'));
+    const { service } = build({ classify: classify(), search });
+    const response = await service.search({
+      headers,
+      query: dto({
+        query: 'food',
+        needs: ['N-FOD', 'N-HOU'],
+        tabs: 'need',
+      } as never),
+    });
+    expect(response.need_tabs?.map((t) => t.facets[0].key)).toEqual([
+      'all',
+      'both',
+      'food',
+      'housing',
+    ]);
+  });
+
   it('leaves out a tab with no service', async () => {
     const empty = page('x', 0);
     (empty.search.hits.hits as unknown[]).length = 0;

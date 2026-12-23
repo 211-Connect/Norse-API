@@ -2869,7 +2869,7 @@ export class HybridSearchService {
             tenantFacets,
             lang,
             groups: facetGroups,
-            ids: [...new Set([...listedIds, ...crisisIds])],
+            ids: [...new Set([...inTab(listedIds), ...crisisIds])],
             info: dedupeInfo,
           })
         : undefined;

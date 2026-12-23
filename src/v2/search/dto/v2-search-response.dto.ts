@@ -774,6 +774,13 @@ export class V2NeedTabDto {
       'The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`. `all_results` also opens while a likely need area is neither picked nor denied (`not_needed`, `passed_needs`, or a kind inside it).',
   })
   default: boolean;
+
+  @ApiProperty({
+    type: [V2FacetDto],
+    description:
+      'The filter counts of this tab, in the shape of the top-level `facets`: show these while the tab is open. The `all_results` entry repeats the top-level `facets`. With `list` they count services.',
+  })
+  facets: V2FacetDto[];
 }
 
 export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
