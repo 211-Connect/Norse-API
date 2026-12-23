@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { withDocValueReads } from './testing/doc-value-reads';
 import { HybridSearchService } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -98,14 +99,18 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
-      if (req.docvalue_fields?.includes('elig_restrictions')) {
+      if (
+        Array.isArray(req._source) &&
+        req._source.includes('elig_restrictions')
+      ) {
+        const { ids } = req.query.ids ? req.query : req.query.bool.filter[0];
         return Promise.resolve({
           hits: {
-            hits: req.query.ids.values.map((id: string) => ({
+            hits: ids.values.map((id: string) => ({
               _id: id,
-              fields: restrictAll
+              _source: restrictAll
                 ? {
-                    elig_status: ['labelled'],
+                    elig_status: 'labelled',
                     elig_restrictions: ['E-DIS-05:hiv'],
                   }
                 : {},
@@ -237,7 +242,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -593,9 +598,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         eligibility: { values: [] },
       });
       const reads = requests.filter((r) =>
-        r.docvalue_fields?.includes('elig_restrictions'),
+        JSON.stringify(r._source ?? '').includes('elig_restrictions'),
       );
-      expect(reads.some((r) => r.query.ids.values.includes('p1'))).toBe(true);
+      expect(reads.some((r) => JSON.stringify(r.query).includes('"p1"'))).toBe(
+        true,
+      );
     });
 
     it('lifts a tenant-pinned crisis service that passes the gate on the crisis search', async () => {
@@ -674,7 +681,9 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         eligibility: { values: [] },
       });
       expect(
-        requests.some((r) => r.docvalue_fields?.includes('elig_restrictions')),
+        requests.some((r) =>
+          JSON.stringify(r._source ?? '').includes('elig_restrictions'),
+        ),
       ).toBe(true);
       expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
         'b',

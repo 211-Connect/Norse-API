@@ -8,8 +8,8 @@ type Hit = {
 
 /**
  * Reads fields without opening the stored document, which holds the embedding
- * and makes a read of 1,000 rows 8 times slower. A hit then has no `_id`; the
- * `id` field holds the same value.
+ * and makes a read of 1,000 rows 8 times slower. A hit then has no `_id`, only
+ * the `id` field, which differs from `_id` after an incremental sync.
  */
 export const docValuesOnly = (fields: readonly string[]) => ({
   _source: false as const,
@@ -24,16 +24,9 @@ export function docValueOf(hit: Hit, field: string): string | undefined {
     : undefined;
 }
 
-export function withIds<T extends Hit>(hits: T[]): (T & { _id: string })[] {
-  return hits.flatMap((hit) => {
-    const _id = hit._id ?? docValueOf(hit, 'id');
-    return _id === undefined || _id === null ? [] : [{ ...hit, _id }];
-  });
-}
-
-/** `_seq_no` changes with every write, so a stored key never outlives its text. */
-export const serviceKeyCacheKey = (hit: Hit & { _id: string }): string =>
-  `svckey:v1:${hit._index}:${hit._id}:${hit._seq_no}`;
+/** `_seq_no` changes with every write, so stored facts never outlive the document. */
+export const documentFactsCacheKey = (hit: Hit, idField: string): string =>
+  `docfacts:v2:${hit._index}:${idField}:${hit._seq_no}`;
 
 /**
  * A rank_features weight keeps 8 bits after the first, rounded down. This is

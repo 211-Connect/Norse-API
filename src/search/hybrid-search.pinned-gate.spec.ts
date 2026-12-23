@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -296,7 +297,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         HybridSearchService,
         {
           provide: ElasticsearchService,
-          useValue: { search: esSearch, count: jest.fn() },
+          useValue: { search: withDocValueReads(esSearch), count: jest.fn() },
         },
         {
           provide: ConfigService,

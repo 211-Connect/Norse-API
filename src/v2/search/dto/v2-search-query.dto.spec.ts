@@ -55,8 +55,16 @@ describe('V2SearchQueryDto', () => {
     expect('query_type' in dto && dto['query_type' as never]).toBeFalsy();
   });
 
-  it('reuses v1 validation (page window)', () => {
-    expect(parse({ page: '401', limit: '25' }).props).toContain('page');
+  it('takes a page past the 10,000 row window, unlike v1', () => {
+    expect(parse({ page: '158', limit: '100' }).errors).toEqual([]);
+    const v1 = validateSync(
+      plainToInstance(SearchResourcesQueryDto, { page: '401', limit: 25 }),
+    );
+    expect(v1.map((e) => e.property)).toContain('page');
+  });
+
+  it.each(['0', '-1', '1.5', 'abc'])('rejects page %s', (page) => {
+    expect(parse({ page }).props).toContain('page');
   });
 
   it.each(['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'])(

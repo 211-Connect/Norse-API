@@ -1,15 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   Equals,
-  IsAlpha,
   IsIn,
-  IsLowercase,
   IsOptional,
   IsString,
   IsUUID,
   Length,
+  Matches,
 } from 'class-validator';
 import {
+  BROWSER_LOCALE_PATTERN,
   CALLOUT_TYPE_MAX_LENGTH,
   TITLE_MAX_LENGTH,
   UiEvent,
@@ -45,12 +45,10 @@ export class LanguageSwitchEventDto extends UiEventDto {
     maxLength: 3,
     example: 'es',
     description:
-      'The language chosen, as a primary subtag like locale (Umami destinationLanguage).',
+      'The language chosen, in the same form as locale (Umami destinationLanguage).',
   })
   @IsString()
-  @IsAlpha()
-  @IsLowercase()
-  @Length(2, 3)
+  @Matches(BROWSER_LOCALE_PATTERN)
   destinationLanguage: string;
 }
 

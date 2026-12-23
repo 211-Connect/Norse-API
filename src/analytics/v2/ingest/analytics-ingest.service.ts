@@ -47,6 +47,9 @@ function browserInputClassFor(
  * `place` resolved from its raw place input; a browser event as Norse sent it,
  * with `userPlace` resolved from `userCoordinates`.
  */
+/** What ingest() answers with its 202: the problems of the events it left out. */
+export type IngestResult = { rejected: string[] };
+
 @Injectable()
 export class AnalyticsIngestService {
   private readonly logger = new Logger(AnalyticsIngestService.name);
@@ -56,12 +59,18 @@ export class AnalyticsIngestService {
     private readonly queue: AnalyticsEventQueue,
   ) {}
 
+  /**
+   * Checks every event and queues the ones that pass, after the response. An event that breaks its
+   * contract is left out, not the batch: one bad browser event would otherwise lose up to 49 good ones.
+   * Throws 400 only when no event passes, and 403 for the whole batch when one is for another tenant.
+   * Returns the left-out events' problems (`events[i].field: message`, never values).
+   */
   ingest(
     tenantId: string,
     consumerId: string | null,
     events: Record<string, unknown>[],
     runAfter: RunAfterResponse = (task) => void task(),
-  ): void {
+  ): IngestResult {
     const otherTenant = events.flatMap((event, i) =>
       typeof event.tenantId === 'string' &&
       event.tenantId.toLowerCase() !== tenantId.toLowerCase()
@@ -92,8 +101,13 @@ export class AnalyticsIngestService {
       }
       checked.push(own.checked);
     });
-    if (errors.length > 0) {
+    if (checked.length === 0) {
       throw new BadRequestException(errors);
+    }
+    if (errors.length > 0) {
+      this.logger.warn(
+        `Analytics events left out: ${events.length - checked.length} of ${events.length} broke their contract: ${errors.slice(0, 10).join('; ')}`,
+      );
     }
 
     // One task for the batch, one event at a time: a listener per event would
@@ -110,6 +124,7 @@ export class AnalyticsIngestService {
         }
       }
     });
+    return { rejected: errors };
   }
 
   /** The event checked against its input class, or the violations. */

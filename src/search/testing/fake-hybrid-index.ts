@@ -8,6 +8,8 @@ export type FakeDoc = {
   needs?: Record<string, number>;
   facets?: Record<string, string[]>;
   meters?: number;
+  /** The eligibility items of a labelled service. */
+  card?: string[];
 };
 
 const TEXT_CLAUSES = [
@@ -24,13 +26,19 @@ const storedWeight = (weight: number) => {
   return Math.floor(weight / step) * step;
 };
 
+/** As after an incremental sync: the `id` field is not the `_id`. */
+const idFieldOf = (doc: FakeDoc) => `field-${doc.id}`;
+
 const sourceOf = (doc: FakeDoc) => ({
+  id: idFieldOf(doc),
   name: doc.id,
   service_id: doc.service,
   organization: { id: `org-${doc.org ?? 'none'}`, name: doc.org ?? 'none' },
   sune_needs: Object.keys(doc.needs ?? {}),
   sune_need_weights: doc.needs ?? {},
   facets: doc.facets ?? {},
+  elig_status: doc.card ? 'labelled' : 'open',
+  elig_restrictions: doc.card ?? [],
   ...(doc.meters !== undefined && {
     location: { point: { lat: 47, lon: -122 } },
   }),
@@ -54,7 +62,8 @@ export class FakeHybridIndex {
     if (field === 'organization.id') return [`org-${doc.org ?? 'none'}`];
     if (field === 'organization.name.raw') return [doc.org ?? 'none'];
     if (field === 'service.name.raw') return [doc.service];
-    if (field === 'id') return [doc.id];
+    if (field === 'elig_status') return [doc.card ? 'labelled' : 'open'];
+    if (field === 'id') return [idFieldOf(doc)];
     if (field === 'tenant_id') return ['tenant-a'];
     const facet = /^facets\.(.+)\.keyword$/.exec(field)?.[1];
     return facet ? (doc.facets?.[facet] ?? []) : [];
@@ -165,6 +174,9 @@ export class FakeHybridIndex {
       });
     }
     this.requests.push(request);
+    if (request.docvalue_fields?.includes('elig_restrictions')) {
+      return Promise.reject(new Error('elig_restrictions has no doc values'));
+    }
     if (this.fail(request)) return Promise.reject(new Error('read failed'));
     const matches = this.docs.flatMap((doc, position) => {
       const names: Record<string, number> = {};

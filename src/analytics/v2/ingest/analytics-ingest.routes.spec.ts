@@ -144,11 +144,24 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
   describe('gateway', () => {
     beforeEach(() => start());
 
-    it('accepts and logs a valid batch from norse-web with 202 and no body', async () => {
+    it('accepts and logs a valid batch from norse-web with 202 and nothing rejected', async () => {
       const res = await post({ events: [cacheHit(), cacheHit()] }, fromNorse);
       expect(res.status).toBe(202);
-      expect(res.text).toBe('');
+      expect(res.body).toEqual({ rejected: [] });
       expect(logged()).toHaveLength(2);
+    });
+
+    it('records the good events of a batch with 202, listing the ones left out', async () => {
+      const res = await post(
+        { events: [cacheHit(), cacheHit({ page: '1' })] },
+        fromNorse,
+      );
+      expect(res.status).toBe(202);
+      expect(res.body.rejected.length).toBeGreaterThan(0);
+      for (const problem of res.body.rejected) {
+        expect(problem).toMatch(/^events\[1\]\.page: /);
+      }
+      expect(logged()).toHaveLength(1);
     });
 
     it('accepts a gateway-authenticated request from norse-web', async () => {

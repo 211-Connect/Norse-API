@@ -156,6 +156,12 @@ export type ClarifyScenario = (typeof CLARIFY_SCENARIOS)[number];
 export const PREDICTION_FAILURES = ['timeout', 'error'] as const;
 export type PredictionFailure = (typeof PREDICTION_FAILURES)[number];
 
+/**
+ * A browser event's locale and destinationLanguage, as Norse's analyticsLocale() reduces a locale:
+ * the language in lower case, a script kept (zh-Hant -> zh-hant), the region dropped (es-MX -> es).
+ */
+export const BROWSER_LOCALE_PATTERN = /^[a-z]{2,3}(-[a-z]{4})?$/;
+
 /** Longest time to answer kept on a search_step: a day. */
 export const SECONDS_TO_ANSWER_MAX = 86_400;
 /** Largest PostgreSQL integer: a bigger value fails the whole writer job. */

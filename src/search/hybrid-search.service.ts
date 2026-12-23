@@ -6,6 +6,8 @@ import {
   toPinsRequest,
   toResponsePins,
 } from './internal/search-pins';
+import { noTextOrder } from './internal/list-order';
+import { searchPastWindow } from './internal/search-past-window';
 import { withSpan } from 'src/common/tracing/with-span';
 import { EmbeddingSide, raceEmbeddings } from './internal/embedding-race';
 import {
@@ -133,9 +135,8 @@ import {
 import {
   docValueOf,
   docValuesOnly,
-  serviceKeyCacheKey,
+  documentFactsCacheKey,
   tagWeightsOf,
-  withIds,
 } from './internal/ranking/doc-value-rows';
 import {
   countTermsPerService,
@@ -520,6 +521,8 @@ type RankedList = {
   names?: NameHits;
   itemWeights?: Map<string, number>;
   keys?: Map<string, string>;
+  /** List searches only: what no doc value holds. */
+  facts?: Map<string, DocumentFacts>;
   /** Need lists only: the hits that carry a picked need at label weight (the `matched_needs` rule). */
   strong?: string[];
   /** Need lists of a list search only: the hits that get the need mark. */
@@ -527,6 +530,14 @@ type RankedList = {
   /** List searches only: the names of each hit. */
   rows?: Map<string, JudgeRow>;
 };
+
+type DocumentFacts = EligibilityFields & { docId: string; key: string };
+
+type HitWithFacts<T> = T & { _id: string; facts: DocumentFacts };
+
+const keysOf = (
+  facts: ReadonlyMap<string, DocumentFacts> = new Map(),
+): Map<string, string> => new Map([...facts].map(([id, { key }]) => [id, key]));
 
 const namesOf = (lists: RankedList[], ids: string[]): string[] => [
   ...new Set(
@@ -773,7 +784,7 @@ const SERVICE_NAME_FIELD = 'service.name.raw';
 const ORG_NAME_FIELD = 'organization.name.raw';
 const ORG_ID_FIELD = 'organization.id';
 const JUDGE_ROW_FIELDS = [SERVICE_NAME_FIELD, ORG_NAME_FIELD, ORG_ID_FIELD];
-const SERVICE_KEY_TTL_MS = 24 * 60 * 60 * 1000;
+const DOCUMENT_FACTS_TTL_MS = 24 * 60 * 60 * 1000;
 const NEED_LIST_SOURCE = {
   includes: ['sune_need_weights', 'sune_urgency_weights'],
 };
@@ -939,6 +950,9 @@ type StoredNeedList = {
   itemWeights: [string, number][];
   keys?: [string, string][];
   strong: string[];
+  labelled?: string[];
+  rows?: [string, JudgeRow][];
+  facts?: [string, DocumentFacts][];
 };
 
 export const packNeedList = (list: RankedList): StoredNeedList => ({
@@ -950,6 +964,9 @@ export const packNeedList = (list: RankedList): StoredNeedList => ({
   itemWeights: [...(list.itemWeights ?? [])],
   ...(list.keys && { keys: [...list.keys] }),
   strong: [...(list.strong ?? [])],
+  ...(list.labelled && { labelled: list.labelled }),
+  ...(list.rows && { rows: [...list.rows] }),
+  ...(list.facts && { facts: [...list.facts] }),
 });
 
 export const unpackNeedList = (stored: unknown): RankedList | undefined => {
@@ -975,6 +992,9 @@ export const unpackNeedList = (stored: unknown): RankedList | undefined => {
     itemWeights: new Map(list.itemWeights),
     strong: list.strong,
     ...(list.keys && { keys: new Map(list.keys) }),
+    ...(list.labelled && { labelled: list.labelled }),
+    ...(list.rows && { rows: new Map(list.rows) }),
+    ...(list.facts && { facts: new Map(list.facts) }),
   };
 };
 
@@ -986,7 +1006,7 @@ export const needListCacheKey = (
   strongAreas: string[][] = [],
   listSize: number = RRF_LIST_SIZE,
 ): string =>
-  `needlist:v3:${createHash('sha256')
+  `needlist:v4:${createHash('sha256')
     .update(
       JSON.stringify([
         index,
@@ -1244,10 +1264,14 @@ export class HybridSearchService {
       : Promise.resolve(undefined);
     const [data, facetData] = await Promise.all([
       this.metrics.observeDownstream('elasticsearch', 'hybrid_search', () =>
-        this.elasticsearchService.search<
-          SearchSource,
-          Record<string, AggregationsStringTermsAggregate>
-        >(request),
+        searchPastWindow(
+          (part) =>
+            this.elasticsearchService.search<
+              SearchSource,
+              Record<string, AggregationsStringTermsAggregate>
+            >(part),
+          request,
+        ),
       ),
       facetRequest
         ? this.metrics
@@ -1257,6 +1281,12 @@ export class HybridSearchService {
                 Record<string, AggregationsStringTermsAggregate>
               >(facetRequest),
             )
+            .then((counts) => {
+              if (isPartialElasticsearchResult(counts)) {
+                throw new Error('partial response');
+              }
+              return counts;
+            })
             .catch((error: Error) => {
               noteDegraded();
               this.logger.warn(`facet counts failed: ${error.message}`);
@@ -2111,7 +2141,17 @@ export class HybridSearchService {
     const scopeFilters = [...cutFilters];
     const listFilters = list ? cutFilters : baseFilters;
     const { query: q } = options;
-    const { page, limit, coords, distance, sort } = q;
+    const { page, limit, coords, distance } = q;
+    const sort =
+      v2 && !queryStr.trim()
+        ? noTextOrder({
+            sort: q.sort,
+            picks: options.selectedNeeds,
+            taxonomy: q.taxonomy,
+            coords,
+            regionIds: options.area?.regionIds,
+          })
+        : q.sort;
 
     // Stage 2: everything below depends on needScores, the cutoff probe or the
     // selected needs.
@@ -2871,7 +2911,7 @@ export class HybridSearchService {
             lang,
             groups: facetGroups,
             ids: [...new Set([...listedIds, ...crisisIds])],
-            info: dedupeInfo,
+            keyOf: foldsPage ? dedupeInfo.keyOfDoc : new Map(),
           })
         : undefined;
     const facetRequest: SearchRequest | undefined =
@@ -3738,9 +3778,11 @@ export class HybridSearchService {
         const strong: string[] = [];
         const labelled: string[] = [];
         const markNeeds = markNeedsOf(needTerms ?? []);
-        const read = args.listSize
-          ? withIds(response.hits.hits)
-          : response.hits.hits;
+        const opened = args.listSize
+          ? await this.withFacts(args, response.hits.hits)
+          : undefined;
+        const read = opened ?? response.hits.hits;
+        const lost = response.hits.hits.length - read.length;
         const hits = read.filter((h) => {
           if (!needTerms) return true;
           if (h._id === undefined) return false;
@@ -3769,9 +3811,11 @@ export class HybridSearchService {
         }
         const partial = isPartialElasticsearchResult(response);
         if (partial) noteDegraded();
-        const keys = args.listSize
-          ? await this.serviceKeysOf(args, withIds(hits))
-          : new Map<string, string>();
+        const kept = new Set(hits.map((h) => h._id));
+        const openedHits = opened?.filter((h) => kept.has(h._id));
+        const facts =
+          openedHits && new Map(openedHits.map((h) => [h._id, h.facts]));
+        const keys = keysOf(facts);
         if (keyed && !args.listSize) {
           for (const h of hits) {
             if (h._id !== undefined)
@@ -3781,9 +3825,10 @@ export class HybridSearchService {
         return {
           ...(needTerms && { itemWeights, strong, labelled }),
           ...(keyed && { keys }),
-          ...(args.listSize && {
+          ...(facts && { facts }),
+          ...(openedHits && {
             rows: new Map(
-              withIds(hits).map((h) => [
+              openedHits.map((h) => [
                 h._id,
                 {
                   service: docValueOf(h, SERVICE_NAME_FIELD),
@@ -3798,7 +3843,7 @@ export class HybridSearchService {
             .filter((id): id is string => id !== undefined),
           // Raw score of the first hit: the weak-match judge (ISS-2796).
           top: response.hits.hits[0]?._score ?? 0,
-          ...scoredHits(read, listSize, partial),
+          ...scoredHits(read, listSize - lost, partial),
           partial,
           // A timeout inside ES is a 200 with partial hits: not "no org named".
           ...(names && {
@@ -3818,50 +3863,81 @@ export class HybridSearchService {
   }
 
   /**
-   * The service key of each hit. The key holds the summary, which has no doc
-   * value, so it is stored per version of the document and only an unknown
-   * version opens the document.
+   * Gives each hit what the lists need and no doc value holds: its `_id`, the
+   * service key (its summary) and the eligibility card. It is stored per
+   * version of the document, so only an unknown version opens the document. A
+   * hit whose document changed since the read is left out.
    */
-  private async serviceKeysOf(
+  private async withFacts<T extends EsHit<unknown>>(
     args: { index: string; preference: string },
-    hits: (EsHit<unknown> & { _id: string })[],
-  ): Promise<Map<string, string>> {
-    const cacheKeys = hits.map(serviceKeyCacheKey);
-    const stored = await this.requestCacheService.getMany<string>(cacheKeys);
-    const keys = new Map<string, string>();
-    const missing = new Map<string, string>();
-    hits.forEach((hit, i) => {
-      const known = stored[i];
-      if (known) keys.set(hit._id, known);
-      else missing.set(hit._id, cacheKeys[i]);
+    hits: T[],
+  ): Promise<HitWithFacts<T>[]> {
+    const rows = hits.flatMap((hit) => {
+      const id = docValueOf(hit, 'id');
+      return id === undefined
+        ? []
+        : [{ hit, id, cacheKey: documentFactsCacheKey(hit, id) }];
     });
-    if (missing.size === 0) return keys;
+    const stored = await this.requestCacheService.getMany<DocumentFacts>(
+      rows.map(({ cacheKey }) => cacheKey),
+    );
+    const unknown = rows.filter((_, i) => !stored[i]);
+    const read = await this.readFacts(
+      args,
+      unknown.map(({ id }) => id),
+    );
+    const fresh = unknown.flatMap(({ id, cacheKey }) => {
+      const facts = read.get(id);
+      return facts ? [[cacheKey, facts] as const] : [];
+    });
+    if (fresh.length < unknown.length) noteDegraded();
+    void this.requestCacheService.setMany(
+      Object.fromEntries(fresh),
+      DOCUMENT_FACTS_TTL_MS,
+    );
+    return rows.flatMap(({ hit, id }, i) => {
+      const facts = stored[i] ?? read.get(id);
+      return facts ? [{ ...hit, _id: facts.docId, facts }] : [];
+    });
+  }
+
+  /** The facts of each document, by its `id` field. */
+  private async readFacts(
+    args: { index: string; preference: string },
+    ids: string[],
+  ): Promise<Map<string, DocumentFacts>> {
+    if (ids.length === 0) return new Map();
     const response = await this.metrics.observeDownstream(
       'elasticsearch',
-      'hybrid_service_keys',
+      'hybrid_document_facts',
       () =>
-        this.elasticsearchService.search({
+        this.elasticsearchService.search<EligibilityFields & { id: string }>({
           index: args.index,
           preference: args.preference,
-          size: missing.size,
-          _source: SERVICE_KEY_SOURCE,
+          size: ids.length,
+          _source: ['id', ...SERVICE_KEY_SOURCE, ...ELIGIBILITY_SOURCE_FIELDS],
           track_total_hits: false,
-          query: {
-            bool: { filter: [{ ids: { values: [...missing.keys()] } }] },
-          },
+          query: { bool: { filter: [{ terms: { id: ids } }] } },
         }),
     );
     if (isPartialElasticsearchResult(response)) {
-      throw new Error('partial service key read');
+      throw new Error('partial document facts read');
     }
-    const fresh: Record<string, string> = {};
-    for (const hit of withIds(response.hits.hits)) {
-      const key = serviceKeyOf(hit._id, hit._source);
-      keys.set(hit._id, key);
-      fresh[missing.get(hit._id)!] = key;
-    }
-    void this.requestCacheService.setMany(fresh, SERVICE_KEY_TTL_MS);
-    return keys;
+    return new Map(
+      response.hits.hits.map((hit) => {
+        const { id, elig_status, elig_restrictions } = hit._source!;
+        const docId = hit._id as string;
+        return [
+          id,
+          {
+            docId,
+            key: serviceKeyOf(docId, hit._source),
+            elig_status,
+            elig_restrictions,
+          },
+        ];
+      }),
+    );
   }
 
   private async fetchKindMiles(args: {
@@ -4087,10 +4163,16 @@ export class HybridSearchService {
       }
       const rawTaxonomyList = valueOf(taxonomyRes);
       const rawNeedList = valueOf(needRes);
-      const eligibilityById = await this.eligibilityWeightsFor(args, [
-        ...(rawTaxonomyList?.ids ?? []),
-        ...(rawNeedList?.ids ?? []),
-      ]);
+      const eligibilityById = await this.eligibilityWeightsFor(
+        args,
+        [...(rawTaxonomyList?.ids ?? []), ...(rawNeedList?.ids ?? [])],
+        args.listSize
+          ? new Map([
+              ...(rawTaxonomyList?.facts ?? []),
+              ...(rawNeedList?.facts ?? []),
+            ])
+          : undefined,
+      );
       const taxonomyList = this.withEligibilityWeights(
         rawTaxonomyList,
         eligibilityById,
@@ -4862,7 +4944,7 @@ export class HybridSearchService {
     };
   }
 
-  /** Filter counts in services: how many cards each value leaves after a click. */
+  /** How many cards each filter value leaves after a click. A document with no key is its own card. */
   private serviceFacetsOf(args: {
     index: string;
     preference: string;
@@ -4870,9 +4952,9 @@ export class HybridSearchService {
     lang: string;
     groups: Record<string, QueryDslQueryContainer[]>;
     ids: string[];
-    info: DedupeInfo;
+    keyOf: ReadonlyMap<string, string>;
   }) {
-    const { index, preference, tenantFacets, lang, groups, ids, info } = args;
+    const { index, preference, tenantFacets, lang, groups, ids } = args;
     if (tenantFacets.length === 0 || ids.length === 0) return undefined;
     const values: FacetValueReads = {};
     const labels: FacetValueReads[string] = {};
@@ -4887,7 +4969,7 @@ export class HybridSearchService {
         reads.filter((read) => !isLabel(read)),
       );
     }
-    const keyOf = new Map(info.keyOfDoc);
+    const keyOf = new Map(args.keyOf);
     return {
       request: {
         index,
@@ -5160,7 +5242,7 @@ export class HybridSearchService {
     if (totalCount === undefined || totalCount > response.hits.hits.length) {
       throw new Error('copies cut short');
     }
-    return withIds(response.hits.hits);
+    return response.hits.hits;
   }
 
   /** The locations of `ids`, and with `names` every location of a service with such a name. */
@@ -5191,7 +5273,7 @@ export class HybridSearchService {
     request: CopiesRequest,
   ): Promise<EsCopies['hits']['hits']> {
     const { filters, ids, names, coords, outlines } = request;
-    return this.checkCopies(
+    const hits = this.checkCopies(
       await this.searchCopies(
         request,
         this.copiesQuery(filters, ids, names),
@@ -5201,6 +5283,7 @@ export class HybridSearchService {
         names !== undefined,
       ),
     );
+    return names ? this.withFacts(request, hits) : hits;
   }
 
   private runCopiesBatch(
@@ -5247,7 +5330,10 @@ export class HybridSearchService {
         union.length,
         unionNames !== undefined,
       );
-      const checked = shared.then((response) => this.checkCopies(response));
+      const checked = shared.then((response) => {
+        const hits = this.checkCopies(response);
+        return unionNames ? this.withFacts(base, hits) : hits;
+      });
       const replyTo = (
         hits: EsCopies['hits']['hits'],
         party: number,
@@ -5325,11 +5411,12 @@ export class HybridSearchService {
     const hits =
       (await args.batch?.batch.joinCopies(args.batch.party, request))?.hits ??
       (await this.readCopies(request));
-    const keys = names && (await this.serviceKeysOf(args, withIds(hits)));
     const found = new Map<string, ServiceCopies>();
     for (const hit of hits) {
       if (hit._id === undefined) continue;
-      const key = keys?.get(hit._id) ?? serviceKeyOf(hit._id, hit._source);
+      const key =
+        (hit as Partial<HitWithFacts<typeof hit>>).facts?.key ??
+        serviceKeyOf(hit._id, hit._source);
       let entry = found.get(key);
       if (!entry) {
         entry = { docs: [], meters: new Map() };
@@ -5369,6 +5456,26 @@ export class HybridSearchService {
     return found;
   }
 
+  private async eligibilityFieldsOf(
+    args: { index: string; preference: string },
+    ids: string[],
+  ): Promise<Map<string, EligibilityFields | undefined>> {
+    const res = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_eligibility_fields',
+      () =>
+        this.elasticsearchService.search<EligibilityFields>({
+          index: args.index,
+          preference: args.preference,
+          size: ids.length,
+          track_total_hits: false,
+          _source: [...ELIGIBILITY_SOURCE_FIELDS],
+          query: { ids: { values: ids } },
+        }),
+    );
+    return new Map(res.hits.hits.map((h) => [h._id as string, h._source]));
+  }
+
   /**
    * The eligibility vote weights (ADR 0042) of the services in the taxonomy
    * and need lists. Only when the call carries `eligibility`. Unknown stays
@@ -5384,6 +5491,7 @@ export class HybridSearchService {
       eligibility?: { values: string[]; unavailable?: boolean };
     },
     candidates: string[],
+    known?: ReadonlyMap<string, EligibilityFields>,
   ): Promise<ReadonlyMap<string, number>> {
     const ids = [...new Set(candidates)];
     if (!args.eligibility || ids.length === 0) return new Map();
@@ -5394,29 +5502,7 @@ export class HybridSearchService {
         return new Map<string, number>();
       }
       try {
-        const res = await this.metrics.observeDownstream(
-          'elasticsearch',
-          'hybrid_eligibility_fields',
-          () =>
-            this.elasticsearchService.search<EligibilityFields>({
-              index: args.index,
-              preference: args.preference,
-              size: ids.length,
-              track_total_hits: false,
-              ...docValuesOnly(ELIGIBILITY_SOURCE_FIELDS),
-              query: { ids: { values: ids } },
-            }),
-        );
-        const fields = new Map<string, EligibilityFields>(
-          withIds(res.hits.hits).map((h) => [
-            h._id,
-            {
-              elig_status: docValueOf(h, 'elig_status'),
-              elig_restrictions: h.fields?.elig_restrictions as
-                string[] | undefined,
-            },
-          ]),
-        );
+        const fields = known ?? (await this.eligibilityFieldsOf(args, ids));
         if (args.eligibility.unavailable) {
           if ([...fields.values()].some((f) => f?.elig_restrictions?.length)) {
             noteDegraded();

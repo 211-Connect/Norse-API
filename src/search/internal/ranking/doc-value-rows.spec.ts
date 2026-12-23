@@ -1,4 +1,4 @@
-import { serviceKeyCacheKey, tagWeightsOf, withIds } from './doc-value-rows';
+import { documentFactsCacheKey, tagWeightsOf } from './doc-value-rows';
 
 /** What Elasticsearch keeps of a rank_features weight: 8 bits after the first. */
 const stored = (weight: number) => {
@@ -27,21 +27,10 @@ describe('tagWeightsOf', () => {
   });
 });
 
-describe('withIds', () => {
-  it('takes the id from the doc value and drops a hit without one', () => {
-    const hits = withIds([
-      { fields: { id: ['a'] } },
-      { _id: 'b' },
-      { fields: {} },
-    ]);
-    expect(hits.map((h) => h._id)).toEqual(['a', 'b']);
-  });
-});
-
-describe('serviceKeyCacheKey', () => {
+describe('documentFactsCacheKey', () => {
   it('changes with each write of the document', () => {
     const key = (_seq_no: number) =>
-      serviceKeyCacheKey({ _index: 'i', _id: 'a', _seq_no });
+      documentFactsCacheKey({ _index: 'i', _seq_no }, 'a');
     expect(key(1)).not.toBe(key(2));
   });
 });

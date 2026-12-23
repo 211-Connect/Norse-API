@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import {
   noteDegraded,
   runTrackingDegraded,
@@ -200,7 +201,7 @@ describe('HybridSearchService — early retrieval start', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },

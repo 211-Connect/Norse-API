@@ -282,6 +282,28 @@ describe('HybridSearchService - the lists Best and All', () => {
     expect(answer.groupedBy).toBeUndefined();
   });
 
+  it('group_by=location: a filter count equals the locations after the click', async () => {
+    const search = (filters = {}) =>
+      service.searchHybrid(
+        options({ limit: 300, filters }, { list: 'best', groupBy: 'location' }),
+      );
+    const counts = (await search()).facets[0].values;
+    expect(counts.length).toBe(2);
+    for (const { en, doc_count } of counts) {
+      expect(totalOf(await search({ languages: [en] }))).toBe(doc_count);
+    }
+  });
+
+  it('filter counts that Elasticsearch read in part are not shown or cached', async () => {
+    index.partial = (request) =>
+      request.docvalue_fields?.includes('facets.languages.keyword');
+    const { result, degraded } = await runTrackingDegraded(() =>
+      service.searchHybrid(options({}, { list: 'best' })),
+    );
+    expect(result.facets).toEqual([]);
+    expect(degraded).toBe(true);
+  });
+
   it('group_by=location keeps the order of the sort', async () => {
     const answer = await service.searchHybrid(
       options(
@@ -372,6 +394,34 @@ describe('HybridSearchService - the lists Best and All', () => {
     }
   });
 
+  it.each([
+    [
+      'keeps the crisis pins',
+      { count: 2, more: 0, pool: {} },
+      ['line0', 'line1'],
+    ],
+    ['leaves an empty page', undefined, []],
+  ])(
+    'a filter that empties the list %s',
+    async (_name, crisisPins, expected) => {
+      await build([
+        ...DOCS,
+        ...services('line', 2, () => ({ closeness: 0.2, meters: 9e6 })),
+      ]);
+      jest
+        .spyOn(service as any, 'fetchCrisisPool')
+        .mockResolvedValue(['line0-0', 'line1-0']);
+      const answer = await service.searchHybrid(
+        options(
+          { filters: { languages: ['Klingon'] } },
+          { list: 'best', ...(crisisPins && { crisisPins }) },
+        ),
+      );
+      expect(leadersOf(answer)).toEqual(expected);
+      expect(totalOf(answer)).toBe(expected.length);
+    },
+  );
+
   it('a failed narrowing gives the cut of today, never the uncut set under a list name', async () => {
     jest
       .spyOn(service as any, 'matchingIds')
@@ -458,6 +508,28 @@ describe('HybridSearchService - the lists Best and All', () => {
     for (const [read] of judges) expect(read._source).toBe(false);
   });
 
+  it('a document written between two reads is left out, and the answer is not cached', async () => {
+    const { search } = index;
+    jest
+      .spyOn((service as any).elasticsearchService, 'search')
+      .mockImplementation(async (request: any) => {
+        const answer = await search(request);
+        if (request.query?.bool?.filter?.[0]?.terms?.id) {
+          answer.hits.hits = answer.hits.hits.filter(
+            (hit: any) => hit._id !== 'best0-0',
+          );
+        }
+        return answer;
+      });
+    const { result, degraded } = await runTrackingDegraded(() =>
+      service.searchHybrid(options({ limit: 300 }, { list: 'best' })),
+    );
+    const ids = result.search.hits.hits.map((hit: any) => hit._id);
+    expect(ids).toContain('best0-1');
+    expect(ids).not.toContain('best0-0');
+    expect(degraded).toBe(true);
+  });
+
   it('a second search opens no document for its service keys', async () => {
     const opened = () =>
       index.requests.filter(
@@ -469,6 +541,60 @@ describe('HybridSearchService - the lists Best and All', () => {
     await service.searchHybrid(options({}, { list: 'all' }));
     expect(opened()).toBe(first);
   });
+
+  it('a service that is not open to the person moves down, with no read of its own', async () => {
+    const card = ['E-VET'];
+    await build(
+      DOCS.map((doc) => (doc.service === 'best1' ? { ...doc, card } : doc)),
+    );
+    const placeFor = async (values: string[]) => {
+      const { result, degraded } = await runTrackingDegraded(() =>
+        service.searchHybrid(
+          options({}, { list: 'best', eligibility: { values } }),
+        ),
+      );
+      expect(degraded).toBe(false);
+      return leadersOf(result).indexOf('best1');
+    };
+    expect(await placeFor([])).toBeGreaterThan(await placeFor(['E-VET']));
+    const cardReads = index.requests.filter(
+      (r) =>
+        JSON.stringify(r._source ?? '').includes('elig_restrictions') &&
+        !JSON.stringify(r._source).includes('service_id'),
+    );
+    expect(cardReads).toEqual([]);
+  });
+
+  it.each(['best', 'all'])(
+    'a second search reads the same list %s from the stored need list',
+    async (list) => {
+      await build([
+        ...services('top', 30, () => ({ closeness: TOP })),
+        ...services('tagged', 60, (i) => ({
+          closeness: 0.85 * TOP,
+          needs: { [NEED]: 0.95 },
+          card: i % 2 ? ['E-VET'] : undefined,
+        })),
+      ]);
+      const search = async () =>
+        leadersOf(
+          await service.searchHybrid(
+            options(
+              { limit: 300 },
+              {
+                list,
+                memberNeeds: [[NEED]],
+                memberStrong: true,
+                eligibility: { values: [] },
+              },
+            ),
+          ),
+        );
+      const first = await search();
+      expect(first).toHaveLength(60);
+      expect(await search()).toEqual(first);
+    },
+  );
 
   it('a location that no judge returned is on the map and can be the nearest', async () => {
     const far = services('far', JUDGE_ROWS, () => ({
