@@ -92,7 +92,9 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   const pointOf = (id: string) =>
     DOCS[id]?.point ? { location: { point: DOCS[id].point } } : {};
   const isLeanCopies = (r: any) =>
-    r.size === 10000 && r.stored_fields === '_none_';
+    r.size === 10000 &&
+    r.stored_fields === '_none_' &&
+    !r.include_named_queries_score;
   const isKeyRead = (r: any) =>
     Array.isArray(r._source) &&
     r._source.includes('service_id') &&
@@ -129,18 +131,19 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   const isCrisis = (r: any) =>
     r.size === 100 && JSON.stringify(r.query).includes('"RP-1500"');
   const isList = (r: any) =>
-    (r.size === 100 || (r.size === 1000 && r.stored_fields === '_none_')) &&
+    (r.size === 100 || r.stored_fields === '_none_') &&
     !Array.isArray(r.sort) &&
     !isCrisis(r) &&
     (r._source === false ||
       Array.isArray(r._source) ||
       Array.isArray(r._source?.includes));
+  const queryOf = (r: any) => r.query.bool?.must?.[0] ?? r.query;
   const kindOf = (r: any) =>
-    r.query.script_score
-      ? r.query.script_score.query.bool.should
+    queryOf(r).script_score
+      ? queryOf(r).script_score.query.bool.should
         ? 'taxonomy'
         : 'vector'
-      : r.query.bool?.should?.[0]?.rank_feature
+      : queryOf(r).bool?.should?.[0]?.rank_feature
         ? 'need'
         : 'keyword';
   const mainRequest = () =>
