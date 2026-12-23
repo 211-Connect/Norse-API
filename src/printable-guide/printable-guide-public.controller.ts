@@ -65,6 +65,7 @@ export class PrintableGuidePublicController {
       request.tenantId,
       query.locale,
       headers,
+      query.view,
     );
   }
 }
