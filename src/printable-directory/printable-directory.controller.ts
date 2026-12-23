@@ -371,9 +371,15 @@ export class PrintableDirectoryController {
     @User() user: User,
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
-    return this.printableDirectoryService.preview(id, query.locale, headers, {
-      tenantId: request.tenantId,
-      userId: user.id,
-    });
+    return this.printableDirectoryService.preview(
+      id,
+      query.locale,
+      headers,
+      {
+        tenantId: request.tenantId,
+        userId: user.id,
+      },
+      query.view,
+    );
   }
 }

@@ -42,6 +42,7 @@ import {
 import { KeycloakAuthService } from 'src/auth/services/keycloak-auth.service';
 import { SyncFavoriteListDto } from './dto/sync-favorite-list.dto';
 import { Request, Response } from 'express';
+import { ResourceViewQueryDto } from 'src/resource/dto/resource-view.query.dto';
 import { V1_AND_LEGACY } from '../common/versioning/api-version';
 
 @ApiTags('Favorite List')
@@ -137,10 +138,15 @@ export class FavoriteListController {
   @ApiResponse({ type: FavoriteListDetailResponseDto })
   async findOne(
     @Param('id') id: string,
+    @Query() query: ResourceViewQueryDto,
     @Req() request,
     @CustomHeaders(new ZodValidationPipe(headersSchema)) headers: HeadersDto,
   ): Promise<FavoriteListDetailResponseDto> {
-    const favoriteList = await this.favoriteListService.findOne(id, headers);
+    const favoriteList = await this.favoriteListService.findOne(
+      id,
+      headers,
+      query.view,
+    );
 
     if (favoriteList.privacy === 'PRIVATE') {
       const authResult = await this.keycloakAuthService.verifyToken(request);

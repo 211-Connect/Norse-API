@@ -127,6 +127,7 @@ export class PrintableDirectoryDeliveryInternalController {
       deliveryId,
       query.locale,
       headers,
+      query.view,
     );
   }
 }

@@ -71,6 +71,7 @@ Sources:
 Preview:
 
 - `GET /:id/preview?locale=<locale>`
+  - `&view=list` leaves out each resource's service area outline (`docs/resource-list-view.md`); the public and delivery previews take it too
   - resolves all sources in order
   - de-duplicates resources by ID within section
   - enforces `maxResources`

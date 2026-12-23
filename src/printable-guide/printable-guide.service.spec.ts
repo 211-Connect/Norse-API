@@ -174,6 +174,7 @@ describe('PrintableGuideService.preview', () => {
       'tenant-1',
       'es',
       headers,
+      'list',
     );
 
     expect(searchResources).toHaveBeenCalledTimes(3);
@@ -191,6 +192,10 @@ describe('PrintableGuideService.preview', () => {
       'accept-language': 'es',
     });
     expect(findManyByIds).toHaveBeenCalledTimes(1);
+    expect(findManyByIds).toHaveBeenCalledWith(
+      ['r1', 'r2', 'r3', 'r4', 'gone'],
+      expect.objectContaining({ view: 'list' }),
+    );
     expect(response.locale).toBe('es');
     expect(response.sections.map((s) => s.resources.map((r) => r.id))).toEqual([
       ['r1', 'r2'],
