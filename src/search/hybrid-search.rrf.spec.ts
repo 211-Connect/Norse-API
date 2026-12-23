@@ -108,7 +108,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     },
   });
   const isEligibilityRead = (r: any) =>
-    r.docvalue_fields?.includes('elig_restrictions') === true;
+    Array.isArray(r._source) && r._source.includes('elig_restrictions');
   const isNarrow = (r: any) =>
     r._source === false &&
     r.track_total_hits === false &&
@@ -157,16 +157,11 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         if (eligibilityFails) return Promise.reject(new Error('es down'));
         return Promise.resolve({
           hits: {
-            hits: req.query.ids.values
+            hits: (req.query.ids ?? req.query.bool.filter[0].ids).values
               .filter((id: string) => eligibilityDocs[id])
               .map((id: string) => ({
                 _id: id,
-                fields: Object.fromEntries(
-                  Object.entries(eligibilityDocs[id]).map(([k, v]) => [
-                    k,
-                    [v].flat(),
-                  ]),
-                ),
+                _source: eligibilityDocs[id],
               })),
           },
         });
