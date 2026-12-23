@@ -53,7 +53,7 @@ Usage metric: one `norse_search_requests_total` count per request with `search_t
 
 ## `organization_name`
 
-Optional, on `/v2/search` (GET and POST) and `/v2/search/pins`. It keeps only services whose organization name or alternate name has the words together and in order. Case, accents, a leading "The" and a possessive ending do not matter. It is a filter (`SearchUtilsService.buildOrganizationNameFilter`), so it composes with the place, the filters and `organization_id`. The alternate name has no unstemmed subfield, so it matches with the index analyzer (no synonyms): on an English index a singular also matches a plural there. Blank or over 200 characters: 400.
+Optional, on `/v2/search` (GET and POST) and `/v2/search/pins`. It keeps only services whose organization name or alternate name has the words together and in order. Case, accents, punctuation, "&" or "and", a leading "The", possessive endings and (in English) simple plurals do not matter. It is a filter (`SearchUtilsService.buildOrganizationNameFilter`), so it composes with the place, the filters and `organization_id`. On an English index both names match with the index analyzer `english_text` (no synonyms). It drops small words such as "in" and "of", so a name that starts with one can also match names without it. Other languages match words and possessives only. Blank or over 200 characters: 400.
 
 ## Finished-answer cache
 

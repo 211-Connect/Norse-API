@@ -58,9 +58,17 @@ export const organizationNameOf = (query: object): string | undefined =>
 
 export type OrganizationNameFilter = { name: string; lang: string };
 
-/** The index analyzer of `alternate_name` per dagster's hybrid mappings: it has no synonyms, unlike the search analyzer. */
-const alternateNameAnalyzer = (lang: string): string =>
+/** The index analyzer of the organization names per dagster's hybrid mappings: it has no synonyms, unlike the search analyzer. */
+const nameIndexAnalyzer = (lang: string): string =>
   lang.toLowerCase() === 'en' ? 'english_text' : 'default';
+
+const andSpellings = (name: string): string[] => [
+  ...new Set([
+    name,
+    name.replace(/\s+and\s+/gi, ' & '),
+    name.replace(/\s+&\s+/g, ' and '),
+  ]),
+];
 
 const APOSTROPHES = "'’‘＇";
 const LETTERS = '[\\p{L}\\p{M}\\p{N}\\p{Cf}_]';
@@ -192,30 +200,36 @@ export class SearchUtilsService {
   private static readonly FACETS_LIMIT = 100;
   private static readonly FACET_SCOPE_PREFIX = 'scope_';
 
+  /**
+   * `english_text` folds case, accents, apostrophes, possessives, punctuation and light plurals on both sides.
+   * Other languages have no such analyzer, so their words carry the possessive themselves.
+   */
   static buildOrganizationNameFilter({
     name,
     lang,
   }: OrganizationNameFilter): QueryDslQueryContainer {
-    const trimmed = name.trim().replace(/^the\s+/i, '');
-    const words = trimmed.match(INDEX_WORDS);
-    if (!words) return { match_none: {} };
-    const phrase = phraseWithPossessives(words);
-    const analyzer = alternateNameAnalyzer(lang);
-    return {
-      bool: {
-        should: [
-          { intervals: { 'organization.name.clean': phrase } },
-          analyzer === 'default'
-            ? { intervals: { 'organization.alternate_name': phrase } }
-            : {
-                match_phrase: {
-                  'organization.alternate_name': { query: trimmed, analyzer },
-                },
-              },
-        ],
-        minimum_should_match: 1,
-      },
+    const analyzer = nameIndexAnalyzer(lang);
+    const clauses = (spelling: string): QueryDslQueryContainer[] => {
+      if (analyzer === 'english_text') {
+        return ['organization.name', 'organization.alternate_name'].map(
+          (field) => ({
+            match_phrase: { [field]: { query: spelling, analyzer } },
+          }),
+        );
+      }
+      const words = spelling.match(INDEX_WORDS);
+      if (!words) return [];
+      const phrase = phraseWithPossessives(words);
+      return [
+        { intervals: { 'organization.name.clean': phrase } },
+        { intervals: { 'organization.alternate_name': phrase } },
+      ];
     };
+    const should = andSpellings(name.trim().replace(/^the\s+/i, '')).flatMap(
+      clauses,
+    );
+    if (should.length === 0) return { match_none: {} };
+    return { bool: { should, minimum_should_match: 1 } };
   }
 
   static buildFilters(

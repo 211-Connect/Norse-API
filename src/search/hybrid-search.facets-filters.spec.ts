@@ -271,80 +271,35 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
   });
   const salvationArmy = inOrder(word('Salvation'), word('Army'));
 
+  const phrase = (field: string, query: string) => ({
+    match_phrase: { [field]: { query, analyzer: 'english_text' } },
+  });
+  const bothNames = (query: string) => [
+    phrase('organization.name', query),
+    phrase('organization.alternate_name', query),
+  ];
   const orgNameClause = {
-    bool: {
-      should: [
-        { intervals: { 'organization.name.clean': salvationArmy } },
-        {
-          match_phrase: {
-            'organization.alternate_name': {
-              query: 'Salvation Army',
-              analyzer: 'english_text',
-            },
-          },
-        },
-      ],
-      minimum_should_match: 1,
-    },
+    bool: { should: bothNames('Salvation Army'), minimum_should_match: 1 },
   };
 
-  it.each(["Salvation Army's", 'Salvation Army\u2019s'])(
-    'organization_name %s: a typed possessive also finds the name without it',
-    (name) => {
-      expect(
-        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }),
-      ).toMatchObject({
-        bool: {
-          should: [
-            { intervals: { 'organization.name.clean': salvationArmy } },
-            expect.anything(),
-          ],
-        },
-      });
-    },
-  );
-
   it.each([
-    ['Army, &', inOrder(word('Army'))],
-    [
-      "Big-Brothers U.S. O'Brien",
-      inOrder(
-        word('Big'),
-        word('Brothers'),
-        word('U\\.S'),
-        word("O['\u2019\u2018\uff07]Brien"),
-      ),
-    ],
-    [
-      '\u6551\u4e16\u8ecd',
-      inOrder({
-        match: { query: '\u6551\u4e16\u8ecd', max_gaps: 0, ordered: true },
-      }),
-    ],
-    ['Women\u2018s', inOrder(word('Women'))],
-    ['Women\uff07s', inOrder(word('Women'))],
-    ['mi\u200cshe', inOrder(word('mi\u200cshe'))],
+    ['Salvation Army\u2019s', ['Salvation Army\u2019s']],
+    ['Boys and Girls Club', ['Boys and Girls Club', 'Boys & Girls Club']],
+    ['Food & Shelter', ['Food & Shelter', 'Food and Shelter']],
+    ['AT&T Andover', ['AT&T Andover']],
   ])(
-    'organization_name %s: the words the index holds, in order',
-    (name, phrase) => {
+    'organization_name %s: English leaves the word forms to the index analyzer and tries both spellings of "and"',
+    (name, spellings) => {
       expect(
         SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }),
-      ).toMatchObject({
+      ).toEqual({
         bool: {
-          should: [
-            { intervals: { 'organization.name.clean': phrase } },
-            expect.anything(),
-          ],
+          should: spellings.flatMap(bothNames),
+          minimum_should_match: 1,
         },
       });
     },
   );
-
-  it('organization_name: punctuation alone matches nothing', () => {
-    expect(
-      SearchUtilsService.buildOrganizationNameFilter({ name: '&', lang: 'en' }),
-    ).toEqual({ match_none: {} });
-  });
 
   it.each([
     ['plain', {}],
