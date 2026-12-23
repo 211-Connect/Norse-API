@@ -93,7 +93,10 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     DOCS[id]?.point ? { location: { point: DOCS[id].point } } : {};
   const isCopies = (r: any) => r.size === 1000;
   const isKindMiles = (r: any) =>
-    r.size === 100 && r.sort?.[0]?._geo_distance !== undefined && !!r._source;
+    [100, 1000].includes(r.size) &&
+    r.track_total_hits === false &&
+    r.sort?.[0]?._geo_distance !== undefined &&
+    !!r._source;
   const isProximity = (r: any) =>
     r._source === false &&
     Array.isArray(r.sort) &&
@@ -147,8 +150,10 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
   const distanceOf = (id: string) => DOCS[id]?.meters ?? 1e13;
 
   let kindMiles: number[] | 'reject' | undefined;
+  let kindLocations: { meters: number; service: string }[] | undefined;
   afterEach(() => {
     kindMiles = undefined;
+    kindLocations = undefined;
   });
 
   const build = async () => {
@@ -158,6 +163,21 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (isKindMiles(req) && kindLocations) {
+        return Promise.resolve({
+          hits: {
+            hits: kindLocations.slice(0, req.size).map((location, i) => ({
+              _id: `kind${i}`,
+              _source: {
+                service: { name: location.service, summary: 'Food boxes' },
+                organization: { name: 'Pantry Net' },
+                location: { point: { lat: 47.25, lon: -122.45 } },
+              },
+              sort: [location.meters],
+            })),
+          },
+        });
+      }
       if (isKindMiles(req) && kindMiles) {
         return kindMiles === 'reject'
           ? Promise.reject(new Error('kind down'))
@@ -531,6 +551,60 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     });
   });
 
+  describe('the distance to the services of the kind, near you', () => {
+    const MILE = 1609.344;
+    const between = Array.from({ length: 16 }, (_, i) => `x${i}`);
+    const setup = () => {
+      universe = ['far', ...between, 'in'];
+      keyword = universe;
+      vector = universe;
+      DOCS.far = { service: 'F', meters: 30 * MILE };
+      DOCS.in = { service: 'I', meters: 0.2 * MILE };
+      for (const id of between) DOCS[id] = { service: id };
+    };
+    const farFirst = async () => {
+      const order = leaders(await run({ coords: COORDS })).map(
+        (h: any) => h._id,
+      );
+      return order.indexOf('far') < order.indexOf('in');
+    };
+    const services = (count: number, miles: number, name: string) =>
+      Array.from({ length: count }, (_, i) => ({
+        meters: miles * MILE,
+        service: `${name} ${i}`,
+      }));
+
+    it('reads the miles of the kind from the point', async () => {
+      setup();
+      kindLocations = services(20, 40, 'Rare');
+      expect(await farFirst()).toBe(true);
+      kindLocations = services(20, 0.3, 'Near');
+      expect(await farFirst()).toBe(false);
+    });
+
+    it('reads more locations when one service with many sites fills the first read', async () => {
+      setup();
+      kindLocations = [
+        ...Array.from({ length: 100 }, () => ({
+          meters: 0.3 * MILE,
+          service: 'Mobile pantry',
+        })),
+        ...services(19, 40, 'Rare'),
+      ];
+      expect(await farFirst()).toBe(true);
+      expect(requests.filter(isKindMiles).map((r) => r.size)).toEqual([
+        100, 1000,
+      ]);
+    });
+
+    it('reads once when the first read holds every location', async () => {
+      setup();
+      kindLocations = services(3, 1, 'Near');
+      await run({ coords: COORDS });
+      expect(requests.filter(isKindMiles).map((r) => r.size)).toEqual([100]);
+    });
+  });
+
   describe('area outlines', () => {
     const outline = {
       type: 'Polygon',
@@ -621,16 +695,25 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     });
 
     it.each([
-      ['fails', 'reject' as const],
-      ['finds nothing', []],
+      ['fails', 'reject' as const, 1],
+      ['finds nothing', [], 0],
     ])(
       'orders by the distances of the list when the kind read %s',
-      async (_, read) => {
+      async (_, read, degraded) => {
+        const noted = jest.spyOn(degradedScope, 'noteDegraded');
+        const degradedCalls = async () => {
+          const before = noted.mock.calls.length;
+          const response = await run({}, { area: area() });
+          return { response, calls: noted.mock.calls.length - before };
+        };
         setup();
+        kindMiles = [inTown.lat];
+        const healthy = await degradedCalls();
         kindMiles = read;
-        expect(
-          leaders(await run({}, { area: area() })).map((h: any) => h._id),
-        ).toEqual(['in', 'far']);
+        const { response, calls } = await degradedCalls();
+        noted.mockRestore();
+        expect(leaders(response).map((h: any) => h._id)).toEqual(['in', 'far']);
+        expect(calls - healthy.calls).toBe(degraded);
       },
     );
 
