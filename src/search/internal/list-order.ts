@@ -9,12 +9,15 @@ export const noTextOrder = ({
   picks,
   taxonomy,
   coords,
+  regionIds,
 }: {
   sort: SearchResourcesQueryDto['sort'];
   picks: string[] | undefined;
   taxonomy: string[] | undefined;
   coords: number[] | undefined;
+  regionIds: string[] | undefined;
 }): SearchResourcesQueryDto['sort'] => {
   if (picks?.length || (sort && sort !== 'relevance')) return sort;
-  return taxonomy?.length && coords ? 'distance' : 'organization';
+  const fromPoint = taxonomy?.length || !regionIds?.length;
+  return coords && fromPoint ? 'distance' : 'organization';
 };

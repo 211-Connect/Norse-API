@@ -1991,6 +1991,7 @@ export class HybridSearchService {
             picks: options.selectedNeeds,
             taxonomy: q.taxonomy,
             coords,
+            regionIds: options.area?.regionIds,
           })
         : q.sort;
 

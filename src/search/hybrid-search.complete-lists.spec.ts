@@ -156,6 +156,7 @@ describe('HybridSearchService, complete lists with no text', () => {
       over: Record<string, unknown>,
       rankingVersion: 'v1' | 'v2' = 'v2',
       selectedNeeds?: string[],
+      regionIds?: string[],
     ) => {
       await service.searchHybrid({
         headers,
@@ -168,6 +169,7 @@ describe('HybridSearchService, complete lists with no text', () => {
         } as any,
         rankingVersion,
         selectedNeeds,
+        area: regionIds && ({ regionIds } as any),
       });
       const request = search.mock.calls
         .map(([sent]) => sent)
@@ -187,7 +189,7 @@ describe('HybridSearchService, complete lists with no text', () => {
 
     it.each([
       ['blank', {}, aToZ],
-      ['blank with a point', { coords }, aToZ],
+      ['blank with a point', { coords }, nearest],
       ['taxonomy with a point', { taxonomy: ['BD-1800'], coords }, nearest],
       ['taxonomy without a point', { taxonomy: ['BD-1800'] }, aToZ],
       [
@@ -199,6 +201,18 @@ describe('HybridSearchService, complete lists with no text', () => {
       '%s: pinned lead, then the no-text order',
       async (_label, over, expected) => {
         expect(await sortOf(over)).toEqual(expected);
+      },
+    );
+
+    it.each([
+      ['blank', {}, aToZ],
+      ['taxonomy', { taxonomy: ['BD-1800'] }, nearest],
+    ])(
+      '%s in a region with a point: region alone stays A-Z',
+      async (_label, over, expected) => {
+        expect(
+          await sortOf({ ...over, coords }, 'v2', undefined, ['state:WA']),
+        ).toEqual(expected);
       },
     );
 
