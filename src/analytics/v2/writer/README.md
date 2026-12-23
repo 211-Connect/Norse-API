@@ -14,7 +14,10 @@ A job is one batch, `{"events": [...]}`, of up to 50 events.
    types, NOT NULL and CHECK constraints refuse what still breaks it. Unknown fields are
    ignored, so a producer with a newer contract loses nothing.
 2. Stores the events in one transaction, tables in a fixed order: `search_events`,
-   `search_event_needs`, `resource_fetch_events`. `INSERT ... ON CONFLICT DO NOTHING` with no
+   `search_event_needs`, `resource_fetch_events`, then the browser event tables
+   `resource_interaction_events`, `ui_events`, `search_step_events` and `visit_links` (ISS-3171,
+   no aggregates yet). The known event names come from `ANALYTICS_EVENT_NAMES` in the contract's
+   constants file, a plain module with no Nest or DTO imports. `INSERT ... ON CONFLICT DO NOTHING` with no
    conflict target (the writer role may only INSERT), so a job stored again adds nothing twice.
    The daily aggregates are filled by triggers in the database, not here.
 

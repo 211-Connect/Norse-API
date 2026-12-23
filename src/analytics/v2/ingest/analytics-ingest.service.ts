@@ -5,25 +5,38 @@ import {
   Logger,
 } from '@nestjs/common';
 
+import {
+  browserEventClassFor,
+  BrowserEventClass,
+} from '../../contract/contract-class';
 import { contractErrors } from '../../contract/contract-errors';
 import { logAnalyticsEvent } from '../events/analytics-event-log';
+import type { GeocodedPlace } from '../events/search-event.types';
 import { SearchPlaceService } from '../events/search-place.service';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { SearchCacheHitInputDto } from './dto/search-cache-hit-input.dto';
+import { UserCoordinatesInputDto } from './dto/user-coordinates-input.dto';
 
 /** Runs work after the response (`afterResponse` in the controller). */
 export type RunAfterResponse = (task: () => Promise<void>) => void;
 
+/** An event that passed its input class, ready to be resolved and queued. */
+type CheckedEvent =
+  | { kind: 'cache_hit'; input: SearchCacheHitInputDto }
+  | {
+      kind: 'browser';
+      event: Record<string, unknown>;
+      userCoordinates: number[] | null | undefined;
+    };
+
 /**
- * The input class of an event Norse may send, or null. The other events are
- * produced by Norse-API itself.
+ * The browser events Norse may send. visit_link waits for its HMAC (ISS-3178):
+ * the page sends a raw visitorId, which must never be stored.
  */
-function inputClassFor(
+function browserInputClassFor(
   payload: Record<string, unknown>,
-): typeof SearchCacheHitInputDto | null {
-  return payload.event === 'search' && payload.servedFrom === 'norse_cache'
-    ? SearchCacheHitInputDto
-    : null;
+): BrowserEventClass | null {
+  return payload.event === 'visit_link' ? null : browserEventClassFor(payload);
 }
 
 /**
@@ -31,8 +44,12 @@ function inputClassFor(
  * their input classes, then records it after the response. All or nothing:
  * one event for another tenant fails the batch with 403, one that breaks its
  * input class with 400. A cache-hit search is stored as Norse sent it, with
- * `place` resolved from its raw place input.
+ * `place` resolved from its raw place input; a browser event as Norse sent it,
+ * with `userPlace` resolved from `userCoordinates`.
  */
+/** What ingest() answers with its 202: the problems of the events it left out. */
+export type IngestResult = { rejected: string[] };
+
 @Injectable()
 export class AnalyticsIngestService {
   private readonly logger = new Logger(AnalyticsIngestService.name);
@@ -42,12 +59,18 @@ export class AnalyticsIngestService {
     private readonly queue: AnalyticsEventQueue,
   ) {}
 
+  /**
+   * Checks every event and queues the ones that pass, after the response. An event that breaks its
+   * contract is left out, not the batch: one bad browser event would otherwise lose up to 49 good ones.
+   * Throws 400 only when no event passes, and 403 for the whole batch when one is for another tenant.
+   * Returns the left-out events' problems (`events[i].field: message`, never values).
+   */
   ingest(
     tenantId: string,
     consumerId: string | null,
     events: Record<string, unknown>[],
     runAfter: RunAfterResponse = (task) => void task(),
-  ): void {
+  ): IngestResult {
     const otherTenant = events.flatMap((event, i) =>
       typeof event.tenantId === 'string' &&
       event.tenantId.toLowerCase() !== tenantId.toLowerCase()
@@ -62,7 +85,7 @@ export class AnalyticsIngestService {
     // A tenantId that passed the check above takes the header's value, as in
     // the events Norse-API makes itself; a missing or non-string one fails the contract.
     const ts = new Date().toISOString();
-    const checked: SearchCacheHitInputDto[] = [];
+    const checked: CheckedEvent[] = [];
     const errors: string[] = [];
     events.forEach((event, i) => {
       const payload = {
@@ -71,32 +94,85 @@ export class AnalyticsIngestService {
         ts,
         consumerId,
       };
-      const cls = inputClassFor(payload);
-      if (!cls) {
-        errors.push(
-          `events[${i}].event: not accepted here (only search with servedFrom norse_cache)`,
-        );
+      const own = this.check(payload);
+      if ('errors' in own) {
+        errors.push(...own.errors.map((error) => `events[${i}].${error}`));
         return;
       }
-      const own = contractErrors(cls, payload);
-      if (own.length > 0) {
-        errors.push(...own.map((error) => `events[${i}].${error}`));
-        return;
-      }
-      checked.push(payload as unknown as SearchCacheHitInputDto);
+      checked.push(own.checked);
     });
-    if (errors.length > 0) {
+    if (checked.length === 0) {
       throw new BadRequestException(errors);
+    }
+    if (errors.length > 0) {
+      this.logger.warn(
+        `Analytics events left out: ${events.length - checked.length} of ${events.length} broke their contract: ${errors.slice(0, 10).join('; ')}`,
+      );
     }
 
     // One task for the batch, one event at a time: a listener per event would
     // pass Node's 10-listener warning on the response at 11 events, and start
-    // up to 50 geocoding lookups at once.
+    // up to 50 geocoding lookups at once. The events of one batch usually share
+    // a visitor, so each visitor point is geocoded once per batch.
     runAfter(async () => {
-      for (const input of checked) {
-        await this.recordCacheHit(input);
+      const userPlaces = new Map<string, Promise<GeocodedPlace | null>>();
+      for (const item of checked) {
+        if (item.kind === 'cache_hit') {
+          await this.recordCacheHit(item.input);
+        } else {
+          await this.recordBrowserEvent(item, userPlaces);
+        }
       }
     });
+    return { rejected: errors };
+  }
+
+  /** The event checked against its input class, or the violations. */
+  private check(
+    payload: Record<string, unknown>,
+  ): { checked: CheckedEvent } | { errors: string[] } {
+    // PostgreSQL text cannot hold a NUL; one would fail the writer's whole job.
+    const nul = nulPaths(payload);
+    if (nul.length > 0) {
+      return { errors: nul.map((path) => `${path}: contains a NUL character`) };
+    }
+    if (payload.event === 'search' && payload.servedFrom === 'norse_cache') {
+      const errors = contractErrors(SearchCacheHitInputDto, payload);
+      return errors.length > 0
+        ? { errors }
+        : {
+            checked: {
+              kind: 'cache_hit',
+              input: payload as unknown as SearchCacheHitInputDto,
+            },
+          };
+    }
+    const cls = browserInputClassFor(payload);
+    if (!cls) {
+      return {
+        errors: [
+          'event: not accepted here (a cache-hit search or a browser event other than visit_link)',
+        ],
+      };
+    }
+    // Norse sends the visitor's location; Norse-API resolves and stores the place.
+    const { userCoordinates, ...event } = payload;
+    const errors = [
+      ...('userPlace' in event
+        ? ['userPlace: set by Norse-API from userCoordinates']
+        : []),
+      ...contractErrors(UserCoordinatesInputDto, { userCoordinates }),
+      ...contractErrors(cls, event),
+    ];
+    return errors.length > 0
+      ? { errors }
+      : {
+          checked: {
+            kind: 'browser',
+            event,
+            userCoordinates: userCoordinates as number[] | null | undefined,
+          },
+        };
   }
 
   /**
@@ -134,6 +210,40 @@ export class AnalyticsIngestService {
       );
     }
   }
+
+  /**
+   * Stores a browser event with `userPlace` from the visitor's location, by the
+   * same SearchPlaceService.userPlace() as a search (null when none was sent or
+   * nothing was found or the lookup failed). `userCoordinates` is never
+   * queued. Never throws.
+   */
+  private async recordBrowserEvent(
+    { event, userCoordinates }: Extract<CheckedEvent, { kind: 'browser' }>,
+    userPlaces: Map<string, Promise<GeocodedPlace | null>>,
+  ): Promise<void> {
+    try {
+      const userPoint = visitorPoint(userCoordinates);
+      let userPlace: GeocodedPlace | null = null;
+      if (userPoint) {
+        const key = userPoint.join(',');
+        if (!userPlaces.has(key)) {
+          // userPlace() gives null on a failed lookup; should it throw, the event still goes.
+          userPlaces.set(
+            key,
+            this.places.userPlace(userPoint).catch(() => null),
+          );
+        }
+        userPlace = await userPlaces.get(key);
+      }
+      const stored = { ...event, userPlace };
+      logAnalyticsEvent(this.logger, stored);
+      this.queue.enqueue(stored);
+    } catch (error) {
+      this.logger.warn(
+        `[analytics-event] browser event failed: ${String(error)}`,
+      );
+    }
+  }
 }
 
 /**
@@ -148,4 +258,20 @@ function visitorPoint(
   if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return null;
   const round = (value: number) => Math.round(value * 100) / 100;
   return [round(lng), round(lat)];
+}
+
+/** Paths of the strings in `value` that hold a NUL character (U+0000), at any depth. */
+function nulPaths(value: unknown, path = ''): string[] {
+  if (typeof value === 'string') {
+    return value.includes('\u0000') ? [path] : [];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item, i) => nulPaths(item, `${path}[${i}]`));
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.entries(value).flatMap(([key, item]) =>
+      nulPaths(item, path ? `${path}.${key}` : key),
+    );
+  }
+  return [];
 }

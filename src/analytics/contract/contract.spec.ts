@@ -1,5 +1,6 @@
 import { ClassConstructor, plainToInstance } from 'class-transformer';
 import { ValidationError, validateSync } from 'class-validator';
+import { contractClassFor } from './contract-class';
 import { ResourceFetchEventDto } from './dto/resource-fetch-event.dto';
 import {
   SearchFromApiEventDto,
@@ -17,9 +18,9 @@ type EventClass =
 
 /** The event class each example payload is built as. */
 function classOf(name: string): EventClass {
-  if (name.startsWith('resource_fetch.')) return ResourceFetchEventDto;
-  if (name === 'search.norse-cache') return SearchFromCacheEventDto;
-  return SearchFromApiEventDto;
+  const cls = contractClassFor(FIXTURES[name]);
+  if (!cls) throw new Error(`no contract class for fixture ${name}`);
+  return cls as EventClass;
 }
 
 /** Unknown fields fail, so a cache-hit search cannot carry a query or results. */
