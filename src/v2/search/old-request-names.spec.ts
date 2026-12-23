@@ -64,20 +64,21 @@ describe('translateOldNames', () => {
         passed_needs: 'N-A,N-B',
         not_needed: ['N-A', 'N-B'],
       }),
-    ).toEqual({ not_needed: ['N-A', 'N-B'] });
+    ).toEqual({ not_needed: ['N-A', 'N-B', 'N-A,N-B'] });
   });
 
-  it('is a 400 that names both when the values differ', () => {
-    expect.assertions(3);
-    try {
-      translateOldNames({ passed_needs: 'N-A', not_needed: 'N-B' });
-    } catch (error) {
-      const body = (error as { getResponse: () => any }).getResponse();
-      expect(body.errors[0].parameter).toBe('passed_needs');
-      expect(body.errors[0].message).toContain('not_needed');
-      expect(body.errors[0].message).toContain('passed_needs');
-    }
-  });
+  it.each([
+    ['N-A', 'N-B', ['N-B', 'N-A']],
+    [['N-A', 'N-B'], 'N-C', ['N-C', 'N-A', 'N-B']],
+    ['N-A', '', ['N-A']],
+  ])(
+    'joins the old list %j and the new list %j',
+    (passed_needs, not_needed, joined) => {
+      expect(translateOldNames({ passed_needs, not_needed })).toEqual({
+        not_needed: joined,
+      });
+    },
+  );
 
   it('treats an empty old name as not sent', () => {
     expect(translateOldNames({ passed_needs: '' })).toEqual({
