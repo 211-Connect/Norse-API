@@ -209,7 +209,7 @@
             "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\", a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
               "maxLength": 200,
               "example": "Salvation Army",
@@ -2026,7 +2026,7 @@
             "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\", a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
               "maxLength": 200,
               "example": "Salvation Army",
@@ -3836,7 +3836,7 @@
             "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\", a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
               "maxLength": 200,
               "example": "Salvation Army",
