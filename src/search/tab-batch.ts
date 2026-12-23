@@ -4,6 +4,7 @@ import {
 } from '@elastic/elasticsearch/lib/api/types';
 import type { GateArgs, PinnedGate } from './hybrid-search.service';
 import type { ReachGeometry } from './internal/area/area-match';
+import type { EvidenceCut } from './internal/relevance-cutoff/evidence';
 
 export const MAIN_PARTY = 0;
 
@@ -117,7 +118,20 @@ export type CopiesReply = {
 
 export type BatchSeat = { batch: TabBatch; party: number };
 
+/** The services of the whole list, once its search has decided them. Undefined: evidence did not decide. */
+export class SharedCut {
+  settle!: (cut: EvidenceCut | undefined) => void;
+  private readonly settled = new Promise<EvidenceCut | undefined>(
+    (resolve) => (this.settle = resolve),
+  );
+
+  read(): Promise<EvidenceCut | undefined> {
+    return this.settled;
+  }
+}
+
 export class TabBatch {
+  readonly cut = new SharedCut();
   readonly gate: Rendezvous<GateArgs, PinnedGate>;
   readonly copies: Rendezvous<CopiesRequest, CopiesReply>;
   private readonly known = new Map<
@@ -167,5 +181,6 @@ export class TabBatch {
   done(party: number): void {
     this.gate.skip(party);
     this.copies.skip(party);
+    if (party === MAIN_PARTY) this.cut.settle(undefined);
   }
 }

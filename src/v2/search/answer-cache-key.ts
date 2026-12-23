@@ -14,13 +14,14 @@ import { CrisisPoolSettings } from './crisis-pool';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
-export const ANSWER_CACHE_KEY_VERSION = 7;
+export const ANSWER_CACHE_KEY_VERSION = 8;
 
 export interface AnswerCacheRequest {
   headers: HeadersDto;
   query: V2SearchQueryDto;
   body?: SearchResourcesBodyDto;
   cutoffWindow: boolean;
+  byEvidence?: boolean;
   crisisPool: CrisisPoolSettings;
   town?: string;
 }
@@ -54,6 +55,7 @@ export const answerCacheKey = ({
   query,
   body,
   cutoffWindow,
+  byEvidence,
   crisisPool,
   town,
 }: AnswerCacheRequest): string => {
@@ -62,6 +64,7 @@ export const answerCacheKey = ({
       keyVersion: ANSWER_CACHE_KEY_VERSION,
       rulesVersion: RULES_VERSION,
       cutoffWindow,
+      ...(byEvidence && { byEvidence }),
       eligibility: eligibilityDemoteDigest(),
       crisisPoolCutoff: crisisPool.cutoff,
       crisisPoolGrade: crisisPool.grade,

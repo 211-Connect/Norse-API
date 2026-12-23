@@ -78,6 +78,7 @@ const V2_DESCRIPTION = [
   'Changed 2026-11-25 (replaces the per-tenant gate on `/v2/search` of Decisions 81 and 91): `enableV2Api` does not gate the API. One deployment switch, `V2_SEARCH_ENABLED`, turns the route on for every tenant a key may read.',
   '',
   'Added 2026-12-22: `clarify=step` returns only the next question.',
+  'Added 2026-12-23: `list` (`best` or `all`) for a tenant with `cutoff_window` on `evidence`.',
 ].join('\n');
 
 /**

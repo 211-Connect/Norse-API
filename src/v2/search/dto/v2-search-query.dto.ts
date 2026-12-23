@@ -27,6 +27,7 @@ import {
   RELEVANCE_CUTOFF_VALUES,
   RelevanceCutoffValue,
 } from '../../../search/internal/relevance-cutoff/types';
+import { RESULT_LISTS } from '../../../search/internal/relevance-cutoff/evidence';
 import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { NX, isKnownCode, isTier1, isTier2 } from '../../rules/sune';
 
@@ -209,6 +210,16 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @IsOptional()
   @IsEnum(RELEVANCE_CUTOFF_VALUES)
   relevance_cutoff?: RelevanceCutoffValue;
+
+  @ApiPropertyOptional({
+    enum: RESULT_LISTS,
+    default: 'best',
+    description:
+      'Which list a text search returns. `best`: the services that match well, up to 500. `all`: every relevant service, the ones of `best` included. Total, pages, pins, filters, need tabs and sorts follow the list. For the size of the other list, send the same request with that `list` and `limit=1`. It has an effect only when the answer holds `list`: a tenant with the setting `cutoff_window` on `evidence`, and a query text that is cut by relevance.',
+  })
+  @IsOptional()
+  @IsIn(RESULT_LISTS)
+  list?: (typeof RESULT_LISTS)[number];
 
   // v1 also takes a string array or an AND/OR object. v2 has no use for them:
   // they reached the search as "food,rent" or "[object Object]" (break run

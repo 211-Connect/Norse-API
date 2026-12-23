@@ -1,3 +1,7 @@
+import {
+  RESULT_LISTS,
+  type ResultList,
+} from '../../../search/internal/relevance-cutoff/evidence';
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   DocumentFacets,
@@ -796,6 +800,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
       'The unit of `search.hits`, `facets` and the need counts in `questions`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
   })
   grouped_by: 'service' | 'location';
+
+  @ApiPropertyOptional({
+    enum: RESULT_LISTS,
+    description:
+      'The list this answer holds, when relevance decided it (request `list`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: the search has one list, so offer no choice between `best` and `all`. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time.',
+  })
+  list?: ResultList;
 
   @ApiProperty({
     description:

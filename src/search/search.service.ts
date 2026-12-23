@@ -79,7 +79,10 @@ type SearchOptions = {
   memberNeeds?: string[][];
   memberStrong?: boolean;
   fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
-};
+} & Pick<
+  HybridSearchOptions,
+  'list' | 'listNeeds' | 'showsNothing' | 'crisisPins' | 'eligibility'
+>;
 
 @Injectable()
 export class SearchService {

@@ -2329,6 +2329,75 @@ describe('V2SearchService.pins', () => {
     expect(startEarlyRetrieval).not.toHaveBeenCalled();
   });
 
+  describe('the lists Best and All', () => {
+    const calls = async (
+      cutoffWindow: string | undefined,
+      params: Record<string, unknown>,
+    ) => {
+      const { service, searchHybrid, searchPins } = build({
+        cutoffWindow,
+        classify: jest.fn().mockResolvedValue(okResult({ 'N-FOD': 0.9 })),
+      });
+      const query = dto({ query: 'food', ...params } as never);
+      await service.search({ headers, query });
+      await service.pins({ headers, query });
+      return {
+        page: searchHybrid.mock.calls[0][0],
+        pins: searchPins.mock.calls[0][0],
+      };
+    };
+
+    it.each([
+      [undefined, 'best'],
+      ['best', 'best'],
+      ['all', 'all'],
+    ])('list=%s asks the page and the pins for %s', async (list, wanted) => {
+      const { page, pins } = await calls('evidence', { list });
+      expect([page.list, pins.list]).toEqual([wanted, wanted]);
+      expect(page.query).not.toHaveProperty('list');
+      expect(pins.query).not.toHaveProperty('list');
+    });
+
+    it.each([undefined, 'on', 'off'])(
+      'cutoff_window=%s keeps the one list of today',
+      async (cutoffWindow) => {
+        const { page, pins } = await calls(cutoffWindow, { list: 'all' });
+        expect(page).not.toHaveProperty('list');
+        expect(pins).not.toHaveProperty('list');
+        expect(pins).not.toHaveProperty('showsNothing');
+      },
+    );
+
+    it('the pins rank and cut with what the page reads', async () => {
+      const { page, pins } = await calls('evidence', { needs: ['N-FOD'] });
+      expect(pins.needScores).toEqual(page.needScores);
+      expect(pins.selectedNeeds).toEqual(page.selectedNeeds);
+      expect(pins.eligibility).toEqual(page.eligibility);
+      expect(pins.crisisPins).toEqual(page.crisisPins);
+      const strong = { keyword_top: 100, vector_top: 0.8 };
+      expect(pins.fusionPlanFor(strong, false)).toEqual(
+        page.fusionPlanFor(strong, false),
+      );
+    });
+
+    it('a search that shows no results has no pins', async () => {
+      const { service, searchPins } = build({ cutoffWindow: 'evidence' });
+      await service.pins({ headers, query: dto({ query: 'xq zzv' }) });
+      const { showsNothing } = searchPins.mock.calls[0][0];
+      const none = { keyword_top: 0, vector_top: 0.1 };
+      expect(showsNothing(none, false)).toBe(true);
+      expect(showsNothing({ keyword_top: 100, vector_top: 0.8 }, false)).toBe(
+        false,
+      );
+    });
+
+    it('a blank search has no list to pick', async () => {
+      const { page, pins } = await calls('evidence', { query: '' });
+      expect(page.query.relevance_cutoff).toBe('off');
+      expect(pins).not.toHaveProperty('list');
+    });
+  });
+
   describe('the need filter (pins = the places of the list)', () => {
     const sentFor = async (params: Record<string, unknown>) => {
       const { service, searchPins } = build({

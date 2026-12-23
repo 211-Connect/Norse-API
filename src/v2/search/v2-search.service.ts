@@ -205,6 +205,7 @@ const needFilterOf = (
     selectedNeeds: tab?.picks ?? picked,
     fusionPlanFor: () => fusionPlanOf(false, true),
     ...(tab && {
+      listNeeds: { needScores, selectedNeeds: picked },
       needScores: tab.scores,
       memberNeeds: tab.memberNeeds,
       memberStrong: true,
@@ -394,6 +395,13 @@ export function tenantCutoffWindow(
   return config?.cutoff_window !== 'off';
 }
 
+/** The same setting on `evidence`: the cut reads the evidence of every judge, and a caller picks the list Best or All. */
+export function tenantCutsByEvidence(
+  config: SearchConfigCache | null | undefined,
+): boolean {
+  return config?.cutoff_window === 'evidence';
+}
+
 const MAX_HOTLINES = 4;
 
 /**
@@ -454,9 +462,9 @@ export function topTexts(response: {
 /** A weak match shows no results, no facets and no relevance cut (Lucas 2026-11-18). */
 function emptyResults<T extends HybridSearchResult>(
   response: Omit<T, 'needCounts' | 'judges'>,
-): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff' | 'nearby'> {
+): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff' | 'nearby' | 'list'> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { relevance_cutoff, nearby, ...rest } = response as Record<
+  const { relevance_cutoff, nearby, list, ...rest } = response as Record<
     string,
     unknown
   >;
@@ -520,6 +528,15 @@ const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
   'failed',
   'missing',
 ]);
+
+const eligibilityOf = (
+  signal: EligibilitySignal,
+): Pick<HybridCall, 'eligibility'> => {
+  if (signal.status === 'ok') return { eligibility: { values: signal.codes } };
+  return ELIGIBILITY_FAILED_CAUSES.has(signal.cause)
+    ? { eligibility: { values: [], unavailable: true } }
+    : {};
+};
 
 type TownOutcome = TownResolution & { failed?: true };
 
@@ -778,6 +795,70 @@ export class V2SearchService {
     }
   }
 
+  /** Weak match (ISS-2796): the text found nothing the judges trust. */
+  private weakTestOf(
+    decided: Pick<
+      Awaited<ReturnType<typeof this.classifyAndDecide>>,
+      'rulesRequest' | 'signals' | 'aiClassification'
+    >,
+    searched: string,
+    callerNeeds: string[],
+    lang: string,
+  ) {
+    return (
+      judges: HybridSearchResult['judges'],
+      crisisPinned: boolean,
+    ): boolean =>
+      rules.isWeakMatch({
+        req: decided.rulesRequest,
+        signals: decided.signals,
+        ai: decided.aiClassification,
+        judges: judges ?? null,
+        has_content_word_raw: contentWords(searched, lang).length > 0,
+      }) && !(crisisPinned && callerNeeds.length === 0);
+  }
+
+  /**
+   * What the list also reads to rank and cut: eligibility, crisis pins and the
+   * weak match. With the lists Best and All the pins read the same, so they
+   * hold exactly the services of the list.
+   */
+  private async listRankingOf(args: {
+    decided: Awaited<ReturnType<typeof this.classifyAndDecide>>;
+    searched: string;
+    dto: V2SearchQueryDto;
+    headers: HeadersDto;
+    lang: string;
+  }): Promise<
+    Pick<
+      HybridCall,
+      'eligibility' | 'crisisPins' | 'fusionPlanFor' | 'showsNothing'
+    >
+  > {
+    const { decided, searched, dto, headers, lang } = args;
+    const callerNeeds = dto.needs ?? [];
+    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
+    const pins = crisisPinsFor(
+      decided.decision,
+      decided.rulesRequest,
+      CRISIS_POOL,
+    );
+    const hasPlace = (dto.region?.length ?? 0) > 0 || dto.coords !== undefined;
+    return {
+      ...eligibilityOf(decided.eligibility),
+      ...(pins && {
+        crisisPins: hasPlace ? pins : await this.withTenantState(pins, headers),
+      }),
+      fusionPlanFor: (judges, crisisPinned) =>
+        fusionPlanOf(
+          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
+          callerNeeds.length > 0,
+        ),
+      showsNothing: (judges, crisisPinned) =>
+        callerNeeds.length === 0 && isWeak(judges, crisisPinned),
+    };
+  }
+
   /** Question rule v1: the words the keyword list may name an org by. The list and the pins use the same. */
   private orgWordsOf(text: string, headers: HeadersDto): string[] {
     return nameWords(contentWords(text, headers['accept-language'] || 'en'));
@@ -917,6 +998,21 @@ export class V2SearchService {
     const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
     const orgWords = this.orgWordsOf(ranked, headers);
     const needFilter = needFilterOf(dto, needScores);
+    const placed = withTown(
+      this.withCutoffDefault(dto, searchConfig),
+      resolution,
+    );
+    const byEvidence = tenantCutsByEvidence(searchConfig) && !!ranked.trim();
+    const listRanking =
+      byEvidence && decided
+        ? await this.listRankingOf({
+            decided,
+            searched,
+            dto: placed,
+            headers,
+            lang,
+          })
+        : undefined;
     /* eslint-disable @typescript-eslint/no-unused-vars */
     const {
       needs,
@@ -932,8 +1028,9 @@ export class V2SearchService {
       include_pins,
       tabs,
       need_tab,
+      list,
       ...v1Fields
-    } = withTown(this.withCutoffDefault(dto, searchConfig), resolution);
+    } = placed;
     /* eslint-enable @typescript-eslint/no-unused-vars */
     return this.searchService
       .searchPins({
@@ -952,6 +1049,8 @@ export class V2SearchService {
         ...needFilter,
         ...(urgencyBoost && { urgencyBoost }),
         ...(orgWords.length > 0 && { nameWords: orgWords }),
+        ...(byEvidence && { list: list ?? 'best' }),
+        ...listRanking,
       })
       .then((pins) =>
         isMarkedNotStorable(searchConfig) ? markNotStorable(pins) : pins,
@@ -1165,6 +1264,7 @@ export class V2SearchService {
         { ...args, query },
         span,
         tenantCutoffWindow(searchConfig),
+        tenantCutsByEvidence(searchConfig),
       );
       return isMarkedNotStorable(searchConfig)
         ? markNotStorable(result)
@@ -1188,6 +1288,7 @@ export class V2SearchService {
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
     cutoffWindow: boolean,
+    byEvidence: boolean,
   ): Promise<V2SearchResponseDto> {
     const { town: _town, ...withoutTown } = args.query;
     void _town;
@@ -1195,6 +1296,7 @@ export class V2SearchService {
       ...args,
       query: withoutTown as V2SearchQueryDto,
       cutoffWindow,
+      byEvidence,
       crisisPool: CRISIS_POOL,
       town: args.query.town === 'off' ? 'off' : 'auto',
     });
@@ -1202,7 +1304,7 @@ export class V2SearchService {
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const { result, degraded } = await runTrackingDegraded(() =>
-      this.run(args, span, cutoffWindow),
+      this.run(args, span, cutoffWindow, byEvidence),
     );
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
@@ -1226,6 +1328,7 @@ export class V2SearchService {
     },
     span: Span,
     cutoffWindow: boolean,
+    byEvidence: boolean,
   ): Promise<V2SearchResponseDto> {
     // V2SearchQueryDto guarantees a string: an array or AND/OR object is a 400.
     const text = dto.query;
@@ -1254,6 +1357,7 @@ export class V2SearchService {
         include_pins,
         tabs,
         need_tab,
+        list,
         ...v1Fields
       } = query;
       /* eslint-enable @typescript-eslint/no-unused-vars */
@@ -1271,6 +1375,7 @@ export class V2SearchService {
         } as SearchResourcesQueryDto,
         rankingVersion: 'v2' as const,
         fusedCutoff: cutoffWindow,
+        ...(byEvidence && { list: list ?? ('best' as const) }),
         groupBy: group_by,
         ...(followers_per_service !== undefined && {
           followersPerService: followers_per_service,
@@ -1415,17 +1520,7 @@ export class V2SearchService {
           : 'skipped',
     );
 
-    const isWeak = (
-      judges: HybridSearchResult['judges'],
-      crisisPinned: boolean,
-    ) =>
-      rules.isWeakMatch({
-        req: rulesRequest,
-        signals,
-        ai: aiClassification,
-        judges: judges ?? null,
-        has_content_word_raw: contentWords(searched, lang).length > 0,
-      }) && !(crisisPinned && callerNeeds.length === 0);
+    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
 
     const hybridCall: HybridCall = {
       ...retrievalOptions,
@@ -1440,15 +1535,7 @@ export class V2SearchService {
       ...(urgencyBoost && { urgencyBoost }),
       ...(countCodes.length > 0 && { countCodes }),
       ...(countUrgent && { countUrgent }),
-      ...(eligibility.status === 'ok' && {
-        eligibility: {
-          values: eligibility.codes,
-        },
-      }),
-      ...(eligibility.status === 'unknown' &&
-        ELIGIBILITY_FAILED_CAUSES.has(eligibility.cause) && {
-          eligibility: { values: [], unavailable: true },
-        }),
+      ...eligibilityOf(eligibility),
       nullCountsWithoutNeedTags: true,
       fusionPlanFor: (judges, crisisPinned) =>
         fusionPlanOf(

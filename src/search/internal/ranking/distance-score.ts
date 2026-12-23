@@ -30,11 +30,21 @@ export function orderByDistanceScore(input: {
   weight: number;
   cutShare?: number;
   needKeys?: ReadonlySet<string>;
+  /** The services the distance scale is read from; default: `order`. */
+  scaleKeys?: readonly string[];
 }): string[] {
-  const { order, relevance, miles, weight, cutShare = 0, needKeys } = input;
+  const {
+    order,
+    relevance,
+    miles,
+    weight,
+    cutShare = 0,
+    needKeys,
+    scaleKeys = order,
+  } = input;
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
   const scale = densityScaleMiles(
-    order.flatMap((key) => {
+    scaleKeys.flatMap((key) => {
       const d = miles.get(key);
       return d === undefined ? [] : [d];
     }),

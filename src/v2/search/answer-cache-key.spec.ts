@@ -38,8 +38,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 6', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(7);
+  it('uses key version 8', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(8);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -75,6 +75,7 @@ describe('answerCacheKey', () => {
     ['filters', { filters: { county: ['King'] } }],
     ['region', { region: 'king' }],
     ['relevance_cutoff', { relevance_cutoff: 'on' }],
+    ['list', { list: 'all' }],
     ['a field added later', { brand_new_param: 'x' }],
   ])('changes with %s', (_name, over) => {
     expect(answerCacheKey(withQuery(over))).not.toBe(answerCacheKey(base()));

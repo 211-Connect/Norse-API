@@ -1,0 +1,206 @@
+export type FakeDoc = {
+  id: string;
+  service: string;
+  org?: string;
+  closeness: number;
+  word?: number;
+  topics?: string[];
+  needs?: Record<string, number>;
+  facets?: Record<string, string[]>;
+  meters?: number;
+};
+
+const TEXT_CLAUSES = [
+  'match',
+  'multi_match',
+  'match_phrase',
+  'match_phrase_prefix',
+  'prefix',
+];
+
+const words = (text: string) => text.toLowerCase().split(/\W+/).filter(Boolean);
+
+const sourceOf = (doc: FakeDoc) => ({
+  name: doc.id,
+  service_id: doc.service,
+  organization: { id: `org-${doc.org ?? 'none'}`, name: doc.org ?? 'none' },
+  sune_needs: Object.keys(doc.needs ?? {}),
+  sune_need_weights: doc.needs ?? {},
+  facets: doc.facets ?? {},
+  ...(doc.meters !== undefined && {
+    location: { point: { lat: 47, lon: -122 } },
+  }),
+});
+
+/**
+ * An in-memory index that evaluates the query clauses the hybrid search sends,
+ * so a test can compare the sets of two requests instead of their text.
+ */
+export class FakeHybridIndex {
+  readonly requests: any[] = [];
+  fail: (request: any) => boolean = () => false;
+
+  constructor(private readonly docs: FakeDoc[]) {}
+
+  private fieldValues(doc: FakeDoc, field: string): string[] {
+    if (field === 'sune_needs') return Object.keys(doc.needs ?? {});
+    if (field === 'taxonomies.code') return doc.topics ?? [];
+    if (field === 'organization.id') return [`org-${doc.org ?? 'none'}`];
+    if (field === 'tenant_id') return ['tenant-a'];
+    const facet = /^facets\.(.+)\.keyword$/.exec(field)?.[1];
+    return facet ? (doc.facets?.[facet] ?? []) : [];
+  }
+
+  /** The score of a matching document, or undefined. */
+  private score(doc: FakeDoc, query: any, names: string[]): number | undefined {
+    const [kind, body] = Object.entries<any>(query)[0];
+    const named = (value: number | undefined, name?: string) => {
+      if (value !== undefined && name) names.push(name);
+      return value;
+    };
+    switch (kind) {
+      case 'ids':
+        return body.values.includes(doc.id) ? 0 : undefined;
+      case 'term':
+      case 'terms': {
+        const [field, raw] = Object.entries<any>(body)[0];
+        const wanted = [raw?.value ?? raw].flat();
+        const held = this.fieldValues(doc, field);
+        return wanted.some((w) => held.includes(w)) ? 0 : undefined;
+      }
+      case 'exists':
+        return body.field !== 'location.point' || doc.meters !== undefined
+          ? 0
+          : undefined;
+      case 'geo_shape':
+      case 'geo_distance':
+        return 0;
+      case 'nested':
+        return this.score(doc, body.query, names);
+      case 'pinned':
+        return body.ids.includes(doc.id)
+          ? 1e6 - body.ids.indexOf(doc.id)
+          : this.score(doc, body.organic, names);
+      case 'constant_score':
+        return named(
+          this.score(doc, body.filter, []) === undefined
+            ? undefined
+            : body.boost,
+          body._name,
+        );
+      case 'rank_feature':
+        return doc.needs?.[body.field.split('.')[1]];
+      case 'script_score': {
+        const base = this.score(doc, body.query, names);
+        if (base === undefined) return undefined;
+        const { source, params } = body.script;
+        const total = source.includes('params.top')
+          ? base + doc.closeness / params.top
+          : source.startsWith('_score')
+            ? base + 0.001 * doc.closeness
+            : doc.closeness;
+        return total >= (body.min_score ?? 0) ? total : undefined;
+      }
+      case 'bool': {
+        const must = [...(body.filter ?? []), ...(body.must ?? [])];
+        if (must.some((c: any) => this.score(doc, c, []) === undefined)) {
+          return undefined;
+        }
+        const mustNot = [body.must_not ?? []].flat();
+        if (mustNot.some((c: any) => this.score(doc, c, []) !== undefined)) {
+          return undefined;
+        }
+        const should = [body.should ?? []]
+          .flat()
+          .map((c: any) => this.score(doc, c, names))
+          .filter((s: number | undefined) => s !== undefined);
+        const least =
+          body.minimum_should_match ??
+          (must.length === 0 && body.should?.length ? 1 : 0);
+        return should.length < least
+          ? undefined
+          : named(
+              should.reduce((a: number, b: number) => a + b, 0),
+              body._name,
+            );
+      }
+      case 'match_none':
+        return undefined;
+      default: {
+        if (!TEXT_CLAUSES.includes(kind)) {
+          throw new Error(`fake index: clause ${kind} is not known`);
+        }
+        const [field, raw] = Object.entries<any>(body)[0];
+        if (field === 'organization.name.clean' && raw.operator === 'and') {
+          const name = words(doc.org ?? '');
+          return words(raw.query).every((w) => name.includes(w))
+            ? 0
+            : undefined;
+        }
+        return doc.word;
+      }
+    }
+  }
+
+  private sortValue(doc: FakeDoc, clause: any): number | string | undefined {
+    if (clause._geo_distance) return doc.meters ?? Infinity;
+    if (clause['name.lc']) return doc.id;
+    return undefined;
+  }
+
+  search = (request: any): Promise<any> => {
+    if (request.index === 'hybrid_taxonomies') {
+      return Promise.resolve({
+        hits: { hits: [{ _score: 0.9, _source: { code: 'T-1', name: 'T' } }] },
+      });
+    }
+    this.requests.push(request);
+    if (this.fail(request)) return Promise.reject(new Error('read failed'));
+    const matches = this.docs.flatMap((doc, position) => {
+      const names: string[] = [];
+      const score = this.score(doc, request.query, names);
+      return score === undefined ? [] : [{ doc, score, names, position }];
+    });
+    const sort = [request.sort ?? []]
+      .flat()
+      .find(
+        (clause: any) => this.sortValue(this.docs[0], clause) !== undefined,
+      );
+    matches.sort((a, b) => {
+      const x = sort && this.sortValue(a.doc, sort);
+      const y = sort && this.sortValue(b.doc, sort);
+      if (x !== undefined && y !== undefined && x !== y) return x < y ? -1 : 1;
+      return sort
+        ? a.position - b.position
+        : b.score - a.score || a.position - b.position;
+    });
+    const from = request.from ?? 0;
+    return Promise.resolve({
+      took: 1,
+      timed_out: false,
+      _shards: { total: 1, successful: 1, skipped: 0, failed: 0 },
+      hits: {
+        total: { value: matches.length, relation: 'eq' },
+        hits: matches
+          .slice(from, from + (request.size ?? 10))
+          .map(({ doc, score, names }) => ({
+            _index: 'hybrid',
+            _id: doc.id,
+            _score: score,
+            matched_queries: names,
+            ...(sort && { sort: [this.sortValue(doc, sort)] }),
+            ...(request.docvalue_fields && {
+              fields: Object.fromEntries(
+                request.docvalue_fields.map((f: string) => [
+                  f,
+                  this.fieldValues(doc, f),
+                ]),
+              ),
+            }),
+            ...(request._source !== false && { _source: sourceOf(doc) }),
+          })),
+      },
+      aggregations: {},
+    });
+  };
+}

@@ -38,6 +38,7 @@ const scenarios: [string, OldAnswer, string[] | undefined][] = [
       weak_match: true,
       nearby: 'none',
       need_tabs_failed: true,
+      list: 'best',
       crisis_more: [oldHit(9)],
     }),
     [SPOKANE.id],
