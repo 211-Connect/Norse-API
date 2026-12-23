@@ -401,6 +401,50 @@ describe('HybridSearchService - the lists Best and All', () => {
         86,
       );
     });
+
+    describe.each([
+      ['with a cut', {}],
+      [
+        'with no cut',
+        { fusionPlanFor: () => ({ textWeight: 0.25, cut: 'never' }) },
+      ],
+    ])('%s, under a filter', (_name, plan) => {
+      const thaiArmy = army.map((doc, i) => ({
+        ...doc,
+        facets: { languages: [i < 1 ? 'Thai' : 'Spanish'] },
+      }));
+      const languages = (value: string) => ({
+        ...query,
+        filters: { languages: [value] },
+      });
+      const armyOf = (keys: string[]) =>
+        [...new Set(keys)].filter((key) => key.startsWith('army')).sort();
+
+      beforeEach(() => build([...DOCS, ...thaiArmy]));
+
+      it.each(['service', 'location'])(
+        'shows none of its services when none passes, group_by=%s',
+        async (groupBy) => {
+          const answer = await service.searchHybrid(
+            options(
+              languages('Klingon'),
+              named({ ...plan, groupBy, withPins: true }),
+            ),
+          );
+          expect(leadersOf(answer)).toEqual([]);
+          expect(totalOf(answer)).toBe(0);
+          expect(answer.pins).toEqual([]);
+        },
+      );
+
+      it('shows only its services that pass, on the cards and the map', async () => {
+        const extra = named(plan);
+        const { seen } = await everyPage(languages('Thai'), extra);
+        expect(armyOf(seen)).toEqual(['army0']);
+        const pins = await pinned(languages('Thai'), extra);
+        expect(armyOf(pins.map(serviceOf))).toEqual(['army0']);
+      });
+    });
   });
 
   it('crisis pins stay first under every sort', async () => {
