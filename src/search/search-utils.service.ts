@@ -77,7 +77,7 @@ const saintSpellings = (name: string): string[] => [
   ...new Set([
     name,
     name.replace(/\bsaint\b/gi, 'St'),
-    name.replace(/\bst\b\.?/gi, 'Saint'),
+    name.replace(/\bst\b\.?\s*/gi, 'Saint ').trim(),
   ]),
 ];
 

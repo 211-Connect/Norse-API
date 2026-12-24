@@ -1,4 +1,3 @@
-import { joinDottedInitials } from '../../../search/internal/query-text';
 import { ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -234,7 +233,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     type: String,
     maxLength: MAX_ORGANIZATION_NAME_LENGTH,
     description:
-      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, "&" or "and" (with or without spaces), periods in initials ("Y.W.C.A." or "YWCA"), a leading "The", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.',
+      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, "&" or "and" (with or without spaces), periods in initials ("Y.W.C.A." or "YWCA"), "St" or "Saint", a leading "The", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.',
     example: 'Salvation Army',
   })
   @IsOptional()
@@ -262,9 +261,6 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   // prefix query over 1000 characters, and a cap keeps a pasted transcript out
   // of the logs and the embedding call. Classify still cuts to 512.
   @Validate(IsQueryWithinMaxLengthConstraint)
-  @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? joinDottedInitials(value) : value,
-  )
   query: string = '';
 
   @ApiPropertyOptional({
