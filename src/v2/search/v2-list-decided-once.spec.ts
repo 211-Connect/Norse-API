@@ -94,6 +94,8 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
   let cardsCutShort = false;
   let townLookup: 'ok' | 'failed' | 'unsure' = 'ok';
   const requests: unknown[] = [];
+  const searchPins = jest.fn();
+  let embeddingDown = false;
   const spokane = {
     id: 'place:5367000',
     name: 'Spokane',
@@ -141,6 +143,8 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     cardsCutShort = false;
     townLookup = 'ok';
     requests.length = 0;
+    embeddingDown = false;
+    searchPins.mockReset().mockResolvedValue({ total: 0, pins: [] });
     classify.mockReset().mockResolvedValue(classified());
   });
 
@@ -202,7 +206,11 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       ],
     }).compile();
     const hybrid = module.get(HybridSearchService);
-    jest.spyOn(hybrid, 'embedQuery').mockResolvedValue([1]);
+    jest
+      .spyOn(hybrid, 'embedQuery')
+      .mockImplementation(() =>
+        embeddingDown ? Promise.reject(timeout()) : Promise.resolve([1]),
+      );
     jest.spyOn(hybrid as any, 'getWordRarity').mockResolvedValue({
       words: {},
       splits: [],
@@ -227,7 +235,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
         core: () => Promise.resolve(undefined),
         reach: () => Promise.resolve(undefined),
       } as unknown as RegionReachService,
-      {} as SearchService,
+      { searchPins } as unknown as SearchService,
       config as unknown as ConfigService,
       new V2AnswerCache(
         requestCache as unknown as RequestCacheService,
@@ -242,29 +250,29 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     );
   };
 
+  const pageQuery = (page: number, over: Record<string, unknown>) =>
+    Object.assign(new V2SearchQueryDto(), {
+      query: 'food shelf',
+      page,
+      limit: 25,
+      filters: {},
+      distance: 0,
+      taxonomy: [],
+      clarify: 'auto',
+      group_by: 'service',
+      autocorrect: 'off',
+      town: 'off',
+      relevance_cutoff: 'on',
+      ...over,
+    });
+
   const searchPage = async (
     page: number,
     over: Record<string, unknown> = {},
   ): Promise<any> => {
     const service = await build();
     calls.length = 0;
-    return service.search({
-      headers,
-      query: Object.assign(new V2SearchQueryDto(), {
-        query: 'food shelf',
-        page,
-        limit: 25,
-        filters: {},
-        distance: 0,
-        taxonomy: [],
-        clarify: 'auto',
-        group_by: 'service',
-        autocorrect: 'off',
-        town: 'off',
-        relevance_cutoff: 'on',
-        ...over,
-      }),
-    });
+    return service.search({ headers, query: pageQuery(page, over) });
   };
 
   const leadersOf = (answer: any): any[] =>
@@ -531,6 +539,18 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     },
   );
 
+  it.each(['failed', 'unsure'] as const)(
+    'the town lookup is %s for the map pins: they keep the town of the saved list',
+    async (lookup) => {
+      const over = { query: 'food shelf spokane', town: 'auto' };
+      await searchPage(1, over);
+      townLookup = lookup;
+      const service = await build();
+      await service.pins({ headers, query: pageQuery(1, over) });
+      expect(searchPins.mock.lastCall![0].query.region).toEqual([spokane.id]);
+    },
+  );
+
   it('only the filter counts of the helper search fail: the new need tabs stay and are saved', async () => {
     await searchPage(1, needs);
     down.add('hybrid_facets');
@@ -538,6 +558,16 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     expect(answer).not.toHaveProperty('need_tabs_failed');
     expect(answer.need_tabs.length).toBeGreaterThan(0);
     expect(savedLists().length).toBeGreaterThan(1);
+  });
+
+  it('the embedding fails: page 1 answers, a later page only from a saved list', async () => {
+    embeddingDown = true;
+    expect((await searchPage(1)).partial).toBe(true);
+    await expect(searchPage(2)).rejects.toThrow(ServiceUnavailableException);
+    embeddingDown = false;
+    await searchPage(1);
+    embeddingDown = true;
+    expect(servicesOf(await searchPage(2))).toHaveLength(25);
   });
 
   it('the page 1 and page 2 calls of Norse end in one saved order', async () => {
