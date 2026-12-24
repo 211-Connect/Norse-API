@@ -4709,7 +4709,13 @@ describe('V2SearchService typed town (G6)', () => {
       });
     });
 
-    it.each(['Spokane', 'in Spokane', 'ok Spokane', 'spokane, WA'])(
+    it.each([
+      'Spokane',
+      'in Spokane',
+      'near Spokane',
+      'ok Spokane',
+      'spokane, WA',
+    ])(
       'lists the area like an empty query when the text holds only the place: %p',
       async (text) => {
         const { service, searchHybrid, searchPins, classify } = build({
@@ -4739,6 +4745,133 @@ describe('V2SearchService typed town (G6)', () => {
         expect(res.location_used).toMatchObject({ source: 'query' });
       },
     );
+
+    describe('a ZIP typed alone', () => {
+      const zip = {
+        ...spokane,
+        id: 'zip:98101',
+        type: 'zip',
+        name: '98101',
+      } as RegionSummaryDto;
+
+      const ask = async (
+        text: string,
+        opts: {
+          score?: number;
+          floorHit?: boolean;
+          classified?: ClassifyResult;
+          place?: { region: RegionSummaryDto; matched_text: string };
+          lang?: string;
+          urgency?: 'U-0';
+        } = {},
+      ) => {
+        const {
+          score = 0.99,
+          floorHit = false,
+          place = { region: zip, matched_text: '98101' },
+          lang = 'en',
+          urgency,
+        } = opts;
+        const { service, searchHybrid, searchPins } = build({
+          classify: jest.fn().mockResolvedValue(
+            opts.classified ??
+              okResult(
+                {},
+                {
+                  signals: {
+                    needs: { status: 'ok', scores: {} },
+                    emergency: { status: 'ok', score, floor_hit: floorHit },
+                  },
+                },
+              ),
+          ),
+          typedTown: typed({ kind: 'apply', ...place }),
+          getSummaries: jest.fn().mockResolvedValue([place.region]),
+        });
+        const request = {
+          headers: { ...headers, 'accept-language': lang } as HeadersDto,
+          query: dto({ query: text, ...(urgency && { urgency }) }),
+        };
+        const res = await service.search(request);
+        await service.pins(request);
+        return {
+          res,
+          sent: [searchHybrid.mock.calls[0][0], searchPins.mock.calls[0][0]],
+          emergency: res.clarification.questions.find(
+            (q) => q.kind === 'emergency',
+          ),
+        };
+      };
+
+      const expectArea = ({
+        res,
+        sent,
+        emergency,
+      }: Awaited<ReturnType<typeof ask>>) => {
+        for (const arg of sent) {
+          expect(arg.query.query).toBe('');
+          expect(arg.query.region).toEqual(['zip:98101']);
+        }
+        expect(emergency).toBeUndefined();
+        expect(res.location_used).toMatchObject({ source: 'query' });
+        expect(res).not.toHaveProperty('location_note');
+      };
+
+      const expectOffered = ({
+        res,
+        sent,
+      }: Awaited<ReturnType<typeof ask>>) => {
+        for (const arg of sent) {
+          expect(arg.query.query).not.toBe('');
+          expect(arg.query.region).toBeUndefined();
+        }
+        expect(res.location_note).toMatchObject({ type: 'offer' });
+      };
+
+      it.each(
+        ['98101', ' 98101 ', 'in 98101', 'near 98101', '98101, WA'].flatMap(
+          (text) => [0.4, 0.99].map((score) => [text, score] as const),
+        ),
+      )(
+        'lists the area when only the model reads danger: %p at %p',
+        async (text, score) => {
+          expectArea(await ask(text, { score }));
+        },
+      );
+
+      it('lists the area after a Spanish lead word', async () => {
+        expectArea(await ask('en 98101', { lang: 'es' }));
+      });
+
+      it('keeps a crisis keyword hit', async () => {
+        const answer = await ask('98101', { floorHit: true });
+        expectOffered(answer);
+        expect(answer.emergency).toBeDefined();
+      });
+
+      it('keeps the model guess when other words stand next to the ZIP', async () => {
+        const answer = await ask('my toddler ate my meds 98101');
+        expectOffered(answer);
+        expect(answer.emergency).toBeDefined();
+      });
+
+      it('keeps the model guess when the other words are all function words', async () => {
+        const { sent, emergency } = await ask('I cant do this, Spokane', {
+          score: 0.4,
+          place: { region: spokane, matched_text: 'spokane' },
+        });
+        for (const arg of sent) expect(arg.query.query).not.toBe('');
+        expect(emergency).toBeDefined();
+      });
+
+      it('offers the place when the emergency read failed', async () => {
+        expectOffered(await ask('98101', { classified: errorResult() }));
+      });
+
+      it('does not list the area for a caller U-0', async () => {
+        expectOffered(await ask('98101', { urgency: 'U-0' }));
+      });
+    });
 
     it.each(['211 Spokane', '5 Spokane', '\ubc25 Spokane'])(
       'keeps the text when a number or a one-letter word stands next to the place: %p',
