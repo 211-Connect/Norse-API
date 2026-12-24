@@ -1297,6 +1297,8 @@ export class HybridSearchService {
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
     const crisisPinIds = new Set(crisisPinned ?? []);
+    const hasPinnedScores = fused || crisisPinIds.size > 0;
+    const leadTiers = crisisPinIds.size > 0 && !listPage ? 1 : 0;
     const areaOutlines = options.area?.outlines?.filter(
       (outline): outline is ReachGeometry => outline !== null,
     );
@@ -1320,14 +1322,16 @@ export class HybridSearchService {
         _id: hit._id,
         // A pinned query scores about 1.7e38, and a filter-only query 0:
         // neither means anything to a caller.
-        _score: fused ? null : (hit._score ?? null),
+        _score: hasPinnedScores ? null : (hit._score ?? null),
         _source: stripEnrichment({
           ...hit._source,
           facets: normalizedFacets,
         }),
         // A search ordered by the fused ranking sorts by the pinned score
         // (~1.7e38), so it has no sort to show. Name and distance keep theirs.
-        ...(fusedOrder ? {} : { sort: hit.sort as number[] | undefined }),
+        ...(fusedOrder
+          ? {}
+          : { sort: hit.sort?.slice(leadTiers) as number[] | undefined }),
         ...(needsSent
           ? { matched_needs: this.readMatchedNeeds(hit.fields) }
           : {}),
@@ -1401,7 +1405,7 @@ export class HybridSearchService {
         },
         hits: {
           total: { value: totalHits, relation: 'eq' },
-          max_score: fused ? null : (hits[0]?._score ?? null),
+          max_score: hits[0]?._score ?? null,
           hits,
         },
       },
@@ -2931,6 +2935,7 @@ export class HybridSearchService {
             ? 'ignore'
             : rankingPinnedMode,
         sort,
+        leadIds: crisisIds,
         extraShould: needShould,
         wordRarity,
         keyword,
@@ -3006,6 +3011,7 @@ export class HybridSearchService {
                 aggs: {},
                 pinnedMode: !queryStr.trim() ? 'ignore' : rankingPinnedMode,
                 sort,
+                leadIds: crisisIds,
                 extraShould: needShould,
                 wordRarity,
                 keyword,
@@ -6807,7 +6813,7 @@ export class HybridSearchService {
     sortOption: SearchResourcesQueryDto['sort'],
     coords: number[] | undefined,
     pinnedMode: PinnedResourcesMode,
-  ): Sort {
+  ): SortCombinations[] {
     return SearchUtilsService.buildSortClause({
       fields: HYBRID_SORT_FIELDS,
       sortOption,
@@ -7563,6 +7569,8 @@ export class HybridSearchService {
     aggs?: Aggregations;
     pinnedMode: PinnedResourcesMode;
     sort: SearchResourcesQueryDto['sort'];
+    /** They lead the pages in this order, whatever the sort and the filters. */
+    leadIds: string[];
     extraShould?: QueryDslQueryContainer[];
     wordRarity: WordRarity;
     keyword: boolean;
@@ -7590,6 +7598,7 @@ export class HybridSearchService {
       aggs,
       pinnedMode,
       sort: sortOption,
+      leadIds,
       extraShould,
       wordRarity,
       keyword,
@@ -7602,6 +7611,8 @@ export class HybridSearchService {
     } = args;
 
     const sort = this.buildHybridSort(sortOption, coords, pinnedMode);
+    const pinnedIds = fusedIds?.length && orderedByFusion ? fusedIds : leadIds;
+    const ranksByScore = sort.includes('_score');
 
     // The kept set (fusion): the page is the ids filter, ordered by the fused
     // ranking (pinned query; every kept doc is pinned, so no scoring clauses)
@@ -7627,6 +7638,11 @@ export class HybridSearchService {
         v2,
         gatedPinnedIds,
       });
+    // The leading ids sort by their pinned score. One score for all the others
+    // leaves their order to the asked sort.
+    const organic = ranksByScore
+      ? esQuery
+      : { constant_score: { filter: esQuery } };
 
     return {
       index,
@@ -7646,10 +7662,10 @@ export class HybridSearchService {
       // The `pinned` query is free under the Basic license. It keeps the
       // fused order of the kept ids.
       query:
-        fusedIds && fusedIds.length > 0 && orderedByFusion
-          ? { pinned: { ids: fusedIds, organic: esQuery } }
+        pinnedIds.length > 0
+          ? { pinned: { ids: pinnedIds, organic } }
           : esQuery,
-      sort,
+      sort: leadIds.length > 0 ? ['_score', ...sort] : sort,
     };
   }
 

@@ -603,9 +603,15 @@ describe('HybridSearchService - the lists Best and All', () => {
 
     it('a search without a crisis sends the request of before', async () => {
       await service.searchHybrid(options(noText));
-      const sent = JSON.stringify(index.requests);
-      expect(sent).not.toContain('"pinned":{"ids"');
-      expect(sent).not.toContain('_script');
+      const page = index.requests.find((request) => request.size === 25);
+      expect(page.query).toHaveProperty('bool');
+      expect(page.sort).toEqual([
+        { pinned: 'desc' },
+        { priority: 'desc' },
+        { 'organization.name.lc': { order: 'asc' } },
+        { 'name.lc': { order: 'asc' } },
+        { service_at_location_id: { order: 'asc' } },
+      ]);
     });
   });
 

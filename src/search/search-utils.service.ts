@@ -533,7 +533,7 @@ export class SearchUtilsService {
     coords: number[] | undefined;
     leadingTiers?: SortCombinations[];
     relevanceMeans?: RelevanceMeaning;
-  }): Sort {
+  }): SortCombinations[] {
     const {
       fields,
       sortOption,

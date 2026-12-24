@@ -398,16 +398,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
 
-    it('on the unfused path the crisis ids lead the gated pinned ids', async () => {
+    it('on the unfused path the crisis ids lead the page', async () => {
       const result = await run({ crisisPins: pins() }, { query: '' });
-      const gatedTier = mainRequest().query.bool.should.find(
-        (c: any) => c.constant_score?.filter?.ids,
-      );
-      expect(gatedTier.constant_score.filter.ids.values).toEqual([
-        'x1',
-        'x2',
-        'x3',
-      ]);
+      expect(mainRequest().query.pinned.ids).toEqual(['x1', 'x2', 'x3']);
+      expect(mainRequest().sort[0]).toBe('_score');
       expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
   });

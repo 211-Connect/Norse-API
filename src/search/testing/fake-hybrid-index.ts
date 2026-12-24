@@ -110,7 +110,7 @@ export class FakeHybridIndex {
         return named(
           this.score(doc, body.filter, {}) === undefined
             ? undefined
-            : body.boost,
+            : (body.boost ?? 1),
           body._name,
         );
       case 'rank_feature': {
@@ -171,14 +171,7 @@ export class FakeHybridIndex {
     if (clause._geo_distance) return doc.meters ?? Infinity;
     if (clause['name.lc']) return doc.id;
     if (clause['organization.name.lc']) return doc.org ?? 'none';
-    if (clause._script) {
-      return score > clause._script.script.params.floor ? score : 0;
-    }
     return undefined;
-  }
-
-  private descends(clause: any): boolean {
-    return clause === '_score' || clause._script?.order === 'desc';
   }
 
   search = (request: any): Promise<any> => {
@@ -208,7 +201,7 @@ export class FakeHybridIndex {
       for (const clause of clauses) {
         const x = this.sortValue(a, clause)!;
         const y = this.sortValue(b, clause)!;
-        if (x !== y) return x < y === this.descends(clause) ? 1 : -1;
+        if (x !== y) return x < y === (clause === '_score') ? 1 : -1;
       }
       return a.position - b.position;
     });
