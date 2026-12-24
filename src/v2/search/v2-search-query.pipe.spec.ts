@@ -160,3 +160,42 @@ describe('V2SearchQueryPipe errors[] (api-sw-errors)', () => {
     );
   });
 });
+
+describe('faults that stay after the switch (findings 11 and 14)', () => {
+  const queryOf = async (query: string) =>
+    (
+      (await run(
+        `${BASE}&query=${encodeURIComponent(query)}`,
+      )) as V2SearchQueryDto
+    ).query;
+  const errorsOf = async (queryString: string) => {
+    try {
+      await run(queryString);
+    } catch (e) {
+      return (
+        (e as BadRequestException).getResponse() as {
+          errors: { parameter: string }[];
+        }
+      ).errors.map((error) => error.parameter);
+    }
+    throw new Error('expected a 400');
+  };
+
+  it.each([
+    ['y.w.c.a.', 'ywca'],
+    ['the Y.W.C.A of Lake', 'the YWCA of Lake'],
+    ['food in St. Paul', 'food in St. Paul'],
+    ['rent 1.5 months', 'rent 1.5 months'],
+  ])('search text %s is read as %s', async (sent, read) => {
+    expect(await queryOf(sent)).toBe(read);
+  });
+
+  it.each([
+    ['passed_needs=n-fod-02', 'passed_needs'],
+    ['coords=abc,47.6', 'coords'],
+    ['lat=abc&lng=-122.3', 'lat'],
+    ['not_needed=n-fod-02', 'not_needed'],
+  ])('the error for %s names %s', async (sent, named) => {
+    expect(await errorsOf(`${BASE}&${sent}`)).toContain(named);
+  });
+});

@@ -1,6 +1,9 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiQuery } from '@nestjs/swagger';
-import { ParameterBadRequestException } from '../../common/errors/api-error';
+import {
+  apiErrorsOf,
+  ParameterBadRequestException,
+} from '../../common/errors/api-error';
 import type { V2AnswerNoticeDto } from './answer/answer.dto';
 
 export interface OldRequestName {
@@ -114,6 +117,33 @@ export function translateOldNames(query: unknown): unknown {
     }
   }
   return out;
+}
+
+/** A validation error names the parameter the caller sent, not the new name it was read as. */
+export function namedAsSent(error: unknown, query: unknown): unknown {
+  const items = apiErrorsOf(error);
+  if (!items || !isQuery(query)) return error;
+  const sentAs = new Map(
+    oldNamesSent(query).flatMap((row) =>
+      row.replacedBy
+        .filter((name) => !(name in query))
+        .map((name) => [name, row.old] as const),
+    ),
+  );
+  const renamed = items.map((item) => {
+    const old = sentAs.get(item.parameter);
+    return old
+      ? {
+          ...item,
+          parameter: old,
+          message: `${old} is read as ${item.parameter}: ${item.message}`,
+        }
+      : item;
+  });
+  return new ParameterBadRequestException(
+    renamed.map((item) => item.message),
+    renamed,
+  );
 }
 
 const listOf = (names: string[]): string => names.join(' and ');

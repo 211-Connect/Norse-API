@@ -322,6 +322,17 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     },
   );
 
+  it.each([
+    ['Saint Vincent de Paul', 'St Vincent de Paul'],
+    ['St. Vincent de Paul', 'Saint Vincent de Paul'],
+    ['St Vincent de Paul', 'Saint Vincent de Paul'],
+  ])('organization_name %s also reads %s', (name, other) => {
+    expect(
+      SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }).bool
+        ?.should,
+    ).toContainEqual(altName(other));
+  });
+
   it('organization_name: initials in an alternate name leave room for the small words the analyzer drops', () => {
     expect(
       SearchUtilsService.buildOrganizationNameFilter({

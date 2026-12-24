@@ -7,3 +7,10 @@
  */
 export const normalizeQueryText = (text: string): string =>
   text.trim().replace(/\s+/g, ' ');
+
+const DOTTED_INITIALS =
+  /(?<![\p{L}\p{M}.])(?:\p{L}\.){2,}(?:\p{L}(?!\p{L}))?/gu;
+
+/** 'Y.W.C.A.' is written 'ywca' in the index, so search text drops the dots. */
+export const joinDottedInitials = (text: string): string =>
+  text.replace(DOTTED_INITIALS, (initials) => initials.replaceAll('.', ''));

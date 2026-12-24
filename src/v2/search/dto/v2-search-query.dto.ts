@@ -1,3 +1,4 @@
+import { joinDottedInitials } from '../../../search/internal/query-text';
 import { ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -223,7 +224,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` does not trim: it returns every match of the plain search, which for a text can be fewer services than `on`. `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
   })
   @IsOptional()
   @IsIn(V2_RELEVANCE_CUTOFF_VALUES)
@@ -261,6 +262,9 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   // prefix query over 1000 characters, and a cap keeps a pasted transcript out
   // of the logs and the embedding call. Classify still cuts to 512.
   @Validate(IsQueryWithinMaxLengthConstraint)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? joinDottedInitials(value) : value,
+  )
   query: string = '';
 
   @ApiPropertyOptional({
