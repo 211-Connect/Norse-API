@@ -2400,10 +2400,9 @@ export class HybridSearchService {
         : gateByQuery
           ? 'ignore'
           : pinnedMode;
+    const crisisGateActive = gateByQuery && pinnedMode !== 'ignore';
     const gateActive =
-      gateByQuery &&
-      pinnedMode !== 'ignore' &&
-      (sort ?? 'relevance') === 'relevance';
+      crisisGateActive && (sort ?? 'relevance') === 'relevance';
 
     // Handed to fetchFusedOrder, which awaits the original promises: a failed
     // list is logged and the surviving lists fuse.
@@ -2451,6 +2450,7 @@ export class HybridSearchService {
       pinnedMode,
       rankingPinnedMode,
       gateActive,
+      crisisGateActive,
       wordRarity,
       keyword,
       probeCut,
@@ -2496,6 +2496,7 @@ export class HybridSearchService {
       pinnedMode,
       rankingPinnedMode,
       gateActive,
+      crisisGateActive,
       wordRarity,
       keyword,
       probeCut,
@@ -2730,7 +2731,7 @@ export class HybridSearchService {
         keyword,
         needs: boostActive ? boostTerms : [],
         eligibility: options.eligibility,
-        gate: gateActive,
+        gate: crisisGateActive,
         coords,
         pool: crisisPins!.pool,
         dedupe,

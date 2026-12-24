@@ -610,6 +610,26 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       ).toBe(true);
     });
 
+    it.each([
+      ['relevance', {}],
+      ['name', {}],
+      ['organization', {}],
+      ['distance', { coords: [-122, 47] }],
+    ])(
+      'lifts the same pinned crisis service when sorted by %s, on page 1 and 2',
+      async (sort, place) => {
+        pinnedMode = 'top';
+        gateHits = [{ id: 'g1', score: 5 }];
+        for (const page of [1, 2]) {
+          const result = await run(
+            { crisisPins: pins() },
+            { sort, page, ...place },
+          );
+          expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+        }
+      },
+    );
+
     it('keeps the crisis gate at 0.85 of the top score, with no distance', async () => {
       pinnedMode = 'top';
       gateHits = [{ id: 'g1', score: 0.9 }];
