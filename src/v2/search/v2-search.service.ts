@@ -1,6 +1,10 @@
 import type { ResultList } from '../../search/internal/relevance-cutoff/fused-cut';
 import { MetricsService } from 'src/metrics/metrics.service';
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
@@ -290,6 +294,21 @@ const needTabsReply = (
     ],
   };
 };
+
+export const PAGE_NOT_READ_TEXT =
+  'This page could not be read completely. Try again.';
+
+/** An incomplete list: page 1 and an emergency answer say so, a later page fails. */
+function incompleteAnswer(
+  answer: V2SearchResponseDto,
+  page: number,
+  asksEmergency: boolean,
+): V2SearchResponseDto {
+  if (page > 1 && !asksEmergency) {
+    throw new ServiceUnavailableException(PAGE_NOT_READ_TEXT);
+  }
+  return Object.assign({}, answer, { partial: true as const });
+}
 
 /** The page is cut short (timeout, failed shard), or its total or the count read failed. */
 const isPartial = ({
@@ -1273,11 +1292,10 @@ export class V2SearchService {
         args.headers['x-tenant-id'],
       );
       const query = this.withCutoffDefault(args.query, searchConfig);
-      const result = await this.runCached(
-        { ...args, query },
-        span,
-        tenantCutoffWindow(searchConfig),
-      );
+      const result = await this.runCached({ ...args, query }, span, {
+        cutoffWindow: tenantCutoffWindow(searchConfig),
+        configFailed: isMarkedNotStorable(searchConfig),
+      });
       return isMarkedNotStorable(searchConfig)
         ? markNotStorable(result)
         : result;
@@ -1299,7 +1317,10 @@ export class V2SearchService {
   private async runCached(
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
-    cutoffWindow: boolean,
+    {
+      cutoffWindow,
+      configFailed,
+    }: { cutoffWindow: boolean; configFailed: boolean },
   ): Promise<V2SearchResponseDto> {
     const { town: _town, ...withoutTown } = args.query;
     void _town;
@@ -1313,12 +1334,19 @@ export class V2SearchService {
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
-    const { result, degraded } = await runTrackingDegraded(() =>
-      this.run(args, span),
-    );
+    const { result, degraded, listComplete } = await runTrackingDegraded(() => {
+      if (configFailed) noteDegraded();
+      return this.run(args, span);
+    });
+    span.setAttribute('v2.list_complete', listComplete);
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
+    if (!listComplete) {
+      return markNotStorable(
+        incompleteAnswer(result, args.query.page ?? 1, asksEmergency),
+      );
+    }
     if (degraded || asksEmergency) return markNotStorable(result);
     if (!isMarkedNotStorable(result)) {
       void this.answerCache.write(key, result);
@@ -1678,6 +1706,7 @@ export class V2SearchService {
 
     const tabRun = tabRunPending ? await tabRunPending : undefined;
     if (tabRun?.partial) partial = true;
+    if (dto.need_tab !== undefined && tabRun?.failed) noteDegraded();
     const tabReply =
       tabRun &&
       needTabsReply(

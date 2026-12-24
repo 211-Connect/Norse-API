@@ -156,6 +156,7 @@ import {
   getOrSetComplete,
   isPartialElasticsearchResult,
   noteDegraded,
+  readBesideList,
 } from 'src/common/degraded/degraded-scope';
 import {
   contentWords,
@@ -1274,24 +1275,26 @@ export class HybridSearchService {
         ),
       ),
       facetRequest
-        ? this.metrics
-            .observeDownstream('elasticsearch', 'hybrid_facets', () =>
-              this.elasticsearchService.search<
-                unknown,
-                Record<string, AggregationsStringTermsAggregate>
-              >(facetRequest),
-            )
-            .then((counts) => {
-              if (isPartialElasticsearchResult(counts)) {
-                throw new Error('partial response');
-              }
-              return counts;
-            })
-            .catch((error: Error) => {
-              noteDegraded();
-              this.logger.warn(`facet counts failed: ${error.message}`);
-              return undefined;
-            })
+        ? readBesideList('filter_counts', () =>
+            this.metrics
+              .observeDownstream('elasticsearch', 'hybrid_facets', () =>
+                this.elasticsearchService.search<
+                  unknown,
+                  Record<string, AggregationsStringTermsAggregate>
+                >(facetRequest),
+              )
+              .then((counts) => {
+                if (isPartialElasticsearchResult(counts)) {
+                  throw new Error('partial response');
+                }
+                return counts;
+              })
+              .catch((error: Error) => {
+                noteDegraded();
+                this.logger.warn(`facet counts failed: ${error.message}`);
+                return undefined;
+              }),
+          )
         : undefined,
     ]);
 
@@ -1444,13 +1447,15 @@ export class HybridSearchService {
     groupKeyOfDoc?: ReadonlyMap<string, string>,
   ): Promise<ResponsePin[] | undefined> {
     try {
-      const data = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_response_pins',
-        () =>
-          this.elasticsearchService.search<
-            SearchSource & { sune_needs?: string[] }
-          >(request),
+      const data = await readBesideList('map_pins', () =>
+        this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_response_pins',
+          () =>
+            this.elasticsearchService.search<
+              SearchSource & { sune_needs?: string[] }
+            >(request),
+        ),
       );
       return toResponsePins(data, groupKeyOfDoc);
     } catch (error) {
@@ -3532,32 +3537,34 @@ export class HybridSearchService {
     ids: string[],
     toHit: (hit: EsHit<SearchSource>) => SearchHit,
   ): Promise<SearchHit[]> {
-    try {
-      const data = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_crisis_more',
-        () =>
-          this.elasticsearchService.search<SearchSource>({
-            index: request.index,
-            preference: request.preference,
-            size: ids.length,
-            _source: request._source,
-            track_total_hits: false,
-            query: { bool: { filter: [{ ids: { values: ids } }] } },
-          }),
-      );
-      const byId = new Map(
-        (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
-      );
-      return ids.flatMap((id) => {
-        const hit = byId.get(id);
-        return hit ? [hit] : [];
-      });
-    } catch (error) {
-      noteDegraded();
-      this.logger.warn(`crisis more failed: ${(error as Error).message}`);
-      return [];
-    }
+    return readBesideList('more_crisis_lines', async () => {
+      try {
+        const data = await this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_crisis_more',
+          () =>
+            this.elasticsearchService.search<SearchSource>({
+              index: request.index,
+              preference: request.preference,
+              size: ids.length,
+              _source: request._source,
+              track_total_hits: false,
+              query: { bool: { filter: [{ ids: { values: ids } }] } },
+            }),
+        );
+        const byId = new Map(
+          (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
+        );
+        return ids.flatMap((id) => {
+          const hit = byId.get(id);
+          return hit ? [hit] : [];
+        });
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(`crisis more failed: ${(error as Error).message}`);
+        return [];
+      }
+    });
   }
 
   private async gradedPoolPins(

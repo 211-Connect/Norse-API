@@ -1,18 +1,36 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-const scope = new AsyncLocalStorage<{ degraded: boolean }>();
+/** The reads that cannot change which services a list holds or their order. */
+export type ReadBesideList = 'filter_counts' | 'more_crisis_lines' | 'map_pins';
+
+type Lost = Set<'list' | ReadBesideList>;
+
+const scope = new AsyncLocalStorage<Lost>();
 
 export function noteDegraded(): void {
-  const state = scope.getStore();
-  if (state) state.degraded = true;
+  scope.getStore()?.add('list');
+}
+
+/** A loss inside `run` counts as this read only, not as the list. */
+export async function readBesideList<T>(
+  read: ReadBesideList,
+  run: () => Promise<T>,
+): Promise<T> {
+  const outer = scope.getStore();
+  const lost: Lost = new Set();
+  try {
+    return await scope.run(lost, run);
+  } finally {
+    if (lost.size > 0) outer?.add(read);
+  }
 }
 
 export async function runTrackingDegraded<T>(
   run: () => Promise<T>,
-): Promise<{ result: T; degraded: boolean }> {
-  const state = { degraded: false };
-  const result = await scope.run(state, run);
-  return { result, degraded: state.degraded };
+): Promise<{ result: T; degraded: boolean; listComplete: boolean }> {
+  const lost: Lost = new Set();
+  const result = await scope.run(lost, run);
+  return { result, degraded: lost.size > 0, listComplete: !lost.has('list') };
 }
 
 class DegradedValue<T> extends Error {
