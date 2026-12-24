@@ -382,10 +382,12 @@ function claimReading(i: NameReading): NameClaim {
   };
 }
 
-/** The claim that holds the most typed words; without a named org, the first. */
+/** The claim that holds the most typed words; without a named org, a failed one, else the first. */
 const mostSpecific = (claims: NameClaim[]): NameClaim => {
   const size = (claim: NameClaim) => claim.named?.typed.length ?? 0;
-  return claims.reduce((best, c) => (size(c) > size(best) ? c : best));
+  const best = claims.reduce((a, b) => (size(b) > size(a) ? b : a));
+  if (best.named) return best;
+  return claims.find(({ status }) => status === 'failed') ?? best;
 };
 
 /**

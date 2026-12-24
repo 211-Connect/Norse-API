@@ -953,6 +953,17 @@ describe('claimName: read without and with the typed place', () => {
     expect(found).toMatchObject({ org_ids: [], veto: null, pins: [] });
   });
 
+  it('a reading that could not be decided is not "no organization"', () => {
+    expect(
+      read(
+        'Thurston County Food Bank',
+        'Thurston County',
+        [foodBank('Food Bank')],
+        { unknownWords: null },
+      ),
+    ).toMatchObject({ status: 'failed', org_ids: [] });
+  });
+
   it('a failed list is no organization in either reading', () => {
     expect(
       read('Thurston County Food Bank', 'Thurston County', [], {
