@@ -74,6 +74,16 @@ describe('v2 search OpenAPI', () => {
     );
   });
 
+  it('does not promise 200 for a later page when classification fails', async () => {
+    const doc = await createV2SearchOpenApi();
+    for (const method of ['get', 'post']) {
+      const ok = doc.paths['/v2/search'][method].responses['200'];
+      expect((ok as { description: string }).description).toContain(
+        'A failed classification still answers 200 on page 1',
+      );
+    }
+  });
+
   it('states the query cap, the strict locale and the nullable answer option', async () => {
     const doc = await createV2SearchOpenApi();
     const get = doc.paths['/v2/search'].get;

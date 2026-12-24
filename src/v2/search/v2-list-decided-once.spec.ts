@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { isMarkedNotStorable } from 'src/common/interceptors/cdn-cache-control.interceptor';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -91,6 +92,27 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
   let docs = DOCS;
   let redisDown = false;
   let cardsCutShort = false;
+  let townLookup: 'ok' | 'failed' | 'unsure' = 'ok';
+  const requests: unknown[] = [];
+  const spokane = {
+    id: 'place:5367000',
+    name: 'Spokane',
+    state: 'WA',
+    type: 'place',
+    centroid: { lat: 47.66, lng: -117.43 },
+  };
+  const spokaneTown = () => {
+    if (townLookup !== 'ok') noteDegraded();
+    const resolution = {
+      ok: { kind: 'apply', region: spokane, matched_text: 'spokane' },
+      failed: { kind: 'none', failed: true },
+      unsure: { kind: 'offer', reason: 'weak_match', options: [] },
+    }[townLookup];
+    return {
+      quick: Promise.resolve(undefined),
+      outcome: Promise.resolve(resolution),
+    };
+  };
   const metrics = new MetricsService();
   const observe = metrics.observeDownstream.bind(metrics);
   jest
@@ -117,6 +139,8 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     docs = DOCS;
     redisDown = false;
     cardsCutShort = false;
+    townLookup = 'ok';
+    requests.length = 0;
     classify.mockReset().mockResolvedValue(classified());
   });
 
@@ -148,6 +172,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       EMBEDDING_MODEL: 'model-x',
       RUNPOD_API_KEY: 'key',
       NEED_BOOST_ENABLED: 'true',
+      V2_REGION_DISTANCE: 'false',
     };
     const config = { get: (key: string) => settings[key] };
     const module = await Test.createTestingModule({
@@ -157,6 +182,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
           provide: ElasticsearchService,
           useValue: {
             search: async (request: any) => {
+              requests.push(request);
               const answer = await index.search(request);
               if (cardsCutShort && request.track_total_hits === true) {
                 return { ...answer, timed_out: true };
@@ -193,8 +219,14 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       { classify } as unknown as SearchClassificationClient,
       hybrid,
       tenantConfig as unknown as TenantConfigService,
-      {} as RegionService,
-      {} as RegionReachService,
+      {
+        getSummaries: () => Promise.resolve([spokane]),
+      } as unknown as RegionService,
+      {
+        outline: () => Promise.resolve(undefined),
+        core: () => Promise.resolve(undefined),
+        reach: () => Promise.resolve(undefined),
+      } as unknown as RegionReachService,
       {} as SearchService,
       config as unknown as ConfigService,
       new V2AnswerCache(
@@ -205,6 +237,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       {
         tenantPlaces: () =>
           Promise.resolve({ states: [], cityDocs: new Map() }),
+        begin: spokaneTown,
       } as unknown as TypedTownService,
     );
   };
@@ -450,6 +483,60 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     await searchPage(2);
     await searchPage(3);
     expect(listWrites).toHaveLength(1);
+  });
+
+  it('a page from a saved list is not stored as a new answer', async () => {
+    await searchPage(1);
+    const afterPage1 = [...stored.keys()];
+    await searchPage(2);
+    expect([...stored.keys()]).toEqual(afterPage1);
+  });
+
+  it('a page with a saved tab list and no saved main list is not stored as a new answer', async () => {
+    await searchPage(1, needs);
+    const mainList = savedLists()[0];
+    await searchPage(1, { ...needs, tabs: 'need' });
+    stored.delete(mainList);
+    const answers = () =>
+      [...stored.keys()].filter((key) => !key.startsWith('list-order:'));
+    const before = answers();
+    await searchPage(2, { ...needs, tabs: 'need' });
+    expect(answers()).toEqual(before);
+  });
+
+  it.each(['failed', 'unsure'] as const)(
+    'the town lookup is %s on page 2: the pins and counts keep the town of the saved list',
+    async (lookup) => {
+      const over = {
+        query: 'food shelf spokane',
+        town: 'auto',
+        coords,
+        distance: 25,
+        include_pins: 'true',
+      };
+      const pageTwo = async (onPageTwo: typeof townLookup) => {
+        stored.clear();
+        townLookup = 'ok';
+        await searchPage(1, over);
+        townLookup = onPageTwo;
+        requests.length = 0;
+        const answer = await searchPage(2, over);
+        return { answer, sent: JSON.stringify(requests) };
+      };
+      const healthy = await pageTwo('ok');
+      const failed = await pageTwo(lookup);
+      expect(healthy.sent).toContain('indexed_shape');
+      expect(failed.sent).toEqual(healthy.sent);
+      expect(withoutTime(failed.answer)).toEqual(withoutTime(healthy.answer));
+    },
+  );
+
+  it('only the filter counts of the helper search fail: the new need tabs stay', async () => {
+    await searchPage(1, needs);
+    down.add('hybrid_facets');
+    const answer = await searchPage(2, { ...needs, tabs: 'need' });
+    expect(answer).not.toHaveProperty('need_tabs_failed');
+    expect(answer.need_tabs.length).toBeGreaterThan(0);
   });
 
   it('the page 1 and page 2 calls of Norse end in one saved order', async () => {
