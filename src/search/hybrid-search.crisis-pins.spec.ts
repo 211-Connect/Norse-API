@@ -610,6 +610,39 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       ).toBe(true);
     });
 
+    it.each([
+      ['relevance', {}],
+      ['name', {}],
+      ['organization', {}],
+      ['distance', { coords: [-122, 47] }],
+    ])(
+      'lifts the same pinned crisis service when sorted by %s, on page 1 and 2',
+      async (sort, place) => {
+        pinnedMode = 'top';
+        gateHits = [{ id: 'g1', score: 5 }];
+        for (const page of [1, 2]) {
+          const result = await run(
+            { crisisPins: pins() },
+            { sort, page, ...place },
+          );
+          expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+        }
+      },
+    );
+
+    it.each(['service', 'location'])(
+      'folds the crisis search the same way under every sort, one row per %s',
+      async (groupBy) => {
+        const pool = jest.spyOn(service as any, 'fetchCrisisPool');
+        const folds = [];
+        for (const sort of ['relevance', 'name', 'organization', 'distance']) {
+          await run({ crisisPins: pins(), groupBy }, { sort });
+          folds.push((pool.mock.lastCall![0] as any).dedupe);
+        }
+        expect(new Set(folds)).toEqual(new Set([groupBy === 'service']));
+      },
+    );
+
     it('keeps the crisis gate at 0.85 of the top score, with no distance', async () => {
       pinnedMode = 'top';
       gateHits = [{ id: 'g1', score: 0.9 }];

@@ -2272,12 +2272,13 @@ export class HybridSearchService {
 
     const startLists = fuseEligible && !probeCut;
     const listFilters = list ? cutFilters : baseFilters;
-    const dedupe =
+    const crisisDedupe =
       fuseEligible &&
       hasQuery &&
-      (list !== undefined ||
-        (options.groupBy === 'service' &&
-          (sort ?? 'relevance') === 'relevance'));
+      (list !== undefined || options.groupBy === 'service');
+    const dedupe =
+      crisisDedupe &&
+      (list !== undefined || (sort ?? 'relevance') === 'relevance');
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -2400,10 +2401,9 @@ export class HybridSearchService {
         : gateByQuery
           ? 'ignore'
           : pinnedMode;
+    const crisisGateActive = gateByQuery && pinnedMode !== 'ignore';
     const gateActive =
-      gateByQuery &&
-      pinnedMode !== 'ignore' &&
-      (sort ?? 'relevance') === 'relevance';
+      crisisGateActive && (sort ?? 'relevance') === 'relevance';
 
     // Handed to fetchFusedOrder, which awaits the original promises: a failed
     // list is logged and the surviving lists fuse.
@@ -2451,6 +2451,8 @@ export class HybridSearchService {
       pinnedMode,
       rankingPinnedMode,
       gateActive,
+      crisisGateActive,
+      crisisDedupe,
       wordRarity,
       keyword,
       probeCut,
@@ -2496,6 +2498,8 @@ export class HybridSearchService {
       pinnedMode,
       rankingPinnedMode,
       gateActive,
+      crisisGateActive,
+      crisisDedupe,
       wordRarity,
       keyword,
       probeCut,
@@ -2730,10 +2734,10 @@ export class HybridSearchService {
         keyword,
         needs: boostActive ? boostTerms : [],
         eligibility: options.eligibility,
-        gate: gateActive,
+        gate: crisisGateActive,
         coords,
         pool: crisisPins!.pool,
-        dedupe,
+        dedupe: crisisDedupe,
         keysOut: crisisKeys,
         count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
       });
