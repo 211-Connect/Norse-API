@@ -1,3 +1,4 @@
+import type { DocumentFactsReads } from './internal/ranking/document-facts-reads';
 import {
   QueryDslQueryContainer,
   SearchResponse,
@@ -101,6 +102,7 @@ export function foldable<Request>(
 export type CopiesRequest = {
   index: string;
   preference: string;
+  documentFacts: DocumentFactsReads;
   filters: QueryDslQueryContainer[];
   narrow?: QueryDslQueryContainer[];
   ids: string[];

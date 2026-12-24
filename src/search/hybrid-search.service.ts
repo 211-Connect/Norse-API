@@ -48,6 +48,10 @@ import {
   EligibilityFields,
   eligibilityWeights,
 } from './internal/eligibility-demote';
+import {
+  DocumentFacts,
+  DocumentFactsReads,
+} from './internal/ranking/document-facts-reads';
 import { type CrisisPins } from 'src/v2/search/crisis-pins';
 import {
   CRISIS_P_FIELD,
@@ -531,8 +535,6 @@ type RankedList = {
   /** List searches only: the names of each hit. */
   rows?: Map<string, JudgeRow>;
 };
-
-type DocumentFacts = EligibilityFields & { docId: string; key: string };
 
 type HitWithFacts<T> = T & { _id: string; facts: DocumentFacts };
 
@@ -1855,6 +1857,8 @@ export class HybridSearchService {
       searchFingerprint(v2 ? { ...identity, filters: {} } : identity),
     );
 
+    const documentFacts = this.documentFactsReads(index, preference);
+
     this.logger.debug(
       `Hybrid search — tenant=${tenantId}, index=${index}, query: ${describeQueryForLog(queryStr)}`,
     );
@@ -1974,6 +1978,7 @@ export class HybridSearchService {
             this.fetchKeywordList({
               index,
               preference,
+              documentFacts,
               filters: [...listFilters],
               queryStr,
               wordRarity,
@@ -1992,6 +1997,7 @@ export class HybridSearchService {
               ? this.fetchVectorList({
                   index,
                   preference,
+                  documentFacts,
                   filters: [...listFilters],
                   queryVector,
                   dedupe,
@@ -2017,6 +2023,7 @@ export class HybridSearchService {
               ? this.fetchTaxonomyList({
                   index,
                   preference,
+                  documentFacts,
                   filters: [...listFilters],
                   queryStr,
                   queryVector,
@@ -2103,6 +2110,7 @@ export class HybridSearchService {
       queryStr,
       index,
       preference,
+      documentFacts,
       identity,
       wantsVector,
       queryVector,
@@ -2147,6 +2155,7 @@ export class HybridSearchService {
       queryStr,
       index,
       preference,
+      documentFacts,
       identity,
       wantsVector,
       queryVector,
@@ -2373,6 +2382,7 @@ export class HybridSearchService {
       return this.fetchCrisisPool({
         index,
         preference,
+        documentFacts,
         ...scope,
         filters: [
           ...scope.filters,
@@ -2464,6 +2474,7 @@ export class HybridSearchService {
         this.fetchFusedOrder({
           index,
           preference,
+          documentFacts,
           filters: listFilters,
           queryStr,
           queryVector,
@@ -2642,6 +2653,7 @@ export class HybridSearchService {
           {
             index,
             preference,
+            documentFacts,
             cacheNeedList: true,
             strongAreas: options.memberNeeds,
           },
@@ -3220,6 +3232,7 @@ export class HybridSearchService {
   private fetchKeywordList(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryStr: string;
     wordRarity: WordRarity;
@@ -3256,13 +3269,18 @@ export class HybridSearchService {
 
   /** The name match reads text of the stored document, so a list search asks for its first rows apart. */
   private async fetchNameHits(
-    args: { index: string; preference: string; dedupe?: boolean },
+    args: {
+      index: string;
+      preference: string;
+      documentFacts: DocumentFactsReads;
+      dedupe?: boolean;
+    },
     query: QueryDslQueryContainer,
   ): Promise<NameHits> {
-    const { index, preference, dedupe } = args;
+    const { index, preference, documentFacts, dedupe } = args;
     try {
       const { names } = await this.runRankedList(
-        { index, preference, dedupe },
+        { index, preference, documentFacts, dedupe },
         'hybrid_rrf_names',
         query,
         true,
@@ -3279,6 +3297,7 @@ export class HybridSearchService {
   private fetchVectorList(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryVector: number[];
     dedupe?: boolean;
@@ -3303,6 +3322,7 @@ export class HybridSearchService {
   private fetchTaxonomyList(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryStr: string;
     queryVector: number[];
@@ -3396,6 +3416,7 @@ export class HybridSearchService {
   private async fetchCrisisPool(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     served?: QueryDslQueryContainer;
     queryStr: string;
@@ -3632,6 +3653,7 @@ export class HybridSearchService {
   private async fetchCrisisPins(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryVector: number[] | undefined;
     count: number;
@@ -3680,6 +3702,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       cacheNeedList?: boolean;
       strongAreas?: string[][];
@@ -3712,6 +3735,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       cacheNeedList?: boolean;
       strongAreas?: string[][];
@@ -3740,6 +3764,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       strongAreas?: string[][];
       listSize?: number;
@@ -3779,6 +3804,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       strongAreas?: string[][];
       listSize?: number;
@@ -3922,7 +3948,7 @@ export class HybridSearchService {
    * hit whose document changed since the read is left out.
    */
   private async withFacts<T extends EsHit<unknown>>(
-    args: { index: string; preference: string },
+    args: { documentFacts: DocumentFactsReads },
     hits: T[],
   ): Promise<HitWithFacts<T>[]> {
     const rows = hits.flatMap((hit) => {
@@ -3931,26 +3957,20 @@ export class HybridSearchService {
         ? []
         : [{ hit, id, cacheKey: documentFactsCacheKey(hit, id) }];
     });
-    const stored = await this.requestCacheService.getMany<DocumentFacts>(
-      rows.map(({ cacheKey }) => cacheKey),
-    );
-    const unknown = rows.filter((_, i) => !stored[i]);
-    const read = await this.readFacts(
-      args,
-      unknown.map(({ id }) => id),
-    );
-    const fresh = unknown.flatMap(({ id, cacheKey }) => {
-      const facts = read.get(id);
-      return facts ? [[cacheKey, facts] as const] : [];
-    });
-    if (fresh.length < unknown.length) noteDegraded();
-    void this.requestCacheService.setMany(
-      Object.fromEntries(fresh),
-      DOCUMENT_FACTS_TTL_MS,
-    );
-    return rows.flatMap(({ hit, id }, i) => {
-      const facts = stored[i] ?? read.get(id);
+    const found = await args.documentFacts.of(rows);
+    if (found.includes(undefined)) noteDegraded();
+    return rows.flatMap(({ hit }, i) => {
+      const facts = found[i];
       return facts ? [{ ...hit, _id: facts.docId, facts }] : [];
+    });
+  }
+
+  private documentFactsReads(index: string, preference: string) {
+    return new DocumentFactsReads({
+      stored: (keys) => this.requestCacheService.getMany<DocumentFacts>(keys),
+      open: (ids) => this.readFacts({ index, preference }, ids),
+      keep: (entries) =>
+        this.requestCacheService.setMany(entries, DOCUMENT_FACTS_TTL_MS),
     });
   }
 
@@ -4109,6 +4129,7 @@ export class HybridSearchService {
   private async fetchFusedOrder(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryStr: string;
     queryVector: number[] | undefined;
@@ -4560,6 +4581,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       list?: ResultList;
       coords: number[] | undefined;
       nearYou: boolean;
@@ -5467,6 +5489,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       batch?: BatchSeat;
       narrowFilters?: () => QueryDslQueryContainer[] | undefined;
     },
@@ -5479,6 +5502,7 @@ export class HybridSearchService {
     const request: CopiesRequest = {
       index: args.index,
       preference: args.preference,
+      documentFacts: args.documentFacts,
       filters,
       ids: seenDocIds,
       names,
