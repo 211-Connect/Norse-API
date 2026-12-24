@@ -72,7 +72,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let poolCrisisP: Record<string, unknown>;
   let lineContacts: Record<string, { phone?: string; url?: string }>;
   let poolEmptyWith: string | null;
-  let gateHits: { id: string; score: number }[];
+  let gateHits: { id: string; score: number; service?: string }[];
   let pinnedMode: string;
 
   const hitsOf = (ids: string[]) => ({
@@ -164,7 +164,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
             pinned: {
               top: {
                 hits: {
-                  hits: gateHits.map((h) => ({ _id: h.id, _score: h.score })),
+                  hits: gateHits.map((h) => ({
+                    _id: h.id,
+                    _score: h.score,
+                    ...(h.service && { _source: { service_id: h.service } }),
+                  })),
                 },
               },
             },
@@ -609,6 +613,20 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         gateReads.some((r) => JSON.stringify(r.query).includes('crisis_p')),
       ).toBe(true);
     });
+
+    it.each(['service', 'location'])(
+      'gives a pinned service with two locations one crisis pin, one row per %s',
+      async (groupBy) => {
+        pinnedMode = 'top';
+        gateHits = [
+          { id: 'g1', score: 5, service: 'g' },
+          { id: 'g2', score: 5, service: 'g' },
+        ];
+        const result = await run({ crisisPins: pins({ more: 7 }), groupBy });
+        expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+        expect(result.crisisMore.map((h: any) => h._id)).toEqual(['a', 'c']);
+      },
+    );
 
     it.each([
       ['relevance', {}],

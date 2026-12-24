@@ -33,11 +33,16 @@ export function contactKeysOf(source: unknown): string[] {
 export function dropRepeatedLines(
   ids: readonly string[],
   sources: ReadonlyMap<string, unknown>,
+  serviceOf: (id: string) => string | undefined = () => undefined,
 ): string[] {
   const seen = new Set<string>();
   const kept: string[] = [];
   for (const id of ids) {
-    const keys = contactKeysOf(sources.get(id));
+    const service = serviceOf(id);
+    const keys = [
+      ...contactKeysOf(sources.get(id)),
+      ...(service === undefined ? [] : [`s:${service}`]),
+    ];
     if (keys.some((key) => seen.has(key))) continue;
     for (const key of keys) seen.add(key);
     kept.push(id);
