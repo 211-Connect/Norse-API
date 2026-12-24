@@ -74,12 +74,12 @@ describe('v2 search OpenAPI', () => {
     );
   });
 
-  it('does not promise 200 for a later page when classification fails', async () => {
+  it('does not promise 200 for a later page when classification or embedding fails', async () => {
     const doc = await createV2SearchOpenApi();
     for (const method of ['get', 'post']) {
       const ok = doc.paths['/v2/search'][method].responses['200'];
       expect((ok as { description: string }).description).toContain(
-        'A failed classification still answers 200 on page 1',
+        'When the classification or the embedding fails, a later page answers 503, unless',
       );
     }
   });

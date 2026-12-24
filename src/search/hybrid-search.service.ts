@@ -2756,7 +2756,7 @@ export class HybridSearchService {
               ids === null
                 ? null
                 : this.dropRepeatedCrisisLines(
-                    { index, preference },
+                    { index, preference, serviceKeys: crisisKeys },
                     ids,
                     crisisLineCount,
                   ),
@@ -3050,11 +3050,7 @@ export class HybridSearchService {
     }
     const pinCount = crisisPins?.count ?? 0;
     const crisisIds = (crisisRead ?? []).slice(0, pinCount);
-    const crisisMoreIds = this.crisisMoreIds(
-      (crisisRead ?? []).slice(pinCount),
-      crisisIds,
-      crisisKeys,
-    );
+    const crisisMoreIds = (crisisRead ?? []).slice(pinCount);
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
     const knownKeyOf = (id: string) =>
@@ -3795,11 +3791,20 @@ export class HybridSearchService {
   }
 
   private async dropRepeatedCrisisLines(
-    args: { index: string; preference: string },
+    args: {
+      index: string;
+      preference: string;
+      serviceKeys: ReadonlyMap<string, string>;
+    },
     ids: string[],
     limit: number,
   ): Promise<string[]> {
     if (ids.length === 0) return ids;
+    const kept = (sources: ReadonlyMap<string, unknown>) =>
+      dropRepeatedLines(ids, sources, (id) => args.serviceKeys.get(id)).slice(
+        0,
+        limit,
+      );
     try {
       const response = await this.metrics.observeDownstream(
         'elasticsearch',
@@ -3817,31 +3822,11 @@ export class HybridSearchService {
       const sources = new Map(
         response.hits.hits.map((h) => [h._id as string, h._source]),
       );
-      return dropRepeatedLines(ids, sources).slice(0, limit);
+      return kept(sources);
     } catch (error) {
       this.logger.warn(`crisis line check failed: ${(error as Error).message}`);
-      return ids.slice(0, limit);
+      return kept(new Map());
     }
-  }
-
-  private crisisMoreIds(
-    ids: string[],
-    pinIds: string[],
-    keys: ReadonlyMap<string, string>,
-  ): string[] {
-    const seen = new Set(
-      pinIds.flatMap((id) => {
-        const key = keys.get(id);
-        return key === undefined ? [] : [key];
-      }),
-    );
-    return ids.filter((id) => {
-      const key = keys.get(id);
-      if (key === undefined) return true;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
   }
 
   private async fetchCrisisMore(

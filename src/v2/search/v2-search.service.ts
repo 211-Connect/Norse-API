@@ -92,7 +92,7 @@ import {
   listAlreadyDecided,
   runReportingLoss,
 } from 'src/common/degraded/degraded-scope';
-import { answerCacheKey } from './answer-cache-key';
+import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
 import {
   QuickTown,
   TownResolution,
@@ -450,6 +450,24 @@ const oneCutoffOf = (query: V2SearchQueryDto) =>
   query.relevance_cutoff === 'loose' ? { relevance_cutoff: 'on' as const } : {};
 
 const MAX_HOTLINES = 4;
+
+const isTextList = (query: V2SearchQueryDto): boolean =>
+  !!resultListOf(query) && !!query.query.trim();
+
+/** One request form for the saved answer and lists, so every route finds them. */
+const cacheRequestOf = (
+  args: Pick<AnswerCacheRequest, 'headers' | 'query' | 'body'>,
+  cutoffWindow: boolean,
+): AnswerCacheRequest => {
+  const { town, ...withoutTown } = args.query;
+  return {
+    ...args,
+    query: withoutTown as V2SearchQueryDto,
+    cutoffWindow,
+    crisisPool: CRISIS_POOL,
+    town: town === 'off' ? 'off' : 'auto',
+  };
+};
 
 const savedTabsOf = async (
   lists: RequestLists,
@@ -829,6 +847,18 @@ export class V2SearchService {
     );
   }
 
+  /** The town a saved list was decided in, else a new lookup. */
+  private townRunOf(
+    savedList: SavedList | undefined,
+    dto: V2SearchQueryDto,
+    headers: HeadersDto,
+    signals: () => Promise<EarlyTownSignals>,
+  ): TownRun {
+    return savedList?.town
+      ? townRunOfSavedList(savedList.town)
+      : this.townOf(dto, headers, signals());
+  }
+
   /** The word counts that tell a typed town from a common word, for a request with no early retrieval. */
   private townSignals(
     dto: V2SearchQueryDto,
@@ -1076,12 +1106,15 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
   }): Promise<SearchPinsResponseDto> {
-    const townRun = this.townOf(dto, headers, this.townSignals(dto, headers));
-    const townPending = townRun.outcome;
     // Read for an empty query too: the ranking below uses the same settings.
     const searchConfig = await this.tenantConfig.getSearchConfig(
       headers['x-tenant-id'],
     );
+    const savedList = await this.savedListOf({ headers, dto, searchConfig });
+    const townRun = this.townRunOf(savedList, dto, headers, () =>
+      this.townSignals(dto, headers),
+    );
+    const townPending = townRun.outcome;
     const text = dto.query;
     let needScores: NeedScore[] | undefined;
     let urgencyBoost: HybridCall['urgencyBoost'];
@@ -1104,7 +1137,8 @@ export class V2SearchService {
         )
       : await townPending;
     const lang = headers['accept-language'] || 'en';
-    const placeOnly = isPlaceOnly(text, resolution, decided?.decision, lang);
+    const placeOnly =
+      !savedList && isPlaceOnly(text, resolution, decided?.decision, lang);
     if (placeOnly) {
       needScores = undefined;
       urgencyBoost = undefined;
@@ -1169,6 +1203,25 @@ export class V2SearchService {
         isMarkedNotStorable(searchConfig) ? markNotStorable(pins) : pins,
       )
       .catch((error: unknown) => throwCallerError(error, headers));
+  }
+
+  /** The list that `search` saved for the same request. */
+  private async savedListOf({
+    headers,
+    dto,
+    searchConfig,
+  }: {
+    headers: HeadersDto;
+    dto: V2SearchQueryDto;
+    searchConfig: SearchConfigCache;
+  }): Promise<SavedList | undefined> {
+    const query = this.withCutoffDefault(dto, searchConfig);
+    if (!isTextList(query)) return undefined;
+    const request = cacheRequestOf(
+      { headers, query },
+      tenantCutoffWindow(searchConfig),
+    );
+    return new RequestLists(this.answerCache, request).read(ALL_RESULTS_TAB);
   }
 
   private spellingFor(
@@ -1403,22 +1456,15 @@ export class V2SearchService {
       configFailed,
     }: { cutoffWindow: boolean; configFailed: boolean },
   ): Promise<V2SearchResponseDto> {
-    const { town: _town, ...withoutTown } = args.query;
-    void _town;
-    const request = {
-      ...args,
-      query: withoutTown as V2SearchQueryDto,
-      cutoffWindow,
-      crisisPool: CRISIS_POOL,
-      town: args.query.town === 'off' ? 'off' : 'auto',
-    };
+    const request = cacheRequestOf(args, cutoffWindow);
     const key = answerCacheKey(request);
     const lists = new RequestLists(this.answerCache, request);
-    const isList = !!resultListOf(args.query) && !!args.query.query.trim();
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
-    const savedList = isList ? await lists.read(ALL_RESULTS_TAB) : undefined;
+    const savedList = isTextList(args.query)
+      ? await lists.read(ALL_RESULTS_TAB)
+      : undefined;
     span.setAttribute('v2.saved_list_hit', savedList !== undefined);
     const page = args.query.page ?? 1;
     const { result, degraded, listComplete } = await runTrackingDegraded(() => {
@@ -1522,15 +1568,11 @@ export class V2SearchService {
       hasText && !dto.region && !savedList
         ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
-    const townRun = savedList?.town
-      ? townRunOfSavedList(savedList.town)
-      : this.townOf(
-          dto,
-          headers,
-          earlyStart
-            ? this.hybridSearch.earlyTownSignals(earlyStart)
-            : this.townSignals(dto, headers),
-        );
+    const townRun = this.townRunOf(savedList, dto, headers, () =>
+      earlyStart
+        ? this.hybridSearch.earlyTownSignals(earlyStart)
+        : this.townSignals(dto, headers),
+    );
     const townPending = townRun.outcome;
 
     // `off`: one classify call still runs for the emergency check; the rules
@@ -1711,12 +1753,12 @@ export class V2SearchService {
     );
     const readTabs = async () => {
       const call = { hybridCall, headers, defs: tabDefs, saved: savedTabs };
-      const { result, degraded } = await runReportingLoss(() =>
+      const { result, listComplete } = await runReportingLoss(() =>
         savedMain && newTabs.length > 0
           ? this.runTabsOfSavedMain(call)
           : this.runNeedTabs({ ...call, batch }),
       );
-      return { ...result, degraded };
+      return { ...result, listComplete };
     };
     const tabRunPending = tabsWanted
       ? withSpan('v2.retrieval.need_tabs', () =>
@@ -1820,7 +1862,7 @@ export class V2SearchService {
       const keep = (tab: string, list: DecidedList) =>
         lists.keep(tab, { list, weak, town });
       if (firstDecided) keep(ALL_RESULTS_TAB, firstDecided);
-      if (tabRun && !tabRun.failed && !tabRun.degraded) {
+      if (tabRun && !tabRun.failed && tabRun.listComplete) {
         for (const [tab, list] of tabRun.decided) keep(tab, list);
       }
     }
