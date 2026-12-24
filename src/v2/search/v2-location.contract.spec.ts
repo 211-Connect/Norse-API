@@ -1,5 +1,8 @@
 jest.mock('@arcjet/nest', () => ({ ARCJET: 'ARCJET' }));
-jest.mock('./answer-cache-key', () => ({ answerCacheKey: () => 'one-key' }));
+jest.mock('./answer-cache-key', () => ({
+  answerCacheKey: () => 'one-key',
+  listOrderCacheKey: () => 'one-list-key',
+}));
 
 import { Request } from 'express';
 import { HeadersDto } from '../../common/dto/headers.dto';

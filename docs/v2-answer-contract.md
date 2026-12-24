@@ -9,7 +9,7 @@ The contract of `GET /v2/search`, `POST /v2/search`, `GET /v2/search/pins` and `
 - **A missing part is a notice, never a silent gap.** `notices[]` lists what the caller should know. A field that is `null` or `""` says "unknown", never "zero".
 - **Names:** every code in the answer has its name in `need_names` (code to name, in the request `locale`). A client needs no list of its own. `GET /v2/needs` lists the 16 need areas and their needs.
 - **No client limit is sent.** The API keeps no count across answers.
-- **A later page is true to its list, or fails.** When a page after the first cannot be read completely, the answer is `503` (`service_unavailable`): send the same request again. Page 1 answers `200` with the `partial_results` notice instead: ask page 1 again before you read later pages. An answer with an emergency question is always `200`, on every page.
+- **A later page is true to its list, or fails.** For 5 minutes after a complete search, a later page of its list is read from the order that search saved. When a page after the first cannot be read completely, the answer is `503` (`service_unavailable`): send the same request again. Page 1 answers `200` with the `partial_results` notice instead: ask page 1 again before you read later pages. An answer with an emergency question is always `200`, on every page.
 
 ## Answer of `/v2/search`
 

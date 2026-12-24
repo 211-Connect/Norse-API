@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { RequestCacheService } from '../../common/services/cache/request-cache.service';
 import { MetricsService } from '../../metrics/metrics.service';
+import type {
+  DecidedList,
+  ListFacts,
+} from '../../search/internal/ranking/decided-list';
+import { RESULT_LISTS } from '../../search/internal/relevance-cutoff/fused-cut';
 import { V2SearchResponseDto } from './dto/v2-search-response.dto';
 
 export const DEFAULT_V2_ANSWER_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -13,6 +18,90 @@ const isAnswer = (value: unknown): value is V2SearchResponseDto => {
     Array.isArray(answer.clarification?.questions)
   );
 };
+
+export interface SavedList {
+  list: DecidedList;
+  /** The `weak` of the answer: a later page does not judge the text again. */
+  weak: boolean;
+}
+
+type StoredGroup = [groupId: string, ...ids: string[]];
+
+interface StoredList {
+  services: StoredGroup[];
+  copies?: StoredGroup[];
+  locations?: string[];
+  facts: ListFacts;
+  weak: boolean;
+}
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+
+const areGroups = (value: unknown): value is StoredGroup[] =>
+  Array.isArray(value) &&
+  value.every((ids) => isStrings(ids) && ids.length > 1);
+
+const isFacts = (value: unknown): value is ListFacts => {
+  if (!value || typeof value !== 'object') return false;
+  const { list, nearby, cutoff, nameClaim } = value as ListFacts;
+  return (
+    (list === undefined || RESULT_LISTS.includes(list)) &&
+    (nearby === undefined || nearby === 'some' || nearby === 'none') &&
+    (cutoff === undefined || typeof cutoff?.applied === 'boolean') &&
+    (nameClaim === undefined || isStrings(nameClaim?.org_ids))
+  );
+};
+
+const isStoredList = (value: unknown): value is StoredList => {
+  const stored = value as Partial<StoredList> | null | undefined;
+  return (
+    areGroups(stored?.services) &&
+    (stored.copies === undefined || areGroups(stored.copies)) &&
+    (stored.locations === undefined || isStrings(stored.locations)) &&
+    isFacts(stored.facts) &&
+    typeof stored.weak === 'boolean'
+  );
+};
+
+const toStored = ({ list, weak }: SavedList): StoredList => {
+  const { services, copies, locations, facts } = list;
+  return {
+    services: services.map(({ groupId, leader, followers }): StoredGroup => [
+      groupId,
+      leader,
+      ...followers,
+    ]),
+    ...(copies && {
+      copies: copies.map(({ groupId, ids }): StoredGroup => [groupId, ...ids]),
+    }),
+    ...(locations && { locations: [...locations] }),
+    facts,
+    weak,
+  };
+};
+
+const fromStored = ({
+  services,
+  copies,
+  locations,
+  facts,
+  weak,
+}: StoredList): SavedList => ({
+  list: {
+    services: services.map(([groupId, leader, ...followers]) => ({
+      groupId,
+      leader,
+      followers,
+    })),
+    ...(copies && {
+      copies: copies.map(([groupId, ...ids]) => ({ groupId, ids })),
+    }),
+    ...(locations && { locations }),
+    facts,
+  },
+  weak,
+});
 
 const stemEchoesText = (answer: V2SearchResponseDto): boolean =>
   answer.clarification.questions.some((q) => q.kind === 'spread');
@@ -48,6 +137,28 @@ export class V2AnswerCache {
     if (stemEchoesText(answer)) return Promise.resolve();
     return this.requestCache.setMany(
       { [key]: withEchoedText(answer, null) },
+      DEFAULT_V2_ANSWER_CACHE_TTL_MS,
+    );
+  }
+
+  async readListOrder(key: string): Promise<SavedList | undefined> {
+    const [stored] = await this.requestCache.getMany<unknown>([key]);
+    const saved = isStoredList(stored) ? fromStored(stored) : undefined;
+    this.metrics.recordCacheAccess('v2-list-order', saved ? 'hit' : 'miss');
+    return saved;
+  }
+
+  writeListOrder(
+    key: string,
+    {
+      complete,
+      asksEmergency,
+      ...saved
+    }: SavedList & { complete: boolean; asksEmergency: boolean },
+  ): Promise<void> {
+    if (!complete || asksEmergency) return Promise.resolve();
+    return this.requestCache.setMany(
+      { [key]: toStored(saved) },
       DEFAULT_V2_ANSWER_CACHE_TTL_MS,
     );
   }

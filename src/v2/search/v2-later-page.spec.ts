@@ -192,6 +192,8 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
       {
         read: () => Promise.resolve(undefined),
         write,
+        readListOrder: () => Promise.resolve(undefined),
+        writeListOrder: () => Promise.resolve(),
       } as unknown as V2AnswerCache,
       metrics,
       {
