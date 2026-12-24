@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import {
   isMarkedNotStorable,
@@ -80,6 +81,7 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
   const calls: string[] = [];
   const classify = jest.fn();
   const getSearchConfig = jest.fn();
+  const getFacets = jest.fn();
   const write = jest.fn();
   let redisDown = false;
   const metrics = new MetricsService();
@@ -106,6 +108,9 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
     redisDown = false;
     classify.mockReset().mockResolvedValue(classified());
     getSearchConfig.mockReset().mockResolvedValue({});
+    getFacets
+      .mockReset()
+      .mockResolvedValue([{ facet: 'languages', name: 'Languages' }]);
     write.mockReset().mockResolvedValue(undefined);
   });
 
@@ -113,8 +118,7 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
     const index = new FakeHybridIndex(DOCS);
     const stored = new Map<string, unknown>();
     const tenantConfig = {
-      getFacets: () =>
-        Promise.resolve([{ facet: 'languages', name: 'Languages' }]),
+      getFacets,
       getSearchConfig,
     };
     const settings: Record<string, string> = {
@@ -299,6 +303,7 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
 
   it.each([
     ['filter counts fail on page 2', 'hybrid_facets', 2, {}],
+    ['need counts fail on page 2', 'hybrid_need_counts', 2, {}],
     [
       'map pins fail on page 1',
       'hybrid_response_pins',
@@ -312,6 +317,29 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
     expect(answer).not.toHaveProperty('partial');
     expect(isMarkedNotStorable(answer)).toBe(true);
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it('the check for eligibility labels fails on page 2: the same list, not stored', async () => {
+    classify.mockResolvedValue({
+      ...classified(),
+      eligibility: { status: 'ok', codes: [] },
+    });
+    const healthy = servicesOf(await searchPage(2));
+    expect(calls).toContain('hybrid_eligibility_labelled_count');
+    down.add('hybrid_eligibility_labelled_count');
+    const answer = await searchPage(2);
+    expect(servicesOf(answer)).toEqual(healthy);
+    expect(isMarkedNotStorable(answer)).toBe(true);
+  });
+
+  it('the filter settings cannot be read on page 2: 200, not stored', async () => {
+    getFacets.mockImplementation(async () => {
+      noteDegraded();
+      return [];
+    });
+    const answer = await searchPage(2);
+    expect(answer).not.toHaveProperty('partial');
+    expect(isMarkedNotStorable(answer)).toBe(true);
   });
 
   describe('need tabs', () => {
