@@ -981,6 +981,22 @@ export class V2SearchService {
     return nameWords(contentWords(text, headers['accept-language'] || 'en'));
   }
 
+  /** The words a name is read from: of the ranked text, and of the whole text when the ranked text lacks the typed place. */
+  private nameReadingsOf(
+    ranked: string,
+    whole: string,
+    headers: HeadersDto,
+  ): Pick<HybridCall, 'nameWords' | 'nameWordsWithPlace'> {
+    const words = this.orgWordsOf(ranked, headers);
+    if (words.length === 0) return {};
+    return {
+      nameWords: words,
+      ...(ranked !== whole && {
+        nameWordsWithPlace: this.orgWordsOf(whole, headers),
+      }),
+    };
+  }
+
   /**
    * One hybrid search. The language picks the index; an unknown language has
    * no index. That was a 500 (break run 2026-11-14) and is a caller error.
@@ -1183,7 +1199,6 @@ export class V2SearchService {
       urgencyBoost = undefined;
     }
     const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
-    const orgWords = this.orgWordsOf(ranked, headers);
     const needFilter = needFilterOf(dto, needScores);
     const placed = withTown(
       this.withCutoffDefault(dto, searchConfig),
@@ -1234,7 +1249,7 @@ export class V2SearchService {
         ...(needScores && { needScores }),
         ...needFilter,
         ...(urgencyBoost && { urgencyBoost }),
-        ...(orgWords.length > 0 && { nameWords: orgWords }),
+        ...this.nameReadingsOf(ranked, searched, headers),
         ...(list && { list }),
         ...listRanking,
       })
@@ -1549,8 +1564,11 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = withParents(callerNeeds.filter((c) => c !== 'N-X'));
 
-    const retrievalOptionsFor = (query: V2SearchQueryDto, ranked = text) => {
-      const orgWords = this.orgWordsOf(ranked, headers);
+    const retrievalOptionsFor = (
+      query: V2SearchQueryDto,
+      ranked = text,
+      whole = ranked,
+    ) => {
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const {
         needs,
@@ -1592,7 +1610,7 @@ export class V2SearchService {
         ...(include_pins === 'true' && { withPins: true }),
         ...(selectedNeeds.length > 0 && { selectedNeeds }),
         body,
-        ...(orgWords.length > 0 && { nameWords: orgWords }),
+        ...this.nameReadingsOf(ranked, whole, headers),
       };
     };
     // Everything in retrieval that does not read the classify result starts
@@ -1671,6 +1689,7 @@ export class V2SearchService {
       ? retrievalOptionsFor(
           searchQuery,
           placeOnly ? '' : rankingText(searched, resolution, lang),
+          searched,
         )
       : requestOptions;
     const early = restart ? undefined : earlyStart;
@@ -1753,6 +1772,7 @@ export class V2SearchService {
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
+      nameWordsWithPlace: _nameWordsWithPlace,
       eligibility: _eligibility,
       fusionPlanFor: _fusionPlanFor,
       ...withoutEarly
@@ -1761,6 +1781,7 @@ export class V2SearchService {
     void _urgencyBoost;
     void _crisisPins;
     void _nameWords;
+    void _nameWordsWithPlace;
     void _eligibility;
     void _fusionPlanFor;
     const tabsWanted =
@@ -2009,7 +2030,7 @@ export class V2SearchService {
     const namedOrg =
       dto.organization_name || placeOnly
         ? undefined
-        : namedOrganization(rankingText(searched, resolution, lang), nameClaim);
+        : namedOrganization(searched, nameClaim);
     const result: V2SearchResponseDto = {
       ...response,
       grouped_by: groupedBy ?? 'location',

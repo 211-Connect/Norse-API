@@ -863,6 +863,116 @@ describe('liftMatchingNeed (the name lift needs a need match when the search has
   });
 });
 
+describe('claimName: read without and with the typed place', () => {
+  const read = (
+    text: string,
+    place: string,
+    hits: NameHit[],
+    over: Partial<Parameters<typeof claimName>[0]> = {},
+  ) =>
+    claimName({
+      words: contentWords(text.replace(place, ''), 'en'),
+      wordsWithPlace: contentWords(text, 'en'),
+      list: { state: 'ok', hits },
+      unknownWords: [],
+      fusedIds: undefined,
+      ...over,
+    });
+  const foodBank = (org: string) =>
+    svc(org, 'Food', { taxonomy_names: ['Food Banks'], text: 'food bank' });
+
+  it('names the organization that only the whole text names', () => {
+    const found = read('Thurston County Food Bank', 'Thurston County', [
+      foodBank('Tenino Community Service Center'),
+      foodBank('Thurston County Food Bank'),
+    ]);
+    expect(found.org_ids).toEqual(['Thurston County Food Bank']);
+    expect(found.pins).toEqual(['s2']);
+    expect(found.veto).toBeNull();
+    expect(namedOrganization('Thurston County Food Bank', found)).toEqual({
+      organization_name: 'Thurston County Food Bank',
+      words: 'Thurston County Food Bank',
+    });
+  });
+
+  it('holds for a town as for a county', () => {
+    expect(
+      read('Tacoma Rescue Mission', 'Tacoma', [
+        svc('Union Gospel Mission'),
+        svc('Tacoma Rescue Mission'),
+      ]).org_ids,
+    ).toEqual(['Tacoma Rescue Mission']);
+  });
+
+  it('the name that holds more of the typed words wins', () => {
+    const found = read('Tacoma Rescue Mission', 'Tacoma', [
+      svc('Rescue Mission'),
+      svc('Tacoma Rescue Mission'),
+    ]);
+    expect(found.org_ids).toEqual(['Tacoma Rescue Mission']);
+    expect(found.pins).toEqual(['s2']);
+  });
+
+  it('an organization plus a place names the organization', () => {
+    const found = read('Salvation Army Yakima', 'Yakima', [
+      svc('Yakima Union Gospel Mission'),
+      svc('Salvation Army'),
+    ]);
+    expect(found.org_ids).toEqual(['Salvation Army']);
+    expect(namedOrganization('Salvation Army Yakima', found)).toEqual({
+      organization_name: 'Salvation Army',
+      words: 'Salvation Army',
+    });
+  });
+
+  it('offers the name without the place when the full name has other words between', () => {
+    const found = read('Salvation Army Yakima', 'Yakima', [
+      svc('Salvation Army of Yakima'),
+      svc("Salvation Army's Adult Rehabilitation Program"),
+    ]);
+    expect(found.org_ids).toEqual(['Salvation Army of Yakima']);
+    expect(namedOrganization('Salvation Army Yakima', found)).toEqual({
+      organization_name: 'Salvation Army',
+      words: 'Salvation Army',
+    });
+  });
+
+  it('offers no other organization than the one that leads the list', () => {
+    const found = read('Rescue Mission Tacoma', 'Tacoma', [
+      svc('Rescue Mission'),
+      svc('Tacoma Mission and Rescue'),
+    ]);
+    expect(found.org_ids).toEqual(['Tacoma Mission and Rescue']);
+    expect(namedOrganization('Rescue Mission Tacoma', found)).toBeUndefined();
+  });
+
+  it('a topic with a place that no organization is named by stays a topic', () => {
+    const found = read('food bank Mason County', 'Mason County', [
+      foodBank('Tenino Community Service Center'),
+    ]);
+    expect(found).toMatchObject({ org_ids: [], veto: null, pins: [] });
+  });
+
+  it('a reading that could not be decided is not "no organization"', () => {
+    expect(
+      read(
+        'Thurston County Food Bank',
+        'Thurston County',
+        [foodBank('Food Bank')],
+        { unknownWords: null },
+      ),
+    ).toMatchObject({ status: 'failed', org_ids: [] });
+  });
+
+  it('a failed list is no organization in either reading', () => {
+    expect(
+      read('Thurston County Food Bank', 'Thurston County', [], {
+        list: { state: 'failed', hits: [] },
+      }).status,
+    ).toBe('failed');
+  });
+});
+
 describe('namedOrganization: the organization the answer offers to filter by', () => {
   const offer = (text: string, hits: NameHit[]) =>
     namedOrganization(

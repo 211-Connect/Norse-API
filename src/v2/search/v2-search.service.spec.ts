@@ -4635,6 +4635,80 @@ describe('V2SearchService typed town (G6)', () => {
       }
     });
 
+    describe('the words a name is read from', () => {
+      const readings = async (
+        text: string,
+        over: Parameters<typeof build>[0] = {},
+        extra: Record<string, unknown> = {},
+      ) => {
+        const { service, searchHybrid, searchPins } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+          ...over,
+        });
+        const query = dto({ query: text, ...extra });
+        await service.search({ headers, query });
+        await service.pins({ headers, query });
+        return [searchHybrid.mock.calls[0][0], searchPins.mock.calls[0][0]];
+      };
+
+      it.each([
+        ['page 1', {}],
+        ['a later page', { page: 2 }],
+        ['a picked region', { region: ['place:5363000'] }],
+      ])(
+        'without and with the typed place, on the list and on the pins: %s',
+        async (_name, extra) => {
+          for (const arg of await readings('Spokane Food Bank', {}, extra)) {
+            expect(arg.query.region).toEqual(['place:5367000']);
+            expect(arg.nameWords).toEqual(['food', 'bank']);
+            expect(arg.nameWordsWithPlace).toEqual(['spokane', 'food', 'bank']);
+          }
+        },
+      );
+
+      it.each([
+        ['no typed place', 'Spokane Food Bank', { kind: 'none' as const }],
+        ['only the place', 'Spokane', apply],
+      ])('one reading at most: %s', async (_name, text, town) => {
+        const args = await readings(text, { typedTown: typed(town) });
+        for (const arg of args) {
+          expect(arg).not.toHaveProperty('nameWordsWithPlace');
+        }
+      });
+
+      it('the notice holds the name with its place', async () => {
+        const { service } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+          search: jest.fn().mockResolvedValue({
+            ...hybridResponse(),
+            nameClaim: {
+              status: 'ok',
+              org_ids: ['o1'],
+              veto: null,
+              pins: [],
+              named: {
+                typed: ['spokane', 'food', 'bank'],
+                words: ['spokane', 'food', 'bank'],
+                names: ['Spokane Food Bank'],
+              },
+            },
+          }),
+        });
+        const res = await service.search({
+          headers,
+          query: dto({ query: 'Spokane Food Bank' }),
+        });
+        expect(
+          (res as { named_organization?: unknown }).named_organization,
+        ).toEqual({
+          organization_name: 'Spokane Food Bank',
+          words: 'Spokane Food Bank',
+        });
+      });
+    });
+
     it.each(['Spokane', 'in Spokane', 'ok Spokane', 'spokane, WA'])(
       'lists the area like an empty query when the text holds only the place: %p',
       async (text) => {

@@ -800,6 +800,8 @@ export type HybridSearchOptions = {
    * changes.
    */
   nameWords?: string[];
+  /** v2 only. The same with the typed place, which `nameWords` leave out. The more specific name wins. */
+  nameWordsWithPlace?: string[];
   /**
    * v2 only. The setting values of the eligibility groups the query named
    * (an empty list: named none). Present: services that serve only an unnamed
@@ -2832,6 +2834,7 @@ export class HybridSearchService {
           keyword,
           needs: boostActive ? boostTerms : [],
           nameWords: options.nameWords,
+          nameWordsWithPlace: options.nameWordsWithPlace,
           eligibility: options.eligibility,
           earlyLists,
           coords,
@@ -3043,6 +3046,7 @@ export class HybridSearchService {
       nameHits && (options.nameWords ?? []).length > 0
         ? claimName({
             words: options.nameWords!,
+            wordsWithPlace: options.nameWordsWithPlace,
             list: nameHits,
             unknownWords: wordRarity?.unknown ?? null,
             fusedIds: claimOrder ?? fusedIds,
@@ -4447,6 +4451,7 @@ export class HybridSearchService {
     keyword: boolean;
     needs: NeedScore[];
     nameWords?: string[];
+    nameWordsWithPlace?: string[];
     eligibility?: { values: string[]; unavailable?: boolean };
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
@@ -4817,26 +4822,31 @@ export class HybridSearchService {
 
   /** The hits of an organization that the search text names. */
   private namedOrgRows(
-    args: { nameWords?: string[]; wordRarity: WordRarity },
+    args: {
+      nameWords?: string[];
+      nameWordsWithPlace?: string[];
+      wordRarity: WordRarity;
+    },
     names: NameHits,
     lists: RankedList[],
   ): string[] {
     const words = args.nameWords ?? [];
     if (words.length === 0) return [];
-    const claimed = new Set(
-      claimName({
-        words,
-        list: names,
-        unknownWords: args.wordRarity?.unknown ?? null,
-        fusedIds: undefined,
-      }).org_ids,
-    );
+    const claim = claimName({
+      words,
+      wordsWithPlace: args.nameWordsWithPlace,
+      list: names,
+      unknownWords: args.wordRarity?.unknown ?? null,
+      fusedIds: undefined,
+    });
+    const claimed = new Set(claim.org_ids);
+    const typed = claim.named?.typed ?? [];
     if (claimed.size === 0) return [];
     return lists.flatMap(({ rows }) =>
       [...(rows ?? [])]
         .filter(
           ([, { org = '', orgId = '' }]) =>
-            claimed.has(orgId) || holdsAllWords(words, org),
+            claimed.has(orgId) || holdsAllWords(typed, org),
         )
         .map(([id]) => id),
     );
