@@ -76,6 +76,8 @@ const timeout = () =>
 
 describe('v2 search: a later page is true to its list, or fails openly', () => {
   const down = new Set<string>();
+  const downAfterFirst = new Set<string>();
+  const calls: string[] = [];
   const classify = jest.fn();
   const getSearchConfig = jest.fn();
   const write = jest.fn();
@@ -84,17 +86,23 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
   const observe = metrics.observeDownstream.bind(metrics);
   jest
     .spyOn(metrics, 'observeDownstream')
-    .mockImplementation((dependency, operation, run, outcome) =>
-      observe(
+    .mockImplementation((dependency, operation, run, outcome) => {
+      const isDown =
+        down.has(operation) ||
+        (downAfterFirst.has(operation) && calls.includes(operation));
+      calls.push(operation);
+      return observe(
         dependency,
         operation,
-        down.has(operation) ? () => Promise.reject(timeout()) : run,
+        isDown ? () => Promise.reject(timeout()) : run,
         outcome,
-      ),
-    );
+      );
+    });
 
   beforeEach(() => {
     down.clear();
+    downAfterFirst.clear();
+    calls.length = 0;
     redisDown = false;
     classify.mockReset().mockResolvedValue(classified());
     getSearchConfig.mockReset().mockResolvedValue({});
@@ -304,6 +312,29 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
     expect(answer).not.toHaveProperty('partial');
     expect(isMarkedNotStorable(answer)).toBe(true);
     expect(write).not.toHaveBeenCalled();
+  });
+
+  describe('need tabs', () => {
+    const picks = { needs: ['N-FOD', 'N-HOU'] };
+
+    it('only a tab fails: the main list is complete and the tab says so', async () => {
+      const healthy = await searchPage(1, { ...picks, tabs: 'need' });
+      calls.length = 0;
+      downAfterFirst.add('hybrid_rrf_need');
+      const answer = await searchPage(1, { ...picks, tabs: 'need' });
+      expect(servicesOf(answer)).toEqual(servicesOf(healthy));
+      expect(answer.need_tabs_failed).toBe(true);
+      expect(answer).not.toHaveProperty('partial');
+      expect(isMarkedNotStorable(answer)).toBe(true);
+    });
+
+    it('the main list fails too: partial', async () => {
+      down.add('hybrid_rrf_need');
+      expect(await searchPage(1, { ...picks, tabs: 'need' })).toHaveProperty(
+        'partial',
+        true,
+      );
+    });
   });
 
   it('a failed tenant config read: page 1 has partial, page 2 is 503', async () => {

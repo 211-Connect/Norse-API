@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /** The reads that cannot change which services a list holds or their order. */
-export type ReadBesideList = 'filter_counts' | 'more_crisis_lines' | 'map_pins';
+export type ReadBesideList =
+  'filter_counts' | 'more_crisis_lines' | 'map_pins' | 'need_tabs';
 
 type Lost = Set<'list' | ReadBesideList>;
 

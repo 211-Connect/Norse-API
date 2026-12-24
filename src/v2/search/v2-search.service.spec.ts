@@ -6040,12 +6040,12 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       expect((response as { partial?: true }).partial).toBeUndefined();
     });
 
-    it('a tab read that Elasticsearch cut short sets partial', async () => {
+    it('a tab read that Elasticsearch cut short is a failed tab too', async () => {
       const cut = page('x');
       cut.search.timed_out = true;
       const response = await run(cut);
       expect(response.need_tabs_failed).toBe(true);
-      expect((response as { partial?: true }).partial).toBe(true);
+      expect((response as { partial?: true }).partial).toBeUndefined();
     });
 
     it('a tab whose need list failed is a failed tab, not a cut-short page', async () => {
