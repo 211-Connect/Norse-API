@@ -14,6 +14,28 @@ const isAnswer = (value: unknown): value is V2SearchResponseDto => {
   );
 };
 
+export interface ListedService {
+  leader: string;
+  followers: string[];
+}
+
+export interface DecidedList {
+  services: readonly ListedService[];
+  complete: boolean;
+  asksEmergency: boolean;
+}
+
+type StoredService = [leader: string, ...followers: string[]];
+
+const isStoredOrder = (value: unknown): value is StoredService[] =>
+  Array.isArray(value) &&
+  value.every(
+    (ids) =>
+      Array.isArray(ids) &&
+      ids.length > 0 &&
+      ids.every((id) => typeof id === 'string'),
+  );
+
 const stemEchoesText = (answer: V2SearchResponseDto): boolean =>
   answer.clarification.questions.some((q) => q.kind === 'spread');
 
@@ -48,6 +70,30 @@ export class V2AnswerCache {
     if (stemEchoesText(answer)) return Promise.resolve();
     return this.requestCache.setMany(
       { [key]: withEchoedText(answer, null) },
+      DEFAULT_V2_ANSWER_CACHE_TTL_MS,
+    );
+  }
+
+  async readListOrder(key: string): Promise<ListedService[] | undefined> {
+    const [stored] = await this.requestCache.getMany<unknown>([key]);
+    const order = isStoredOrder(stored)
+      ? stored.map(([leader, ...followers]) => ({ leader, followers }))
+      : undefined;
+    this.metrics.recordCacheAccess('v2-list-order', order ? 'hit' : 'miss');
+    return order;
+  }
+
+  writeListOrder(
+    key: string,
+    { services, complete, asksEmergency }: DecidedList,
+  ): Promise<void> {
+    if (!complete || asksEmergency) return Promise.resolve();
+    const order = services.map(({ leader, followers }): StoredService => [
+      leader,
+      ...followers,
+    ]);
+    return this.requestCache.setMany(
+      { [key]: order },
       DEFAULT_V2_ANSWER_CACHE_TTL_MS,
     );
   }
