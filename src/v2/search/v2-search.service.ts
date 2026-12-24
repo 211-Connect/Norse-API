@@ -311,19 +311,12 @@ function incompleteAnswer(
   return Object.assign({}, answer, { partial: true as const });
 }
 
-/** The page is cut short (timeout, failed shard), or its total or the count read failed. */
+/** The page is cut short (timeout, failed shard), or its total failed. */
 const isPartial = ({
   search,
-  needCountsFailed,
   totalCounted,
-}: Pick<
-  HybridSearchResult,
-  'search' | 'needCountsFailed' | 'totalCounted'
->): boolean =>
-  search.timed_out ||
-  search._shards.failed > 0 ||
-  totalCounted === false ||
-  needCountsFailed === true;
+}: Pick<HybridSearchResult, 'search' | 'totalCounted'>): boolean =>
+  search.timed_out || search._shards.failed > 0 || totalCounted === false;
 
 // ml-broker rejects classify text longer than 512 characters after stripping
 // (422). See ml-broker/src/tasks/search_classification/schemas.py. A longer
@@ -1634,8 +1627,7 @@ export class V2SearchService {
       totalCounted: _tc1,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       serviceTotal: _st1,
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      needCountsFailed: _cf1,
+      needCountsFailed,
       nameClaim,
       crisisPinned,
       crisisMore,
@@ -1657,7 +1649,8 @@ export class V2SearchService {
       'needCounts' | 'judges' | 'totalCounted' | 'serviceTotal'
     > = firstResponse;
     let clarifyDecision = decision;
-    let partial = isPartial(first);
+    const partial = isPartial(first);
+    let countsFailed = needCountsFailed === true;
     let groupedBy = firstGroupedBy;
     let counts: rules.SearchCounts = {
       total: countedTotal(first),
@@ -1681,25 +1674,27 @@ export class V2SearchService {
       counts = { total: 0, by_code: null };
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
-          this.runSearch(
-            {
-              ...withoutEarly,
-              query: {
-                ...hybridCall.query,
-                query: '',
-                relevance_cutoff: 'off',
-                limit: 1,
-                page: 1,
-              } as SearchResourcesQueryDto,
-              needScores: [],
-              selectedNeeds: undefined,
-              withPins: false,
-              countCodes: clarifyDecision.count_codes,
-            },
-            headers,
+          readBesideList('need_counts', () =>
+            this.runSearch(
+              {
+                ...withoutEarly,
+                query: {
+                  ...hybridCall.query,
+                  query: '',
+                  relevance_cutoff: 'off',
+                  limit: 1,
+                  page: 1,
+                } as SearchResourcesQueryDto,
+                needScores: [],
+                selectedNeeds: undefined,
+                withPins: false,
+                countCodes: clarifyDecision.count_codes,
+              },
+              headers,
+            ),
           ),
         );
-        partial ||= isPartial(second);
+        countsFailed ||= second.needCountsFailed === true || isPartial(second);
         counts = {
           total: countedTotal(second),
           by_code: second.needCounts ?? null,
@@ -1858,6 +1853,7 @@ export class V2SearchService {
       isMarkedNotStorable(searchConfig) ||
       nameFailed ||
       partial ||
+      countsFailed ||
       crisisPinsFailed === true ||
       pinsFailed === true ||
       tabRun?.failed === true ||

@@ -1249,11 +1249,13 @@ export class HybridSearchService {
     });
 
     const needCountsPromise = countRequest
-      ? this.runNeedCounts(
-          countRequest,
-          options.countCodes ?? [],
-          options.nullCountsWithoutNeedTags === true,
-          options.countUrgent === true,
+      ? readBesideList('need_counts', () =>
+          this.runNeedCounts(
+            countRequest,
+            options.countCodes ?? [],
+            options.nullCountsWithoutNeedTags === true,
+            options.countUrgent === true,
+          ),
         )
       : Promise.resolve({
           counts: undefined,
@@ -1950,7 +1952,9 @@ export class HybridSearchService {
       ? (options.queryVector ??
         this.startEmbedding(queryStr, options.rankingVersion))
       : Promise.resolve(undefined);
-    const facetsPromise = this.tenantConfigService.getFacets(tenantId);
+    const facetsPromise = readBesideList('filter_counts', () =>
+      this.tenantConfigService.getFacets(tenantId),
+    );
     const searchConfigPromise =
       this.tenantConfigService.getSearchConfig(tenantId);
     const wordRarityPromise: Promise<WordRarity> =
@@ -5640,16 +5644,21 @@ export class HybridSearchService {
       return cached.has;
     }
     try {
-      const { count } = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_eligibility_labelled_count',
-        () =>
-          this.elasticsearchService.count({
-            index,
-            query: { term: { elig_status: 'labelled' } },
-          }),
+      const response = await readBesideList('label_check', () =>
+        this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_eligibility_labelled_count',
+          () =>
+            this.elasticsearchService.count({
+              index,
+              query: { term: { elig_status: 'labelled' } },
+            }),
+        ),
       );
-      const has = count > 0;
+      if (isPartialElasticsearchResult(response)) {
+        throw new Error('partial response');
+      }
+      const has = response.count > 0;
       this.labelledDocsByIndex.set(index, { at: Date.now(), has });
       return has;
     } catch {
