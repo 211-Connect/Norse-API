@@ -452,6 +452,25 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     expect(listWrites).toHaveLength(1);
   });
 
+  it('a page from a saved list is not stored as a new answer', async () => {
+    await searchPage(1);
+    const afterPage1 = [...stored.keys()];
+    await searchPage(2);
+    expect([...stored.keys()]).toEqual(afterPage1);
+  });
+
+  it('a page with a saved tab list and no saved main list is not stored as a new answer', async () => {
+    await searchPage(1, needs);
+    const mainList = savedLists()[0];
+    await searchPage(1, { ...needs, tabs: 'need' });
+    stored.delete(mainList);
+    const answers = () =>
+      [...stored.keys()].filter((key) => !key.startsWith('list-order:'));
+    const before = answers();
+    await searchPage(2, { ...needs, tabs: 'need' });
+    expect(answers()).toEqual(before);
+  });
+
   it('the page 1 and page 2 calls of Norse end in one saved order', async () => {
     await searchPage(1, { limit: 100, include_pins: 'true' });
     await searchPage(2, { limit: 100 });

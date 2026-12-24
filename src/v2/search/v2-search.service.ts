@@ -1424,7 +1424,7 @@ export class V2SearchService {
       return markNotStorable(incompleteAnswer(result, page, asksEmergency));
     }
     if (degraded || asksEmergency) return markNotStorable(result);
-    if (!isMarkedNotStorable(result)) {
+    if (!lists.usedSavedList() && !isMarkedNotStorable(result)) {
       void this.answerCache.write(key, result);
     }
     return result;
