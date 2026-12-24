@@ -7,7 +7,8 @@ export type ReadBesideList =
   | 'label_check'
   | 'more_crisis_lines'
   | 'map_pins'
-  | 'need_tabs';
+  | 'need_tabs'
+  | 'questions';
 
 type Lost = Set<'list' | ReadBesideList>;
 
@@ -15,6 +16,29 @@ const scope = new AsyncLocalStorage<Lost>();
 
 export function noteDegraded(): void {
   scope.getStore()?.add('list');
+}
+
+/**
+ * The list of this request was decided before, so a loss noted so far changes
+ * its questions only.
+ */
+export function listAlreadyDecided(): void {
+  const lost = scope.getStore();
+  if (lost?.delete('list')) lost.add('questions');
+}
+
+/** Says whether `run` lost a read, and still counts the loss around it. */
+export async function runReportingLoss<T>(
+  run: () => Promise<T>,
+): Promise<{ result: T; degraded: boolean }> {
+  const outer = scope.getStore();
+  const lost: Lost = new Set();
+  try {
+    const result = await scope.run(lost, run);
+    return { result, degraded: lost.size > 0 };
+  } finally {
+    for (const read of lost) outer?.add(read);
+  }
 }
 
 /** A loss inside `run` counts as this read only, not as the list. */

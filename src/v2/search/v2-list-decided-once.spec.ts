@@ -90,6 +90,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
   const listWrites: string[] = [];
   let docs = DOCS;
   let redisDown = false;
+  let cardsCutShort = false;
   const metrics = new MetricsService();
   const observe = metrics.observeDownstream.bind(metrics);
   jest
@@ -115,6 +116,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     stored.clear();
     docs = DOCS;
     redisDown = false;
+    cardsCutShort = false;
     classify.mockReset().mockResolvedValue(classified());
   });
 
@@ -156,6 +158,9 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
           useValue: {
             search: async (request: any) => {
               const answer = await index.search(request);
+              if (cardsCutShort && request.track_total_hits === true) {
+                return { ...answer, timed_out: true };
+              }
               return request.aggs?.need_counts
                 ? { ...answer, aggregations: COUNTED }
                 : answer;
@@ -311,31 +316,39 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     expect(servicesOf(answer)).toEqual(order.slice(20, 30));
   });
 
-  it('the card read fails on page 2 of a saved list: 503', async () => {
+  it('the card read is cut short on page 2 of a saved list: 503', async () => {
     await searchPage(1);
-    down.add('hybrid_search');
+    cardsCutShort = true;
     await expect(searchPage(2)).rejects.toThrow(ServiceUnavailableException);
   });
 
-  it.each([
-    ['leader', (hit: any) => !hit.folded, 24],
-    ['follower', (hit: any) => hit.folded, 25],
-  ])('a deleted %s: 200, one card short', async (_name, pick, services) => {
-    const healthy = await searchPage(2);
+  it('the card read is rejected on page 2 of a saved list: the error, as on any page', async () => {
     await searchPage(1);
-    const gone = healthy.search.hits.hits.find(pick)._id;
-    docs = DOCS.filter((doc) => doc.id !== gone);
-    for (const key of [...stored.keys()]) {
-      if (key.startsWith('answer:')) stored.delete(key);
-    }
-    const answer = await searchPage(2);
-    expect(judged()).toEqual([]);
-    expect(answer).not.toHaveProperty('partial');
-    expect(servicesOf(answer)).toHaveLength(services);
-    expect(answer.search.hits.hits).toHaveLength(
-      healthy.search.hits.hits.length - 1,
-    );
+    down.add('hybrid_search');
+    await expect(searchPage(2)).rejects.toThrow('Request timed out');
   });
+
+  it.each([
+    ['leader', (hit: any) => !hit.folded, 24, 2],
+    ['follower', (hit: any) => hit.folded, 25, 1],
+  ])(
+    'a deleted %s: 200, one card short',
+    async (_name, pick, services, gone) => {
+      const healthy = await searchPage(2);
+      stored.clear();
+      await searchPage(1);
+      const deleted = healthy.search.hits.hits.find(pick)._id;
+      docs = DOCS.filter((doc) => doc.id !== deleted);
+      const answer = await searchPage(2);
+      expect(judged()).toEqual([]);
+      expect(answer).not.toHaveProperty('partial');
+      expect(isMarkedNotStorable(answer)).toBe(false);
+      expect(servicesOf(answer)).toHaveLength(services);
+      expect(answer.search.hits.hits).toHaveLength(
+        healthy.search.hits.hits.length - gone,
+      );
+    },
+  );
 
   it('a judge fails on page 1: nothing saved', async () => {
     down.add('hybrid_rrf_vector');

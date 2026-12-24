@@ -87,6 +87,8 @@ import {
   noteDegraded,
   readBesideList,
   runTrackingDegraded,
+  listAlreadyDecided,
+  runReportingLoss,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
 import {
@@ -98,7 +100,9 @@ import {
 import { TownRun, TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
 import { EligibilitySignal } from './eligibility-signal';
-import { V2AnswerCache } from './v2-answer-cache';
+import { SavedList, V2AnswerCache } from './v2-answer-cache';
+import { RequestLists } from './request-lists';
+import type { DecidedList } from '../../search/internal/ranking/decided-list';
 import {
   isMarkedNotStorable,
   markNotStorable,
@@ -430,6 +434,22 @@ const oneCutoffOf = (query: V2SearchQueryDto) =>
   query.relevance_cutoff === 'loose' ? { relevance_cutoff: 'on' as const } : {};
 
 const MAX_HOTLINES = 4;
+
+/** The saved lists of a request, only when its main one and every tab are there. */
+const savedListsOf = async (
+  lists: RequestLists,
+  main: SavedList,
+  defs: NeedTabDef[],
+): Promise<{ main: SavedList; tabs: Map<string, DecidedList> } | undefined> => {
+  const tabs = new Map<string, DecidedList>();
+  for (const [i, saved] of (
+    await Promise.all(defs.map(({ key }) => lists.read(key)))
+  ).entries()) {
+    if (!saved) return undefined;
+    tabs.set(defs[i].key, saved.list);
+  }
+  return { main, tabs };
+};
 
 /**
  * Tenant hotlines from `search_config:<tenant>` (ADR 0039: shown only in the
@@ -914,8 +934,13 @@ export class V2SearchService {
     headers: HeadersDto;
     defs: NeedTabDef[];
     batch: TabBatch | undefined;
-  }): Promise<{ tabs: NeedTabRead[]; failed: boolean }> {
-    const { hybridCall, headers, defs, batch } = args;
+    saved: ReadonlyMap<string, DecidedList> | undefined;
+  }): Promise<{
+    tabs: NeedTabRead[];
+    failed: boolean;
+    decided: [tab: string, list: DecidedList][];
+  }> {
+    const { hybridCall, headers, defs, batch, saved } = args;
     const { crisisPins: _crisisPins, ...shared } = hybridCall;
     void _crisisPins;
     const runs = await Promise.allSettled(
@@ -931,6 +956,7 @@ export class V2SearchService {
             countUrgent: undefined,
             withPins: false,
             ...(batch && { batch: { batch, party: i + 1 } }),
+            ...(saved && { decided: saved.get(def.key) }),
           },
           headers,
         ),
@@ -938,6 +964,7 @@ export class V2SearchService {
     );
     const tabs: NeedTabRead[] = [];
     let failed = false;
+    const decided: [string, DecidedList][] = [];
     runs.forEach((run, i) => {
       if (
         run.status === 'rejected' ||
@@ -947,6 +974,7 @@ export class V2SearchService {
         failed = true;
         return;
       }
+      if (run.value.decided) decided.push([defs[i].key, run.value.decided]);
       const hits = run.value.search.hits.hits as V2SearchHitDto[];
       const count = countedTotal(run.value);
       if (hits.length === 0 && !(count !== null && count > 0)) return;
@@ -959,7 +987,7 @@ export class V2SearchService {
         hits,
       });
     });
-    return { tabs, failed };
+    return { tabs, failed, decided };
   }
 
   /**
@@ -1316,24 +1344,31 @@ export class V2SearchService {
   ): Promise<V2SearchResponseDto> {
     const { town: _town, ...withoutTown } = args.query;
     void _town;
-    const key = answerCacheKey({
+    const request = {
       ...args,
       query: withoutTown as V2SearchQueryDto,
       cutoffWindow,
       crisisPool: CRISIS_POOL,
       town: args.query.town === 'off' ? 'off' : 'auto',
-    });
-    const stored = await this.answerCache.read(key, args.query.query);
+    };
+    const key = answerCacheKey(request);
+    const lists = new RequestLists(this.answerCache, request);
+    const isList = !!resultListOf(args.query) && !!args.query.query.trim();
+    const [stored, savedList] = await Promise.all([
+      this.answerCache.read(key, args.query.query),
+      isList ? lists.read(ALL_RESULTS_TAB) : undefined,
+    ]);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const { result, degraded, listComplete } = await runTrackingDegraded(() => {
       if (configFailed) noteDegraded();
-      return this.run(args, span);
+      return this.run(args, span, lists, savedList);
     });
     span.setAttribute('v2.list_complete', listComplete);
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
+    void lists.save({ complete: listComplete, asksEmergency });
     if (!listComplete) {
       return markNotStorable(
         incompleteAnswer(result, args.query.page ?? 1, asksEmergency),
@@ -1357,6 +1392,8 @@ export class V2SearchService {
       body?: SearchResourcesBodyDto;
     },
     span: Span,
+    lists: RequestLists,
+    savedList: SavedList | undefined,
   ): Promise<V2SearchResponseDto> {
     // V2SearchQueryDto guarantees a string: an array or AND/OR object is a 400.
     const text = dto.query;
@@ -1423,7 +1460,7 @@ export class V2SearchService {
     // area search starts nothing early; a typed town that applies drops it.
     const requestOptions = retrievalOptionsFor(dto);
     const earlyStart =
-      hasText && !dto.region
+      hasText && !dto.region && !savedList
         ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
     const townRun = this.townOf(
@@ -1453,12 +1490,9 @@ export class V2SearchService {
       classifiedText.decided.decision,
       classifiedText.decided.rulesRequest,
     );
-    const placeOnly = isPlaceOnly(
-      text,
-      resolution,
-      classifiedText.decided.decision,
-      lang,
-    );
+    const placeOnly =
+      !savedList &&
+      isPlaceOnly(text, resolution, classifiedText.decided.decision, lang);
     const searched = placeOnly ? text : classifiedText.searched;
     const decided = placeOnly
       ? await this.classifyAndDecide({
@@ -1596,20 +1630,37 @@ export class V2SearchService {
           (def) => dto.need_tab === undefined || def.key === dto.need_tab,
         )
       : [];
+    const saved =
+      savedList && !crisisPins
+        ? await savedListsOf(lists, savedList, tabDefs)
+        : undefined;
+    if (saved) listAlreadyDecided();
     const batch =
-      tabDefs.length > 0
+      tabDefs.length > 0 && !saved
         ? this.hybridSearch.createTabBatch(tabDefs.length + 1)
         : undefined;
     const firstPending = withSpan('v2.retrieval', () =>
       this.runSearch(
-        batch
-          ? { ...hybridCall, batch: { batch, party: MAIN_PARTY } }
-          : hybridCall,
+        {
+          ...hybridCall,
+          ...(batch && { batch: { batch, party: MAIN_PARTY } }),
+          ...(saved && { decided: saved.main.list }),
+        },
         headers,
       ),
     );
-    const readTabs = () =>
-      this.runNeedTabs({ hybridCall, headers, defs: tabDefs, batch });
+    const readTabs = async () => {
+      const { result, degraded } = await runReportingLoss(() =>
+        this.runNeedTabs({
+          hybridCall,
+          headers,
+          defs: tabDefs,
+          batch,
+          saved: saved?.tabs,
+        }),
+      );
+      return { ...result, degraded };
+    };
     const tabRunPending = tabsWanted
       ? withSpan('v2.retrieval.need_tabs', () =>
           dto.need_tab === undefined
@@ -1635,13 +1686,16 @@ export class V2SearchService {
       groupedBy: firstGroupedBy,
       pins,
       pinsFailed,
+      decided: firstDecided,
       ...firstResponse
     } = first;
 
     // Weak match (ISS-2796, Lucas 2026-11-18): the text found nothing the
     // judges trust. Not weak when the search returned no judges.
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
-    const weak = isWeak(judges, (crisisPinned ?? []).length > 0);
+    const weak = saved
+      ? saved.main.weak
+      : isWeak(judges, (crisisPinned ?? []).length > 0);
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
@@ -1704,6 +1758,12 @@ export class V2SearchService {
 
     const tabRun = tabRunPending ? await tabRunPending : undefined;
     if (dto.need_tab !== undefined && tabRun?.failed) noteDegraded();
+    if (!crisisPins) {
+      if (firstDecided) lists.keep(ALL_RESULTS_TAB, firstDecided, weak);
+      if (tabRun && !tabRun.failed && !tabRun.degraded) {
+        for (const [tab, list] of tabRun.decided) lists.keep(tab, list, weak);
+      }
+    }
     const tabReply =
       tabRun &&
       needTabsReply(

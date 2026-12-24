@@ -1,0 +1,165 @@
+import type { RelevanceCutoffDto } from '../../dto/search-response.dto';
+import type { DedupeInfo } from '../../hybrid-search.service';
+import type { NameClaim } from '../name-match/name-match';
+import type { ResultList } from '../relevance-cutoff/fused-cut';
+
+export interface ListedService {
+  groupId: string;
+  leader: string;
+  followers: string[];
+}
+
+export interface ServiceCopiesGroup {
+  groupId: string;
+  ids: string[];
+}
+
+export interface ListFacts {
+  /** Absent when the list was not cut by the scores. */
+  list?: ResultList;
+  cutoff?: RelevanceCutoffDto;
+  nearby?: 'some' | 'none';
+  nameClaim?: Omit<NameClaim, 'pins'>;
+}
+
+export interface DecidedList {
+  /** The kept services of the whole list, in their final order. */
+  services: readonly ListedService[];
+  /**
+   * The locations of every service the filter counts read. Absent: they are
+   * the leader and followers of `services`.
+   */
+  copies?: readonly ServiceCopiesGroup[];
+  /** The page order when the list is not grouped by service. */
+  locations?: readonly string[];
+  facts: ListFacts;
+}
+
+const unique = (ids: Iterable<string>): string[] => [...new Set(ids)];
+
+const groupsOfServices = (
+  services: readonly ListedService[],
+): ServiceCopiesGroup[] => {
+  const byGroup = new Map<string, string[]>();
+  for (const { groupId, leader, followers } of services) {
+    byGroup.set(
+      groupId,
+      unique([...(byGroup.get(groupId) ?? []), leader, ...followers]),
+    );
+  }
+  return [...byGroup].map(([groupId, ids]) => ({ groupId, ids }));
+};
+
+const sameGroups = (
+  a: readonly ServiceCopiesGroup[],
+  b: readonly ServiceCopiesGroup[],
+): boolean => {
+  const idsOf = new Map(b.map(({ groupId, ids }) => [groupId, new Set(ids)]));
+  return (
+    a.length === b.length &&
+    a.every(({ groupId, ids }) => {
+      const other = idsOf.get(groupId);
+      return other?.size === ids.length && ids.every((id) => other.has(id));
+    })
+  );
+};
+
+export const decidedListFrom = ({
+  ids,
+  keyOf,
+  publicId,
+  followersByKey,
+  copiesByKey,
+  locations,
+  facts,
+}: {
+  ids: readonly string[];
+  keyOf: (id: string) => string;
+  publicId: (key: string) => string;
+  followersByKey: ReadonlyMap<string, readonly string[]>;
+  copiesByKey: Iterable<readonly [string, readonly string[]]>;
+  locations?: readonly string[];
+  facts: ListFacts;
+}): DecidedList => {
+  const services = ids.map((leader) => {
+    const key = keyOf(leader);
+    return {
+      groupId: publicId(key),
+      leader,
+      followers: [...(followersByKey.get(key) ?? [])],
+    };
+  });
+  const copies = [...copiesByKey]
+    .filter(([, copyIds]) => copyIds.length > 0)
+    .map(([key, copyIds]) => ({
+      groupId: publicId(key),
+      ids: unique(copyIds),
+    }));
+  return {
+    services,
+    ...(!sameGroups(copies, groupsOfServices(services)) && { copies }),
+    ...(locations && { locations }),
+    facts,
+  };
+};
+
+export const copiesOf = (list: DecidedList): readonly ServiceCopiesGroup[] =>
+  list.copies ?? groupsOfServices(list.services);
+
+export const pageOf = (
+  list: DecidedList,
+  page: number,
+  limit: number | undefined,
+): { ids: string[]; total: number } => {
+  const all = list.locations ?? list.services.map(({ leader }) => leader);
+  const size = limit || 25;
+  const start = (page - 1) * size;
+  return { ids: all.slice(start, start + size), total: all.length };
+};
+
+/** Every location of the list, to the public id of its service. */
+export const groupIdOfDocs = (list: DecidedList): Map<string, string> =>
+  new Map(
+    [...copiesOf(list), ...groupsOfServices(list.services)].flatMap(
+      ({ groupId, ids }) => ids.map((id) => [id, groupId] as const),
+    ),
+  );
+
+/** All locations of the kept services. */
+export const keptLocationsOf = (list: DecidedList): string[] => {
+  const copies = new Map(
+    copiesOf(list).map(({ groupId, ids }) => [groupId, ids]),
+  );
+  return unique(
+    list.services.flatMap(({ groupId, leader }) => [
+      leader,
+      ...(copies.get(groupId) ?? []),
+    ]),
+  );
+};
+
+/** What the fold of one page reads. Its keys are already public ids. */
+export const foldInfoOf = (
+  list: DecidedList,
+  pageIds: string[],
+  cap: number,
+  copiesFailed = false,
+): DedupeInfo => {
+  const followers = new Map(
+    list.services.map((service) => [service.groupId, service.followers]),
+  );
+  return {
+    keyOfDoc: groupIdOfDocs(list),
+    followersByKey: followers,
+    copiesByKey: new Map(
+      copiesOf(list).map(({ groupId, ids }) => [groupId, ids]),
+    ),
+    alsoAtByKey: new Map(
+      [...followers].map(([groupId, ids]) => [groupId, ids.length]),
+    ),
+    takeByKey: new Map([...followers.keys()].map((groupId) => [groupId, cap])),
+    windowLeaders: pageIds,
+    publicKey: (key) => key,
+    degraded: copiesFailed,
+  };
+};

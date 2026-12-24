@@ -176,6 +176,8 @@ function build(opts: {
     } as unknown as ConfigService,
     opts.answerCache ??
       ({
+        readListOrder: jest.fn().mockResolvedValue(undefined),
+        writeListOrder: jest.fn().mockResolvedValue(undefined),
         read: jest.fn().mockResolvedValue(undefined),
         write: jest.fn().mockResolvedValue(undefined),
       } as unknown as V2AnswerCache),
@@ -437,6 +439,8 @@ describe('V2SearchService', () => {
       const { service, searchHybrid } = build({
         searchConfig: markNotStorable({}),
         answerCache: {
+          readListOrder: jest.fn().mockResolvedValue(undefined),
+          writeListOrder: jest.fn().mockResolvedValue(undefined),
           read: jest.fn().mockResolvedValue(undefined),
           write,
         } as unknown as V2AnswerCache,
@@ -3963,7 +3967,9 @@ describe('V2SearchService finished-answer cache', () => {
     expect(isMarkedNotStorable(r.second)).toBe(false);
     expect(r.recordCacheAccess.mock.calls).toEqual([
       ['v2-answer', 'miss'],
+      ['v2-list-order', 'miss'],
       ['v2-answer', 'hit'],
+      ['v2-list-order', 'miss'],
     ]);
   });
 
@@ -4281,6 +4287,8 @@ describe('V2SearchService typed town (G6)', () => {
     resolve: jest.fn().mockResolvedValue(resolution),
   });
   const withAnswerCache = () => ({
+    readListOrder: jest.fn().mockResolvedValue(undefined),
+    writeListOrder: jest.fn().mockResolvedValue(undefined),
     read: jest.fn().mockResolvedValue(undefined),
     write: jest.fn().mockResolvedValue(undefined),
   });
