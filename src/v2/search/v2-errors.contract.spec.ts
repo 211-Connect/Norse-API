@@ -3,6 +3,7 @@ import {
   Get,
   INestApplication,
   Post,
+  ServiceUnavailableException,
   MiddlewareConsumer,
   Module,
   NestModule,
@@ -28,6 +29,7 @@ import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
 import { V2SearchQueryPipe } from './v2-search-query.pipe';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
+import { PAGE_NOT_READ_TEXT } from './v2-search.service';
 
 @Controller('v2/search')
 class ProbeController {
@@ -38,6 +40,11 @@ class ProbeController {
     @CustomHeaders(new V2HeadersPipe()) headers: Record<string, string>,
   ) {
     return { ok: query.limit, locale: headers['accept-language'] };
+  }
+
+  @Get('unread')
+  unread() {
+    throw new ServiceUnavailableException(PAGE_NOT_READ_TEXT);
   }
 
   @Post()
@@ -229,6 +236,16 @@ describe('v2 error answer contract (api-sw-errors)', () => {
     expect(apiErrorsOf(thrown)).toEqual([
       expect.objectContaining({ parameter: 'geometry' }),
     ]);
+  });
+
+  it('a page that could not be read is a 503 with service_unavailable', async () => {
+    const res = await fetch(`${base}/unread`);
+    const body = await res.json();
+    expect(res.status).toBe(503);
+    expect(body.errors[0]).toMatchObject({
+      code: 'service_unavailable',
+      message: PAGE_NOT_READ_TEXT,
+    });
   });
 
   it('an unknown route is a 404 with parameter null', async () => {

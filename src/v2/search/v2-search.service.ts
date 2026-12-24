@@ -1,6 +1,10 @@
 import type { ResultList } from '../../search/internal/relevance-cutoff/fused-cut';
 import { MetricsService } from 'src/metrics/metrics.service';
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
@@ -81,6 +85,7 @@ import {
 } from 'src/search/internal/area/area-match';
 import {
   noteDegraded,
+  readBesideList,
   runTrackingDegraded,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
@@ -291,19 +296,27 @@ const needTabsReply = (
   };
 };
 
-/** The page is cut short (timeout, failed shard), or its total or the count read failed. */
+export const PAGE_NOT_READ_TEXT =
+  'This page could not be read completely. Try again.';
+
+/** An incomplete list: page 1 and an emergency answer say so, a later page fails. */
+function incompleteAnswer(
+  answer: V2SearchResponseDto,
+  page: number,
+  asksEmergency: boolean,
+): V2SearchResponseDto {
+  if (page > 1 && !asksEmergency) {
+    throw new ServiceUnavailableException(PAGE_NOT_READ_TEXT);
+  }
+  return Object.assign({}, answer, { partial: true as const });
+}
+
+/** The page is cut short (timeout, failed shard), or its total failed. */
 const isPartial = ({
   search,
-  needCountsFailed,
   totalCounted,
-}: Pick<
-  HybridSearchResult,
-  'search' | 'needCountsFailed' | 'totalCounted'
->): boolean =>
-  search.timed_out ||
-  search._shards.failed > 0 ||
-  totalCounted === false ||
-  needCountsFailed === true;
+}: Pick<HybridSearchResult, 'search' | 'totalCounted'>): boolean =>
+  search.timed_out || search._shards.failed > 0 || totalCounted === false;
 
 // ml-broker rejects classify text longer than 512 characters after stripping
 // (422). See ml-broker/src/tasks/search_classification/schemas.py. A longer
@@ -901,7 +914,7 @@ export class V2SearchService {
     headers: HeadersDto;
     defs: NeedTabDef[];
     batch: TabBatch | undefined;
-  }): Promise<{ tabs: NeedTabRead[]; failed: boolean; partial: boolean }> {
+  }): Promise<{ tabs: NeedTabRead[]; failed: boolean }> {
     const { hybridCall, headers, defs, batch } = args;
     const { crisisPins: _crisisPins, ...shared } = hybridCall;
     void _crisisPins;
@@ -925,7 +938,6 @@ export class V2SearchService {
     );
     const tabs: NeedTabRead[] = [];
     let failed = false;
-    let partial = false;
     runs.forEach((run, i) => {
       if (
         run.status === 'rejected' ||
@@ -933,7 +945,6 @@ export class V2SearchService {
         run.value.needListFailed
       ) {
         failed = true;
-        partial ||= run.status === 'fulfilled' && isPartial(run.value);
         return;
       }
       const hits = run.value.search.hits.hits as V2SearchHitDto[];
@@ -948,7 +959,7 @@ export class V2SearchService {
         hits,
       });
     });
-    return { tabs, failed, partial };
+    return { tabs, failed };
   }
 
   /**
@@ -1273,11 +1284,10 @@ export class V2SearchService {
         args.headers['x-tenant-id'],
       );
       const query = this.withCutoffDefault(args.query, searchConfig);
-      const result = await this.runCached(
-        { ...args, query },
-        span,
-        tenantCutoffWindow(searchConfig),
-      );
+      const result = await this.runCached({ ...args, query }, span, {
+        cutoffWindow: tenantCutoffWindow(searchConfig),
+        configFailed: isMarkedNotStorable(searchConfig),
+      });
       return isMarkedNotStorable(searchConfig)
         ? markNotStorable(result)
         : result;
@@ -1299,7 +1309,10 @@ export class V2SearchService {
   private async runCached(
     args: Parameters<V2SearchService['search']>[0],
     span: Span,
-    cutoffWindow: boolean,
+    {
+      cutoffWindow,
+      configFailed,
+    }: { cutoffWindow: boolean; configFailed: boolean },
   ): Promise<V2SearchResponseDto> {
     const { town: _town, ...withoutTown } = args.query;
     void _town;
@@ -1313,12 +1326,19 @@ export class V2SearchService {
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
-    const { result, degraded } = await runTrackingDegraded(() =>
-      this.run(args, span),
-    );
+    const { result, degraded, listComplete } = await runTrackingDegraded(() => {
+      if (configFailed) noteDegraded();
+      return this.run(args, span);
+    });
+    span.setAttribute('v2.list_complete', listComplete);
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
+    if (!listComplete) {
+      return markNotStorable(
+        incompleteAnswer(result, args.query.page ?? 1, asksEmergency),
+      );
+    }
     if (degraded || asksEmergency) return markNotStorable(result);
     if (!isMarkedNotStorable(result)) {
       void this.answerCache.write(key, result);
@@ -1588,9 +1608,13 @@ export class V2SearchService {
         headers,
       ),
     );
+    const readTabs = () =>
+      this.runNeedTabs({ hybridCall, headers, defs: tabDefs, batch });
     const tabRunPending = tabsWanted
       ? withSpan('v2.retrieval.need_tabs', () =>
-          this.runNeedTabs({ hybridCall, headers, defs: tabDefs, batch }),
+          dto.need_tab === undefined
+            ? readBesideList('need_tabs', readTabs)
+            : readTabs(),
         )
       : undefined;
     tabRunPending?.catch(() => undefined);
@@ -1603,8 +1627,7 @@ export class V2SearchService {
       totalCounted: _tc1,
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       serviceTotal: _st1,
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      needCountsFailed: _cf1,
+      needCountsFailed,
       nameClaim,
       crisisPinned,
       crisisMore,
@@ -1626,7 +1649,8 @@ export class V2SearchService {
       'needCounts' | 'judges' | 'totalCounted' | 'serviceTotal'
     > = firstResponse;
     let clarifyDecision = decision;
-    let partial = isPartial(first);
+    const partial = isPartial(first);
+    let countsFailed = needCountsFailed === true;
     let groupedBy = firstGroupedBy;
     let counts: rules.SearchCounts = {
       total: countedTotal(first),
@@ -1650,25 +1674,27 @@ export class V2SearchService {
       counts = { total: 0, by_code: null };
       if (clarifyDecision.count_codes.length > 0) {
         const second = await withSpan('v2.retrieval.weak_counts', () =>
-          this.runSearch(
-            {
-              ...withoutEarly,
-              query: {
-                ...hybridCall.query,
-                query: '',
-                relevance_cutoff: 'off',
-                limit: 1,
-                page: 1,
-              } as SearchResourcesQueryDto,
-              needScores: [],
-              selectedNeeds: undefined,
-              withPins: false,
-              countCodes: clarifyDecision.count_codes,
-            },
-            headers,
+          readBesideList('need_counts', () =>
+            this.runSearch(
+              {
+                ...withoutEarly,
+                query: {
+                  ...hybridCall.query,
+                  query: '',
+                  relevance_cutoff: 'off',
+                  limit: 1,
+                  page: 1,
+                } as SearchResourcesQueryDto,
+                needScores: [],
+                selectedNeeds: undefined,
+                withPins: false,
+                countCodes: clarifyDecision.count_codes,
+              },
+              headers,
+            ),
           ),
         );
-        partial ||= isPartial(second);
+        countsFailed ||= second.needCountsFailed === true || isPartial(second);
         counts = {
           total: countedTotal(second),
           by_code: second.needCounts ?? null,
@@ -1677,7 +1703,7 @@ export class V2SearchService {
     }
 
     const tabRun = tabRunPending ? await tabRunPending : undefined;
-    if (tabRun?.partial) partial = true;
+    if (dto.need_tab !== undefined && tabRun?.failed) noteDegraded();
     const tabReply =
       tabRun &&
       needTabsReply(
@@ -1827,6 +1853,7 @@ export class V2SearchService {
       isMarkedNotStorable(searchConfig) ||
       nameFailed ||
       partial ||
+      countsFailed ||
       crisisPinsFailed === true ||
       pinsFailed === true ||
       tabRun?.failed === true ||

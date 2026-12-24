@@ -1816,6 +1816,16 @@
           },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
+          },
+          "503": {
+            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3627,6 +3637,16 @@
           },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
+          },
+          "503": {
+            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorDto"
+                }
+              }
+            }
           }
         },
         "tags": [

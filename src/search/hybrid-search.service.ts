@@ -48,6 +48,10 @@ import {
   EligibilityFields,
   eligibilityWeights,
 } from './internal/eligibility-demote';
+import {
+  DocumentFacts,
+  DocumentFactsReads,
+} from './internal/ranking/document-facts-reads';
 import { type CrisisPins } from 'src/v2/search/crisis-pins';
 import {
   CRISIS_P_FIELD,
@@ -156,6 +160,7 @@ import {
   getOrSetComplete,
   isPartialElasticsearchResult,
   noteDegraded,
+  readBesideList,
 } from 'src/common/degraded/degraded-scope';
 import {
   contentWords,
@@ -530,8 +535,6 @@ type RankedList = {
   /** List searches only: the names of each hit. */
   rows?: Map<string, JudgeRow>;
 };
-
-type DocumentFacts = EligibilityFields & { docId: string; key: string };
 
 type HitWithFacts<T> = T & { _id: string; facts: DocumentFacts };
 
@@ -1246,11 +1249,13 @@ export class HybridSearchService {
     });
 
     const needCountsPromise = countRequest
-      ? this.runNeedCounts(
-          countRequest,
-          options.countCodes ?? [],
-          options.nullCountsWithoutNeedTags === true,
-          options.countUrgent === true,
+      ? readBesideList('need_counts', () =>
+          this.runNeedCounts(
+            countRequest,
+            options.countCodes ?? [],
+            options.nullCountsWithoutNeedTags === true,
+            options.countUrgent === true,
+          ),
         )
       : Promise.resolve({
           counts: undefined,
@@ -1274,24 +1279,26 @@ export class HybridSearchService {
         ),
       ),
       facetRequest
-        ? this.metrics
-            .observeDownstream('elasticsearch', 'hybrid_facets', () =>
-              this.elasticsearchService.search<
-                unknown,
-                Record<string, AggregationsStringTermsAggregate>
-              >(facetRequest),
-            )
-            .then((counts) => {
-              if (isPartialElasticsearchResult(counts)) {
-                throw new Error('partial response');
-              }
-              return counts;
-            })
-            .catch((error: Error) => {
-              noteDegraded();
-              this.logger.warn(`facet counts failed: ${error.message}`);
-              return undefined;
-            })
+        ? readBesideList('filter_counts', () =>
+            this.metrics
+              .observeDownstream('elasticsearch', 'hybrid_facets', () =>
+                this.elasticsearchService.search<
+                  unknown,
+                  Record<string, AggregationsStringTermsAggregate>
+                >(facetRequest),
+              )
+              .then((counts) => {
+                if (isPartialElasticsearchResult(counts)) {
+                  throw new Error('partial response');
+                }
+                return counts;
+              })
+              .catch((error: Error) => {
+                noteDegraded();
+                this.logger.warn(`facet counts failed: ${error.message}`);
+                return undefined;
+              }),
+          )
         : undefined,
     ]);
 
@@ -1444,13 +1451,15 @@ export class HybridSearchService {
     groupKeyOfDoc?: ReadonlyMap<string, string>,
   ): Promise<ResponsePin[] | undefined> {
     try {
-      const data = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_response_pins',
-        () =>
-          this.elasticsearchService.search<
-            SearchSource & { sune_needs?: string[] }
-          >(request),
+      const data = await readBesideList('map_pins', () =>
+        this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_response_pins',
+          () =>
+            this.elasticsearchService.search<
+              SearchSource & { sune_needs?: string[] }
+            >(request),
+        ),
       );
       return toResponsePins(data, groupKeyOfDoc);
     } catch (error) {
@@ -1850,6 +1859,8 @@ export class HybridSearchService {
       searchFingerprint(v2 ? { ...identity, filters: {} } : identity),
     );
 
+    const documentFacts = this.documentFactsReads(index, preference);
+
     this.logger.debug(
       `Hybrid search — tenant=${tenantId}, index=${index}, query: ${describeQueryForLog(queryStr)}`,
     );
@@ -1941,7 +1952,9 @@ export class HybridSearchService {
       ? (options.queryVector ??
         this.startEmbedding(queryStr, options.rankingVersion))
       : Promise.resolve(undefined);
-    const facetsPromise = this.tenantConfigService.getFacets(tenantId);
+    const facetsPromise = readBesideList('filter_counts', () =>
+      this.tenantConfigService.getFacets(tenantId),
+    );
     const searchConfigPromise =
       this.tenantConfigService.getSearchConfig(tenantId);
     const wordRarityPromise: Promise<WordRarity> =
@@ -1969,6 +1982,7 @@ export class HybridSearchService {
             this.fetchKeywordList({
               index,
               preference,
+              documentFacts,
               filters: [...listFilters],
               queryStr,
               wordRarity,
@@ -1987,6 +2001,7 @@ export class HybridSearchService {
               ? this.fetchVectorList({
                   index,
                   preference,
+                  documentFacts,
                   filters: [...listFilters],
                   queryVector,
                   dedupe,
@@ -2012,6 +2027,7 @@ export class HybridSearchService {
               ? this.fetchTaxonomyList({
                   index,
                   preference,
+                  documentFacts,
                   filters: [...listFilters],
                   queryStr,
                   queryVector,
@@ -2098,6 +2114,7 @@ export class HybridSearchService {
       queryStr,
       index,
       preference,
+      documentFacts,
       identity,
       wantsVector,
       queryVector,
@@ -2142,6 +2159,7 @@ export class HybridSearchService {
       queryStr,
       index,
       preference,
+      documentFacts,
       identity,
       wantsVector,
       queryVector,
@@ -2368,6 +2386,7 @@ export class HybridSearchService {
       return this.fetchCrisisPool({
         index,
         preference,
+        documentFacts,
         ...scope,
         filters: [
           ...scope.filters,
@@ -2397,7 +2416,7 @@ export class HybridSearchService {
               if (!crisisPins.stateArea || (ids !== null && ids.length > 0)) {
                 return ids;
               }
-              noteDegraded();
+              if (ids === null) noteDegraded();
               return crisisPoolWith(undefined);
             })
             .then((ids) =>
@@ -2459,6 +2478,7 @@ export class HybridSearchService {
         this.fetchFusedOrder({
           index,
           preference,
+          documentFacts,
           filters: listFilters,
           queryStr,
           queryVector,
@@ -2637,6 +2657,7 @@ export class HybridSearchService {
           {
             index,
             preference,
+            documentFacts,
             cacheNeedList: true,
             strongAreas: options.memberNeeds,
           },
@@ -3215,6 +3236,7 @@ export class HybridSearchService {
   private fetchKeywordList(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryStr: string;
     wordRarity: WordRarity;
@@ -3251,13 +3273,18 @@ export class HybridSearchService {
 
   /** The name match reads text of the stored document, so a list search asks for its first rows apart. */
   private async fetchNameHits(
-    args: { index: string; preference: string; dedupe?: boolean },
+    args: {
+      index: string;
+      preference: string;
+      documentFacts: DocumentFactsReads;
+      dedupe?: boolean;
+    },
     query: QueryDslQueryContainer,
   ): Promise<NameHits> {
-    const { index, preference, dedupe } = args;
+    const { index, preference, documentFacts, dedupe } = args;
     try {
       const { names } = await this.runRankedList(
-        { index, preference, dedupe },
+        { index, preference, documentFacts, dedupe },
         'hybrid_rrf_names',
         query,
         true,
@@ -3274,6 +3301,7 @@ export class HybridSearchService {
   private fetchVectorList(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryVector: number[];
     dedupe?: boolean;
@@ -3298,6 +3326,7 @@ export class HybridSearchService {
   private fetchTaxonomyList(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryStr: string;
     queryVector: number[];
@@ -3391,6 +3420,7 @@ export class HybridSearchService {
   private async fetchCrisisPool(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     served?: QueryDslQueryContainer;
     queryStr: string;
@@ -3532,32 +3562,34 @@ export class HybridSearchService {
     ids: string[],
     toHit: (hit: EsHit<SearchSource>) => SearchHit,
   ): Promise<SearchHit[]> {
-    try {
-      const data = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_crisis_more',
-        () =>
-          this.elasticsearchService.search<SearchSource>({
-            index: request.index,
-            preference: request.preference,
-            size: ids.length,
-            _source: request._source,
-            track_total_hits: false,
-            query: { bool: { filter: [{ ids: { values: ids } }] } },
-          }),
-      );
-      const byId = new Map(
-        (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
-      );
-      return ids.flatMap((id) => {
-        const hit = byId.get(id);
-        return hit ? [hit] : [];
-      });
-    } catch (error) {
-      noteDegraded();
-      this.logger.warn(`crisis more failed: ${(error as Error).message}`);
-      return [];
-    }
+    return readBesideList('more_crisis_lines', async () => {
+      try {
+        const data = await this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_crisis_more',
+          () =>
+            this.elasticsearchService.search<SearchSource>({
+              index: request.index,
+              preference: request.preference,
+              size: ids.length,
+              _source: request._source,
+              track_total_hits: false,
+              query: { bool: { filter: [{ ids: { values: ids } }] } },
+            }),
+        );
+        const byId = new Map(
+          (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
+        );
+        return ids.flatMap((id) => {
+          const hit = byId.get(id);
+          return hit ? [hit] : [];
+        });
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(`crisis more failed: ${(error as Error).message}`);
+        return [];
+      }
+    });
   }
 
   private async gradedPoolPins(
@@ -3625,6 +3657,7 @@ export class HybridSearchService {
   private async fetchCrisisPins(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryVector: number[] | undefined;
     count: number;
@@ -3673,6 +3706,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       cacheNeedList?: boolean;
       strongAreas?: string[][];
@@ -3705,6 +3739,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       cacheNeedList?: boolean;
       strongAreas?: string[][];
@@ -3733,6 +3768,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       strongAreas?: string[][];
       listSize?: number;
@@ -3772,6 +3808,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       dedupe?: boolean;
       strongAreas?: string[][];
       listSize?: number;
@@ -3915,7 +3952,7 @@ export class HybridSearchService {
    * hit whose document changed since the read is left out.
    */
   private async withFacts<T extends EsHit<unknown>>(
-    args: { index: string; preference: string },
+    args: { documentFacts: DocumentFactsReads },
     hits: T[],
   ): Promise<HitWithFacts<T>[]> {
     const rows = hits.flatMap((hit) => {
@@ -3924,26 +3961,20 @@ export class HybridSearchService {
         ? []
         : [{ hit, id, cacheKey: documentFactsCacheKey(hit, id) }];
     });
-    const stored = await this.requestCacheService.getMany<DocumentFacts>(
-      rows.map(({ cacheKey }) => cacheKey),
-    );
-    const unknown = rows.filter((_, i) => !stored[i]);
-    const read = await this.readFacts(
-      args,
-      unknown.map(({ id }) => id),
-    );
-    const fresh = unknown.flatMap(({ id, cacheKey }) => {
-      const facts = read.get(id);
-      return facts ? [[cacheKey, facts] as const] : [];
-    });
-    if (fresh.length < unknown.length) noteDegraded();
-    void this.requestCacheService.setMany(
-      Object.fromEntries(fresh),
-      DOCUMENT_FACTS_TTL_MS,
-    );
-    return rows.flatMap(({ hit, id }, i) => {
-      const facts = stored[i] ?? read.get(id);
+    const found = await args.documentFacts.of(rows);
+    if (found.includes(undefined)) noteDegraded();
+    return rows.flatMap(({ hit }, i) => {
+      const facts = found[i];
       return facts ? [{ ...hit, _id: facts.docId, facts }] : [];
+    });
+  }
+
+  private documentFactsReads(index: string, preference: string) {
+    return new DocumentFactsReads({
+      stored: (keys) => this.requestCacheService.getMany<DocumentFacts>(keys),
+      open: (ids) => this.readFacts({ index, preference }, ids),
+      keep: (entries) =>
+        this.requestCacheService.setMany(entries, DOCUMENT_FACTS_TTL_MS),
     });
   }
 
@@ -4102,6 +4133,7 @@ export class HybridSearchService {
   private async fetchFusedOrder(args: {
     index: string;
     preference: string;
+    documentFacts: DocumentFactsReads;
     filters: QueryDslQueryContainer[];
     queryStr: string;
     queryVector: number[] | undefined;
@@ -4553,6 +4585,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       list?: ResultList;
       coords: number[] | undefined;
       nearYou: boolean;
@@ -5460,6 +5493,7 @@ export class HybridSearchService {
     args: {
       index: string;
       preference: string;
+      documentFacts: DocumentFactsReads;
       batch?: BatchSeat;
       narrowFilters?: () => QueryDslQueryContainer[] | undefined;
     },
@@ -5472,6 +5506,7 @@ export class HybridSearchService {
     const request: CopiesRequest = {
       index: args.index,
       preference: args.preference,
+      documentFacts: args.documentFacts,
       filters,
       ids: seenDocIds,
       names,
@@ -5609,16 +5644,21 @@ export class HybridSearchService {
       return cached.has;
     }
     try {
-      const { count } = await this.metrics.observeDownstream(
-        'elasticsearch',
-        'hybrid_eligibility_labelled_count',
-        () =>
-          this.elasticsearchService.count({
-            index,
-            query: { term: { elig_status: 'labelled' } },
-          }),
+      const response = await readBesideList('label_check', () =>
+        this.metrics.observeDownstream(
+          'elasticsearch',
+          'hybrid_eligibility_labelled_count',
+          () =>
+            this.elasticsearchService.count({
+              index,
+              query: { term: { elig_status: 'labelled' } },
+            }),
+        ),
       );
-      const has = count > 0;
+      if (isPartialElasticsearchResult(response)) {
+        throw new Error('partial response');
+      }
+      const has = response.count > 0;
       this.labelledDocsByIndex.set(index, { at: Date.now(), has });
       return has;
     } catch {
