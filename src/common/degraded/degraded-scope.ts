@@ -30,12 +30,12 @@ export function listAlreadyDecided(): void {
 /** Says whether `run` lost a read, and still counts the loss around it. */
 export async function runReportingLoss<T>(
   run: () => Promise<T>,
-): Promise<{ result: T; degraded: boolean }> {
+): Promise<{ result: T; degraded: boolean; listComplete: boolean }> {
   const outer = scope.getStore();
   const lost: Lost = new Set();
   try {
     const result = await scope.run(lost, run);
-    return { result, degraded: lost.size > 0 };
+    return { result, degraded: lost.size > 0, listComplete: !lost.has('list') };
   } finally {
     for (const read of lost) outer?.add(read);
   }

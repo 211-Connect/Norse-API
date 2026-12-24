@@ -1043,7 +1043,7 @@ export class V2SearchService {
           headers,
         ),
       ).then(
-        ({ degraded }) => !degraded,
+        ({ listComplete }) => listComplete,
         () => false,
       ),
       this.runNeedTabs({ ...args, hybridCall, batch }),
