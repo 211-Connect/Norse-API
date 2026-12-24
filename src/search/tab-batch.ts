@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DocumentFactsReads } from './internal/ranking/document-facts-reads';
 import {
   QueryDslQueryContainer,
@@ -18,6 +19,8 @@ export class Rendezvous<Request, Result> {
     }
   >();
   private readonly settled = new Set<number>();
+  /** The party that comes last starts the run; a loss in it counts for all of them. */
+  private readonly inScopeOfAll = AsyncLocalStorage.snapshot();
 
   constructor(
     private readonly parties: number,
@@ -47,7 +50,7 @@ export class Rendezvous<Request, Result> {
     if (this.settled.size < this.parties || this.waiters.size === 0) return;
     const waiters = [...this.waiters];
     this.waiters.clear();
-    void this.run(this.requests).then(
+    void this.inScopeOfAll(() => this.run(this.requests)).then(
       (results) =>
         waiters.forEach(([party, w]) => w.resolve(results.get(party)!)),
       (error) => waiters.forEach(([, w]) => w.reject(error)),

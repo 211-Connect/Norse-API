@@ -85,6 +85,7 @@ import {
 } from 'src/search/internal/area/area-match';
 import {
   noteDegraded,
+  readBesideList,
   runTrackingDegraded,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey } from './answer-cache-key';
@@ -920,7 +921,7 @@ export class V2SearchService {
     headers: HeadersDto;
     defs: NeedTabDef[];
     batch: TabBatch | undefined;
-  }): Promise<{ tabs: NeedTabRead[]; failed: boolean; partial: boolean }> {
+  }): Promise<{ tabs: NeedTabRead[]; failed: boolean }> {
     const { hybridCall, headers, defs, batch } = args;
     const { crisisPins: _crisisPins, ...shared } = hybridCall;
     void _crisisPins;
@@ -944,7 +945,6 @@ export class V2SearchService {
     );
     const tabs: NeedTabRead[] = [];
     let failed = false;
-    let partial = false;
     runs.forEach((run, i) => {
       if (
         run.status === 'rejected' ||
@@ -952,7 +952,6 @@ export class V2SearchService {
         run.value.needListFailed
       ) {
         failed = true;
-        partial ||= run.status === 'fulfilled' && isPartial(run.value);
         return;
       }
       const hits = run.value.search.hits.hits as V2SearchHitDto[];
@@ -967,7 +966,7 @@ export class V2SearchService {
         hits,
       });
     });
-    return { tabs, failed, partial };
+    return { tabs, failed };
   }
 
   /**
@@ -1616,9 +1615,13 @@ export class V2SearchService {
         headers,
       ),
     );
+    const readTabs = () =>
+      this.runNeedTabs({ hybridCall, headers, defs: tabDefs, batch });
     const tabRunPending = tabsWanted
       ? withSpan('v2.retrieval.need_tabs', () =>
-          this.runNeedTabs({ hybridCall, headers, defs: tabDefs, batch }),
+          dto.need_tab === undefined
+            ? readBesideList('need_tabs', readTabs)
+            : readTabs(),
         )
       : undefined;
     tabRunPending?.catch(() => undefined);
@@ -1705,7 +1708,6 @@ export class V2SearchService {
     }
 
     const tabRun = tabRunPending ? await tabRunPending : undefined;
-    if (tabRun?.partial) partial = true;
     if (dto.need_tab !== undefined && tabRun?.failed) noteDegraded();
     const tabReply =
       tabRun &&
