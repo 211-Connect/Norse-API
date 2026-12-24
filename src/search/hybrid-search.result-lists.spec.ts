@@ -308,6 +308,20 @@ describe('HybridSearchService - the lists Best and All', () => {
     },
   );
 
+  it('a first search opens each document at most once, at most 250 per call', async () => {
+    await service.searchHybrid(options({}, { list: 'all' }));
+    const calls: string[][] = index.requests.flatMap((r) => {
+      const ids = r.query?.bool?.filter?.[0]?.terms?.id;
+      return ids ? [ids] : [];
+    });
+    const opened = calls.flat();
+    expect(opened.length).toBeGreaterThan(250);
+    expect(new Set(opened).size).toBe(opened.length);
+    expect(Math.max(...calls.map((ids) => ids.length))).toBeLessThanOrEqual(
+      250,
+    );
+  });
+
   it('group_by=location lists every location, and the total counts them', async () => {
     const answer = await service.searchHybrid(
       options({ limit: 300 }, { list: 'best', groupBy: 'location' }),
