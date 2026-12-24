@@ -123,7 +123,7 @@ An unknown parameter is a `400` on every route. An error answer keeps `status`, 
 
 ### Old names
 
-An old name works until a date set after the client agrees; each use adds an `old_parameter` notice and the parameter is `deprecated` in OpenAPI. Old and new together with different values is a `400`.
+An old name works until a date set after the client agrees; each use adds an `old_parameter` notice and the parameter is `deprecated` in OpenAPI. `passed_needs` and `not_needed` together are joined into one list; any other old and new name together with different values is a `400`.
 
 | Old               | New             |
 | ----------------- | --------------- |

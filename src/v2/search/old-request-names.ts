@@ -8,6 +8,7 @@ export interface OldRequestName {
   oldValue?: string;
   replacedBy: string[];
   newValue?: string;
+  isList?: true;
   split?: (value: unknown) => Record<string, string> | undefined;
   until: string | null;
 }
@@ -22,7 +23,12 @@ function splitCoords(value: unknown): Record<string, string> | undefined {
 
 /** Every old request name the API still accepts. `until` stays null until the switch date is agreed. */
 export const OLD_REQUEST_NAMES: readonly OldRequestName[] = [
-  { old: 'passed_needs', replacedBy: ['not_needed'], until: null },
+  {
+    old: 'passed_needs',
+    replacedBy: ['not_needed'],
+    isList: true,
+    until: null,
+  },
   {
     old: 'crisis',
     oldValue: 'declined',
@@ -99,6 +105,10 @@ export function translateOldNames(query: unknown): unknown {
       out[target] = row.newValue;
     } else if (!(target in out)) {
       out[target] = query[row.old];
+    } else if (row.isList) {
+      out[target] = [out[target], query[row.old]]
+        .flat()
+        .filter((value) => !isEmptyValue(value));
     } else if (!sameValue(out[target], query[row.old])) {
       throw bothNamesError(row);
     }

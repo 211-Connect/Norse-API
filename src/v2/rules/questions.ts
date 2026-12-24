@@ -210,7 +210,6 @@ function fallbackAreas(eligible: (code: string) => boolean): string[] {
 export function noMatchQuestion(
   req: RulesRequest,
   tenant: TenantContext,
-  band?: EmergencyBand,
 ): Question | null {
   const confirmed = confirmedCodes(req);
   const passed = passedCodes(req);

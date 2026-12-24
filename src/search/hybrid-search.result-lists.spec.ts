@@ -457,6 +457,75 @@ describe('HybridSearchService - the lists Best and All', () => {
     },
   );
 
+  describe('a filter that the first location of a service fails', () => {
+    const LOCATIONS = 9;
+    const filtered = { filters: { languages: ['Hmong'] }, coords: [-122, 47] };
+    const extra = { list: 'best', groupBy: 'location' };
+    beforeEach(() =>
+      build([
+        ...DOCS,
+        ...services(
+          'wide',
+          1,
+          () => ({ closeness: TOP, word: 5, needs: { [NEED]: 0.95 } }),
+          LOCATIONS,
+        ).map((doc, copy) => ({
+          ...doc,
+          facets: { languages: [copy === 0 ? 'Thai' : 'Hmong'] },
+        })),
+      ]),
+    );
+
+    it('keeps every location that passes it', async () => {
+      const answer = await service.searchHybrid(options(filtered, extra));
+      expect(totalOf(answer)).toBe(LOCATIONS - 1);
+    });
+
+    it.each([0, 1])(
+      'keeps them on the pins with followers_per_service=%i',
+      async (followers_per_service) => {
+        const pins = await pinned(
+          { ...filtered, followers_per_service },
+          { list: 'best' },
+        );
+        expect(pins).toHaveLength(LOCATIONS - 1);
+      },
+    );
+  });
+
+  it('group_by=location: a failed read of the locations keeps the services', async () => {
+    jest
+      .spyOn(service as any, 'matchingIds')
+      .mockRejectedValue(new Error('down'));
+    const { result, degraded } = await runTrackingDegraded(() =>
+      service.searchHybrid(
+        options({ limit: 300 }, { list: 'best', groupBy: 'location' }),
+      ),
+    );
+    expect(degraded).toBe(true);
+    expect(totalOf(result)).toBe(BEST);
+  });
+
+  it('a failed narrowing keeps the crisis pins that fail the filter', async () => {
+    await build([
+      ...DOCS,
+      ...services('line', 2, () => ({ closeness: 0.2, meters: 9e6 })),
+    ]);
+    jest
+      .spyOn(service as any, 'fetchCrisisPool')
+      .mockResolvedValue(['line0-0', 'line1-0']);
+    jest
+      .spyOn(service as any, 'matchingIds')
+      .mockRejectedValue(new Error('down'));
+    const answer = await service.searchHybrid(
+      options(
+        { filters: { languages: ['Spanish'] } },
+        { list: 'best', crisisPins: { count: 2, more: 0, pool: {} } },
+      ),
+    );
+    expect(leadersOf(answer).slice(0, 2)).toEqual(['line0', 'line1']);
+  });
+
   it('a failed narrowing gives the cut of today, never the uncut set under a list name', async () => {
     jest
       .spyOn(service as any, 'matchingIds')

@@ -1070,7 +1070,7 @@ describe('danger signal orders crisis areas first, injects nothing (Lucas 2026-1
       expect(values.slice(0, 2)).toEqual(['N-MHS', 'N-SAF']);
     }
     expect(
-      noMatchQuestion(req(), {}, 'popup')?.options.map((o) => o.value),
+      noMatchQuestion(req(), {})?.options.map((o) => o.value),
     ).not.toContain(MHS);
   });
 

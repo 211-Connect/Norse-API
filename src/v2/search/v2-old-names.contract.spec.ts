@@ -279,15 +279,26 @@ describe('old request names, all three routes (api-sw-old-names)', () => {
     ]);
   });
 
+  it('passed_needs and not_needed with different codes are one list', async () => {
+    const { status } = await call(
+      'GET',
+      '',
+      `${BASE}&passed_needs=N-FOD-01,N-HOU-01&not_needed=N-HOU-01`,
+    );
+    expect(status).toBe(200);
+    const { query } = search.mock.calls[search.mock.calls.length - 1][0];
+    expect(query.not_needed).toEqual(['N-HOU-01', 'N-FOD-01']);
+  });
+
   it('old and new name with different values is a 400 that names both', async () => {
     const { status, body } = await call(
       'GET',
       '',
-      `${BASE}&passed_needs=N-FOD-01&not_needed=N-HOU-01`,
+      `${BASE}&coords=-122.3,47.6&lng=-121.3&lat=47.6`,
     );
     expect(status).toBe(400);
-    expect(body.message.toString()).toContain('not_needed');
-    expect(body.message.toString()).toContain('passed_needs');
+    expect(body.message.toString()).toContain('coords');
+    expect(body.message.toString()).toContain('lng');
   });
 
   it('the old and the new form give one cache key, and the notice is not in the cached answer', async () => {
