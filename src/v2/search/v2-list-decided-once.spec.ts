@@ -531,12 +531,13 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     },
   );
 
-  it('only the filter counts of the helper search fail: the new need tabs stay', async () => {
+  it('only the filter counts of the helper search fail: the new need tabs stay and are saved', async () => {
     await searchPage(1, needs);
     down.add('hybrid_facets');
     const answer = await searchPage(2, { ...needs, tabs: 'need' });
     expect(answer).not.toHaveProperty('need_tabs_failed');
     expect(answer.need_tabs.length).toBeGreaterThan(0);
+    expect(savedLists().length).toBeGreaterThan(1);
   });
 
   it('the page 1 and page 2 calls of Norse end in one saved order', async () => {

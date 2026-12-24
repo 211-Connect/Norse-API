@@ -1711,12 +1711,12 @@ export class V2SearchService {
     );
     const readTabs = async () => {
       const call = { hybridCall, headers, defs: tabDefs, saved: savedTabs };
-      const { result, degraded } = await runReportingLoss(() =>
+      const { result, listComplete } = await runReportingLoss(() =>
         savedMain && newTabs.length > 0
           ? this.runTabsOfSavedMain(call)
           : this.runNeedTabs({ ...call, batch }),
       );
-      return { ...result, degraded };
+      return { ...result, listComplete };
     };
     const tabRunPending = tabsWanted
       ? withSpan('v2.retrieval.need_tabs', () =>
@@ -1820,7 +1820,7 @@ export class V2SearchService {
       const keep = (tab: string, list: DecidedList) =>
         lists.keep(tab, { list, weak, town });
       if (firstDecided) keep(ALL_RESULTS_TAB, firstDecided);
-      if (tabRun && !tabRun.failed && !tabRun.degraded) {
+      if (tabRun && !tabRun.failed && tabRun.listComplete) {
         for (const [tab, list] of tabRun.decided) keep(tab, list);
       }
     }
