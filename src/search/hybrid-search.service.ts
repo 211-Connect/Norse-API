@@ -3157,7 +3157,7 @@ export class HybridSearchService {
     fusedIds = crisisPins?.only
       ? gatedPinnedIds
       : fusedIds && [...fusedIds, ...extras];
-    if ((keptSetEmpty || crisisPins?.only) && fusedIds?.length === 0) {
+    if (keptSetEmpty && fusedIds?.length === 0) {
       baseFilters.push({ ids: { values: [] } });
     }
     const beside = {
