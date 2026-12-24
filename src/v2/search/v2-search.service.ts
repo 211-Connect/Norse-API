@@ -96,6 +96,7 @@ import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
 import {
   QuickTown,
   TownResolution,
+  foldName,
   withoutTownText,
   queryWords as allWords,
 } from './typed-town/detect';
@@ -693,50 +694,92 @@ function isPlaceOnly(
 ): boolean {
   if (resolution?.kind !== 'apply') return false;
   if (decision?.emergency_band !== 'none') return false;
-  const rest = withoutTownText(
+  const rest = withoutPlaceWords(
     text,
-    resolution.matched_text,
-    resolution.region.state,
+    { matched_text: resolution.matched_text, state: resolution.region.state },
+    lang,
   );
   const functionWords = functionWordsFor(lang);
   return allWords(rest).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
-function rankingText(
-  text: string,
-  resolution: TownOutcome | undefined,
-  lang: string,
-): string {
-  if (resolution?.kind !== 'apply') return text;
-  const rest = withoutTownText(
-    text,
-    resolution.matched_text,
-    resolution.region.state,
-  );
-  return hasContentWord(rest, lang) ? rest : text;
-}
-
 const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
   en: new Set(['in', 'near', 'for', 'at']),
   es: new Set(['en', 'para']),
 };
 
-/** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
-function modelInputText(
+/** Narrower than the lead words: at the end of a text "for" or "cerca" carry meaning ("apply for", "mi cerca"). */
+const TRAILING_PLACE_PHRASES: Readonly<Record<string, readonly string[]>> = {
+  en: ['in', 'near'],
+  es: ['en', 'cerca de'],
+};
+
+function withoutTrailingPlacePhrases(text: string, lang: string): string {
+  const phrases = TRAILING_PLACE_PHRASES[lang] ?? [];
+  const tokens = text.split(/\s+/).filter((token) => foldName(token));
+  let end = tokens.length;
+  for (;;) {
+    const tail = ` ${foldName(tokens.slice(0, end).join(' '))}`;
+    const found = phrases.find((phrase) => tail.endsWith(` ${phrase}`));
+    if (!found) break;
+    end -= found.split(' ').length;
+  }
+  return end === tokens.length ? text : tokens.slice(0, end).join(' ');
+}
+
+function hasPickedPlace(dto: Pick<V2SearchQueryDto, 'region' | 'coords'>) {
+  return Boolean(dto.region?.length || dto.coords);
+}
+
+/** The text with the typed town, the words that led to it and the trailing place words out. It can be empty. */
+function withoutPlaceWords(
   text: string,
   town: QuickTown | undefined,
   lang: string,
 ): string {
-  if (!town) return text;
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
-  const rest = withoutTownText(
-    text,
-    town.matched_text,
-    town.state,
-    (word) => leads?.has(word) ?? false,
-  );
+  const code = lang.slice(0, 2).toLowerCase();
+  const leads = PLACE_LEAD_WORDS[code];
+  const untowned = town
+    ? withoutTownText(
+        text,
+        town.matched_text,
+        town.state,
+        (word) => leads?.has(word) ?? false,
+      )
+    : text;
+  return withoutTrailingPlacePhrases(untowned, code);
+}
+
+/**
+ * The text every search and model reader gets, without the typed town or the
+ * words that only connect it, or the location box place, to the search. A text
+ * with nothing else stays whole.
+ */
+function textWithoutPlace(
+  text: string,
+  place: { town?: QuickTown; picked: boolean },
+  lang: string,
+): string {
+  if (!place.town && !place.picked) return text;
+  const rest = withoutPlaceWords(text, place.town, lang);
   return hasContentWord(rest, lang) ? rest : text;
+}
+
+function rankingText(
+  text: string,
+  resolution: TownOutcome | undefined,
+  dto: V2SearchQueryDto,
+  lang: string,
+): string {
+  const town =
+    resolution?.kind === 'apply'
+      ? {
+          matched_text: resolution.matched_text,
+          state: resolution.region.state,
+        }
+      : undefined;
+  return textWithoutPlace(text, { town, picked: hasPickedPlace(dto) }, lang);
 }
 
 const QUICK_TOWN_WAIT_MS = 300;
@@ -1143,7 +1186,9 @@ export class V2SearchService {
       needScores = undefined;
       urgencyBoost = undefined;
     }
-    const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
+    const ranked = placeOnly
+      ? ''
+      : rankingText(searched, resolution, dto, lang);
     const orgWords = this.orgWordsOf(ranked, headers);
     const needFilter = needFilterOf(dto, needScores);
     const placed = withTown(
@@ -1256,7 +1301,11 @@ export class V2SearchService {
       this.classifyAndDecide({
         ...request,
         text,
-        modelInput: modelInputText(text, town, lang),
+        modelInput: textWithoutPlace(
+          text,
+          { town, picked: hasPickedPlace(args.dto) },
+          lang,
+        ),
         typedEmergency,
       });
     const [typed, corrections] = await Promise.all([
@@ -1510,7 +1559,15 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = withParents(callerNeeds.filter((c) => c !== 'N-X'));
 
-    const retrievalOptionsFor = (query: V2SearchQueryDto, ranked = text) => {
+    const retrievalOptionsFor = (
+      query: V2SearchQueryDto,
+      ranked = rankingText(
+        text,
+        undefined,
+        dto,
+        headers['accept-language'] || 'en',
+      ),
+    ) => {
       const orgWords = this.orgWordsOf(ranked, headers);
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const {
@@ -1631,7 +1688,7 @@ export class V2SearchService {
     const retrievalOptions = restart
       ? retrievalOptionsFor(
           searchQuery,
-          placeOnly ? '' : rankingText(searched, resolution, lang),
+          placeOnly ? '' : rankingText(searched, resolution, dto, lang),
         )
       : requestOptions;
     const early = restart ? undefined : earlyStart;
