@@ -381,6 +381,67 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     expect(savedLists()).toHaveLength(1);
   });
 
+  describe('the main list is saved, a tab is not', () => {
+    const mainKey = () => savedLists()[0];
+    const reverseSaved = () => {
+      const entry = JSON.parse(stored.get(mainKey())!);
+      const reversed = JSON.stringify({
+        ...entry,
+        services: entry.services.reverse(),
+      });
+      stored.set(mainKey(), reversed);
+      return reversed;
+    };
+
+    it.each([{ tabs: 'need' }, { need_tab: 'N-FOD' }])(
+      '%j on page 2 shows the saved main list, saves the tabs and leaves the main list alone',
+      async (over) => {
+        const fresh = await searchPage(2, { ...needs, ...over });
+        stored.clear();
+        await searchPage(1, needs);
+        const main = await searchPage(2, needs);
+        const kept = reverseSaved();
+        const reversed = await searchPage(2, needs);
+        const answer = await searchPage(2, { ...needs, ...over });
+        const tabOf = (from: any) =>
+          from.need_tabs.find((tab: any) => tab.key === 'N-FOD');
+        expect(tabOf(answer)).toEqual(tabOf(fresh));
+        expect(servicesOf(reversed)).not.toEqual(servicesOf(main));
+        expect(servicesOf(answer)).toEqual(
+          expect.arrayContaining(servicesOf(reversed)),
+        );
+        expect(stored.get(mainKey())).toBe(kept);
+        expect(savedLists().length).toBeGreaterThan(1);
+
+        await searchPage(2, { ...needs, ...over });
+        expect(judged()).toEqual([]);
+      },
+    );
+
+    it('the tab fails again: its own page is a 503, the main list still answers', async () => {
+      await searchPage(1, needs);
+      const main = servicesOf(await searchPage(2, needs));
+      down.add('hybrid_rrf_vector');
+      await expect(
+        searchPage(2, { ...needs, need_tab: 'N-FOD' }),
+      ).rejects.toThrow(ServiceUnavailableException);
+      const answer = await searchPage(2, { ...needs, tabs: 'need' });
+      expect(servicesOf(answer)).toEqual(main);
+      expect(answer.need_tabs_failed).toBe(true);
+      expect(answer).not.toHaveProperty('partial');
+      expect(savedLists()).toHaveLength(1);
+    });
+
+    it('the classifier is down: no tab is decided from a failed read', async () => {
+      await searchPage(1, needs);
+      classify.mockResolvedValue(classifierDown);
+      await expect(searchPage(2, { ...needs, tabs: 'need' })).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      expect(savedLists()).toHaveLength(1);
+    });
+  });
+
   it('a saved list is not written again', async () => {
     await searchPage(1);
     await searchPage(2);
