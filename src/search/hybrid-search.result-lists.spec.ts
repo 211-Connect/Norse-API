@@ -499,6 +499,116 @@ describe('HybridSearchService - the lists Best and All', () => {
     }
   });
 
+  describe('crisis pins without a list', () => {
+    const PINS = ['line2-0', 'line0-0', 'line1-0'];
+    const crisisPins = { count: 3, more: 7, pool: {} };
+    const idsOf = (answer: any): string[] =>
+      answer.search.hits.hits.map((hit: any) => hit._id);
+
+    beforeEach(async () => {
+      await build([
+        ...DOCS.slice(0, 40).map((doc) => ({ ...doc, org: 'Alpha' })),
+        ...services('line', 5, () => ({
+          closeness: 0.2,
+          org: 'Zeta',
+          meters: 9e6,
+        })),
+      ]);
+      jest
+        .spyOn(service as any, 'fetchCrisisPool')
+        .mockResolvedValue([...PINS, 'line3-0', 'line4-0']);
+    });
+
+    const noText = { query: '', relevance_cutoff: 'off' };
+    const off = { relevance_cutoff: 'off' };
+    const point = { coords: [-122, 47] };
+    const cases: [string, any, any][] = [
+      ['no text', noText, {}],
+      ['no text, a point', { ...noText, ...point }, {}],
+      ['no text, a region', noText, { area: { regionIds: ['r1'] } }],
+      ['no text, sort by name', { ...noText, sort: 'name' }, {}],
+      ['no text, one row per location', noText, { groupBy: 'location' }],
+      ['no text, picked needs', noText, { selectedNeeds: [NEED] }],
+      [
+        'no text, picked needs, sort by name',
+        { ...noText, sort: 'name' },
+        { selectedNeeds: [NEED] },
+      ],
+      ['cut off', off, {}],
+      ['cut off, sort by name', { ...off, sort: 'name' }, {}],
+      ['cut off, sort by organization', { ...off, sort: 'organization' }, {}],
+      ['cut off, sort by distance', { ...off, ...point, sort: 'distance' }, {}],
+      [
+        'cut off, sort by name, one row per location',
+        { ...off, sort: 'name' },
+        { groupBy: 'location' },
+      ],
+      [
+        'cut off, sort by name, a filter that the pins fail',
+        { ...off, sort: 'name', filters: { languages: ['Spanish'] } },
+        {},
+      ],
+    ];
+
+    it.each(cases)(
+      '%s: they lead the first page in their own order, and the rest keeps its order',
+      async (_name, query, extra) => {
+        const plain = await service.searchHybrid(
+          options({ ...query, limit: 100 }, extra),
+        );
+        const answer = await service.searchHybrid(
+          options({ ...query, limit: 100 }, { ...extra, crisisPins }),
+        );
+        expect(idsOf(answer).slice(0, 3)).toEqual(PINS);
+        expect(answer.crisisPinned).toEqual(PINS);
+        expect(answer.crisisMore?.map((hit) => hit._id)).toEqual([
+          'line3-0',
+          'line4-0',
+        ]);
+        const notPinned = (id: string) => !PINS.includes(id);
+        expect(idsOf(answer).filter(notPinned)).toEqual(
+          idsOf(plain).filter(notPinned),
+        );
+        expect(answer.search.hits.max_score).toBeNull();
+      },
+    );
+
+    it.each(cases)(
+      '%s: the pages hold each row once',
+      async (_name, query, extra) => {
+        const seen: string[] = [];
+        for (let page = 1; page <= 20; page++) {
+          const rows = idsOf(
+            await service.searchHybrid(
+              options({ ...query, page, limit: 7 }, { ...extra, crisisPins }),
+            ),
+          );
+          if (rows.length === 0) break;
+          seen.push(...rows);
+        }
+        expect(seen.slice(0, 3)).toEqual(PINS);
+        expect(new Set(seen).size).toBe(seen.length);
+      },
+    );
+
+    it('shows the sort values of the asked order only', async () => {
+      const query = { ...noText, ...point, sort: 'distance' };
+      const plain = await service.searchHybrid(options(query));
+      const answer = await service.searchHybrid(options(query, { crisisPins }));
+      const best = (from: any) =>
+        from.search.hits.hits.find((hit: any) => hit._id === 'best0-0');
+      expect(best(answer).sort).toEqual(best(plain).sort);
+      expect(answer.search.hits.hits[0].sort).toEqual([9e6]);
+    });
+
+    it('a search without a crisis sends the request of before', async () => {
+      await service.searchHybrid(options(noText));
+      const sent = JSON.stringify(index.requests);
+      expect(sent).not.toContain('"pinned":{"ids"');
+      expect(sent).not.toContain('_script');
+    });
+  });
+
   it.each([
     [
       'keeps the crisis pins',

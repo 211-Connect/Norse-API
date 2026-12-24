@@ -20,6 +20,9 @@ const TEXT_CLAUSES = [
   'prefix',
 ];
 
+/** The lowest score that Elasticsearch gives a pinned document. */
+const PINNED_SCORE = 1.7014118e38;
+
 /** rank_features keeps 8 bits after the first. */
 const storedWeight = (weight: number) => {
   const step = 2 ** (Math.floor(Math.log2(weight)) - 8);
@@ -101,7 +104,7 @@ export class FakeHybridIndex {
         return this.score(doc, body.query, names);
       case 'pinned':
         return body.ids.includes(doc.id)
-          ? 1e6 - body.ids.indexOf(doc.id)
+          ? PINNED_SCORE * (1 - body.ids.indexOf(doc.id) * 1e-7)
           : this.score(doc, body.organic, names);
       case 'constant_score':
         return named(
@@ -160,10 +163,22 @@ export class FakeHybridIndex {
     }
   }
 
-  private sortValue(doc: FakeDoc, clause: any): number | string | undefined {
+  private sortValue(
+    { doc, score }: { doc: FakeDoc; score: number },
+    clause: any,
+  ): number | string | undefined {
+    if (clause === '_score') return score;
     if (clause._geo_distance) return doc.meters ?? Infinity;
     if (clause['name.lc']) return doc.id;
+    if (clause['organization.name.lc']) return doc.org ?? 'none';
+    if (clause._script) {
+      return score > clause._script.script.params.floor ? score : 0;
+    }
     return undefined;
+  }
+
+  private descends(clause: any): boolean {
+    return clause === '_score' || clause._script?.order === 'desc';
   }
 
   search = (request: any): Promise<any> => {
@@ -183,18 +198,19 @@ export class FakeHybridIndex {
       const score = this.score(doc, request.query, names);
       return score === undefined ? [] : [{ doc, score, names, position }];
     });
-    const sort = [request.sort ?? []]
+    const clauses = [request.sort ?? '_score']
       .flat()
-      .find(
-        (clause: any) => this.sortValue(this.docs[0], clause) !== undefined,
+      .filter(
+        (clause: any) =>
+          matches[0] && this.sortValue(matches[0], clause) !== undefined,
       );
     matches.sort((a, b) => {
-      const x = sort && this.sortValue(a.doc, sort);
-      const y = sort && this.sortValue(b.doc, sort);
-      if (x !== undefined && y !== undefined && x !== y) return x < y ? -1 : 1;
-      return sort
-        ? a.position - b.position
-        : b.score - a.score || a.position - b.position;
+      for (const clause of clauses) {
+        const x = this.sortValue(a, clause)!;
+        const y = this.sortValue(b, clause)!;
+        if (x !== y) return x < y === this.descends(clause) ? 1 : -1;
+      }
+      return a.position - b.position;
     });
     const from = request.from ?? 0;
     return Promise.resolve({
@@ -213,7 +229,9 @@ export class FakeHybridIndex {
             matched_queries: request.include_named_queries_score
               ? names
               : Object.keys(names),
-            ...(sort && { sort: [this.sortValue(doc, sort)] }),
+            ...(request.sort && {
+              sort: clauses.map((c: any) => this.sortValue({ doc, score }, c)),
+            }),
             ...(request.docvalue_fields && {
               fields: Object.fromEntries(
                 request.docvalue_fields.map((f: string) => [
