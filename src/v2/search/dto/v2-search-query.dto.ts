@@ -223,7 +223,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   @ApiPropertyOptional({
     enum: V2_RELEVANCE_CUTOFF_VALUES,
     description:
-      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` always returns the full matched set; `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
+      'Trims low-relevance results. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. `off` does not trim: it returns every match of the plain search, which for a text can be fewer services than `on`. `on` trims when there is query text. Empty query: always off. `on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. The answer names the list in `relevance_cutoff`.',
   })
   @IsOptional()
   @IsIn(V2_RELEVANCE_CUTOFF_VALUES)
@@ -233,7 +233,7 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
     type: String,
     maxLength: MAX_ORGANIZATION_NAME_LENGTH,
     description:
-      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, "&" or "and" (with or without spaces), periods in initials ("Y.W.C.A." or "YWCA"), a leading "The", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.',
+      'Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, "&" or "and" (with or without spaces), periods in initials ("Y.W.C.A." or "YWCA"), "St" or "Saint", a leading "The", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.',
     example: 'Salvation Army',
   })
   @IsOptional()
