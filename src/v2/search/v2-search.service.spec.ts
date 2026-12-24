@@ -3969,7 +3969,6 @@ describe('V2SearchService finished-answer cache', () => {
       ['v2-answer', 'miss'],
       ['v2-list-order', 'miss'],
       ['v2-answer', 'hit'],
-      ['v2-list-order', 'miss'],
     ]);
   });
 

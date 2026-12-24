@@ -322,10 +322,15 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     await expect(searchPage(2)).rejects.toThrow(ServiceUnavailableException);
   });
 
-  it('the card read is rejected on page 2 of a saved list: the error, as on any page', async () => {
+  it('the card read is rejected on page 2 of a saved list: 503', async () => {
     await searchPage(1);
     down.add('hybrid_search');
-    await expect(searchPage(2)).rejects.toThrow('Request timed out');
+    await expect(searchPage(2)).rejects.toThrow(ServiceUnavailableException);
+  });
+
+  it('the card read is rejected on page 1: the error, as before', async () => {
+    down.add('hybrid_search');
+    await expect(searchPage(1)).rejects.toThrow('Request timed out');
   });
 
   it.each([

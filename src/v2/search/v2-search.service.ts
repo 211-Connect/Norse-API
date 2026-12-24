@@ -1,6 +1,7 @@
 import type { ResultList } from '../../search/internal/relevance-cutoff/fused-cut';
 import { MetricsService } from 'src/metrics/metrics.service';
 import {
+  HttpException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -315,6 +316,13 @@ function incompleteAnswer(
   return Object.assign({}, answer, { partial: true as const });
 }
 
+/** A later page that Elasticsearch did not answer fails like one read in part. */
+function throwPageError(error: unknown, page: number): never {
+  if (page === 1 || error instanceof HttpException) throw error;
+  totalLogger.warn(`v2 page ${page} not read: ${(error as Error)?.message}`);
+  throw new ServiceUnavailableException(PAGE_NOT_READ_TEXT);
+}
+
 /** The page is cut short (timeout, failed shard), or its total failed. */
 const isPartial = ({
   search,
@@ -441,14 +449,15 @@ const savedListsOf = async (
   main: SavedList,
   defs: NeedTabDef[],
 ): Promise<{ main: SavedList; tabs: Map<string, DecidedList> } | undefined> => {
-  const tabs = new Map<string, DecidedList>();
-  for (const [i, saved] of (
-    await Promise.all(defs.map(({ key }) => lists.read(key)))
-  ).entries()) {
-    if (!saved) return undefined;
-    tabs.set(defs[i].key, saved.list);
-  }
-  return { main, tabs };
+  const reads = await Promise.all(
+    defs.map(async ({ key }) => ({ key, saved: await lists.read(key) })),
+  );
+  const tabs = new Map(
+    reads.flatMap(({ key, saved }) =>
+      saved ? [[key, saved.list] as const] : [],
+    ),
+  );
+  return tabs.size === defs.length ? { main, tabs } : undefined;
 };
 
 /**
@@ -1354,25 +1363,23 @@ export class V2SearchService {
     const key = answerCacheKey(request);
     const lists = new RequestLists(this.answerCache, request);
     const isList = !!resultListOf(args.query) && !!args.query.query.trim();
-    const [stored, savedList] = await Promise.all([
-      this.answerCache.read(key, args.query.query),
-      isList ? lists.read(ALL_RESULTS_TAB) : undefined,
-    ]);
+    const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
+    const savedList = isList ? await lists.read(ALL_RESULTS_TAB) : undefined;
+    span.setAttribute('v2.saved_list_hit', savedList !== undefined);
+    const page = args.query.page ?? 1;
     const { result, degraded, listComplete } = await runTrackingDegraded(() => {
       if (configFailed) noteDegraded();
       return this.run(args, span, lists, savedList);
-    });
+    }).catch((error: unknown) => throwPageError(error, page));
     span.setAttribute('v2.list_complete', listComplete);
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
     void lists.save({ complete: listComplete, asksEmergency });
     if (!listComplete) {
-      return markNotStorable(
-        incompleteAnswer(result, args.query.page ?? 1, asksEmergency),
-      );
+      return markNotStorable(incompleteAnswer(result, page, asksEmergency));
     }
     if (degraded || asksEmergency) return markNotStorable(result);
     if (!isMarkedNotStorable(result)) {
