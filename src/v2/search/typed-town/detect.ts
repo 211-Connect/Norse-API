@@ -20,6 +20,8 @@ export type TownResolution =
       options: TownMatch[];
     };
 
+export type AppliedTown = Extract<TownResolution, { kind: 'apply' }>;
+
 export interface TownSlices {
   names: string[];
   zips: string[];

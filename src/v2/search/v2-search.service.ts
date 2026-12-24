@@ -57,6 +57,7 @@ import {
   V2SearchPinsResponseDto,
 } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
+import type { AppliedTown } from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import {
@@ -604,6 +605,15 @@ const eligibilityOf = (
 };
 
 type TownOutcome = TownResolution & { failed?: true };
+
+/** A saved list keeps the town it was decided in: it is not looked up again. */
+function townRunOfSavedList(town: AppliedTown): TownRun {
+  const { matched_text, region } = town;
+  return {
+    quick: Promise.resolve({ matched_text, state: region.state }),
+    outcome: Promise.resolve(town),
+  };
+}
 
 /** A spelling correction never lowers the danger the typed text showed. */
 function moreUrgent(
@@ -1512,13 +1522,15 @@ export class V2SearchService {
       hasText && !dto.region && !savedList
         ? this.hybridSearch.startEarlyRetrieval(requestOptions)
         : undefined;
-    const townRun = this.townOf(
-      dto,
-      headers,
-      earlyStart
-        ? this.hybridSearch.earlyTownSignals(earlyStart)
-        : this.townSignals(dto, headers),
-    );
+    const townRun = savedList?.town
+      ? townRunOfSavedList(savedList.town)
+      : this.townOf(
+          dto,
+          headers,
+          earlyStart
+            ? this.hybridSearch.earlyTownSignals(earlyStart)
+            : this.townSignals(dto, headers),
+        );
     const townPending = townRun.outcome;
 
     // `off`: one classify call still runs for the emergency check; the rules
@@ -1804,9 +1816,12 @@ export class V2SearchService {
     const tabRun = tabRunPending ? await tabRunPending : undefined;
     if (dto.need_tab !== undefined && tabRun?.failed) noteDegraded();
     if (!crisisPins) {
-      if (firstDecided) lists.keep(ALL_RESULTS_TAB, firstDecided, weak);
+      const town = resolution?.kind === 'apply' ? resolution : undefined;
+      const keep = (tab: string, list: DecidedList) =>
+        lists.keep(tab, { list, weak, town });
+      if (firstDecided) keep(ALL_RESULTS_TAB, firstDecided);
       if (tabRun && !tabRun.failed && !tabRun.degraded) {
-        for (const [tab, list] of tabRun.decided) lists.keep(tab, list, weak);
+        for (const [tab, list] of tabRun.decided) keep(tab, list);
       }
     }
     const tabReply =

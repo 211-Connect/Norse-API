@@ -7,6 +7,7 @@ import type {
 } from '../../search/internal/ranking/decided-list';
 import { RESULT_LISTS } from '../../search/internal/relevance-cutoff/fused-cut';
 import { V2SearchResponseDto } from './dto/v2-search-response.dto';
+import type { AppliedTown } from './typed-town/detect';
 
 export const DEFAULT_V2_ANSWER_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -23,6 +24,8 @@ export interface SavedList {
   list: DecidedList;
   /** The `weak` of the answer: a later page does not judge the text again. */
   weak: boolean;
+  /** The typed town the list was decided in: a later page keeps it when its own lookup fails. */
+  town?: AppliedTown;
 }
 
 type StoredGroup = [groupId: string, ...ids: string[]];
@@ -33,6 +36,7 @@ interface StoredList {
   locations?: string[];
   facts: ListFacts;
   weak: boolean;
+  town?: AppliedTown;
 }
 
 const isStrings = (value: unknown): value is string[] =>
@@ -53,6 +57,15 @@ const isFacts = (value: unknown): value is ListFacts => {
   );
 };
 
+const isTown = (value: unknown): value is AppliedTown => {
+  const town = value as Partial<AppliedTown> | null | undefined;
+  return (
+    town?.kind === 'apply' &&
+    typeof town.matched_text === 'string' &&
+    typeof town.region?.id === 'string'
+  );
+};
+
 const isStoredList = (value: unknown): value is StoredList => {
   const stored = value as Partial<StoredList> | null | undefined;
   return (
@@ -60,11 +73,12 @@ const isStoredList = (value: unknown): value is StoredList => {
     (stored.copies === undefined || areGroups(stored.copies)) &&
     (stored.locations === undefined || isStrings(stored.locations)) &&
     isFacts(stored.facts) &&
-    typeof stored.weak === 'boolean'
+    typeof stored.weak === 'boolean' &&
+    (stored.town === undefined || isTown(stored.town))
   );
 };
 
-const toStored = ({ list, weak }: SavedList): StoredList => {
+const toStored = ({ list, weak, town }: SavedList): StoredList => {
   const { services, copies, locations, facts } = list;
   return {
     services: services.map(({ groupId, leader, followers }): StoredGroup => [
@@ -78,6 +92,7 @@ const toStored = ({ list, weak }: SavedList): StoredList => {
     ...(locations && { locations: [...locations] }),
     facts,
     weak,
+    ...(town && { town }),
   };
 };
 
@@ -87,6 +102,7 @@ const fromStored = ({
   locations,
   facts,
   weak,
+  town,
 }: StoredList): SavedList => ({
   list: {
     services: services.map(([groupId, leader, ...followers]) => ({
@@ -101,6 +117,7 @@ const fromStored = ({
     facts,
   },
   weak,
+  ...(town && { town }),
 });
 
 const stemEchoesText = (answer: V2SearchResponseDto): boolean =>

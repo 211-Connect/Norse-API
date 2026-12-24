@@ -1,4 +1,3 @@
-import type { DecidedList } from '../../search/internal/ranking/decided-list';
 import { AnswerCacheRequest, listOrderCacheKey } from './answer-cache-key';
 import { SavedList, V2AnswerCache } from './v2-answer-cache';
 
@@ -25,8 +24,8 @@ export class RequestLists {
     return this.reused;
   }
 
-  keep(tab: string, list: DecidedList, weak: boolean): void {
-    this.kept.set(tab, { list, weak });
+  keep(tab: string, saved: SavedList): void {
+    this.kept.set(tab, saved);
   }
 
   async save(answer: {
