@@ -1652,10 +1652,17 @@ export class HybridSearchService {
         fuse: sameKeptSet,
         allCopies: true,
       }).finally(() => call.batch?.batch.done(call.batch.party));
-    const { request, groupKeyOfDoc, needListFailed, judges, crisisPinned } =
-      await (options.list && options.memberNeeds
-        ? this.prepareNeedTab(options, prepare)
-        : prepare(options));
+    const {
+      request,
+      groupKeyOfDoc,
+      needListFailed,
+      judges,
+      crisisPinned,
+      crisisPinsFailed,
+    } = await (options.list && options.memberNeeds
+      ? this.prepareNeedTab(options, prepare)
+      : prepare(options));
+    if (crisisPinsFailed) noteDegraded();
     const empty = options.showsNothing?.(judges, crisisPinned !== undefined);
     if (empty && options.crisisPinsWhenEmpty) {
       return this.buildPinsRequest({
@@ -3150,7 +3157,7 @@ export class HybridSearchService {
     fusedIds = crisisPins?.only
       ? gatedPinnedIds
       : fusedIds && [...fusedIds, ...extras];
-    if (keptSetEmpty && fusedIds?.length === 0) {
+    if ((keptSetEmpty || crisisPins?.only) && fusedIds?.length === 0) {
       baseFilters.push({ ids: { values: [] } });
     }
     const beside = {

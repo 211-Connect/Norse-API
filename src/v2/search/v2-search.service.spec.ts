@@ -3833,6 +3833,25 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
       expect(res.search.hits.hits).toEqual([]);
     });
 
+    it.each([
+      ['its pins', { pins: [{ id: 'line' }] }, [{ id: 'line' }]],
+      ['no pins field when their read failed', {}, undefined],
+    ])('include_pins=true: %s', async (_name, crisis, expected) => {
+      const search = jest.fn((call: { crisisPins?: unknown }) =>
+        Promise.resolve(
+          call.crisisPins
+            ? { ...crisisAnswer(), ...crisis }
+            : judged({ pins: [{ id: 'weak' }] }),
+        ),
+      );
+      const res = await run(
+        withEmergency(0.3),
+        { include_pins: 'true' } as never,
+        search as never,
+      ).result;
+      expect(res.pins).toEqual(expected);
+    });
+
     it('the pins get the same crisis services', async () => {
       const { service, searchPins } = run(withEmergency(0.3));
       await service.pins({

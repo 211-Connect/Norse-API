@@ -676,6 +676,35 @@ describe('HybridSearchService - the lists Best and All', () => {
       expect(new Set(pins.map(serviceOf))).toEqual(new Set(['line0', 'line1']));
     });
 
+    it.each([
+      ['with no service', [], false],
+      ['that cannot be read', null, true],
+    ])('a crisis pool %s gives no pins', async (_name, pool, lost) => {
+      jest.spyOn(service as any, 'fetchCrisisPool').mockResolvedValue(pool);
+      const { result, degraded } = await runTrackingDegraded(() =>
+        pinned(
+          {},
+          { list: 'best', ...weakText, crisisPinsWhenEmpty: crisisPins },
+        ),
+      );
+      expect(result).toEqual([]);
+      expect(degraded).toBe(lost);
+    });
+
+    it('a page with its pins holds the crisis services only', async () => {
+      const page = async (pool: string[]) => {
+        jest.spyOn(service as any, 'fetchCrisisPool').mockResolvedValue(pool);
+        const { pins } = await service.searchHybrid(
+          options({}, { list: 'best', crisisPins, withPins: true }),
+        );
+        return new Set(pins?.map(({ id }) => serviceOf(id)));
+      };
+      expect(await page(['line1-0', 'line0-0'])).toEqual(
+        new Set(['line0', 'line1']),
+      );
+      expect(await page([])).toEqual(new Set());
+    });
+
     it('the pins of a search with results do not change', async () => {
       const plain = await pinned({}, { list: 'best' });
       const pins = await pinned(

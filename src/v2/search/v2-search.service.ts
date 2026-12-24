@@ -1907,7 +1907,7 @@ export class V2SearchService {
       if (crisisList) {
         response = { ...response, search: crisisList.search };
         groupedBy = crisisList.groupedBy;
-        shownPins = pins && (crisisList.pins ?? []);
+        shownPins = pins && crisisList.pins;
         partial ||= isPartial(crisisList);
       }
     }
