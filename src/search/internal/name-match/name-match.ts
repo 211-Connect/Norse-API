@@ -79,6 +79,9 @@ export type NameHits = {
   keys?: ReadonlyMap<string, string>;
 };
 
+/** `typed`: the words read; `words`: the words that matched (a typo put right). */
+type ReadWords = { typed: string[]; words: string[] };
+
 export type NameClaim = {
   /** `failed` is not "no org named": the answer is not stored. */
   status: 'ok' | 'failed';
@@ -88,8 +91,8 @@ export type NameClaim = {
   veto: 'generic' | 'topic' | null;
   /** The ids that lead a relevance order, in the fused order. */
   pins: string[];
-  /** Only with a claim: the words read, the words that matched (a typo put right) and the claimed orgs' names. */
-  named?: { typed: string[]; words: string[]; names: string[] };
+  /** Only with a claim: its words, the claimed orgs' names, and the words of the less specific name read from the same text. */
+  named?: ReadWords & { names: string[]; lessSpecific?: ReadWords };
 };
 
 /** `organization_name` is the value of the next request; `words` are the words of the text. */
@@ -394,11 +397,18 @@ export function claimName({
   wordsWithPlace,
   ...reading
 }: NameReading & { wordsWithPlace?: string[] }): NameClaim {
-  return mostSpecific(
-    [reading.words, ...(wordsWithPlace ? [wordsWithPlace] : [])].map((words) =>
-      claimReading({ ...reading, words }),
-    ),
-  );
+  const claims = [
+    reading.words,
+    ...(wordsWithPlace ? [wordsWithPlace] : []),
+  ].map((words) => claimReading({ ...reading, words }));
+  const best = mostSpecific(claims);
+  const other = claims.find((claim) => claim !== best)?.named;
+  if (!best.named || !other) return best;
+  const { typed, words } = other;
+  return {
+    ...best,
+    named: { ...best.named, lessSpecific: { typed, words } },
+  };
 }
 
 const phraseOf = (text: string): string =>
@@ -424,13 +434,17 @@ export function namedOrganization(
   claim: NameClaim | undefined,
 ): NamedOrganization | undefined {
   if (!claim?.named) return undefined;
-  const words = nameSpan(text, claim.named.typed);
-  const names = claim.named.names.map(phraseOf);
-  const organization_name = [words, claim.named.words.join(' ')].find(
-    (value) =>
-      value !== '' && names.some((name) => name.includes(phraseOf(value))),
-  );
-  return organization_name ? { organization_name, words } : undefined;
+  const { lessSpecific, ...named } = claim.named;
+  const names = named.names.map(phraseOf);
+  const filterFor = (read: ReadWords): NamedOrganization | undefined => {
+    const words = nameSpan(text, read.typed);
+    const organization_name = [words, read.words.join(' ')].find(
+      (value) =>
+        value !== '' && names.some((name) => name.includes(phraseOf(value))),
+    );
+    return organization_name ? { organization_name, words } : undefined;
+  };
+  return filterFor(named) ?? (lessSpecific && filterFor(lessSpecific));
 }
 
 const stem = (w: string): string => {

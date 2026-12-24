@@ -925,6 +925,27 @@ describe('claimName: read without and with the typed place', () => {
     });
   });
 
+  it('offers the name without the place when the full name has other words between', () => {
+    const found = read('Salvation Army Yakima', 'Yakima', [
+      svc('Salvation Army of Yakima'),
+      svc("Salvation Army's Adult Rehabilitation Program"),
+    ]);
+    expect(found.org_ids).toEqual(['Salvation Army of Yakima']);
+    expect(namedOrganization('Salvation Army Yakima', found)).toEqual({
+      organization_name: 'Salvation Army',
+      words: 'Salvation Army',
+    });
+  });
+
+  it('offers no other organization than the one that leads the list', () => {
+    const found = read('Rescue Mission Tacoma', 'Tacoma', [
+      svc('Rescue Mission'),
+      svc('Tacoma Mission and Rescue'),
+    ]);
+    expect(found.org_ids).toEqual(['Tacoma Mission and Rescue']);
+    expect(namedOrganization('Rescue Mission Tacoma', found)).toBeUndefined();
+  });
+
   it('a topic with a place that no organization is named by stays a topic', () => {
     const found = read('food bank Mason County', 'Mason County', [
       foodBank('Tenino Community Service Center'),
