@@ -298,8 +298,17 @@ const offeredByOthers = (words: string[], hits: NameHit[]): boolean =>
       holdsAllWords(words, h.service_name.replace(SERVICE_SUFFIX, '')),
   );
 
+interface NameReading {
+  words: string[];
+  list: NameHits;
+  /** Null: the word counts failed, so a typo cannot be told from a name. */
+  unknownWords: string[] | null;
+  /** The fused order; undefined: the keyword order stands in. */
+  fusedIds: string[] | undefined;
+}
+
 /**
- * The org(s) the query names, read from the keyword list.
+ * The org(s) that one reading of the query names, from the keyword list.
  *
  * A name that starts with the query words is a claim. A name that only holds
  * them ('Ballard Food Bank' for 'food bank') may be a place plus a topic, so
@@ -308,14 +317,7 @@ const offeredByOthers = (words: string[], hits: NameHit[]): boolean =>
  * questions stay as they are. A claim is dropped when the words are a topic of
  * the directory or a common word in the top hits.
  */
-export function claimName(i: {
-  words: string[];
-  list: NameHits;
-  /** Null: the word counts failed, so a typo cannot be told from a name. */
-  unknownWords: string[] | null;
-  /** The fused order; undefined: the keyword order stands in. */
-  fusedIds: string[] | undefined;
-}): NameClaim {
+function claimReading(i: NameReading): NameClaim {
   const none: NameClaim = { status: 'ok', org_ids: [], veto: null, pins: [] };
   const { hits, state } = i.list;
   if (state !== 'ok') {
@@ -375,6 +377,23 @@ export function claimName(i: {
     },
     pins: [...order, ...rest].filter(own).slice(0, NAMED_ORG_PIN_MAX),
   };
+}
+
+/**
+ * The org(s) the query names. `words` leave out a typed place; only when they
+ * name no org, `wordsWithPlace` are read, so a place inside a name
+ * ('Thurston County Food Bank') still names its org.
+ */
+export function claimName({
+  wordsWithPlace,
+  ...reading
+}: NameReading & { wordsWithPlace?: string[] }): NameClaim {
+  const claim = claimReading(reading);
+  if (!wordsWithPlace || claim.status !== 'ok' || claim.org_ids.length > 0) {
+    return claim;
+  }
+  const whole = claimReading({ ...reading, words: wordsWithPlace });
+  return whole.org_ids.length > 0 ? whole : claim;
 }
 
 const phraseOf = (text: string): string =>

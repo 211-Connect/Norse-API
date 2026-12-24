@@ -405,6 +405,18 @@ describe('HybridSearchService - the lists Best and All', () => {
       expect(seen.filter((key) => key.startsWith('army'))).toHaveLength(86);
     });
 
+    it('keeps all its services when only the text with the place names it', async () => {
+      await build([...DOCS, ...army]);
+      const { seen } = await everyPage(
+        { query: 'army' },
+        named({
+          nameWords: ['army'],
+          nameWordsWithPlace: ['salvation', 'army', 'town'],
+        }),
+      );
+      expect(seen.filter((key) => key.startsWith('army'))).toHaveLength(86);
+    });
+
     it('does not count when the search has a clear need', async () => {
       await build([...DOCS, ...army]);
       const { seen } = await everyPage(
