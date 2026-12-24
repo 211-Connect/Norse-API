@@ -59,6 +59,8 @@ const OK_DESCRIPTION =
   'The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.';
 const BAD_REQUEST =
   'A query value failed validation, for example a missing or malformed `tenant_id`, a missing `locale` or one that is not exactly one supported code (`en`, not `en-US` and not a weighted list), `query` over 500 characters, `limit` outside 1 to 300, an unknown need code, an unknown `urgency`, an `x-api-version: 2` header, or, on POST only, a Content-Type other than application/json.';
+const PAGE_NOT_READ =
+  'A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.';
 const NOT_FOUND =
   'The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`.';
 
@@ -126,6 +128,7 @@ export class V2SearchController {
   })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
+  @ApiResponse({ status: 503, type: V2ErrorDto, description: PAGE_NOT_READ })
   @ApiQuery({
     name: 'tenant_id',
     required: true,
@@ -225,6 +228,7 @@ export class V2SearchController {
   })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
+  @ApiResponse({ status: 503, type: V2ErrorDto, description: PAGE_NOT_READ })
   @ApiQuery({
     name: 'tenant_id',
     required: true,

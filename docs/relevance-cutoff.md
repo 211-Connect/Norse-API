@@ -329,8 +329,9 @@ The table is the only place where the lists differ.
 - **Always in both lists:** the first 20 services of the ranking, and every
   service of an organization that the text names, when the search has no clear need.
 - **Failure.** When a judge or the topic lookup fails, or a judge answers in
-  part, the scores do not cut. The answer holds the first 100 services, is marked
-  degraded and names no list. When every judge fails, the probe above runs.
+  part, the scores do not cut. Page 1 holds the first 100 services, is marked
+  `partial` and names no list; a later page is a `503` unless the answer asks an
+  emergency question. When every judge fails, the probe above runs.
 - **Service key.** The key holds the summary, which has no doc value.
   Norse-API keeps the key of each document version in the request cache and
   opens a document only when its version is new.
