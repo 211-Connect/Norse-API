@@ -1295,7 +1295,7 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       expect(all).toEqual(expect.arrayContaining(['c1', 'c2']));
     });
 
-    it('keeps a crisis pinned leader first', async () => {
+    it('keeps a crisis pinned leader first and the nearest location below it', async () => {
       crisis = ['c1'];
       universe = ['c1', 'c2', 'x'];
       keyword = ['c2', 'x'];
@@ -1307,6 +1307,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
       expect(ids(response)[0]).toBe('c1');
       expect(response.search.hits.hits[0].folded).toBeUndefined();
+      expect(ids(response)).toEqual(['c1', 'c2', 'x']);
+      expect(response.search.hits.hits[1].folded).toBe(true);
     });
 
     it('gives twin tenants different group keys', async () => {
@@ -1409,6 +1411,18 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
       expect(ids(response)).toEqual(['a', 'b', 'c']);
       expect(response.search.hits.total.value).toBe(2);
+    });
+
+    it('a crisis pin keeps only the matching locations of its service below it', async () => {
+      DOCS.a2 = { service: 'S', meters: 20000, lang: 'Spanish' };
+      universe = ['a', 'a2', 'b', 'c'];
+      crisis = ['a2'];
+      const response = await run(
+        { relevance_cutoff: 'on', filters: { languages: 'Spanish' } },
+        { crisisPins: { count: 1, pool: CRISIS_POOL } },
+      );
+
+      expect(ids(response)).toEqual(['a2', 'a', 'c']);
     });
 
     it('counts followers in the facet scope without a facet filter', async () => {

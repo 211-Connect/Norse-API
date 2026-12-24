@@ -3087,6 +3087,16 @@ export class HybridSearchService {
       };
       const unpinned = (id: string) =>
         !gated.has(id) && !sameServiceAsPinned(id);
+      for (const id of [...fusedIds, ...extras]) {
+        const key = dedupeInfo?.keyOfDoc.get(id);
+        if (key === undefined || !pinnedKeys.has(key) || gated.has(id))
+          continue;
+        const followers = dedupeInfo?.followersByKey.get(key) ?? [];
+        dedupeInfo?.followersByKey.set(
+          key,
+          [id, ...followers].filter((copy) => !gated.has(copy)),
+        );
+      }
       extras = extras.filter(unpinned);
       fusedIds = [...gatedPinnedIds, ...fusedIds.filter(unpinned)].slice(
         0,
