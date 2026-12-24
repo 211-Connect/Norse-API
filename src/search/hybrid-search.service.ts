@@ -800,7 +800,7 @@ export type HybridSearchOptions = {
    * changes.
    */
   nameWords?: string[];
-  /** v2 only. The words with the typed place, read when `nameWords` name no org. */
+  /** v2 only. The same with the typed place, which `nameWords` leave out. The more specific name wins. */
   nameWordsWithPlace?: string[];
   /**
    * v2 only. The setting values of the eligibility groups the query named

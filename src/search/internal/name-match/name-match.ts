@@ -379,21 +379,26 @@ function claimReading(i: NameReading): NameClaim {
   };
 }
 
+/** The claim that holds the most typed words; without a named org, the first. */
+const mostSpecific = (claims: NameClaim[]): NameClaim => {
+  const size = (claim: NameClaim) => claim.named?.typed.length ?? 0;
+  return claims.reduce((best, c) => (size(c) > size(best) ? c : best));
+};
+
 /**
- * The org(s) the query names. `words` leave out a typed place; only when they
- * name no org, `wordsWithPlace` are read, so a place inside a name
- * ('Thurston County Food Bank') still names its org.
+ * The org(s) the query names. `words` leave out a typed place and
+ * `wordsWithPlace` keep it, so a place inside a name ('Thurston County Food
+ * Bank') still names its org. The more specific name wins.
  */
 export function claimName({
   wordsWithPlace,
   ...reading
 }: NameReading & { wordsWithPlace?: string[] }): NameClaim {
-  const claim = claimReading(reading);
-  if (!wordsWithPlace || claim.status !== 'ok' || claim.org_ids.length > 0) {
-    return claim;
-  }
-  const whole = claimReading({ ...reading, words: wordsWithPlace });
-  return whole.org_ids.length > 0 ? whole : claim;
+  return mostSpecific(
+    [reading.words, ...(wordsWithPlace ? [wordsWithPlace] : [])].map((words) =>
+      claimReading({ ...reading, words }),
+    ),
+  );
 }
 
 const phraseOf = (text: string): string =>

@@ -863,7 +863,7 @@ describe('liftMatchingNeed (the name lift needs a need match when the search has
   });
 });
 
-describe('claimName: a second reading with the typed place', () => {
+describe('claimName: read without and with the typed place', () => {
   const read = (
     text: string,
     place: string,
@@ -904,9 +904,18 @@ describe('claimName: a second reading with the typed place', () => {
     ).toEqual(['Tacoma Rescue Mission']);
   });
 
-  it('the reading without the place wins when both name an organization', () => {
+  it('the name that holds more of the typed words wins', () => {
+    const found = read('Tacoma Rescue Mission', 'Tacoma', [
+      svc('Rescue Mission'),
+      svc('Tacoma Rescue Mission'),
+    ]);
+    expect(found.org_ids).toEqual(['Tacoma Rescue Mission']);
+    expect(found.pins).toEqual(['s2']);
+  });
+
+  it('an organization plus a place names the organization', () => {
     const found = read('Salvation Army Yakima', 'Yakima', [
-      svc('Yakima Salvation Army Friends'),
+      svc('Yakima Union Gospel Mission'),
       svc('Salvation Army'),
     ]);
     expect(found.org_ids).toEqual(['Salvation Army']);
