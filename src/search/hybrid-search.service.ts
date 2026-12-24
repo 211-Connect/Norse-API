@@ -2272,12 +2272,13 @@ export class HybridSearchService {
 
     const startLists = fuseEligible && !probeCut;
     const listFilters = list ? cutFilters : baseFilters;
-    const dedupe =
+    const crisisDedupe =
       fuseEligible &&
       hasQuery &&
-      (list !== undefined ||
-        (options.groupBy === 'service' &&
-          (sort ?? 'relevance') === 'relevance'));
+      (list !== undefined || options.groupBy === 'service');
+    const dedupe =
+      crisisDedupe &&
+      (list !== undefined || (sort ?? 'relevance') === 'relevance');
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
       ? (options.queryVector ??
@@ -2451,6 +2452,7 @@ export class HybridSearchService {
       rankingPinnedMode,
       gateActive,
       crisisGateActive,
+      crisisDedupe,
       wordRarity,
       keyword,
       probeCut,
@@ -2497,6 +2499,7 @@ export class HybridSearchService {
       rankingPinnedMode,
       gateActive,
       crisisGateActive,
+      crisisDedupe,
       wordRarity,
       keyword,
       probeCut,
@@ -2734,7 +2737,7 @@ export class HybridSearchService {
         gate: crisisGateActive,
         coords,
         pool: crisisPins!.pool,
-        dedupe,
+        dedupe: crisisDedupe,
         keysOut: crisisKeys,
         count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
       });

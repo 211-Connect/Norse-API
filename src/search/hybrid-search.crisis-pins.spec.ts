@@ -630,6 +630,19 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       },
     );
 
+    it.each(['service', 'location'])(
+      'folds the crisis search the same way under every sort, one row per %s',
+      async (groupBy) => {
+        const pool = jest.spyOn(service as any, 'fetchCrisisPool');
+        const folds = [];
+        for (const sort of ['relevance', 'name', 'organization', 'distance']) {
+          await run({ crisisPins: pins(), groupBy }, { sort });
+          folds.push((pool.mock.lastCall![0] as any).dedupe);
+        }
+        expect(new Set(folds)).toEqual(new Set([groupBy === 'service']));
+      },
+    );
+
     it('keeps the crisis gate at 0.85 of the top score, with no distance', async () => {
       pinnedMode = 'top';
       gateHits = [{ id: 'g1', score: 0.9 }];
