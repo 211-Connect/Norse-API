@@ -718,6 +718,8 @@ export type HybridSearchOptions = {
   decided?: DecidedList;
   /** v2 pins only. True for a search that shows no results. */
   showsNothing?: (judges: Judges | undefined, crisisPinned: boolean) => boolean;
+  /** v2 pins only. The crisis services that a search with no results shows instead. */
+  crisisPinsWhenEmpty?: CrisisPins;
   needScores?: NeedScore[];
   crisisPins?: CrisisPins;
   /**
@@ -1650,11 +1652,26 @@ export class HybridSearchService {
         fuse: sameKeptSet,
         allCopies: true,
       }).finally(() => call.batch?.batch.done(call.batch.party));
-    const { request, groupKeyOfDoc, needListFailed, judges, crisisPinned } =
-      await (options.list && options.memberNeeds
-        ? this.prepareNeedTab(options, prepare)
-        : prepare(options));
+    const {
+      request,
+      groupKeyOfDoc,
+      needListFailed,
+      judges,
+      crisisPinned,
+      crisisPinsFailed,
+    } = await (options.list && options.memberNeeds
+      ? this.prepareNeedTab(options, prepare)
+      : prepare(options));
+    if (crisisPinsFailed) noteDegraded();
     const empty = options.showsNothing?.(judges, crisisPinned !== undefined);
+    if (empty && options.crisisPinsWhenEmpty) {
+      return this.buildPinsRequest({
+        ...options,
+        crisisPins: options.crisisPinsWhenEmpty,
+        crisisPinsWhenEmpty: undefined,
+        showsNothing: undefined,
+      });
+    }
 
     return {
       request: empty ? { ...request, query: { match_none: {} } } : request,
@@ -3061,8 +3078,12 @@ export class HybridSearchService {
     const gatedPinnedIds = foldPinsByService(
       [
         ...crisisIds,
-        ...namedIds.filter((id) => !crisisSet.has(id)),
-        ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+        ...(crisisPins?.only
+          ? []
+          : [
+              ...namedIds.filter((id) => !crisisSet.has(id)),
+              ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+            ]),
       ],
       knownKeyOf,
       crisisSet,
@@ -3133,7 +3154,9 @@ export class HybridSearchService {
         }
       }
     }
-    fusedIds = fusedIds && [...fusedIds, ...extras];
+    fusedIds = crisisPins?.only
+      ? gatedPinnedIds
+      : fusedIds && [...fusedIds, ...extras];
     if (keptSetEmpty && fusedIds?.length === 0) {
       baseFilters.push({ ids: { values: [] } });
     }

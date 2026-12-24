@@ -629,6 +629,100 @@ describe('HybridSearchService - the lists Best and All', () => {
     });
   });
 
+  describe('crisis services only', () => {
+    const crisisPins = { count: 3, pool: {}, only: true };
+    const weakText = { showsNothing: () => true };
+
+    beforeEach(async () => {
+      await build([
+        ...DOCS,
+        ...services('line', 3, () => ({ closeness: 0.2, meters: 9e6 }), 2),
+      ]);
+      jest
+        .spyOn(service as any, 'fetchCrisisPool')
+        .mockResolvedValue(['line1-0', 'line0-0']);
+    });
+
+    it.each([
+      ['relevance', {}],
+      ['name', { sort: 'name' }],
+      ['distance', { sort: 'distance', coords: [-122, 47] }],
+    ])(
+      'sort %s: the list holds the crisis services and nothing else, on every page',
+      async (_name, query) => {
+        const { seen, total } = await everyPage(
+          { ...query, limit: 1 },
+          { list: 'best', crisisPins },
+        );
+        expect(seen).toEqual(['line1', 'line0']);
+        expect(total).toBe(2);
+      },
+    );
+
+    it('a crisis pool with no service gives an empty list', async () => {
+      jest.spyOn(service as any, 'fetchCrisisPool').mockResolvedValue([]);
+      const answer = await service.searchHybrid(
+        options({}, { list: 'best', crisisPins }),
+      );
+      expect(leadersOf(answer)).toEqual([]);
+      expect(totalOf(answer)).toBe(0);
+    });
+
+    it('the pins of a search with no results hold the same services', async () => {
+      const pins = await pinned(
+        {},
+        { list: 'best', ...weakText, crisisPinsWhenEmpty: crisisPins },
+      );
+      expect(new Set(pins.map(serviceOf))).toEqual(new Set(['line0', 'line1']));
+    });
+
+    it.each([
+      ['with no service', [], false],
+      ['that cannot be read', null, true],
+    ])('a crisis pool %s gives no pins', async (_name, pool, lost) => {
+      jest.spyOn(service as any, 'fetchCrisisPool').mockResolvedValue(pool);
+      const { result, degraded } = await runTrackingDegraded(() =>
+        pinned(
+          {},
+          { list: 'best', ...weakText, crisisPinsWhenEmpty: crisisPins },
+        ),
+      );
+      expect(result).toEqual([]);
+      expect(degraded).toBe(lost);
+    });
+
+    it('a page with its pins holds the crisis services only', async () => {
+      const page = async (pool: string[]) => {
+        jest.spyOn(service as any, 'fetchCrisisPool').mockResolvedValue(pool);
+        const { pins } = await service.searchHybrid(
+          options({}, { list: 'best', crisisPins, withPins: true }),
+        );
+        return new Set(pins?.map(({ id }) => serviceOf(id)));
+      };
+      expect(await page(['line1-0', 'line0-0'])).toEqual(
+        new Set(['line0', 'line1']),
+      );
+      expect(await page([])).toEqual(new Set());
+    });
+
+    it('the pins of a search with results do not change', async () => {
+      const plain = await pinned({}, { list: 'best' });
+      const pins = await pinned(
+        {},
+        {
+          list: 'best',
+          showsNothing: () => false,
+          crisisPinsWhenEmpty: crisisPins,
+        },
+      );
+      expect(pins).toEqual(plain);
+    });
+
+    it('the pins of a search with no results and no danger question stay empty', async () => {
+      expect(await pinned({}, { list: 'best', ...weakText })).toEqual([]);
+    });
+  });
+
   it.each([
     [
       'keeps the crisis pins',
