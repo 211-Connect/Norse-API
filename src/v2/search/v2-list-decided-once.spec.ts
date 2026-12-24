@@ -276,7 +276,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     expect(new Set(seen).size).toBe(BEST);
   });
 
-  const needs = { needs: ['N-FOD', 'N-HOU'] };
+  const needs = { needs: [NEED, 'N-HOU'] };
   const coords = [-122, 47];
 
   it.each<[string, Record<string, unknown>]>([
@@ -295,7 +295,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       { include_pins: 'true', filters: { languages: 'Spanish' } },
     ],
     ['needs with tabs', { ...needs, tabs: 'need' }],
-    ['one need tab', { ...needs, need_tab: 'N-HOU' }],
+    ['one need tab', { ...needs, need_tab: 'N-FOD' }],
     ['the list All', { relevance_cutoff: 'loose' }],
     ['a named organization', { query: 'harbor house' }],
     ['one follower per service', { followers_per_service: 1 }],
@@ -389,7 +389,9 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
         ...entry,
         services: entry.services.reverse(),
       });
-      stored.set(mainKey(), reversed);
+      const key = mainKey();
+      stored.clear();
+      stored.set(key, reversed);
       return reversed;
     };
 
@@ -405,6 +407,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
         const answer = await searchPage(2, { ...needs, ...over });
         const tabOf = (from: any) =>
           from.need_tabs.find((tab: any) => tab.key === 'N-FOD');
+        expect(tabOf(answer).ids.length).toBeGreaterThan(0);
         expect(tabOf(answer)).toEqual(tabOf(fresh));
         expect(servicesOf(reversed)).not.toEqual(servicesOf(main));
         expect(servicesOf(answer)).toEqual(

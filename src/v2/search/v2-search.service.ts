@@ -171,6 +171,12 @@ type NeedTabRead = Pick<NeedTabDef, 'key' | 'areas' | 'coversAll'> & {
   hits: V2SearchHitDto[];
 };
 
+type NeedTabRun = {
+  tabs: NeedTabRead[];
+  failed: boolean;
+  decided: [tab: string, list: DecidedList][];
+};
+
 const needTabDefs = (
   selectedNeeds: string[],
   sentNeeds: string[],
@@ -319,7 +325,8 @@ function incompleteAnswer(
 /** A later page that Elasticsearch did not answer fails like one read in part. */
 function throwPageError(error: unknown, page: number): never {
   if (page === 1 || error instanceof HttpException) throw error;
-  totalLogger.warn(`v2 page ${page} not read: ${(error as Error)?.message}`);
+  const { message, stack } = error as Error;
+  totalLogger.error(`v2 page ${page} not read: ${message}`, stack);
   throw new ServiceUnavailableException(PAGE_NOT_READ_TEXT);
 }
 
@@ -443,22 +450,24 @@ const oneCutoffOf = (query: V2SearchQueryDto) =>
 
 const MAX_HOTLINES = 4;
 
-/** The saved lists of a request, only when its main one and every tab are there. */
-const savedListsOf = async (
+const savedTabsOf = async (
   lists: RequestLists,
-  main: SavedList,
   defs: NeedTabDef[],
-): Promise<{ main: SavedList; tabs: Map<string, DecidedList> } | undefined> => {
+): Promise<Map<string, DecidedList>> => {
   const reads = await Promise.all(
     defs.map(async ({ key }) => ({ key, saved: await lists.read(key) })),
   );
-  const tabs = new Map(
+  return new Map(
     reads.flatMap(({ key, saved }) =>
       saved ? [[key, saved.list] as const] : [],
     ),
   );
-  return tabs.size === defs.length ? { main, tabs } : undefined;
 };
+
+const newTabsOf = (
+  defs: NeedTabDef[],
+  saved: ReadonlyMap<string, DecidedList>,
+): NeedTabDef[] => defs.filter(({ key }) => !saved.has(key));
 
 /**
  * Tenant hotlines from `search_config:<tenant>` (ADR 0039: shown only in the
@@ -943,17 +952,14 @@ export class V2SearchService {
     headers: HeadersDto;
     defs: NeedTabDef[];
     batch: TabBatch | undefined;
-    saved: ReadonlyMap<string, DecidedList> | undefined;
-  }): Promise<{
-    tabs: NeedTabRead[];
-    failed: boolean;
-    decided: [tab: string, list: DecidedList][];
-  }> {
+    saved: ReadonlyMap<string, DecidedList>;
+  }): Promise<NeedTabRun> {
     const { hybridCall, headers, defs, batch, saved } = args;
+    const newTabs = newTabsOf(defs, saved);
     const { crisisPins: _crisisPins, ...shared } = hybridCall;
     void _crisisPins;
     const runs = await Promise.allSettled(
-      defs.map((def, i) =>
+      defs.map((def) =>
         this.runSearch(
           {
             ...shared,
@@ -964,8 +970,11 @@ export class V2SearchService {
             countCodes: undefined,
             countUrgent: undefined,
             withPins: false,
-            ...(batch && { batch: { batch, party: i + 1 } }),
-            ...(saved && { decided: saved.get(def.key) }),
+            ...(saved.has(def.key)
+              ? { decided: saved.get(def.key) }
+              : batch && {
+                  batch: { batch, party: newTabs.indexOf(def) + 1 },
+                }),
           },
           headers,
         ),
@@ -997,6 +1006,39 @@ export class V2SearchService {
       });
     });
     return { tabs, failed, decided };
+  }
+
+  /**
+   * New tabs of a saved main list. A tab keeps the cut of the whole list, so
+   * the whole list is decided beside them, and only for them.
+   */
+  private async runTabsOfSavedMain(
+    args: Omit<Parameters<typeof this.runNeedTabs>[0], 'batch'>,
+  ): Promise<NeedTabRun> {
+    const { headers, defs, saved } = args;
+    const batch = this.hybridSearch.createTabBatch(
+      newTabsOf(defs, saved).length + 1,
+    );
+    const hybridCall: HybridCall = {
+      ...args.hybridCall,
+      early: this.hybridSearch.startEarlyRetrieval(args.hybridCall),
+      countCodes: undefined,
+      countUrgent: undefined,
+      withPins: false,
+    };
+    const [mainDecided, run] = await Promise.all([
+      runReportingLoss(() =>
+        this.runSearch(
+          { ...hybridCall, batch: { batch, party: MAIN_PARTY } },
+          headers,
+        ),
+      ).then(
+        ({ degraded }) => !degraded,
+        () => false,
+      ),
+      this.runNeedTabs({ ...args, hybridCall, batch }),
+    ]);
+    return mainDecided ? run : { tabs: [], failed: true, decided: [] };
   }
 
   /**
@@ -1637,34 +1679,30 @@ export class V2SearchService {
           (def) => dto.need_tab === undefined || def.key === dto.need_tab,
         )
       : [];
-    const saved =
-      savedList && !crisisPins
-        ? await savedListsOf(lists, savedList, tabDefs)
-        : undefined;
-    if (saved) listAlreadyDecided();
+    const savedMain = crisisPins ? undefined : savedList;
+    const savedTabs = await savedTabsOf(lists, crisisPins ? [] : tabDefs);
+    const newTabs = newTabsOf(tabDefs, savedTabs);
+    if (savedMain && newTabs.length === 0) listAlreadyDecided();
     const batch =
-      tabDefs.length > 0 && !saved
-        ? this.hybridSearch.createTabBatch(tabDefs.length + 1)
+      newTabs.length > 0 && !savedMain
+        ? this.hybridSearch.createTabBatch(newTabs.length + 1)
         : undefined;
     const firstPending = withSpan('v2.retrieval', () =>
       this.runSearch(
         {
           ...hybridCall,
           ...(batch && { batch: { batch, party: MAIN_PARTY } }),
-          ...(saved && { decided: saved.main.list }),
+          ...(savedMain && { decided: savedMain.list }),
         },
         headers,
       ),
     );
     const readTabs = async () => {
+      const call = { hybridCall, headers, defs: tabDefs, saved: savedTabs };
       const { result, degraded } = await runReportingLoss(() =>
-        this.runNeedTabs({
-          hybridCall,
-          headers,
-          defs: tabDefs,
-          batch,
-          saved: saved?.tabs,
-        }),
+        savedMain && newTabs.length > 0
+          ? this.runTabsOfSavedMain(call)
+          : this.runNeedTabs({ ...call, batch }),
       );
       return { ...result, degraded };
     };
@@ -1700,8 +1738,8 @@ export class V2SearchService {
     // Weak match (ISS-2796, Lucas 2026-11-18): the text found nothing the
     // judges trust. Not weak when the search returned no judges.
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
-    const weak = saved
-      ? saved.main.weak
+    const weak = savedMain
+      ? savedMain.weak
       : isWeak(judges, (crisisPinned ?? []).length > 0);
 
     // The fields below are what the response builder reads; each branch sets them.

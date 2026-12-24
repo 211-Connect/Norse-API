@@ -2007,10 +2007,7 @@ export class HybridSearchService {
       v2,
       tenantFacets,
       facetGroups,
-      filters: [
-        ...buildScopeFilters(filters, undefined),
-        ...(options.memberNeeds ?? []).map(needMemberFilter),
-      ],
+      filters: buildScopeFilters(filters, undefined),
       sort,
       coords,
       orderedByFusion: ordersByFusion(sort, coords),
