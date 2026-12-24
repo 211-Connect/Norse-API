@@ -17,6 +17,7 @@ import {
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
   hasContentWord,
+  PAGE_NOT_READ_TEXT,
   V2SearchService,
   tenantHotlines,
   topTexts,
@@ -6039,12 +6040,12 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       expect((response as { partial?: true }).partial).toBeUndefined();
     });
 
-    it('a tab read that Elasticsearch cut short sets partial', async () => {
+    it('a tab read that Elasticsearch cut short is a failed tab too', async () => {
       const cut = page('x');
       cut.search.timed_out = true;
       const response = await run(cut);
       expect(response.need_tabs_failed).toBe(true);
-      expect((response as { partial?: true }).partial).toBe(true);
+      expect((response as { partial?: true }).partial).toBeUndefined();
     });
 
     it('a tab whose need list failed is a failed tab, not a cut-short page', async () => {
@@ -6053,6 +6054,26 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       const response = await run({ ...empty, needListFailed: true });
       expect(response.need_tabs_failed).toBe(true);
       expect((response as { partial?: true }).partial).toBeUndefined();
+    });
+
+    it('a failed read of the one asked tab is a cut list: partial, then 503', async () => {
+      const search = () =>
+        jest
+          .fn()
+          .mockResolvedValueOnce(page('all'))
+          .mockRejectedValue(new Error('es down'));
+      const ask = (pageNumber: number) =>
+        build({ classify: classify(), search: search() }).service.search({
+          headers,
+          query: dto({
+            query: 'food',
+            needs: ['N-FOD', 'N-HOU'],
+            need_tab: 'N-HOU',
+            page: pageNumber,
+          } as never),
+        });
+      expect(await ask(1)).toHaveProperty('partial', true);
+      await expect(ask(2)).rejects.toThrow(PAGE_NOT_READ_TEXT);
     });
 
     it('all tabs fulfilled sets neither flag', async () => {

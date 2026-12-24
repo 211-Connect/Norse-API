@@ -460,7 +460,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   });
 
   describe('empty state result', () => {
-    it('an empty in-state crisis pool fills from the unscoped pass and marks the response degraded', async () => {
+    it('an empty in-state crisis pool fills from the unscoped pass and is not a failed read', async () => {
       const stateArea = {
         regionIds: ['state:NY'],
         distance: 0,
@@ -477,7 +477,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       const tracked = await runTrackingDegraded(() =>
         run({ crisisPins: pins({ stateArea }) }),
       );
-      expect(tracked.degraded).toBe(true);
+      expect(tracked.degraded).toBe(false);
       expect(tracked.result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
   });
