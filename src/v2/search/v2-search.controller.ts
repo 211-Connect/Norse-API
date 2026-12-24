@@ -56,7 +56,7 @@ import { SEARCH_RESPONSE_HEADERS } from '../../common/swagger/response-headers';
 import { ApiSearchNavigationHeaders } from '../../analytics/v2/context/analytics-context.swagger';
 
 const OK_DESCRIPTION =
-  'The search answer. A failed classification still answers 200 on page 1 (`model_version` is null, the emergency question can appear); a later page answers 503, unless all of its lists are read from saved ones or it has an emergency question. A failed embedding still answers 200 with keyword results only.';
+  'The search answer. Page 1 still answers 200 when the classification fails (`model_version` is null, the emergency question can appear) or the embedding fails (keyword results only). When the classification or the embedding fails, a later page answers 503, unless all of its lists are read from saved ones or it has an emergency question.';
 const BAD_REQUEST =
   'A query value failed validation, for example a missing or malformed `tenant_id`, a missing `locale` or one that is not exactly one supported code (`en`, not `en-US` and not a weighted list), `query` over 500 characters, `limit` outside 1 to 300, an unknown need code, an unknown `urgency`, an `x-api-version: 2` header, or, on POST only, a Content-Type other than application/json.';
 const PAGE_NOT_READ =
