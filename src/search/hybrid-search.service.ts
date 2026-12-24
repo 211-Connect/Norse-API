@@ -2412,7 +2412,7 @@ export class HybridSearchService {
               if (!crisisPins.stateArea || (ids !== null && ids.length > 0)) {
                 return ids;
               }
-              noteDegraded();
+              if (ids === null) noteDegraded();
               return crisisPoolWith(undefined);
             })
             .then((ids) =>
