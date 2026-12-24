@@ -3753,6 +3753,102 @@ describe('V2SearchService crisis pins (ISS-2890)', () => {
     expect(searchHybrid.mock.calls[0][0]).not.toHaveProperty('crisisPins');
   });
 
+  describe('soft band and a text that finds nothing', () => {
+    const crisisHit = {
+      _id: 'line',
+      _score: null,
+      crisis_pin: true,
+      _source: { name: 'Lifeline' },
+    };
+    const crisisAnswer = () => {
+      const base = judged({ crisisPinned: ['line'], groupedBy: 'service' });
+      return {
+        ...base,
+        search: {
+          ...base.search,
+          hits: {
+            total: { value: 1, relation: 'eq' },
+            max_score: null,
+            hits: [crisisHit],
+          },
+        },
+      };
+    };
+    const weakJudges = { keyword_top: 0.4, vector_top: 0.3 };
+    const answering = (judges = weakJudges) =>
+      jest.fn((call: { crisisPins?: { only?: true } }) =>
+        Promise.resolve(
+          call.crisisPins?.only ? crisisAnswer() : judged({ judges }),
+        ),
+      );
+    const crisisCallsOf = (search: jest.Mock) =>
+      search.mock.calls.filter(([call]) => call.crisisPins);
+
+    it.each([['auto'], ['never'], ['step']])(
+      'clarify=%s: the danger question stands beside the crisis services',
+      async (clarify) => {
+        const search = answering();
+        const { result } = run(
+          withEmergency(0.3),
+          { clarify } as never,
+          search,
+        );
+        const res = await result;
+        expect(res.clarification.questions[0].kind).toBe('emergency');
+        expect(res.weak_match).toBe(true);
+        expect(res.search.hits.hits).toEqual([crisisHit]);
+        expect(res.search.hits.total).toEqual({ value: 1, relation: 'eq' });
+        expect(res.grouped_by).toBe('service');
+        expect(crisisCallsOf(search)).toHaveLength(1);
+        const [[call]] = crisisCallsOf(search);
+        expect(call.crisisPins).toEqual({
+          count: 3,
+          pool: CRISIS_POOL,
+          only: true,
+        });
+        expect(call.list).toBe('best');
+      },
+    );
+
+    it.each([
+      ['a text that finds services', withEmergency(0.3), {}, 100],
+      ['no danger sign', withEmergency(0), {}, 0.4],
+      ['crisis=no', withEmergency(0.3), { crisis: 'no' }, 0.4],
+      ['an answered urgency', withEmergency(0.3), { urgency: 'U-3' }, 0.4],
+      ['a picked need', withEmergency(0.3), { needs: ['N-FOD'] }, 0.4],
+    ])('%s: no crisis search', async (_name, classified, over, keyword_top) => {
+      const search = answering({ keyword_top, vector_top: 0.3 });
+      await run(classified, over as never, search).result;
+      expect(crisisCallsOf(search)).toHaveLength(0);
+    });
+
+    it('a failed crisis search keeps the danger question and an empty list', async () => {
+      const search = jest.fn((call: { crisisPins?: unknown }) =>
+        call.crisisPins
+          ? Promise.reject(new Error('down'))
+          : Promise.resolve(judged()),
+      );
+      const res = await run(withEmergency(0.3), {}, search as never).result;
+      expect(res.clarification.questions[0].kind).toBe('emergency');
+      expect(res.search.hits.hits).toEqual([]);
+    });
+
+    it('the pins get the same crisis services', async () => {
+      const { service, searchPins } = run(withEmergency(0.3));
+      await service.pins({
+        headers,
+        query: dto({ query: 'i dont want to be here anymore' }),
+      });
+      const [[call]] = searchPins.mock.calls;
+      expect(call.crisisPinsWhenEmpty).toEqual({
+        count: 3,
+        pool: CRISIS_POOL,
+        only: true,
+      });
+      expect(call).not.toHaveProperty('crisisPins');
+    });
+  });
+
   it('caller urgency U-0: crisisPins', async () => {
     const { searchHybrid, result } = run(okResult({}), { urgency: 'U-0' });
     await result;
@@ -5215,8 +5311,11 @@ describe('V2SearchService weak match with no pick', () => {
     emergency?: number;
     over?: Partial<V2SearchQueryDto>;
   }) => {
-    const search = jest.fn((call: { query: { query: string } }) =>
-      Promise.resolve(call.query.query === '' ? counts : opts.first),
+    const search = jest.fn(
+      (call: { query: { query: string }; crisisPins?: unknown }) => {
+        if (call.crisisPins) return Promise.resolve(firstPage([]));
+        return Promise.resolve(call.query.query === '' ? counts : opts.first);
+      },
     );
     const { service } = build({
       classify: classifyWith(opts.emergency),
@@ -5265,7 +5364,7 @@ describe('V2SearchService weak match with no pick', () => {
   });
 
   it.each(['auto', 'never'] as const)(
-    'soft band, clarify=%s: no results, the emergency hotlines and 211 stay',
+    'soft band, clarify=%s, no crisis service to show: no results, the emergency hotlines and 211 stay',
     async (clarify) => {
       const { result } = scenario({
         first: firstPage([named('x')]),

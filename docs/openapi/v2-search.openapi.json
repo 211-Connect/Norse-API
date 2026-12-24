@@ -1776,7 +1776,7 @@
                         },
                         {
                           "code": "weak_match",
-                          "text": "The text found no good match. Without `needs` there are no results; with `needs` the results are ranked without the text."
+                          "text": "The text found no good match. Without `needs` there are no results, except crisis services beside an emergency question; with `needs` the results are ranked without the text."
                         },
                         {
                           "code": "no_nearby_results",
@@ -3597,7 +3597,7 @@
                         },
                         {
                           "code": "weak_match",
-                          "text": "The text found no good match. Without `needs` there are no results; with `needs` the results are ranked without the text."
+                          "text": "The text found no good match. Without `needs` there are no results, except crisis services beside an emergency question; with `needs` the results are ranked without the text."
                         },
                         {
                           "code": "no_nearby_results",

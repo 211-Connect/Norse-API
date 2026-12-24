@@ -68,7 +68,11 @@ import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { modelText } from './model-text';
 import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
-import { crisisPinsFor, type CrisisPins } from './crisis-pins';
+import {
+  crisisPinsFor,
+  crisisPinsForEmptyList,
+  type CrisisPins,
+} from './crisis-pins';
 import { marksOf } from './needs-marks';
 import { CRISIS_POOL } from './crisis-pool';
 import { envFlag } from 'src/common/config/configuration';
@@ -937,7 +941,11 @@ export class V2SearchService {
   }): Promise<
     Pick<
       HybridCall,
-      'eligibility' | 'crisisPins' | 'fusionPlanFor' | 'showsNothing'
+      | 'eligibility'
+      | 'crisisPins'
+      | 'crisisPinsWhenEmpty'
+      | 'fusionPlanFor'
+      | 'showsNothing'
     >
   > {
     const { decided, searched, dto, headers, lang } = args;
@@ -948,11 +956,15 @@ export class V2SearchService {
       decided.rulesRequest,
       CRISIS_POOL,
     );
+    const pinsWhenEmpty = crisisPinsForEmptyList(decided.decision, CRISIS_POOL);
     const hasPlace = (dto.region?.length ?? 0) > 0 || dto.coords !== undefined;
+    const inState = (crisisPins: CrisisPins) =>
+      hasPlace ? crisisPins : this.withTenantState(crisisPins, headers);
     return {
       ...eligibilityOf(decided.eligibility),
-      ...(pins && {
-        crisisPins: hasPlace ? pins : await this.withTenantState(pins, headers),
+      ...(pins && { crisisPins: await inState(pins) }),
+      ...(pinsWhenEmpty && {
+        crisisPinsWhenEmpty: await inState(pinsWhenEmpty),
       }),
       fusionPlanFor: (judges, crisisPinned) =>
         fusionPlanOf(
@@ -980,6 +992,33 @@ export class V2SearchService {
     return this.hybridSearch
       .searchHybrid(call)
       .catch((error: unknown) => throwCallerError(error, headers));
+  }
+
+  /** The crisis services alone, as one list. A failed read leaves the list empty: the danger question still answers. */
+  private async runCrisisOnly(
+    call: HybridCall,
+    headers: HeadersDto,
+  ): Promise<HybridSearchResult | undefined> {
+    try {
+      return await withSpan('v2.retrieval.crisis_only', () =>
+        this.runSearch(
+          {
+            ...call,
+            query: { ...call.query, relevance_cutoff: 'on' },
+            list: 'best',
+            countCodes: undefined,
+            countUrgent: undefined,
+          },
+          headers,
+        ),
+      );
+    } catch (error) {
+      noteDegraded();
+      totalLogger.warn(
+        `crisis services for an empty list failed: ${(error as Error).message}`,
+      );
+      return undefined;
+    }
   }
 
   /**
@@ -1652,10 +1691,9 @@ export class V2SearchService {
       },
     );
 
-    const crisisPinsInState =
-      crisisPins && !area && !searchQuery.coords
-        ? await this.withTenantState(crisisPins, headers)
-        : crisisPins;
+    const inState = (pins: CrisisPins) =>
+      !area && !searchQuery.coords ? this.withTenantState(pins, headers) : pins;
+    const crisisPinsInState = crisisPins && (await inState(crisisPins));
 
     // The language picks the index. An unknown language has no index; that
     // was a 500 (break run 2026-11-14) and is a caller error.
@@ -1802,7 +1840,8 @@ export class V2SearchService {
       'needCounts' | 'judges' | 'totalCounted' | 'serviceTotal'
     > = firstResponse;
     let clarifyDecision = decision;
-    const partial = isPartial(first);
+    let partial = isPartial(first);
+    let shownPins = weak && callerNeeds.length === 0 ? pins && [] : pins;
     let countsFailed = needCountsFailed === true;
     let groupedBy = firstGroupedBy;
     let counts: rules.SearchCounts = {
@@ -1822,6 +1861,17 @@ export class V2SearchService {
         rulesRequest,
         tenantContext,
       );
+      const pinsWhenEmpty = crisisPinsForEmptyList(decision, CRISIS_POOL);
+      const crisisOnly = pinsWhenEmpty
+        ? this.runCrisisOnly(
+            {
+              ...withoutEarly,
+              ...eligibilityOf(eligibility),
+              crisisPins: await inState(pinsWhenEmpty),
+            },
+            headers,
+          )
+        : undefined;
       response = emptyResults(firstResponse);
       groupedBy = undefined;
       counts = { total: 0, by_code: null };
@@ -1852,6 +1902,13 @@ export class V2SearchService {
           total: countedTotal(second),
           by_code: second.needCounts ?? null,
         };
+      }
+      const crisisList = await crisisOnly;
+      if (crisisList) {
+        response = { ...response, search: crisisList.search };
+        groupedBy = crisisList.groupedBy;
+        shownPins = pins && (crisisList.pins ?? []);
+        partial ||= isPartial(crisisList);
       }
     }
 
@@ -1956,7 +2013,7 @@ export class V2SearchService {
     const result: V2SearchResponseDto = {
       ...response,
       grouped_by: groupedBy ?? 'location',
-      ...(pins && { pins: weak && callerNeeds.length === 0 ? [] : pins }),
+      ...(shownPins && { pins: shownPins }),
       ...(tabReply &&
         tabReply.need_tabs.length > 0 && {
           need_tabs: tabReply.need_tabs,
