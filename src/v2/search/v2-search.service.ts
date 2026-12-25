@@ -770,23 +770,6 @@ function modelInputText(
   return allWords(rest).length > 0 ? rest : text;
 }
 
-const QUICK_TOWN_WAIT_MS = 300;
-
-async function quickTownWithin(
-  quick: Promise<QuickTown | undefined>,
-  ms: number,
-): Promise<QuickTown | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const slow = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-  });
-  try {
-    return await Promise.race([quick, slow]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
@@ -1313,7 +1296,7 @@ export class V2SearchService {
     spelling: Promise<Record<string, string>>,
   ) {
     const { townQuick, ...request } = args;
-    const town = await quickTownWithin(townQuick, QUICK_TOWN_WAIT_MS);
+    const town = await townQuick;
     const lang = args.headers['accept-language'] || 'en';
     const decide = (text: string, typedEmergency?: EmergencySignal | null) =>
       this.classifyAndDecide({

@@ -97,12 +97,20 @@ const errorResult = (): ClassifyResult => ({
   eligibility: { status: 'unknown', cause: 'failed' },
 });
 
+const quickOf = (resolution: any) => {
+  const place =
+    resolution?.kind === 'offer' ? resolution.options[0] : resolution;
+  return place?.region && place.matched_text
+    ? { matched_text: place.matched_text, state: place.region.state }
+    : undefined;
+};
+
 function withBegin(town: { resolve: jest.Mock; begin?: jest.Mock }) {
   if (town.begin) return town;
-  const begin = jest.fn((...args: unknown[]) => ({
-    outcome: town.resolve(...args),
-    quick: Promise.resolve(undefined),
-  }));
+  const begin = jest.fn((...args: unknown[]) => {
+    const outcome = Promise.resolve(town.resolve(...args));
+    return { outcome, quick: outcome.then(quickOf, () => undefined) };
+  });
   return { resolve: town.resolve, begin };
 }
 
@@ -5115,10 +5123,12 @@ describe('V2SearchService typed town (G6)', () => {
           headers,
           query: dto({ query: 'food with tacoma' }),
         });
-        expect(classify.mock.calls[0][0]).toBe('food');
-        expect(classify.mock.calls[0][0]).toBe('food');
-        expect(classify.mock.calls[2][0]).toBe('shelter');
-        expect(classify.mock.calls[0][0]).toBe('food with');
+        expect(classify.mock.calls.map((c) => c[0])).toEqual([
+          'food',
+          'food',
+          'shelter',
+          'food with',
+        ]);
       });
 
       it('makes one call, for the emergency, the urgency and the needs', async () => {
@@ -5213,7 +5223,7 @@ describe('V2SearchService typed town (G6)', () => {
         });
       });
 
-      it('a failed call shows no emergency question and is not storable', async () => {
+      it('a failed call is not made again on the full text, and the answer is not storable', async () => {
         const { service, classify } = build({
           typedTown: quickTown(tacomaQuick, tacoma),
           classify: jest.fn().mockResolvedValue(errorResult()),
@@ -5226,22 +5236,25 @@ describe('V2SearchService typed town (G6)', () => {
         expect(isMarkedNotStorable(res)).toBe(true);
       });
 
-      it('classifies the full text alone when the quick town check is slow', async () => {
+      it('waits for a slow town check, so the danger read never holds the town', async () => {
+        let endQuick: (v: unknown) => void = () => undefined;
         const town = {
           resolve: jest.fn(),
           begin: jest.fn(() => ({
-            quick: new Promise(() => undefined),
-            outcome: Promise.resolve({ kind: 'none' }),
+            quick: new Promise((resolve) => (endQuick = resolve)),
+            outcome: Promise.resolve(tacoma),
           })),
         };
         const { service, classify } = build({ typedTown: town });
-        await service.search({
+        const pending = service.search({
           headers,
-          query: dto({ query: 'food in tacoma' }),
+          query: dto({ query: 'dv help in tacoma' }),
         });
-        expect(classify.mock.calls.map((c) => c[0])).toEqual([
-          'food in tacoma',
-        ]);
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        expect(classify).not.toHaveBeenCalled();
+        endQuick(tacomaQuick);
+        await pending;
+        expect(classify.mock.calls.map((c) => c[0])).toEqual(['dv help']);
       });
 
       it('classifies the full text when the town is all the text', async () => {
