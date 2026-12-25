@@ -670,7 +670,12 @@ function wordsBesidePlace(
   );
 }
 
-/** A place alone has no word that can show danger, so the model's guess from its digits or name does not count; a crisis keyword still does. */
+function isPlaceAlone(text: string, town: AppliedTown, lang: string): boolean {
+  const hasSymbol = /\p{S}/u.test(text);
+  return !hasSymbol && wordsBesidePlace(text, town, lang).length === 0;
+}
+
+/** A place alone has no word or symbol (such as an SOS emoji) that can show danger, so the model's guess from its digits or name does not count; a crisis keyword still does. */
 function emergencyBandOf(
   text: string,
   resolution: TownOutcome | undefined,
@@ -683,8 +688,7 @@ function emergencyBandOf(
   const band = decided.decision.emergency_band;
   if (resolution?.kind !== 'apply' || band === 'unknown') return band;
   const guessOnly = decided.signals.emergency?.floor_hit === false;
-  const placeAlone = wordsBesidePlace(text, resolution, lang).length === 0;
-  return guessOnly && placeAlone ? 'none' : band;
+  return guessOnly && isPlaceAlone(text, resolution, lang) ? 'none' : band;
 }
 
 function offerInstead(resolution: TownOutcome): TownOutcome {

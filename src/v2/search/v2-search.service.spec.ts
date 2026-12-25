@@ -4855,6 +4855,15 @@ describe('V2SearchService typed town (G6)', () => {
         expect(answer.emergency).toBeDefined();
       });
 
+      it.each(['\u{1F198} 98101', '98101\u{1F198}', '\u{1F52B} in 98101'])(
+        'keeps the model guess when an emoji stands next to the ZIP: %p',
+        async (text) => {
+          const answer = await ask(text);
+          expectOffered(answer);
+          expect(answer.emergency).toBeDefined();
+        },
+      );
+
       it('keeps the model guess when the other words are all function words', async () => {
         const { sent, emergency } = await ask('I cant do this, Spokane', {
           score: 0.4,
