@@ -9,8 +9,8 @@ import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
   foldName,
-  nameEvidence,
   confirmedPlaces,
+  nameEvidence,
   PlaceName,
   possiblePlaces,
   queryWords,
@@ -172,11 +172,10 @@ export class TypedTownService {
       }),
     );
     named.catch(() => undefined);
-    const quick = named
-      .then(({ candidates, cityDocs }) =>
-        possiblePlaces(words, candidates, cityDocs),
-      )
-      .catch(() => []);
+    const possible = named.then(({ candidates, cityDocs }) =>
+      possiblePlaces(words, candidates, cityDocs),
+    );
+    const quick = possible.catch(() => []);
     const counted = named.then(async ({ candidates, cityDocs }) => {
       const { wordDocs } = await signals;
       const evidenceOf = (slice: string) =>
@@ -184,8 +183,8 @@ export class TypedTownService {
       return { candidates, evidenceOf };
     });
     const places = counted
-      .then(({ candidates, evidenceOf }) =>
-        confirmedPlaces(words, candidates, evidenceOf),
+      .then(async ({ candidates, evidenceOf }) =>
+        confirmedPlaces(words, candidates, evidenceOf, await possible),
       )
       .catch(() => []);
     const outcome = (async (): Promise<TownResolution & { failed?: true }> => {

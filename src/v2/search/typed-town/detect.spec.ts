@@ -360,7 +360,13 @@ const possible = (text: string) =>
 const confirmed = (
   text: string,
   evidence: (slice: string) => NameEvidence = evidenceOf,
-) => confirmedPlaces(queryWords(text), CANDIDATES, evidence);
+) =>
+  confirmedPlaces(
+    queryWords(text),
+    CANDIDATES,
+    evidence,
+    possiblePlaces(queryWords(text), CANDIDATES, CITY_DOCS),
+  );
 
 const uncounted = (slice: string) => nameEvidence(slice, CITY_DOCS, null);
 
@@ -406,6 +412,12 @@ describe('confirmedPlaces', () => {
 
   it('gives none of two doubtful names', () => {
     expect(confirmed('yakima home', uncounted)).toEqual([]);
+  });
+
+  it('keeps a doubtful name beside a common word that is a town', () => {
+    const doubtful = (slice: string) =>
+      slice === 'yakima' ? uncounted(slice) : evidenceOf(slice);
+    expect(confirmed('yakima at home', doubtful)).toEqual([]);
   });
 
   it('gives a doubtful name that is alone, as not sure', () => {

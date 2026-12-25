@@ -330,17 +330,19 @@ export function possiblePlaces(
 
 /**
  * The places to read the text without: the sure ones, else a doubtful name
- * that is the only one. A doubtful name beside another place stays in the
- * text, because it can be a danger word.
+ * that is the only possible place. A doubtful name beside another one stays in
+ * the text, because it can be a danger word.
  */
 export function confirmedPlaces(
   words: readonly string[],
   candidates: readonly Candidate[],
   evidenceOf: (slice: string) => NameEvidence,
+  possible: readonly PlaceName[],
 ): PlaceName[] {
-  const hits = placeHits(words, candidates, evidenceOf);
-  const sure = placeNames(hits.filter((hit) => hit.sure));
+  const names = placeNames(placeHits(words, candidates, evidenceOf));
+  const sure = names.filter((name) => name.sure);
   if (sure.length > 0) return sure;
-  const weak = placeNames(hits);
-  return weak.length === 1 && hits[0].cityDocs >= 1 ? weak : [];
+  return possible.length === 1
+    ? names.filter((name) => name.matched_text === possible[0].matched_text)
+    : [];
 }

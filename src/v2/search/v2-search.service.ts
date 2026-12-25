@@ -1290,8 +1290,9 @@ export class V2SearchService {
   /**
    * Classifies the typed text without its possible places. When the confirmed
    * places read the text another way ("home", "hurt" are no place), classifies
-   * it that way. When the index spells a word another way, classifies the
-   * corrected text too and searches that.
+   * it that way. After `town=off` with no picked Region the person may mean the
+   * words, so they can show danger. When the index spells a word another way,
+   * classifies the corrected text too and searches that.
    */
   private async classifyCorrected(
     args: {
@@ -1306,9 +1307,11 @@ export class V2SearchService {
     const { typedTown, ...request } = args;
     const quick = await typedTown.quick;
     const lang = args.headers['accept-language'] || 'en';
+    const { dto } = args;
+    const placeRefused = dto.town === 'off' && !dto.region?.length;
     const readOf = (text: string, places: readonly PlaceName[]) => ({
       modelInput: modelInputText(text, places, lang),
-      placeAlone: isPlaceAlone(text, places, lang),
+      placeAlone: !placeRefused && isPlaceAlone(text, places, lang),
     });
     const decide = (
       text: string,

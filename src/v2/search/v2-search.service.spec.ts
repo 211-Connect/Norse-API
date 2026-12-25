@@ -5410,13 +5410,14 @@ describe('V2SearchService typed town (G6)', () => {
       );
 
       it.each([
-        [false, false, undefined],
-        [true, true, undefined],
-        [false, false, 'off' as const],
-        [true, true, 'off' as const],
+        [false, false, {}],
+        [true, true, {}],
+        [false, false, { town: 'off' as const, region: ['place:5370000'] }],
+        [true, true, { town: 'off' as const, region: ['place:5370000'] }],
+        [false, true, { town: 'off' as const }],
       ])(
-        'places alone: floor_hit %s asks the danger question: %s (town=%s)',
-        async (floorHit, asked, town) => {
+        'places alone: floor_hit %s asks the danger question: %s (%j)',
+        async (floorHit, asked, over) => {
           const places = [tacomaQuick, zipQuick];
           const { service } = build({
             typedTown: quickTown(
@@ -5429,10 +5430,11 @@ describe('V2SearchService typed town (G6)', () => {
               places,
             ),
             classify: scored(0.45, floorHit),
+            getSummaries: jest.fn().mockResolvedValue([tacoma.region]),
           });
           const res = await service.search({
             headers,
-            query: dto({ query: 'Tacoma, WA 98402', town }),
+            query: dto({ query: 'Tacoma, WA 98402', ...over }),
           });
           expect(dangerAsked(res)).toBe(asked);
         },
