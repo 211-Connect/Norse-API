@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -9,7 +8,6 @@ import {
   Query,
   Req,
   UseGuards,
-  ValidationPipe,
   Version,
 } from '@nestjs/common';
 import {
@@ -35,12 +33,20 @@ import {
   searchOutcomeFromHits,
 } from '../../metrics/usage-metrics.service';
 import { SearchEventService } from '../../analytics/v2/events/search-event.service';
-import { SearchResourcesBodyDto } from '../../search/dto/search-body.dto';
+import { V2SearchRequestBodyDto } from './dto/v2-search-request-body.dto';
 import { V2RepeatedParamsGuard } from './v2-repeated-params.guard';
-import { V2SearchQueryPipe } from './v2-search-query.pipe';
+import { ParameterBadRequestException } from '../../common/errors/api-error';
+import { V2SearchQueryPipe, v2SearchBodyPipe } from './v2-search-query.pipe';
+import { ApiOldRequestNames, oldNamesSent } from './old-request-names';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
-import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
-import { V2ErrorDto, V2SearchResponseDto } from './dto/v2-search-response.dto';
+import {
+  V2ErrorDto,
+  V2SearchPinsResponseDto,
+  V2SearchResponseDto,
+} from './dto/v2-search-response.dto';
+import { toSwitchDayAnswer } from './answer';
+import { withOnlyNextQuestion } from './answer/next-question';
+import { V2SearchAnswerDto } from './answer/answer.dto';
 import { V2HeadersPipe } from './v2-headers.pipe';
 import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
@@ -50,9 +56,11 @@ import { SEARCH_RESPONSE_HEADERS } from '../../common/swagger/response-headers';
 import { ApiSearchNavigationHeaders } from '../../analytics/v2/context/analytics-context.swagger';
 
 const OK_DESCRIPTION =
-  'The search answer. A failed classification still answers 200 (`model_version` is null, the emergency question can appear). A failed embedding still answers 200 with keyword results only.';
+  'The search answer. Page 1 still answers 200 when the classification fails (`model_version` is null, the emergency question can appear) or the embedding fails (keyword results only). When the classification or the embedding fails, a later page answers 503, unless all of its lists are read from saved ones or it has an emergency question.';
 const BAD_REQUEST =
   'A query value failed validation, for example a missing or malformed `tenant_id`, a missing `locale` or one that is not exactly one supported code (`en`, not `en-US` and not a weighted list), `query` over 500 characters, `limit` outside 1 to 300, an unknown need code, an unknown `urgency`, an `x-api-version: 2` header, or, on POST only, a Content-Type other than application/json.';
+const PAGE_NOT_READ =
+  'A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.';
 const NOT_FOUND =
   'The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`.';
 
@@ -75,6 +83,12 @@ const NOT_FOUND =
  */
 /** ADR 0039 Question 11 (Lucas, 2026-11-18): a calm answer is cached 30 minutes, because the index and pins change fast. */
 export const V2_SEARCH_CDN_TTL = THIRTY_MINUTES;
+
+const splitAnswerOptions = ({ debug, ...query }: V2SearchQueryDto) => {
+  const step = query.clarify === 'step';
+  const search = step ? { ...query, clarify: 'auto' as const } : query;
+  return { debug, step, search: search as V2SearchQueryDto };
+};
 
 @ApiExcludeController()
 @ApiTags('Search v2')
@@ -108,12 +122,13 @@ export class V2SearchController {
   })
   @ApiResponse({
     status: 200,
-    type: V2SearchResponseDto,
+    type: V2SearchAnswerDto,
     description: OK_DESCRIPTION,
     headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
+  @ApiResponse({ status: 503, type: V2ErrorDto, description: PAGE_NOT_READ })
   @ApiQuery({
     name: 'tenant_id',
     required: true,
@@ -127,28 +142,30 @@ export class V2SearchController {
     description:
       'Required. Exactly one supported language code, for example `en` or `es`; a region tag (`en-US`) or a weighted list is a 400. v2 reads it from the URL only; the accept-language header is not read.',
   })
+  @ApiOldRequestNames()
   @ApiSearchNavigationHeaders()
   async getResources(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
     @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
     @Req() req: Request,
-  ): Promise<V2SearchResponseDto> {
+  ): Promise<V2SearchAnswerDto> {
     setSearchIdHeader(req);
     const startedAt = Date.now();
-    const response = await this.trackSearch(req, () =>
-      this.v2SearchService.search({
-        headers,
-        query,
-      }),
+    const { debug, step, search } = splitAnswerOptions(query);
+    const full = await this.trackSearch(req, () =>
+      this.v2SearchService.search({ headers, query: search }),
     );
+    const response = step
+      ? withOnlyNextQuestion(full, search, headers['accept-language'])
+      : full;
     this.searchEvents.recordV2(req, {
       acceptLanguage: headers['accept-language'],
-      query,
+      query: search,
       response,
       startedAt,
     });
-    return response;
+    return this.answerFor(response, search, debug, headers, req);
   }
 
   @Get('pins')
@@ -167,7 +184,7 @@ export class V2SearchController {
       'the members of that need tab. Matches without coordinates are left ' +
       'out. Behind the `V2_SEARCH_ENABLED` flag.',
   })
-  @ApiResponse({ status: 200, type: SearchPinsResponseDto })
+  @ApiResponse({ status: 200, type: V2SearchPinsResponseDto })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
   @ApiQuery({
@@ -183,11 +200,12 @@ export class V2SearchController {
     description:
       'Required. Exactly one supported language code, for example `en` or `es`; a region tag (`en-US`) or a weighted list is a 400. v2 reads it from the URL only; the accept-language header is not read.',
   })
+  @ApiOldRequestNames()
   getPins(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
-    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
-  ): Promise<SearchPinsResponseDto> {
+  ): Promise<V2SearchPinsResponseDto> {
     return this.v2SearchService.pins({ headers, query });
   }
 
@@ -204,12 +222,13 @@ export class V2SearchController {
   })
   @ApiResponse({
     status: 200,
-    type: V2SearchResponseDto,
+    type: V2SearchAnswerDto,
     description: OK_DESCRIPTION,
     headers: SEARCH_RESPONSE_HEADERS,
   })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
+  @ApiResponse({ status: 503, type: V2ErrorDto, description: PAGE_NOT_READ })
   @ApiQuery({
     name: 'tenant_id',
     required: true,
@@ -231,26 +250,47 @@ export class V2SearchController {
       },
     },
   })
+  @ApiOldRequestNames()
   async getResourcesPost(
     @CustomHeaders(new V2HeadersPipe()) headers: HeadersDto,
-    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    @Query(new V2SearchQueryPipe())
     query: V2SearchQueryDto,
-    @Body(new ValidationPipe({ transform: true, whitelist: true }))
-    body: SearchResourcesBodyDto,
+    @Body(v2SearchBodyPipe)
+    body: V2SearchRequestBodyDto,
     @Req() req: Request,
-  ): Promise<V2SearchResponseDto> {
+  ): Promise<V2SearchAnswerDto> {
     const contentType = req.headers['content-type'];
     if (!contentType || !contentType.includes('application/json')) {
-      throw new BadRequestException('Content-Type must be application/json');
+      const message = 'Content-Type must be application/json';
+      throw new ParameterBadRequestException(message, [
+        { parameter: 'content-type', code: 'unsupported_value', message },
+      ]);
     }
     setSearchIdHeader(req);
-    return this.trackSearch(req, () =>
-      this.v2SearchService.search({
-        headers,
-        query,
-        body,
-      }),
+    const { debug, step, search } = splitAnswerOptions(query);
+    const full = await this.trackSearch(req, () =>
+      this.v2SearchService.search({ headers, query: search, body }),
     );
+    const response = step
+      ? withOnlyNextQuestion(full, search, headers['accept-language'])
+      : full;
+    return this.answerFor(response, search, debug, headers, req);
+  }
+
+  private async answerFor(
+    response: V2SearchResponseDto,
+    { region, coords }: Partial<V2SearchQueryDto>,
+    debug: V2SearchQueryDto['debug'],
+    headers: HeadersDto,
+    req: Request,
+  ): Promise<V2SearchAnswerDto> {
+    const lookup = await this.v2SearchService.selectedRegions(response, region);
+    return toSwitchDayAnswer(response, {
+      debug: debug === 'true',
+      place: { region, coords, ...lookup },
+      locale: headers['accept-language'],
+      oldNames: oldNamesSent(req.query),
+    });
   }
 
   // Same usage counter as v1's SearchController.trackSearch: once per request.

@@ -38,8 +38,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 5', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(5);
+  it('uses key version 15', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(15);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -63,7 +63,7 @@ describe('answerCacheKey', () => {
     ['coords', { coords: [-120.7, 47.8] }],
     ['distance', { distance: 11 }],
     ['needs', { needs: ['N-HOU-03'] }],
-    ['passed_needs', { passed_needs: ['N-HOU-02'] }],
+    ['not_needed', { not_needed: ['N-HOU-02'] }],
     ['urgency', { urgency: 'U-2' }],
     ['clarify', { clarify: 'never' }],
     ['group_by', { group_by: 'location' }],
@@ -75,6 +75,7 @@ describe('answerCacheKey', () => {
     ['filters', { filters: { county: ['King'] } }],
     ['region', { region: 'king' }],
     ['relevance_cutoff', { relevance_cutoff: 'on' }],
+    ['relevance_cutoff loose', { relevance_cutoff: 'loose' }],
     ['a field added later', { brand_new_param: 'x' }],
   ])('changes with %s', (_name, over) => {
     expect(answerCacheKey(withQuery(over))).not.toBe(answerCacheKey(base()));

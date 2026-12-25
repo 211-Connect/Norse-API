@@ -376,7 +376,12 @@ describe('SearchEventService', () => {
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
       },
-      clarification: { questions: [{ type: 'urgency' }, { type: 'need' }] },
+      clarification: {
+        questions: [
+          { kind: 'urgency_ask', about: '', placement: 'with_results' },
+          { kind: 'area', about: 'N-FOD', placement: 'before_results' },
+        ],
+      },
     };
 
     it('records the urgency the engine used: crisis=yes is U-0, not_needed joins passedNeeds', async () => {
@@ -385,8 +390,7 @@ describe('SearchEventService', () => {
           acceptLanguage: 'en',
           query: {
             ...V2_QUERY,
-            not_needed: ['N-FOD'],
-            passed_needs: ['N-MON-01'],
+            not_needed: ['N-FOD', 'N-MON-01'],
             crisis: 'yes',
           },
           response,
@@ -403,7 +407,6 @@ describe('SearchEventService', () => {
     it.each([
       [{ crisis: 'yes', urgency: 'U-2' }, 'U-0'],
       [{ crisis: 'no', urgency: 'U-2' }, 'U-2'],
-      [{ crisis: 'declined', urgency: 'U-2' }, 'U-2'],
       [{ crisis: 'unanswered' }, null],
     ] as const)('crisis %j records urgency %s', async (answer, urgency) => {
       const event = await logged((req) =>
@@ -424,7 +427,7 @@ describe('SearchEventService', () => {
           query: {
             ...V2_QUERY,
             needs: ['N-HOU-05'],
-            passed_needs: ['N-MON-01'],
+            not_needed: ['N-MON-01'],
             urgency: 'U-1',
           },
           response,
@@ -457,7 +460,7 @@ describe('SearchEventService', () => {
           { code: 'N-MON-01', state: 'ask', source: 'inferred' },
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
-        questions: ['urgency', 'need'],
+        questions: ['urgency::3', 'narrow:N-FOD:2'],
         resultCount: 2,
         weakMatch: false,
         results: ['sal-7', 'sal-8'],

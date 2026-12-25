@@ -1,3 +1,4 @@
+import { SearchUtilsService } from './search-utils.service';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -260,5 +261,217 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
       { term: { tenant_id: 'tenant-a' } },
       { ids: { values: LIST } },
     ]);
+  });
+
+  const word = (base: string) => ({
+    regexp: {
+      pattern: `${base.replace(/(?<=\p{L}\p{M}*)(?=[\p{L}\u200c])/gu, '\\.?')}(['\u2019\u2018\uff07]s)?`,
+    },
+  });
+  const inOrder = (...intervals: object[]) => ({
+    all_of: { ordered: true, max_gaps: 0, intervals },
+  });
+  const salvationArmy = inOrder(word('Salvation'), word('Army'));
+
+  const altName = (query: string) => ({
+    match_phrase: {
+      'organization.alternate_name': { query, analyzer: 'english_text' },
+    },
+  });
+  const otherEndings = (query: string, ...smallWords: string[]) => ({
+    bool: {
+      must: [
+        {
+          match_phrase: {
+            'organization.name': { query, analyzer: 'english_text' },
+          },
+        },
+        ...smallWords.map((w) => ({
+          match: { 'organization.name.clean': w },
+        })),
+      ],
+    },
+  });
+  const orgNameClause = {
+    bool: {
+      should: [
+        { intervals: { 'organization.name.clean': salvationArmy } },
+        { intervals: { 'organization.alternate_name': salvationArmy } },
+        altName('Salvation Army'),
+        otherEndings('Salvation Army'),
+      ],
+      minimum_should_match: 1,
+    },
+  };
+
+  it.each([
+    ['Boys and Girls Club', ['Boys and Girls Club', 'Boys & Girls Club']],
+    ['Food & Shelter', ['Food & Shelter', 'Food and Shelter']],
+    ['AT&T Andover', ['AT&T Andover', 'AT and T Andover']],
+    ['Boys&Girls', ['Boys&Girls', 'Boys and Girls']],
+  ])(
+    'organization_name %s: both spellings of "and", each by exact words and by other endings',
+    (name, spellings) => {
+      const filter = SearchUtilsService.buildOrganizationNameFilter({
+        name,
+        lang: 'en',
+      });
+      expect(filter.bool?.should).toHaveLength(spellings.length * 4);
+      for (const spelling of spellings)
+        expect(filter.bool?.should).toContainEqual(altName(spelling));
+    },
+  );
+
+  it.each([
+    ['Saint Vincent de Paul', 'St Vincent de Paul'],
+    ['St. Vincent de Paul', 'Saint Vincent de Paul'],
+    ['St Vincent de Paul', 'Saint Vincent de Paul'],
+  ])('organization_name %s also reads %s', (name, other) => {
+    expect(
+      SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' }).bool
+        ?.should,
+    ).toContainEqual(altName(other));
+  });
+
+  it('organization_name: initials in an alternate name leave room for the small words the analyzer drops', () => {
+    expect(
+      SearchUtilsService.buildOrganizationNameFilter({
+        name: 'Y.W.C.A. of Lake',
+        lang: 'en',
+      }).bool?.should,
+    ).toContainEqual({
+      intervals: {
+        'organization.alternate_name': {
+          all_of: {
+            ordered: true,
+            max_gaps: 1,
+            intervals: [
+              {
+                regexp: {
+                  pattern: "Y\\.?W\\.?C\\.?A(['\u2019\u2018\uff07]s)?",
+                },
+              },
+              {
+                regexp: {
+                  pattern: "L\\.?a\\.?k\\.?e(['\u2019\u2018\uff07]s)?",
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+  });
+
+  it.each([
+    ['Plan A', ['a']],
+    ['In Home Care', ['in']],
+    ['Volunteers of America', ['of']],
+  ])(
+    'organization_name %s: other endings still require the small words the analyzer drops',
+    (name, smallWords) => {
+      expect(
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'en' })
+          .bool?.should,
+      ).toContainEqual(otherEndings(name, ...smallWords));
+    },
+  );
+
+  it.each([
+    ['Army, &', [word('Army')]],
+    [
+      "Big-Brothers U.S. O'Brien",
+      [
+        word('Big'),
+        word('Brothers'),
+        word('US'),
+        word("O['\u2019\u2018\uff07]Brien"),
+      ],
+    ],
+    ['Women\u2018s', [word('Women')]],
+    ['mi\u200cshe', [word('mi\u200cshe')]],
+    ['YWCA', [word('YWCA')]],
+    ['Y.W.C.A.', [word('YWCA')]],
+    ['St.Paul 1.5', [word('St\\.Paul'), word('1\\.5')]],
+    [
+      '\u6551\u4e16\u8ecd',
+      [{ match: { query: '\u6551\u4e16\u8ecd', max_gaps: 0, ordered: true } }],
+    ],
+  ])(
+    'organization_name %s in another language: the words the index holds, in order',
+    (name, intervals) => {
+      expect(
+        SearchUtilsService.buildOrganizationNameFilter({ name, lang: 'es' }),
+      ).toHaveProperty(['bool', 'should', 0, 'intervals'], {
+        'organization.name.clean': {
+          all_of: { ordered: true, max_gaps: 0, intervals },
+        },
+      });
+    },
+  );
+
+  it('organization_name: punctuation alone matches nothing without an English analyzer', () => {
+    expect(
+      SearchUtilsService.buildOrganizationNameFilter({ name: '&', lang: 'es' }),
+    ).toEqual({ match_none: {} });
+  });
+
+  it.each([
+    ['plain', {}],
+    ['needs sent', { selectedNeeds: ['N-FOD'] }],
+    ['crisis pins', { crisisPins: { count: 2, pool: {} } }],
+  ])(
+    'organization_name (%s): every counting request carries it beside organization_id, without a leading The',
+    async (_case, extra) => {
+      await run({
+        query: { ...baseQuery, organization_name: ' The Salvation Army ' },
+        countCodes: ['N-FOD'],
+        ...extra,
+      });
+      const scoped = requests
+        .map((request) => JSON.stringify(request))
+        .filter(
+          (json) =>
+            !json.includes('"aggs":{"df"') &&
+            !json.includes('"query":{"bool":{"filter":[{"ids"'),
+        );
+      expect(scoped.length).toBeGreaterThan(1);
+      for (const json of scoped) {
+        expect(json).toContain(JSON.stringify(orgNameClause));
+        expect(json).toContain('{"term":{"organization.id":"org-1"}}');
+      }
+    },
+  );
+
+  it('organization_name: another language matches the alternate name by the same word forms', async () => {
+    await service.searchHybrid({
+      headers: { ...headers, 'accept-language': 'es' },
+      query: { ...baseQuery, organization_name: 'Salvation Army' },
+      rankingVersion: 'v2',
+    } as any);
+    const sent = JSON.stringify(requests);
+    expect(sent).toContain(
+      JSON.stringify({
+        intervals: { 'organization.alternate_name': salvationArmy },
+      }),
+    );
+    expect(sent).not.toContain('english_text');
+  });
+
+  it('organization_name: the pins request carries it', async () => {
+    const { request } = await service.buildPinsRequest({
+      headers,
+      query: { ...baseQuery, organization_name: 'Salvation Army' },
+      rankingVersion: 'v2',
+    } as any);
+    expect(JSON.stringify(request)).toContain(JSON.stringify(orgNameClause));
+  });
+
+  it('organization_name is not a v1 parameter: a v1 request ignores it', async () => {
+    await run({
+      rankingVersion: 'v1',
+      query: { ...baseQuery, organization_name: 'Salvation Army' },
+    });
+    expect(JSON.stringify(requests)).not.toContain('Salvation Army');
   });
 });

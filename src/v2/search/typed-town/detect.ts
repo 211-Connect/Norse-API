@@ -20,6 +20,8 @@ export type TownResolution =
       options: TownMatch[];
     };
 
+export type AppliedTown = Extract<TownResolution, { kind: 'apply' }>;
+
 export interface TownSlices {
   names: string[];
   zips: string[];
@@ -53,7 +55,15 @@ export function queryWords(text: string): string[] {
   return (foldName(text).match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, MAX_WORDS);
 }
 
-/** The text without the town words, and without the one word just before the town if `isLead` accepts it ("in"). */
+const trailingPunctuation = (token: string): string =>
+  /\p{Po}+$/u.exec(token)?.[0] ?? '';
+
+/**
+ * The text without the town words, and without the one word just before the
+ * town if `isLead` accepts it ("in"). A comma or period after the town stays
+ * between the words around it, because the danger check reads each clause on
+ * its own. A symbol such as an emoji stays too.
+ */
 export function withoutTownText(
   text: string,
   matchedText: string,
@@ -75,13 +85,25 @@ export function withoutTownText(
       if (state && words[next]?.word === state) dropped.add(next);
     }
   }
-  return tokens
-    .flatMap((token, at) => {
-      const own = words.flatMap((w, i) => (w.at === at ? [i] : []));
-      if (!own.some((i) => dropped.has(i))) return [token];
-      return own.filter((i) => !dropped.has(i)).map((i) => words[i].word);
-    })
-    .join(' ');
+  const kept: string[] = [];
+  let separator = '';
+  tokens.forEach((token, at) => {
+    const own = words.flatMap((w, i) => (w.at === at ? [i] : []));
+    const touched = own.some((i) => dropped.has(i));
+    const parts = touched
+      ? [
+          ...own.filter((i) => !dropped.has(i)).map((i) => words[i].word),
+          ...(token.match(/\p{S}+/gu) ?? []),
+        ]
+      : [token];
+    if (parts.length > 0) {
+      if (kept.length > 0) kept[kept.length - 1] += separator;
+      kept.push(...parts);
+      separator = '';
+    }
+    if (touched) separator = trailingPunctuation(token) || separator;
+  });
+  return kept.join(' ');
 }
 
 /** The 1 to 3 word slices of the words (once each) and the 5-digit tokens. */
@@ -193,20 +215,15 @@ interface Hit {
   region: RegionSummaryDto;
   matched_text: string;
   sure: boolean;
+  cityDocs: number;
 }
 
-/**
- * Finds the town a query names, from tenant data only. Slices go longest
- * first, left to right, without overlap. A slice that matches a place's own
- * name beats an alias match. A common word is no town. A town applies only
- * when the tenant has a service in it and its city share is sure; a county
- * named in full and a ZIP always apply. Anything else is offered.
- */
-export function resolveTown(
+/** The places the words name, one hit per Region, by start. */
+function placeHits(
   words: readonly string[],
   candidates: readonly Candidate[],
   evidenceOf: (slice: string) => NameEvidence,
-): TownResolution {
+): Hit[] {
   const used = new Array<boolean>(words.length).fill(false);
   const hits: Hit[] = [];
 
@@ -225,13 +242,15 @@ export function resolveTown(
         (isZip && matches.every((c) => c.region.type === 'zip')) ||
         matches.every((c) => c.region.type === 'county' && c.primary === slice);
       let sure = true;
+      let cityDocs = 0;
       if (!exempt) {
         const evidence = evidenceOf(slice);
         if (evidence.kind === 'common') continue;
-        sure = evidence.kind === 'town' && evidence.cityDocs >= 1;
+        cityDocs = evidence.cityDocs;
+        sure = evidence.kind === 'town' && cityDocs >= 1;
       }
       for (const { region } of matches) {
-        hits.push({ start, region, matched_text: slice, sure });
+        hits.push({ start, region, matched_text: slice, sure, cityDocs });
       }
     }
   }
@@ -240,7 +259,22 @@ export function resolveTown(
   for (const hit of [...hits].sort((a, b) => a.start - b.start)) {
     if (!byRegion.has(hit.region.id)) byRegion.set(hit.region.id, hit);
   }
-  const kept = [...byRegion.values()];
+  return [...byRegion.values()];
+}
+
+/**
+ * Finds the town a query names, from tenant data only. Slices go longest
+ * first, left to right, without overlap. A slice that matches a place's own
+ * name beats an alias match. A common word is no town. A town applies only
+ * when the tenant has a service in it and its city share is sure; a county
+ * named in full and a ZIP always apply. Anything else is offered.
+ */
+export function resolveTown(
+  words: readonly string[],
+  candidates: readonly Candidate[],
+  evidenceOf: (slice: string) => NameEvidence,
+): TownResolution {
+  const kept = placeHits(words, candidates, evidenceOf);
   const toMatch = ({ region, matched_text }: Hit): TownMatch => ({
     region,
     matched_text,
@@ -260,30 +294,55 @@ export function resolveTown(
     : { kind: 'offer', reason: 'weak_match', options: [toMatch(only)] };
 }
 
-export interface QuickTown {
+export interface PlaceName {
   matched_text: string;
   state?: string;
+  sure: boolean;
+}
+
+function placeNames(hits: readonly Hit[]): PlaceName[] {
+  const byName = new Map<string, PlaceName>();
+  for (const { matched_text, region, sure } of hits) {
+    if (byName.has(matched_text)) continue;
+    byName.set(matched_text, { matched_text, state: region.state, sure });
+  }
+  return [...byName.values()];
 }
 
 /**
- * The town words to take out of the model text, from names alone: no early
- * retrieval counts, so the answer needs no search. A town the tenant has a
- * service in (or a ZIP or a county named in full) counts; `resolveTown` later
- * decides apply or offer. Several places or none: undefined.
+ * The places the text may name, from names alone: no word counts, so no search
+ * is needed. Each is a guess (`sure`) that `confirmedPlaces` checks.
  */
-export function quickTown(
+export function possiblePlaces(
   words: readonly string[],
   candidates: readonly Candidate[],
   cityDocs: ReadonlyMap<string, number>,
-): QuickTown | undefined {
-  const found = resolveTown(words, candidates, (slice) =>
+): PlaceName[] {
+  const hits = placeHits(words, candidates, (slice) =>
     nameEvidence(slice, cityDocs, null),
   );
-  if (found.kind === 'apply') {
-    return { matched_text: found.matched_text, state: found.region.state };
-  }
-  if (found.kind !== 'offer' || found.reason !== 'weak_match') return undefined;
-  const [only] = found.options;
-  if ((cityDocs.get(only.matched_text) ?? 0) < 1) return undefined;
-  return { matched_text: only.matched_text, state: only.region.state };
+  return placeNames(
+    hits
+      .filter((hit) => hit.sure || hit.cityDocs >= 1)
+      .map((hit) => ({ ...hit, sure: true })),
+  );
+}
+
+/**
+ * The places to read the text without: the sure ones, else a doubtful name
+ * that is the only possible place. A doubtful name beside another one stays in
+ * the text, because it can be a danger word.
+ */
+export function confirmedPlaces(
+  words: readonly string[],
+  candidates: readonly Candidate[],
+  evidenceOf: (slice: string) => NameEvidence,
+  possible: readonly PlaceName[],
+): PlaceName[] {
+  const names = placeNames(placeHits(words, candidates, evidenceOf));
+  const sure = names.filter((name) => name.sure);
+  if (sure.length > 0) return sure;
+  return possible.length === 1
+    ? names.filter((name) => name.matched_text === possible[0].matched_text)
+    : [];
 }

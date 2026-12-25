@@ -39,15 +39,6 @@ const urgencyOption = (v: string): QuestionOption => ({
   parameter: 'urgency',
   value: v,
 });
-// Lucas 2026-11-17 (final): the emergency question has 3 answers, each
-// writes urgency: danger = U-0, safe but help today = U-1, safe but help
-// within a week = U-2. A caller U-1 to U-4 then hides the card (Decision 51).
-// ADR 0039 Decision 50 needs a follow-up line that lists the 3 answers.
-const EMERGENCY_OPTIONS: QuestionOption[] = [
-  { label: LABELS.emergency.yes, parameter: 'urgency', value: 'U-0' },
-  { label: LABELS.emergency.safeToday, parameter: 'urgency', value: 'U-1' },
-  { label: LABELS.emergency.safeSoon, parameter: 'urgency', value: 'U-2' },
-];
 /** A question never has fewer options than this (Lucas 2026-11-19: no 1-option questions). */
 export const MIN_OPTIONS = 2;
 
@@ -126,8 +117,8 @@ const hotlinesOf = (tenant: TenantContext) =>
   tenant.hotlines?.length ? tenant.hotlines : DEFAULT_HOTLINES;
 
 /**
- * Emergency question from the emergency band (ADR 0039 Decision 54). Both bands use the same stem and
- * labels. "Yes" sends `urgency=U-0` (the next call shows only the hotlines,
+ * Emergency question from the emergency band (ADR 0039 Decision 54). It asks danger and urgency in
+ * one question (d2612-a87c); both bands use the same stem and labels. "Yes" sends `urgency=U-0` (the next call shows only the hotlines,
  * callerU0EmergencyQuestion); "safe" writes nothing to the URL.
  */
 // Lucas 2026-11-13: "bring back the popup if the model is very sure". The
@@ -138,12 +129,14 @@ const bandEmergencyQuestion = (
 ): Question =>
   question({
     id: 'emergency',
+    kind: 'emergency',
+    about: null,
     type: 'emergency',
     importance: band === 'popup' ? 'critical' : 'high',
     reason: 'emergency_band',
     step: 0,
-    stem: STEMS.emergency,
-    options: EMERGENCY_OPTIONS.map((o) => ({ ...o })),
+    stem: STEMS.urgencyAsk,
+    options: DANGER_CHOICES.map(urgencyOption),
     ...urgencyFlags,
     hotlines: hotlinesOf(tenant),
   });
@@ -156,11 +149,13 @@ const bandEmergencyQuestion = (
 export const callerU0EmergencyQuestion = (tenant: TenantContext): Question =>
   question({
     id: 'emergency',
+    kind: 'emergency',
+    about: null,
     type: 'emergency',
     importance: 'critical',
     reason: 'emergency_band',
     step: 0,
-    stem: STEMS.emergency,
+    stem: STEMS.urgencyAsk,
     options: [],
     ...urgencyFlags,
     hotlines: hotlinesOf(tenant),
@@ -180,11 +175,15 @@ const urgencyFlags = {
 /** A candidate question; the scoring loop in buildCandidates sets value, priority and uncertainty. */
 const question = ({
   id,
+  kind,
+  about,
   type,
   importance,
   ...rest
 }: Omit<Question, 'value' | 'priority' | 'uncertainty'>): Question => ({
   id,
+  kind,
+  about,
   type,
   importance,
   value: 0,
@@ -211,7 +210,6 @@ function fallbackAreas(eligible: (code: string) => boolean): string[] {
 export function noMatchQuestion(
   req: RulesRequest,
   tenant: TenantContext,
-  band?: EmergencyBand,
 ): Question | null {
   const confirmed = confirmedCodes(req);
   const passed = passedCodes(req);
@@ -221,6 +219,8 @@ export function noMatchQuestion(
   if (picks.every((c) => skipped.has(c))) return null;
   const q = question({
     id: 'no_match',
+    kind: 'no_match',
+    about: null,
     type: 'find_need',
     importance: 'high',
     reason: 'weak_match',
@@ -237,6 +237,7 @@ export function noMatchQuestion(
 }
 
 const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
+const DANGER_CHOICES = ['U-0', ...URGENCY_CHOICES];
 
 /**
  * The urgency question, built on every search (Lucas 2026-12-11). `ask`: the
@@ -245,13 +246,15 @@ const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
  * used, so it asks "Does this look right?". Each option sends its own code.
  * It never blocks the results (Lucas 2026-12-14).
  */
-function urgencyQuestion(
+export function urgencyQuestion(
   level: string | undefined,
   mode: 'ask' | 'confirm',
 ): Question {
   const ask = mode === 'ask';
   return question({
     id: ask ? 'urgency_ask' : 'urgency_confirm',
+    kind: ask ? 'urgency_ask' : 'urgency_confirm',
+    about: null,
     type: 'confirm_urgency',
     importance: ask ? 'high' : 'medium',
     guess_used: !ask,
@@ -343,6 +346,8 @@ export function buildCandidates(
       if (options.length < MIN_OPTIONS) return null;
       return question({
         id: `area:${t1}`,
+        kind: 'area',
+        about: t1,
         type: 'find_need',
         importance,
         reason,
@@ -385,6 +390,8 @@ export function buildCandidates(
         out.push(
           question({
             id: 'spread',
+            kind: 'spread',
+            about: null,
             type: 'find_need',
             importance: 'high',
             reason: 'several_areas',
@@ -415,6 +422,8 @@ export function buildCandidates(
         out.push(
           question({
             id: 'start',
+            kind: 'start',
+            about: null,
             type: 'find_need',
             importance: 'high',
             reason: 'no_need',
@@ -499,6 +508,8 @@ function broadenQuestions(
     out.push(
       question({
         id: `broaden:${g.kinds[0]}`,
+        kind: 'broaden',
+        about: tier1Of(g.kinds[0]),
         type: 'find_need',
         importance: 'low',
         guess_used: true,
@@ -534,6 +545,8 @@ function broadenQuestions(
       out.push(
         question({
           id: `broaden:${areas[0].code}`,
+          kind: 'broaden',
+          about: null,
           type: 'find_need',
           importance: 'low',
           guess_used: true,

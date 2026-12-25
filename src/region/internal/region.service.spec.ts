@@ -546,6 +546,21 @@ describe('RegionService area search', () => {
     });
   });
 
+  describe('findSummaries', () => {
+    it('leaves out unknown ids', async () => {
+      mget.mockResolvedValue(found(KING));
+
+      const byId = await service.findSummaries([KING.id, 'zip:00000']);
+
+      expect([...byId.keys()]).toEqual([KING.id]);
+    });
+
+    it('makes no call for no ids', async () => {
+      await expect(service.findSummaries([])).resolves.toEqual(new Map());
+      expect(mget).not.toHaveBeenCalled();
+    });
+  });
+
   describe('regionOf', () => {
     it('names a state by its code', async () => {
       mget.mockResolvedValue(found({ id: 'state:WA', type: 'state' } as any));

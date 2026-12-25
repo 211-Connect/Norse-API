@@ -29,8 +29,8 @@ export function isWeakMatch(input: {
   if (!req.has_text || ai !== 'on') return false;
   if (signals.needs.status !== 'ok') return false;
   // Signal D as measured: the popup band, a floor hit or a failed check
-  // protects the text. The soft band does not: its card still shows next to
-  // the empty results (Lucas 2026-11-17: "help" is nonsense).
+  // protects the text. The soft band does not: its card shows next to
+  // crisis services only (Lucas 2026-11-17: "help" is nonsense).
   const band = emergencyBand(signals.emergency);
   if (
     band === 'popup' ||

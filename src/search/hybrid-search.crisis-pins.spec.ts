@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { withDocValueReads } from './testing/doc-value-reads';
 import { HybridSearchService } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -71,7 +72,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let poolCrisisP: Record<string, unknown>;
   let lineContacts: Record<string, { phone?: string; url?: string }>;
   let poolEmptyWith: string | null;
-  let gateHits: { id: string; score: number }[];
+  let gateHits: { id: string; score: number; service?: string }[];
   let pinnedMode: string;
 
   const hitsOf = (ids: string[]) => ({
@@ -102,9 +103,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         Array.isArray(req._source) &&
         req._source.includes('elig_restrictions')
       ) {
+        const { ids } = req.query.ids ? req.query : req.query.bool.filter[0];
         return Promise.resolve({
           hits: {
-            hits: req.query.ids.values.map((id: string) => ({
+            hits: ids.values.map((id: string) => ({
               _id: id,
               _source: restrictAll
                 ? {
@@ -162,7 +164,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
             pinned: {
               top: {
                 hits: {
-                  hits: gateHits.map((h) => ({ _id: h.id, _score: h.score })),
+                  hits: gateHits.map((h) => ({
+                    _id: h.id,
+                    _score: h.score,
+                    ...(h.service && { _source: { service_id: h.service } }),
+                  })),
                 },
               },
             },
@@ -240,7 +246,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -396,16 +402,10 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
 
-    it('on the unfused path the crisis ids lead the gated pinned ids', async () => {
+    it('on the unfused path the crisis ids lead the page', async () => {
       const result = await run({ crisisPins: pins() }, { query: '' });
-      const gatedTier = mainRequest().query.bool.should.find(
-        (c: any) => c.constant_score?.filter?.ids,
-      );
-      expect(gatedTier.constant_score.filter.ids.values).toEqual([
-        'x1',
-        'x2',
-        'x3',
-      ]);
+      expect(mainRequest().query.pinned.ids).toEqual(['x1', 'x2', 'x3']);
+      expect(mainRequest().sort[0]).toBe('_score');
       expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
   });
@@ -464,7 +464,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   });
 
   describe('empty state result', () => {
-    it('an empty in-state crisis pool fills from the unscoped pass and marks the response degraded', async () => {
+    it('an empty in-state crisis pool fills from the unscoped pass and is not a failed read', async () => {
       const stateArea = {
         regionIds: ['state:NY'],
         distance: 0,
@@ -481,7 +481,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       const tracked = await runTrackingDegraded(() =>
         run({ crisisPins: pins({ stateArea }) }),
       );
-      expect(tracked.degraded).toBe(true);
+      expect(tracked.degraded).toBe(false);
       expect(tracked.result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
     });
   });
@@ -595,11 +595,12 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         needScores: [{ code: 'N-FOD-01', tier: 'tier2', score: 0.98 }],
         eligibility: { values: [] },
       });
-      const reads = requests.filter(
-        (r) =>
-          Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+      const reads = requests.filter((r) =>
+        JSON.stringify(r._source ?? '').includes('elig_restrictions'),
       );
-      expect(reads.some((r) => r.query.ids.values.includes('p1'))).toBe(true);
+      expect(reads.some((r) => JSON.stringify(r.query).includes('"p1"'))).toBe(
+        true,
+      );
     });
 
     it('lifts a tenant-pinned crisis service that passes the gate on the crisis search', async () => {
@@ -612,6 +613,53 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         gateReads.some((r) => JSON.stringify(r.query).includes('crisis_p')),
       ).toBe(true);
     });
+
+    it.each(['service', 'location'])(
+      'gives a pinned service with two locations one crisis pin, one row per %s',
+      async (groupBy) => {
+        pinnedMode = 'top';
+        gateHits = [
+          { id: 'g1', score: 5, service: 'g' },
+          { id: 'g2', score: 5, service: 'g' },
+        ];
+        const result = await run({ crisisPins: pins({ more: 7 }), groupBy });
+        expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+        expect(result.crisisMore.map((h: any) => h._id)).toEqual(['a', 'c']);
+      },
+    );
+
+    it.each([
+      ['relevance', {}],
+      ['name', {}],
+      ['organization', {}],
+      ['distance', { coords: [-122, 47] }],
+    ])(
+      'lifts the same pinned crisis service when sorted by %s, on page 1 and 2',
+      async (sort, place) => {
+        pinnedMode = 'top';
+        gateHits = [{ id: 'g1', score: 5 }];
+        for (const page of [1, 2]) {
+          const result = await run(
+            { crisisPins: pins() },
+            { sort, page, ...place },
+          );
+          expect(result.crisisPinned).toEqual(['g1', 'b', 'd']);
+        }
+      },
+    );
+
+    it.each(['service', 'location'])(
+      'folds the crisis search the same way under every sort, one row per %s',
+      async (groupBy) => {
+        const pool = jest.spyOn(service as any, 'fetchCrisisPool');
+        const folds = [];
+        for (const sort of ['relevance', 'name', 'organization', 'distance']) {
+          await run({ crisisPins: pins(), groupBy }, { sort });
+          folds.push((pool.mock.lastCall![0] as any).dedupe);
+        }
+        expect(new Set(folds)).toEqual(new Set([groupBy === 'service']));
+      },
+    );
 
     it('keeps the crisis gate at 0.85 of the top score, with no distance', async () => {
       pinnedMode = 'top';
@@ -678,9 +726,8 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         eligibility: { values: [] },
       });
       expect(
-        requests.some(
-          (r) =>
-            Array.isArray(r._source) && r._source.includes('elig_restrictions'),
+        requests.some((r) =>
+          JSON.stringify(r._source ?? '').includes('elig_restrictions'),
         ),
       ).toBe(true);
       expect(mainRequest().query.pinned.ids.slice(0, 3)).toEqual([
@@ -744,7 +791,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       await run(
         {
           crisisPins: pins({ pool: { cutoff: 0.3, grade: 1 } }),
-          fusedCutoff: false,
         },
         { relevance_cutoff: 'on' },
       );
@@ -755,10 +801,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         );
         expect(idsFilterIn(r)).toBe(false);
       }
-      const ordinary = requests.filter(
-        (r) => isList(r) && !isPoolList(r) && !isCrisis(r),
-      );
-      expect(ordinary.some(idsFilterIn)).toBe(true);
     });
 
     it('counts graded', async () => {

@@ -1,13 +1,64 @@
 import { MetricsService } from '../../metrics/metrics.service';
 import { resolveHybridIndex } from '../../search/internal/hybrid-index';
-import { noteDegraded, runTrackingDegraded } from './degraded-scope';
+import {
+  getOrSetComplete,
+  noteDegraded,
+  readBesideList,
+  runTrackingDegraded,
+} from './degraded-scope';
 
 describe('degraded scope', () => {
   it('is not degraded when nothing was noted', async () => {
     await expect(runTrackingDegraded(async () => 1)).resolves.toEqual({
       result: 1,
       degraded: false,
+      listComplete: true,
     });
+  });
+
+  it.each([
+    ['a note', async () => noteDegraded(), true, false],
+    [
+      'a note in a read beside the list',
+      () => readBesideList('map_pins', async () => noteDegraded()),
+      true,
+      true,
+    ],
+    [
+      'a read beside the list that rejects after a note',
+      () =>
+        readBesideList('filter_counts', async () => {
+          noteDegraded();
+          throw new Error('boom');
+        }).catch(() => undefined),
+      true,
+      true,
+    ],
+    [
+      'a complete read beside the list',
+      () => readBesideList('more_crisis_lines', async () => 1),
+      false,
+      true,
+    ],
+    [
+      'a degraded cached value',
+      () =>
+        getOrSetComplete(
+          (compute) => compute(),
+          async () => noteDegraded(),
+        ),
+      true,
+      false,
+    ],
+  ])('%s', async (_name, run, degraded, listComplete) => {
+    await expect(runTrackingDegraded<unknown>(run)).resolves.toMatchObject({
+      degraded,
+      listComplete,
+    });
+  });
+
+  it('runs a read beside the list outside a scope', async () => {
+    await expect(readBesideList('map_pins', async () => 1)).resolves.toBe(1);
   });
 
   it('sees a note from a promise started inside the scope', async () => {

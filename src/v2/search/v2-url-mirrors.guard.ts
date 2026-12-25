@@ -1,10 +1,6 @@
-import {
-  BadRequestException,
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Request } from 'express';
+import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { xTenantIdSchema } from '../../common/dto/headers.dto';
 
 /**
@@ -26,15 +22,17 @@ export class V2UrlMirrorsGuard implements CanActivate {
     for (const param of ['tenant_id', 'locale'] as const) {
       const value = query?.[param];
       if (typeof value !== 'string' || value.trim() === '') {
-        throw new BadRequestException(
-          `Missing ${param} query parameter. v2 search reads tenant_id and locale from the URL only; the x-tenant-id and accept-language headers are not read.`,
-        );
+        const message = `Missing ${param} query parameter. v2 search reads tenant_id and locale from the URL only; the x-tenant-id and accept-language headers are not read.`;
+        throw new ParameterBadRequestException(message, [
+          { parameter: param, code: 'missing', message },
+        ]);
       }
     }
     if (!xTenantIdSchema.safeParse(query.tenant_id).success) {
-      throw new BadRequestException(
-        'tenant_id query parameter must be a UUID.',
-      );
+      const message = 'tenant_id query parameter must be a UUID.';
+      throw new ParameterBadRequestException(message, [
+        { parameter: 'tenant_id', code: 'invalid_value', message },
+      ]);
     }
     return true;
   }

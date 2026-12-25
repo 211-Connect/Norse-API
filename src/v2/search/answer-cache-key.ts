@@ -14,7 +14,7 @@ import { CrisisPoolSettings } from './crisis-pool';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
-export const ANSWER_CACHE_KEY_VERSION = 5;
+export const ANSWER_CACHE_KEY_VERSION = 15;
 
 export interface AnswerCacheRequest {
   headers: HeadersDto;
@@ -49,14 +49,18 @@ export const eligibilityDemoteDigest = (): string => {
     .slice(0, 8);
 };
 
-export const answerCacheKey = ({
-  headers,
-  query,
-  body,
-  cutoffWindow,
-  crisisPool,
-  town,
-}: AnswerCacheRequest): string => {
+const requestKey = (
+  entry: string,
+  {
+    headers,
+    query,
+    body,
+    cutoffWindow,
+    crisisPool,
+    town,
+  }: Omit<AnswerCacheRequest, 'query'> & { query: object },
+  parts: object = {},
+): string => {
   const request = JSON.stringify(
     {
       keyVersion: ANSWER_CACHE_KEY_VERSION,
@@ -69,9 +73,36 @@ export const answerCacheKey = ({
       query,
       body,
       ...(town !== undefined && { town }),
+      ...parts,
     },
     sortedKeys,
   );
   const hash = createHash('sha256').update(request).digest('hex');
-  return `answer:v2:${headers['x-tenant-id']}:${hash}`;
+  return `${entry}:v2:${headers['x-tenant-id']}:${hash}`;
+};
+
+export const answerCacheKey = (request: AnswerCacheRequest): string =>
+  requestKey('answer', request);
+
+/** The request fields that choose what an answer shows of a list, never which services the list holds or their order. */
+export const PAGE_ONLY_FIELDS = [
+  'page',
+  'limit',
+  'include_pins',
+  'tabs',
+  'need_tab',
+] as const satisfies readonly (keyof V2SearchQueryDto)[];
+
+const isPageOnly = (field: string): boolean =>
+  (PAGE_ONLY_FIELDS as readonly string[]).includes(field);
+
+/** One key for all pages of a list; `tab` is the need tab whose order it holds. */
+export const listOrderCacheKey = (
+  request: AnswerCacheRequest,
+  tab: string,
+): string => {
+  const query = Object.fromEntries(
+    Object.entries(request.query).filter(([field]) => !isPageOnly(field)),
+  );
+  return requestKey('list-order', { ...request, query }, { tab });
 };

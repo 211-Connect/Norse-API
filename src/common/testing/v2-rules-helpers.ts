@@ -16,3 +16,8 @@ export const sig = (
   emergency: { status: 'ok', score: 0.001, floor_hit: false },
   ...o,
 });
+
+export const questionKey = (q: {
+  kind: string;
+  about: string | null;
+}): string => (q.about ? `${q.kind}:${q.about}` : q.kind);

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { withDocValueReads } from './testing/doc-value-reads';
 import { HybridSearchService } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -97,8 +98,13 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
   const probeOwnTop = () =>
     requests.filter((r) => isTopCall(r) && !hasGauss(r));
   const mainTop = () => requests.filter((r) => isTopCall(r) && hasGauss(r));
+  const isKindMiles = (r: any) =>
+    r.track_total_hits === false && r.sort?.[0]?._geo_distance !== undefined;
   const isTaggedHead = (r: any) =>
-    r.size === 100 && Array.isArray(r._source) && r.min_score == null;
+    r.size === 100 &&
+    Array.isArray(r._source) &&
+    r.min_score == null &&
+    !isKindMiles(r);
   const isBaseHead = (r: any) => r._source === false && r.size === 21;
   const isProbeCall = (r: any) =>
     isBaseHead(r) ||
@@ -108,7 +114,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
   const probeCalls = () => requests.filter(isProbeCall);
   const mainRequest = () =>
     requests.find(
-      (r) => !isTopCall(r) && !isProbeCall(r) && r.size !== undefined,
+      (r) => !isTopCall(r) && !isProbeCall(r) && !isKindMiles(r) && r.size > 0,
     );
   const hasRankFeature = (r: any) =>
     JSON.stringify(r).includes('"linear":{},"boost"');
@@ -143,8 +149,9 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
       // The fused lists are not under test here: they fail, so the search keeps
       // the summed request this spec reads. They are not recorded.
       if (
-        req.size === 100 &&
-        (req._source === false || Array.isArray(req._source?.includes))
+        req.stored_fields === '_none_' ||
+        (req.size === 100 &&
+          (req._source === false || Array.isArray(req._source?.includes)))
       ) {
         return Promise.reject(new Error('lists not under test'));
       }
@@ -220,7 +227,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             // No per-tenant hybrid alias: searches read the shared name.
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
@@ -267,9 +274,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     const stage = (service as any).runClassifyIndependentStage.bind(service);
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
-      .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
-      );
+      .mockImplementation((o: any, r: any) => stage(o, r));
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
@@ -407,7 +412,8 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     expect(probeOwnTop()).toHaveLength(0);
     expect(mainTop()).toHaveLength(1);
     // main top score, pinned gate (v2, default mode boost), main search
-    expect(requests).toHaveLength(3);
+    expect(requests.filter(isKindMiles)).toHaveLength(1);
+    expect(requests.filter((r) => !isKindMiles(r))).toHaveLength(3);
   });
 
   it('5. v1 path unchanged: no probe boost, boost top score after the cut with the ids filter', async () => {
@@ -442,7 +448,7 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     expect(cacheKeys[0]).toBe(cacheKeys[1]);
   });
 
-  it('7. the base head, the tagged head and the main top-score call start before any is awaited', async () => {
+  it('7. the base head and the tagged head start before any is awaited', async () => {
     let release!: () => void;
     gate = new Promise<void>((r) => (release = r));
     headGate = gate;
@@ -453,7 +459,6 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     expect(requests.filter(isBaseHead)).toHaveLength(1);
     expect(requests.filter(isTaggedHead)).toHaveLength(1);
     expect(probeOwnTop()).toHaveLength(0); // no size-1 own-top call
-    expect(mainTop()).toHaveLength(1);
     // nothing past the heads yet
     expect(probeCalls().filter((r) => r.min_score != null)).toHaveLength(0);
 
