@@ -14,7 +14,7 @@ import { CrisisPoolSettings } from './crisis-pool';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
-export const ANSWER_CACHE_KEY_VERSION = 14;
+export const ANSWER_CACHE_KEY_VERSION = 15;
 
 export interface AnswerCacheRequest {
   headers: HeadersDto;

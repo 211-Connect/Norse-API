@@ -111,7 +111,8 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       unsure: { kind: 'offer', reason: 'weak_match', options: [] },
     }[townLookup];
     return {
-      quick: Promise.resolve(undefined),
+      quick: Promise.resolve([]),
+      places: Promise.resolve([]),
       outcome: Promise.resolve(resolution),
     };
   };
