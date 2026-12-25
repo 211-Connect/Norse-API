@@ -416,6 +416,10 @@ describe('withoutTownText', () => {
     ['Niño care Auburn', 'auburn', 'Niño care'],
     ['auburn', 'auburn', ''],
     ['auburndale food', 'auburn', 'auburndale food'],
+    ['food in auburn, dv help', 'auburn', 'food in, dv help'],
+    ['food in Auburn. dv help', 'auburn', 'food in. dv help'],
+    ['food, auburn, dv help', 'auburn', 'food,, dv help'],
+    ['help auburn\u{1F198}', 'auburn', 'help \u{1F198}'],
   ])('%s without %s', (text, town, left) => {
     expect(withoutTownText(text, town)).toBe(left);
   });
@@ -426,6 +430,8 @@ describe('withoutTownText with the Region state', () => {
     ['food pantry auburn wa', 'food pantry'],
     ['Auburn, WA food pantry', 'food pantry'],
     ['Auburn, WA', ''],
+    ['food Auburn, WA; dv help', 'food; dv help'],
+    ['food Auburn, WA dv help', 'food, dv help'],
     ['wa food in auburn', 'wa food in'],
   ])('drops the state code that follows the town in %p', (text, rest) => {
     expect(withoutTownText(text, 'auburn', 'WA')).toBe(rest);

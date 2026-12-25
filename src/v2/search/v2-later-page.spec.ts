@@ -197,6 +197,10 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
       } as unknown as V2AnswerCache,
       metrics,
       {
+        begin: () => ({
+          quick: Promise.resolve(undefined),
+          outcome: Promise.resolve({ kind: 'none' }),
+        }),
         tenantPlaces: () =>
           Promise.resolve({ states: [], cityDocs: new Map() }),
       } as unknown as TypedTownService,

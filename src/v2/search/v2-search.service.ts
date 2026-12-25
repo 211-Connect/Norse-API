@@ -61,10 +61,7 @@ import { toV2Region } from './typed-town/to-v2-region';
 import type { AppliedTown } from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
-import {
-  ClassifyResult,
-  SearchClassificationClient,
-} from './search-classification.client';
+import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { modelText } from './model-text';
@@ -629,13 +626,21 @@ const eligibilityOf = (
 
 type TownOutcome = TownResolution & { failed?: true };
 
+/** `isPlace`: the full lookup agrees that the quick match is a place, also when `town=off` hides it from `outcome`. */
+type TextTown = TownRun & { isPlace: Promise<boolean> };
+
+const withIsPlace = (run: TownRun): TextTown => ({
+  ...run,
+  isPlace: run.outcome.then(({ kind }) => kind !== 'none'),
+});
+
 /** A saved list keeps the town it was decided in: it is not looked up again. */
-function townRunOfSavedList(town: AppliedTown): TownRun {
+function townRunOfSavedList(town: AppliedTown): TextTown {
   const { matched_text, region } = town;
-  return {
+  return withIsPlace({
     quick: Promise.resolve({ matched_text, state: region.state }),
     outcome: Promise.resolve(town),
-  };
+  });
 }
 
 /** A spelling correction never lowers the danger the typed text showed. */
@@ -757,7 +762,7 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
-/** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
+/** The only text the needs, emergency and urgency model reads: the place and one place-lead word (in, near, for, at; es en, para) right before it are out, so the place does not change the danger answer. A text with no other word stays whole, and so does one that names several places. */
 function modelInputText(
   text: string,
   town: QuickTown | undefined,
@@ -770,40 +775,7 @@ function modelInputText(
     town.state,
     placeLeadOf(lang),
   );
-  return hasContentWord(rest, lang) ? rest : text;
-}
-
-const QUICK_TOWN_WAIT_MS = 300;
-
-async function quickTownWithin(
-  quick: Promise<QuickTown | undefined>,
-  ms: number,
-): Promise<QuickTown | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const slow = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-  });
-  try {
-    return await Promise.race([quick, slow]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** The full-text read keeps the emergency and urgency; the stripped read gives the needs. A failed stripped read leaves the full-text result whole. */
-function withStrippedNeeds(
-  full: ClassifyResult,
-  stripped: ClassifyResult,
-): ClassifyResult {
-  if (full.signals.emergency?.status !== 'ok') {
-    return stripped.signals.emergency?.status === 'ok' ? stripped : full;
-  }
-  if (stripped.signals.needs.status !== 'ok') return full;
-  return {
-    ...full,
-    scores: stripped.scores,
-    signals: { ...full.signals, needs: stripped.signals.needs },
-  };
+  return allWords(rest).length > 0 ? rest : text;
 }
 
 function locationFields(
@@ -866,19 +838,20 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
     signals: Promise<EarlyTownSignals>,
-  ): TownRun {
-    if (dto.town === 'off' || dto.query.trim().length === 0) {
-      return {
-        quick: Promise.resolve(undefined),
-        outcome: Promise.resolve({ kind: 'none' }),
-      };
+  ): TextTown {
+    const none = Promise.resolve<TownOutcome>({ kind: 'none' });
+    if (dto.query.trim().length === 0) {
+      return withIsPlace({ quick: Promise.resolve(undefined), outcome: none });
     }
-    return this.typedTown.begin(
-      dto.query,
-      headers['x-tenant-id'],
-      headers['accept-language'] || 'en',
-      signals,
+    const run = withIsPlace(
+      this.typedTown.begin(
+        dto.query,
+        headers['x-tenant-id'],
+        headers['accept-language'] || 'en',
+        signals,
+      ),
     );
+    return dto.town === 'off' ? { ...run, outcome: none } : run;
   }
 
   /** The town a saved list was decided in, else a new lookup. */
@@ -887,7 +860,7 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
     signals: () => Promise<EarlyTownSignals>,
-  ): TownRun {
+  ): TextTown {
     return savedList?.town
       ? townRunOfSavedList(savedList.town)
       : this.townOf(dto, headers, signals());
@@ -1207,7 +1180,7 @@ export class V2SearchService {
     let searched = text;
     if (text.trim().length > 0) {
       ({ decided, searched } = await this.classifyCorrected(
-        { headers, dto, text, searchConfig, townQuick: townRun.quick },
+        { headers, dto, text, searchConfig, typedTown: townRun },
         this.spellingFor(dto, headers),
       ));
       needScores = decided.needScores;
@@ -1319,8 +1292,10 @@ export class V2SearchService {
   }
 
   /**
-   * Classifies the typed text at once. When the index spells a word another
-   * way, classifies the corrected text too and searches that.
+   * Classifies the typed text without its place. When the full lookup says the
+   * quick match is no place ("home", "hurt"), classifies the whole text. When
+   * the index spells a word another way, classifies the corrected text too and
+   * searches that.
    */
   private async classifyCorrected(
     args: {
@@ -1328,12 +1303,12 @@ export class V2SearchService {
       dto: V2SearchQueryDto;
       text: string;
       searchConfig: SearchConfigCache;
-      townQuick: Promise<QuickTown | undefined>;
+      typedTown: TextTown;
     },
     spelling: Promise<Record<string, string>>,
   ) {
-    const { townQuick, ...request } = args;
-    const town = await quickTownWithin(townQuick, QUICK_TOWN_WAIT_MS);
+    const { typedTown, ...request } = args;
+    let town = await typedTown.quick;
     const lang = args.headers['accept-language'] || 'en';
     const decide = (text: string, typedEmergency?: EmergencySignal | null) =>
       this.classifyAndDecide({
@@ -1342,10 +1317,13 @@ export class V2SearchService {
         modelInput: modelInputText(text, town, lang),
         typedEmergency,
       });
-    const [typed, corrections] = await Promise.all([
+    const [first, corrections, isPlace] = await Promise.all([
       decide(args.text),
       spelling,
+      town ? typedTown.isPlace : true,
     ]);
+    if (!isPlace) town = undefined;
+    const typed = isPlace ? first : await decide(args.text);
     const searched = applyCorrections(args.text, corrections);
     if (searched === args.text) return { decided: typed, searched };
     const corrected = await decide(searched, typed.signals.emergency);
@@ -1389,17 +1367,11 @@ export class V2SearchService {
       : tenantAiClassification(searchConfig);
     const classified = hasText
       ? await withSpan('v2.classify', async (classifySpan) => {
-          const read = (input: string) =>
-            this.classifier.classify(
-              cutWholeCharacters(modelText(input), CLASSIFY_MAX_TEXT_LENGTH),
-              headers['x-tenant-id'],
-              aiClassification,
-            );
-          const [full, stripped] = await Promise.all([
-            read(text),
-            modelInput === text ? undefined : read(modelInput),
-          ]);
-          const result = stripped ? withStrippedNeeds(full, stripped) : full;
+          const result = await this.classifier.classify(
+            cutWholeCharacters(modelText(modelInput), CLASSIFY_MAX_TEXT_LENGTH),
+            headers['x-tenant-id'],
+            aiClassification,
+          );
           // Classify never throws; error signals mark a failed call.
           classifySpan.setAttribute(
             'v2.classify.failed',
@@ -1425,7 +1397,7 @@ export class V2SearchService {
 
     const rulesRequest: RulesRequest = {
       has_text: hasText,
-      has_content_word: hasContentWord(text, lang),
+      has_content_word: hasContentWord(modelInput, lang),
       needs: callerNeeds,
       passed_needs: marks.notNeeded,
       taxonomy_picked: (dto.taxonomy?.length ?? 0) > 0,
@@ -1668,7 +1640,7 @@ export class V2SearchService {
       this.tenantConfig.getSearchConfig(headers['x-tenant-id']),
     );
     const classifiedText = await this.classifyCorrected(
-      { headers, dto, text, searchConfig, townQuick: townRun.quick },
+      { headers, dto, text, searchConfig, typedTown: townRun },
       this.spellingFor(dto, headers, earlyStart),
     );
 
