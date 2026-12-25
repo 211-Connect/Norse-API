@@ -39,6 +39,7 @@ import { isTier1, isTier2, NX, withParents } from '../rules/sune';
 import {
   AiClassificationSetting,
   Decision,
+  EmergencyBand,
   FinalizeInput,
   EmergencySignal,
   RulesRequest,
@@ -648,6 +649,48 @@ function moreUrgent(
   return rank(typed) > rank(corrected) ? typed : corrected;
 }
 
+const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  en: new Set(['in', 'near', 'for', 'at']),
+  es: new Set(['en', 'para']),
+};
+
+function placeLeadOf(lang: string): (word: string) => boolean {
+  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
+  return (word) => leads?.has(word) ?? false;
+}
+
+/** The words of the text beside the applied place and its lead word. */
+function wordsBesidePlace(
+  text: string,
+  { matched_text, region }: AppliedTown,
+  lang: string,
+): string[] {
+  return allWords(
+    withoutTownText(text, matched_text, region.state, placeLeadOf(lang)),
+  );
+}
+
+function isPlaceAlone(text: string, town: AppliedTown, lang: string): boolean {
+  const hasSymbol = /\p{S}/u.test(text);
+  return !hasSymbol && wordsBesidePlace(text, town, lang).length === 0;
+}
+
+/** A place alone has no word or symbol (such as an SOS emoji) that can show danger, so the model's guess from its digits or name does not count; a crisis keyword still does. */
+function emergencyBandOf(
+  text: string,
+  resolution: TownOutcome | undefined,
+  decided: {
+    decision: Pick<Decision, 'emergency_band'>;
+    signals: Pick<RulesSignals, 'emergency'>;
+  },
+  lang: string,
+): EmergencyBand {
+  const band = decided.decision.emergency_band;
+  if (resolution?.kind !== 'apply' || band === 'unknown') return band;
+  const guessOnly = decided.signals.emergency?.floor_hit === false;
+  return guessOnly && isPlaceAlone(text, resolution, lang) ? 'none' : band;
+}
+
 function offerInstead(resolution: TownOutcome): TownOutcome {
   if (resolution.kind !== 'apply') return resolution;
   const { region, matched_text } = resolution;
@@ -660,13 +703,11 @@ function offerInstead(resolution: TownOutcome): TownOutcome {
 
 function safeForEmergency(
   resolution: TownOutcome,
-  decision: Pick<Decision, 'emergency_band'>,
+  band: EmergencyBand | undefined,
   rulesRequest: Pick<RulesRequest, 'urgency'>,
 ): TownOutcome {
   const emergency =
-    decision.emergency_band === 'popup' ||
-    decision.emergency_band === 'unknown' ||
-    rulesRequest.urgency === 'U-0';
+    band === 'popup' || band === 'unknown' || rulesRequest.urgency === 'U-0';
   return emergency ? offerInstead(resolution) : resolution;
 }
 
@@ -692,18 +733,13 @@ function withTown(
 function isPlaceOnly(
   text: string,
   resolution: TownOutcome | undefined,
-  decision: Pick<Decision, 'emergency_band'> | undefined,
+  band: EmergencyBand | undefined,
   lang: string,
 ): boolean {
   if (resolution?.kind !== 'apply') return false;
-  if (decision?.emergency_band !== 'none') return false;
-  const rest = withoutTownText(
-    text,
-    resolution.matched_text,
-    resolution.region.state,
-  );
+  if (band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return allWords(rest).every(
+  return wordsBesidePlace(text, resolution, lang).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
@@ -721,11 +757,6 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
-const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  en: new Set(['in', 'near', 'for', 'at']),
-  es: new Set(['en', 'para']),
-};
-
 /** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
 function modelInputText(
   text: string,
@@ -733,12 +764,11 @@ function modelInputText(
   lang: string,
 ): string {
   if (!town) return text;
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
   const rest = withoutTownText(
     text,
     town.matched_text,
     town.state,
-    (word) => leads?.has(word) ?? false,
+    placeLeadOf(lang),
   );
   return hasContentWord(rest, lang) ? rest : text;
 }
@@ -1184,16 +1214,15 @@ export class V2SearchService {
       // The same urgency as the list, so the pins come from the same kept set.
       urgencyBoost = urgencyBoostOf(decided.decision, decided.signals);
     }
-    const resolution = decided
-      ? safeForEmergency(
-          await townPending,
-          decided.decision,
-          decided.rulesRequest,
-        )
-      : await townPending;
+    const townOutcome = await townPending;
     const lang = headers['accept-language'] || 'en';
-    const placeOnly =
-      !savedList && isPlaceOnly(text, resolution, decided?.decision, lang);
+    const band = decided
+      ? emergencyBandOf(text, townOutcome, decided, lang)
+      : undefined;
+    const resolution = decided
+      ? safeForEmergency(townOutcome, band, decided.rulesRequest)
+      : townOutcome;
+    const placeOnly = !savedList && isPlaceOnly(text, resolution, band, lang);
     if (placeOnly) {
       needScores = undefined;
       urgencyBoost = undefined;
@@ -1645,14 +1674,19 @@ export class V2SearchService {
 
     // An area search (`region`, PR #313): an unknown Region is a 400 before
     // the search runs. The tenant config read above gives the defaults.
+    const townOutcome = await townPending;
+    const band = emergencyBandOf(
+      text,
+      townOutcome,
+      classifiedText.decided,
+      lang,
+    );
     const resolution = safeForEmergency(
-      await townPending,
-      classifiedText.decided.decision,
+      townOutcome,
+      band,
       classifiedText.decided.rulesRequest,
     );
-    const placeOnly =
-      !savedList &&
-      isPlaceOnly(text, resolution, classifiedText.decided.decision, lang);
+    const placeOnly = !savedList && isPlaceOnly(text, resolution, band, lang);
     const searched = placeOnly ? text : classifiedText.searched;
     const decided = placeOnly
       ? await this.classifyAndDecide({
