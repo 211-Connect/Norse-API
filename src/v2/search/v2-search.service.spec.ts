@@ -4483,7 +4483,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(townWordSignals).not.toHaveBeenCalled();
     });
 
-    it('applies the town: area region, saved coords dropped, same classify text', async () => {
+    it('applies the town: area region, saved coords dropped, the classifier reads the text without the town', async () => {
       const town = typed(apply);
       const getSummaries = jest.fn().mockResolvedValue([spokane]);
       const { service, searchHybrid, classify, startEarlyRetrieval } = build({
@@ -4510,7 +4510,7 @@ describe('V2SearchService typed town (G6)', () => {
       expect(arg.query.coords).toBeUndefined();
       expect(getSummaries).toHaveBeenCalledWith(['place:5367000']);
       expect(startEarlyRetrieval).not.toHaveBeenCalled();
-      expect(classify.mock.calls[0][0]).toBe(modelText('Food bank  Spokane?'));
+      expect(classify.mock.calls.map((c) => c[0])).toEqual(['food bank']);
       expect(res.location_used).toEqual({
         source: 'query',
         region: spokane,
@@ -5041,8 +5041,13 @@ describe('V2SearchService typed town (G6)', () => {
 
     it('starts classify and the early retrieval while the lookup runs', async () => {
       let endLookup: (v: unknown) => void = () => undefined;
+      const resolve = jest.fn(() => new Promise((done) => (endLookup = done)));
       const town = {
-        resolve: jest.fn(() => new Promise((resolve) => (endLookup = resolve))),
+        resolve,
+        begin: jest.fn(() => ({
+          outcome: resolve(),
+          quick: Promise.resolve({ matched_text: 'spokane', state: 'WA' }),
+        })),
       };
       const { service, startEarlyRetrieval, classify } = build({
         typedTown: town,
