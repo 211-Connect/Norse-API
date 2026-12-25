@@ -55,7 +55,15 @@ export function queryWords(text: string): string[] {
   return (foldName(text).match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, MAX_WORDS);
 }
 
-/** The text without the town words, and without the one word just before the town if `isLead` accepts it ("in"). */
+const trailingPunctuation = (token: string): string =>
+  /\p{Po}+$/u.exec(token)?.[0] ?? '';
+
+/**
+ * The text without the town words, and without the one word just before the
+ * town if `isLead` accepts it ("in"). A comma or period after the town stays
+ * between the words around it, because the danger check reads each clause on
+ * its own. A symbol such as an emoji stays too.
+ */
 export function withoutTownText(
   text: string,
   matchedText: string,
@@ -77,13 +85,25 @@ export function withoutTownText(
       if (state && words[next]?.word === state) dropped.add(next);
     }
   }
-  return tokens
-    .flatMap((token, at) => {
-      const own = words.flatMap((w, i) => (w.at === at ? [i] : []));
-      if (!own.some((i) => dropped.has(i))) return [token];
-      return own.filter((i) => !dropped.has(i)).map((i) => words[i].word);
-    })
-    .join(' ');
+  const kept: string[] = [];
+  let separator = '';
+  tokens.forEach((token, at) => {
+    const own = words.flatMap((w, i) => (w.at === at ? [i] : []));
+    const touched = own.some((i) => dropped.has(i));
+    const parts = touched
+      ? [
+          ...own.filter((i) => !dropped.has(i)).map((i) => words[i].word),
+          ...(token.match(/\p{S}+/gu) ?? []),
+        ]
+      : [token];
+    if (parts.length > 0) {
+      if (kept.length > 0) kept[kept.length - 1] += separator;
+      kept.push(...parts);
+      separator = '';
+    }
+    if (touched) separator = trailingPunctuation(token) || separator;
+  });
+  return kept.join(' ');
 }
 
 /** The 1 to 3 word slices of the words (once each) and the 5-digit tokens. */

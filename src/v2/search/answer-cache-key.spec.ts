@@ -38,7 +38,7 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 13', () => {
+  it('uses key version 14', () => {
     expect(ANSWER_CACHE_KEY_VERSION).toBe(14);
   });
 

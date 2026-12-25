@@ -5228,6 +5228,60 @@ describe('V2SearchService typed town (G6)', () => {
         });
       });
 
+      it('keeps the comma after the town, so a danger clause stays its own clause', async () => {
+        const { service, classify } = build({
+          typedTown: quickTown(tacomaQuick, tacoma),
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food in Tacoma, dv help' }),
+        });
+        expect(classify.mock.calls.map((c) => c[0])).toEqual(['food, dv help']);
+      });
+
+      it.each([
+        ['i want to hurt myself', 'hurt', undefined],
+        ['i have no hope', 'hope', undefined],
+        ['i want to hurt myself', 'hurt', 'off' as const],
+      ])(
+        'a crisis word that the full lookup does not take for a town keeps the danger: %s (%s, town=%s)',
+        async (query, townWord, town) => {
+          const { service, classify } = build({
+            typedTown: quickTown(
+              { matched_text: townWord, state: 'WA' },
+              { kind: 'none' },
+            ),
+            classify: jest.fn((text: string) =>
+              Promise.resolve(
+                okResult(
+                  {},
+                  {
+                    signals: {
+                      needs: { status: 'ok', scores: {} },
+                      emergency: {
+                        status: 'ok',
+                        score: text === query ? 0.9 : 0.1,
+                        floor_hit: false,
+                      },
+                    },
+                  },
+                ),
+              ),
+            ),
+          });
+          const res = await service.search({
+            headers,
+            query: dto({ query, town }),
+          });
+          expect(classify).toHaveBeenLastCalledWith(
+            query,
+            expect.anything(),
+            expect.anything(),
+          );
+          expect(res.clarification.questions[0].kind).toBe('emergency');
+        },
+      );
+
       it('a failed call is not made again on the full text, and the answer is not storable', async () => {
         const { service, classify } = build({
           typedTown: quickTown(tacomaQuick, tacoma),
