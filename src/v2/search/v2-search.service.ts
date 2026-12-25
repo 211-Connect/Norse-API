@@ -38,7 +38,6 @@ import {
 import { isTier1, isTier2, NX, withParents } from '../rules/sune';
 import {
   AiClassificationSetting,
-  Decision,
   EmergencyBand,
   FinalizeInput,
   EmergencySignal,
@@ -58,7 +57,7 @@ import {
   V2SearchPinsResponseDto,
 } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
-import type { AppliedTown } from './typed-town/detect';
+import type { AppliedTown, PlaceName } from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
@@ -96,7 +95,6 @@ import {
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
 import {
-  QuickTown,
   TownResolution,
   withoutTownText,
   queryWords as allWords,
@@ -626,21 +624,16 @@ const eligibilityOf = (
 
 type TownOutcome = TownResolution & { failed?: true };
 
-/** `isPlace`: the full lookup agrees that the quick match is a place, also when `town=off` hides it from `outcome`. */
-type TextTown = TownRun & { isPlace: Promise<boolean> };
-
-const withIsPlace = (run: TownRun): TextTown => ({
-  ...run,
-  isPlace: run.outcome.then(({ kind }) => kind !== 'none'),
+const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
+  matched_text,
+  state: region.state,
+  sure: true,
 });
 
 /** A saved list keeps the town it was decided in: it is not looked up again. */
-function townRunOfSavedList(town: AppliedTown): TextTown {
-  const { matched_text, region } = town;
-  return withIsPlace({
-    quick: Promise.resolve({ matched_text, state: region.state }),
-    outcome: Promise.resolve(town),
-  });
+function townRunOfSavedList(town: AppliedTown): TownRun {
+  const places = Promise.resolve([placeNameOf(town)]);
+  return { quick: places, places, outcome: Promise.resolve(town) };
 }
 
 /** A spelling correction never lowers the danger the typed text showed. */
@@ -664,36 +657,48 @@ function placeLeadOf(lang: string): (word: string) => boolean {
   return (word) => leads?.has(word) ?? false;
 }
 
-/** The words of the text beside the applied place and its lead word. */
-function wordsBesidePlace(
+/** The text without the places and their lead words, the last place first. */
+function withoutPlaces(
   text: string,
-  { matched_text, region }: AppliedTown,
+  places: readonly PlaceName[],
   lang: string,
-): string[] {
-  return allWords(
-    withoutTownText(text, matched_text, region.state, placeLeadOf(lang)),
+): string {
+  return places.reduceRight(
+    (rest, { matched_text, state }) =>
+      withoutTownText(rest, matched_text, state, placeLeadOf(lang)),
+    text,
   );
 }
 
-function isPlaceAlone(text: string, town: AppliedTown, lang: string): boolean {
-  const hasSymbol = /\p{S}/u.test(text);
-  return !hasSymbol && wordsBesidePlace(text, town, lang).length === 0;
+/** The words of the text beside the places and their lead words. */
+function wordsBesidePlace(
+  text: string,
+  places: readonly PlaceName[],
+  lang: string,
+): string[] {
+  return allWords(withoutPlaces(text, places, lang));
+}
+
+function isPlaceAlone(
+  text: string,
+  places: readonly PlaceName[],
+  lang: string,
+): boolean {
+  return (
+    places.length > 0 &&
+    places.every(({ sure }) => sure) &&
+    !/\p{S}/u.test(text) &&
+    wordsBesidePlace(text, places, lang).length === 0
+  );
 }
 
 /** A place alone has no word or symbol (such as an SOS emoji) that can show danger, so the model's guess from its digits or name does not count; a crisis keyword still does. */
-function emergencyBandOf(
-  text: string,
-  resolution: TownOutcome | undefined,
-  decided: {
-    decision: Pick<Decision, 'emergency_band'>;
-    signals: Pick<RulesSignals, 'emergency'>;
-  },
-  lang: string,
-): EmergencyBand {
-  const band = decided.decision.emergency_band;
-  if (resolution?.kind !== 'apply' || band === 'unknown') return band;
-  const guessOnly = decided.signals.emergency?.floor_hit === false;
-  return guessOnly && isPlaceAlone(text, resolution, lang) ? 'none' : band;
+function withoutPlaceGuess(
+  emergency: EmergencySignal | null,
+): EmergencySignal | null {
+  return emergency?.status === 'ok' && emergency.floor_hit === false
+    ? { ...emergency, score: 0 }
+    : emergency;
 }
 
 function offerInstead(resolution: TownOutcome): TownOutcome {
@@ -744,7 +749,7 @@ function isPlaceOnly(
   if (resolution?.kind !== 'apply') return false;
   if (band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return wordsBesidePlace(text, resolution, lang).every(
+  return wordsBesidePlace(text, [placeNameOf(resolution)], lang).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
@@ -762,19 +767,13 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
-/** The only text the needs, emergency and urgency model reads: the place and one place-lead word (in, near, for, at; es en, para) right before it are out, so the place does not change the danger answer. A text with no other word stays whole, and so does one that names several places. */
+/** The only text the needs, emergency and urgency model reads: each place and one place-lead word (in, near, for, at; es en, para) right before it are out, so a place does not change the danger answer. A text with no other word stays whole. */
 function modelInputText(
   text: string,
-  town: QuickTown | undefined,
+  places: readonly PlaceName[],
   lang: string,
 ): string {
-  if (!town) return text;
-  const rest = withoutTownText(
-    text,
-    town.matched_text,
-    town.state,
-    placeLeadOf(lang),
-  );
+  const rest = withoutPlaces(text, places, lang);
   return allWords(rest).length > 0 ? rest : text;
 }
 
@@ -838,18 +837,17 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
     signals: Promise<EarlyTownSignals>,
-  ): TextTown {
+  ): TownRun {
     const none = Promise.resolve<TownOutcome>({ kind: 'none' });
     if (dto.query.trim().length === 0) {
-      return withIsPlace({ quick: Promise.resolve(undefined), outcome: none });
+      const places = Promise.resolve([]);
+      return { quick: places, places, outcome: none };
     }
-    const run = withIsPlace(
-      this.typedTown.begin(
-        dto.query,
-        headers['x-tenant-id'],
-        headers['accept-language'] || 'en',
-        signals,
-      ),
+    const run = this.typedTown.begin(
+      dto.query,
+      headers['x-tenant-id'],
+      headers['accept-language'] || 'en',
+      signals,
     );
     return dto.town === 'off' ? { ...run, outcome: none } : run;
   }
@@ -860,7 +858,7 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
     signals: () => Promise<EarlyTownSignals>,
-  ): TextTown {
+  ): TownRun {
     return savedList?.town
       ? townRunOfSavedList(savedList.town)
       : this.townOf(dto, headers, signals());
@@ -871,7 +869,7 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
   ): Promise<EarlyTownSignals> {
-    if (dto.town === 'off' || dto.query.trim().length === 0) {
+    if (dto.query.trim().length === 0) {
       return Promise.resolve(NO_TOWN_SIGNALS);
     }
     return this.hybridSearch.townWordSignals({
@@ -1189,9 +1187,7 @@ export class V2SearchService {
     }
     const townOutcome = await townPending;
     const lang = headers['accept-language'] || 'en';
-    const band = decided
-      ? emergencyBandOf(text, townOutcome, decided, lang)
-      : undefined;
+    const band = decided?.decision.emergency_band;
     const resolution = decided
       ? safeForEmergency(townOutcome, band, decided.rulesRequest)
       : townOutcome;
@@ -1292,10 +1288,10 @@ export class V2SearchService {
   }
 
   /**
-   * Classifies the typed text without its place. When the full lookup says the
-   * quick match is no place ("home", "hurt"), classifies the whole text. When
-   * the index spells a word another way, classifies the corrected text too and
-   * searches that.
+   * Classifies the typed text without its possible places. When the confirmed
+   * places read the text another way ("home", "hurt" are no place), classifies
+   * it that way. When the index spells a word another way, classifies the
+   * corrected text too and searches that.
    */
   private async classifyCorrected(
     args: {
@@ -1303,30 +1299,43 @@ export class V2SearchService {
       dto: V2SearchQueryDto;
       text: string;
       searchConfig: SearchConfigCache;
-      typedTown: TextTown;
+      typedTown: TownRun;
     },
     spelling: Promise<Record<string, string>>,
   ) {
     const { typedTown, ...request } = args;
-    let town = await typedTown.quick;
+    const quick = await typedTown.quick;
     const lang = args.headers['accept-language'] || 'en';
-    const decide = (text: string, typedEmergency?: EmergencySignal | null) =>
+    const readOf = (text: string, places: readonly PlaceName[]) => ({
+      modelInput: modelInputText(text, places, lang),
+      placeAlone: isPlaceAlone(text, places, lang),
+    });
+    const decide = (
+      text: string,
+      places: readonly PlaceName[],
+      typedEmergency?: EmergencySignal | null,
+    ) =>
       this.classifyAndDecide({
         ...request,
         text,
-        modelInput: modelInputText(text, town, lang),
+        ...readOf(text, places),
         typedEmergency,
       });
-    const [first, corrections, isPlace] = await Promise.all([
-      decide(args.text),
+    const [first, corrections, places] = await Promise.all([
+      decide(args.text, quick),
       spelling,
-      town ? typedTown.isPlace : true,
+      typedTown.places,
     ]);
-    if (!isPlace) town = undefined;
-    const typed = isPlace ? first : await decide(args.text);
+    const guessed = readOf(args.text, quick);
+    const confirmed = readOf(args.text, places);
+    const typed =
+      guessed.modelInput === confirmed.modelInput &&
+      guessed.placeAlone === confirmed.placeAlone
+        ? first
+        : await decide(args.text, places);
     const searched = applyCorrections(args.text, corrections);
     if (searched === args.text) return { decided: typed, searched };
-    const corrected = await decide(searched, typed.signals.emergency);
+    const corrected = await decide(searched, places, typed.signals.emergency);
     const usable = classifyOutcomeOf(corrected.signals) === 'ok';
     return { decided: usable ? corrected : typed, searched };
   }
@@ -1341,6 +1350,7 @@ export class V2SearchService {
     dto,
     text,
     modelInput = text,
+    placeAlone = false,
     searchConfig,
     typedEmergency = null,
   }: {
@@ -1348,6 +1358,7 @@ export class V2SearchService {
     dto: V2SearchQueryDto;
     text: string;
     modelInput?: string;
+    placeAlone?: boolean;
     searchConfig: SearchConfigCache;
     typedEmergency?: EmergencySignal | null;
   }) {
@@ -1385,7 +1396,10 @@ export class V2SearchService {
       : aiClassification === 'off'
         ? { status: 'unknown', cause: 'ai_off' }
         : classified.eligibility;
-    const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
+    const read = classified?.signals ?? NO_TEXT_SIGNALS;
+    const classifiedSignals = placeAlone
+      ? { ...read, emergency: withoutPlaceGuess(read.emergency) }
+      : read;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
       ? floorOnlyEmergency(classifiedSignals)
@@ -1647,12 +1661,7 @@ export class V2SearchService {
     // An area search (`region`, PR #313): an unknown Region is a 400 before
     // the search runs. The tenant config read above gives the defaults.
     const townOutcome = await townPending;
-    const band = emergencyBandOf(
-      text,
-      townOutcome,
-      classifiedText.decided,
-      lang,
-    );
+    const band = classifiedText.decided.decision.emergency_band;
     const resolution = safeForEmergency(
       townOutcome,
       band,

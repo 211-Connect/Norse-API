@@ -198,7 +198,8 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
       metrics,
       {
         begin: () => ({
-          quick: Promise.resolve(undefined),
+          quick: Promise.resolve([]),
+          places: Promise.resolve([]),
           outcome: Promise.resolve({ kind: 'none' }),
         }),
         tenantPlaces: () =>

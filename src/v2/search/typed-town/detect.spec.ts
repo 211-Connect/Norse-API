@@ -1,9 +1,11 @@
 import type { RegionSummaryDto } from 'src/region/internal';
 import {
   Candidate,
+  confirmedPlaces,
   foldName,
   NameEvidence,
   nameEvidence,
+  possiblePlaces,
   queryWords,
   resolveTown,
   shareBound,
@@ -343,6 +345,81 @@ describe('resolveTown', () => {
   it('finds nothing without candidates or words', () => {
     expect(resolve('food bank spokane', [])).toEqual({ kind: 'none' });
     expect(resolve('')).toEqual({ kind: 'none' });
+  });
+});
+
+const CITY_DOCS = new Map(
+  Object.entries(COUNTS).map(([name, [city]]) => [name, city]),
+);
+
+const possible = (text: string) =>
+  possiblePlaces(queryWords(text), CANDIDATES, CITY_DOCS).map(
+    (p) => p.matched_text,
+  );
+
+const confirmed = (
+  text: string,
+  evidence: (slice: string) => NameEvidence = evidenceOf,
+) => confirmedPlaces(queryWords(text), CANDIDATES, evidence);
+
+const uncounted = (slice: string) => nameEvidence(slice, CITY_DOCS, null);
+
+const sureName = (matched_text: string) => ({
+  matched_text,
+  state: 'WA',
+  sure: true,
+});
+
+describe('possiblePlaces', () => {
+  it('names every place with a service, a common word too', () => {
+    expect(possible('he hits me at home in yakima')).toEqual([
+      'home',
+      'yakima',
+    ]);
+    expect(possiblePlaces(['home'], CANDIDATES, CITY_DOCS)).toEqual([
+      sureName('home'),
+    ]);
+  });
+
+  it('leaves out a town with no service and keeps a ZIP', () => {
+    expect(possible('cougar cab 98901')).toEqual(['98901']);
+  });
+});
+
+describe('confirmedPlaces', () => {
+  it('leaves a common word beside a real town', () => {
+    expect(confirmed('he hits me at home in yakima')).toEqual([
+      sureName('yakima'),
+    ]);
+  });
+
+  it('gives both of two sure towns, by start', () => {
+    expect(confirmed('port angeles to forks')).toEqual([
+      sureName('port angeles'),
+      sureName('forks'),
+    ]);
+  });
+
+  it('gives only the sure one of a sure and a doubtful name', () => {
+    expect(confirmed('cougar in yakima')).toEqual([sureName('yakima')]);
+  });
+
+  it('gives none of two doubtful names', () => {
+    expect(confirmed('yakima home', uncounted)).toEqual([]);
+  });
+
+  it('gives a doubtful name that is alone, as not sure', () => {
+    expect(confirmed('yakima', uncounted)).toEqual([
+      { matched_text: 'yakima', state: 'WA', sure: false },
+    ]);
+  });
+
+  it('gives no doubtful name without a service', () => {
+    expect(confirmed('cougar')).toEqual([]);
+  });
+
+  it('is sure of a ZIP without word counts', () => {
+    expect(confirmed('98901', uncounted)).toEqual([sureName('98901')]);
   });
 });
 
