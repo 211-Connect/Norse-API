@@ -61,10 +61,7 @@ import { toV2Region } from './typed-town/to-v2-region';
 import type { AppliedTown } from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
-import {
-  ClassifyResult,
-  SearchClassificationClient,
-} from './search-classification.client';
+import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { modelText } from './model-text';
@@ -757,7 +754,7 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
-/** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
+/** The only text the needs, emergency and urgency model reads: the place and one place-lead word (in, near, for, at; es en, para) right before it are out, so a place never changes the danger answer. A text with no other word stays whole. */
 function modelInputText(
   text: string,
   town: QuickTown | undefined,
@@ -770,7 +767,7 @@ function modelInputText(
     town.state,
     placeLeadOf(lang),
   );
-  return hasContentWord(rest, lang) ? rest : text;
+  return allWords(rest).length > 0 ? rest : text;
 }
 
 const QUICK_TOWN_WAIT_MS = 300;
@@ -788,22 +785,6 @@ async function quickTownWithin(
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** The full-text read keeps the emergency and urgency; the stripped read gives the needs. A failed stripped read leaves the full-text result whole. */
-function withStrippedNeeds(
-  full: ClassifyResult,
-  stripped: ClassifyResult,
-): ClassifyResult {
-  if (full.signals.emergency?.status !== 'ok') {
-    return stripped.signals.emergency?.status === 'ok' ? stripped : full;
-  }
-  if (stripped.signals.needs.status !== 'ok') return full;
-  return {
-    ...full,
-    scores: stripped.scores,
-    signals: { ...full.signals, needs: stripped.signals.needs },
-  };
 }
 
 function locationFields(
@@ -867,18 +848,17 @@ export class V2SearchService {
     headers: HeadersDto,
     signals: Promise<EarlyTownSignals>,
   ): TownRun {
-    if (dto.town === 'off' || dto.query.trim().length === 0) {
-      return {
-        quick: Promise.resolve(undefined),
-        outcome: Promise.resolve({ kind: 'none' }),
-      };
+    const none = Promise.resolve<TownOutcome>({ kind: 'none' });
+    if (dto.query.trim().length === 0) {
+      return { quick: Promise.resolve(undefined), outcome: none };
     }
-    return this.typedTown.begin(
+    const run = this.typedTown.begin(
       dto.query,
       headers['x-tenant-id'],
       headers['accept-language'] || 'en',
       signals,
     );
+    return dto.town === 'off' ? { quick: run.quick, outcome: none } : run;
   }
 
   /** The town a saved list was decided in, else a new lookup. */
@@ -1389,17 +1369,11 @@ export class V2SearchService {
       : tenantAiClassification(searchConfig);
     const classified = hasText
       ? await withSpan('v2.classify', async (classifySpan) => {
-          const read = (input: string) =>
-            this.classifier.classify(
-              cutWholeCharacters(modelText(input), CLASSIFY_MAX_TEXT_LENGTH),
-              headers['x-tenant-id'],
-              aiClassification,
-            );
-          const [full, stripped] = await Promise.all([
-            read(text),
-            modelInput === text ? undefined : read(modelInput),
-          ]);
-          const result = stripped ? withStrippedNeeds(full, stripped) : full;
+          const result = await this.classifier.classify(
+            cutWholeCharacters(modelText(modelInput), CLASSIFY_MAX_TEXT_LENGTH),
+            headers['x-tenant-id'],
+            aiClassification,
+          );
           // Classify never throws; error signals mark a failed call.
           classifySpan.setAttribute(
             'v2.classify.failed',
@@ -1425,7 +1399,7 @@ export class V2SearchService {
 
     const rulesRequest: RulesRequest = {
       has_text: hasText,
-      has_content_word: hasContentWord(text, lang),
+      has_content_word: hasContentWord(modelInput, lang),
       needs: callerNeeds,
       passed_needs: marks.notNeeded,
       taxonomy_picked: (dto.taxonomy?.length ?? 0) > 0,
