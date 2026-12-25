@@ -718,6 +718,8 @@ export type HybridSearchOptions = {
   decided?: DecidedList;
   /** v2 pins only. True for a search that shows no results. */
   showsNothing?: (judges: Judges | undefined, crisisPinned: boolean) => boolean;
+  /** v2 pins only. The crisis services that a search with no results shows instead. */
+  crisisPinsWhenEmpty?: CrisisPins;
   needScores?: NeedScore[];
   crisisPins?: CrisisPins;
   /**
@@ -798,6 +800,8 @@ export type HybridSearchOptions = {
    * changes.
    */
   nameWords?: string[];
+  /** v2 only. The same with the typed place, which `nameWords` leave out. The more specific name wins. */
+  nameWordsWithPlace?: string[];
   /**
    * v2 only. The setting values of the eligibility groups the query named
    * (an empty list: named none). Present: services that serve only an unnamed
@@ -1650,11 +1654,26 @@ export class HybridSearchService {
         fuse: sameKeptSet,
         allCopies: true,
       }).finally(() => call.batch?.batch.done(call.batch.party));
-    const { request, groupKeyOfDoc, needListFailed, judges, crisisPinned } =
-      await (options.list && options.memberNeeds
-        ? this.prepareNeedTab(options, prepare)
-        : prepare(options));
+    const {
+      request,
+      groupKeyOfDoc,
+      needListFailed,
+      judges,
+      crisisPinned,
+      crisisPinsFailed,
+    } = await (options.list && options.memberNeeds
+      ? this.prepareNeedTab(options, prepare)
+      : prepare(options));
+    if (crisisPinsFailed) noteDegraded();
     const empty = options.showsNothing?.(judges, crisisPinned !== undefined);
+    if (empty && options.crisisPinsWhenEmpty) {
+      return this.buildPinsRequest({
+        ...options,
+        crisisPins: options.crisisPinsWhenEmpty,
+        crisisPinsWhenEmpty: undefined,
+        showsNothing: undefined,
+      });
+    }
 
     return {
       request: empty ? { ...request, query: { match_none: {} } } : request,
@@ -2815,6 +2834,7 @@ export class HybridSearchService {
           keyword,
           needs: boostActive ? boostTerms : [],
           nameWords: options.nameWords,
+          nameWordsWithPlace: options.nameWordsWithPlace,
           eligibility: options.eligibility,
           earlyLists,
           coords,
@@ -3026,6 +3046,7 @@ export class HybridSearchService {
       nameHits && (options.nameWords ?? []).length > 0
         ? claimName({
             words: options.nameWords!,
+            wordsWithPlace: options.nameWordsWithPlace,
             list: nameHits,
             unknownWords: wordRarity?.unknown ?? null,
             fusedIds: claimOrder ?? fusedIds,
@@ -3061,8 +3082,12 @@ export class HybridSearchService {
     const gatedPinnedIds = foldPinsByService(
       [
         ...crisisIds,
-        ...namedIds.filter((id) => !crisisSet.has(id)),
-        ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+        ...(crisisPins?.only
+          ? []
+          : [
+              ...namedIds.filter((id) => !crisisSet.has(id)),
+              ...gatedOnlyIds.filter((id) => !earlierPinned.has(id)),
+            ]),
       ],
       knownKeyOf,
       crisisSet,
@@ -3143,7 +3168,9 @@ export class HybridSearchService {
         }
       }
     }
-    fusedIds = fusedIds && [...fusedIds, ...extras];
+    fusedIds = crisisPins?.only
+      ? gatedPinnedIds
+      : fusedIds && [...fusedIds, ...extras];
     if (keptSetEmpty && fusedIds?.length === 0) {
       baseFilters.push({ ids: { values: [] } });
     }
@@ -4424,6 +4451,7 @@ export class HybridSearchService {
     keyword: boolean;
     needs: NeedScore[];
     nameWords?: string[];
+    nameWordsWithPlace?: string[];
     eligibility?: { values: string[]; unavailable?: boolean };
     earlyLists?: EarlyLists;
     coords: number[] | undefined;
@@ -4794,26 +4822,31 @@ export class HybridSearchService {
 
   /** The hits of an organization that the search text names. */
   private namedOrgRows(
-    args: { nameWords?: string[]; wordRarity: WordRarity },
+    args: {
+      nameWords?: string[];
+      nameWordsWithPlace?: string[];
+      wordRarity: WordRarity;
+    },
     names: NameHits,
     lists: RankedList[],
   ): string[] {
     const words = args.nameWords ?? [];
     if (words.length === 0) return [];
-    const claimed = new Set(
-      claimName({
-        words,
-        list: names,
-        unknownWords: args.wordRarity?.unknown ?? null,
-        fusedIds: undefined,
-      }).org_ids,
-    );
+    const claim = claimName({
+      words,
+      wordsWithPlace: args.nameWordsWithPlace,
+      list: names,
+      unknownWords: args.wordRarity?.unknown ?? null,
+      fusedIds: undefined,
+    });
+    const claimed = new Set(claim.org_ids);
+    const typed = claim.named?.typed ?? [];
     if (claimed.size === 0) return [];
     return lists.flatMap(({ rows }) =>
       [...(rows ?? [])]
         .filter(
           ([, { org = '', orgId = '' }]) =>
-            claimed.has(orgId) || holdsAllWords(words, org),
+            claimed.has(orgId) || holdsAllWords(typed, org),
         )
         .map(([id]) => id),
     );

@@ -79,6 +79,9 @@ export type NameHits = {
   keys?: ReadonlyMap<string, string>;
 };
 
+/** `typed`: the words read; `words`: the words that matched (a typo put right). */
+type ReadWords = { typed: string[]; words: string[] };
+
 export type NameClaim = {
   /** `failed` is not "no org named": the answer is not stored. */
   status: 'ok' | 'failed';
@@ -88,8 +91,8 @@ export type NameClaim = {
   veto: 'generic' | 'topic' | null;
   /** The ids that lead a relevance order, in the fused order. */
   pins: string[];
-  /** Only with a claim: the words read, the words that matched (a typo put right) and the claimed orgs' names. */
-  named?: { typed: string[]; words: string[]; names: string[] };
+  /** Only with a claim: its words, the claimed orgs' names, and the words of the less specific name read from the same text. */
+  named?: ReadWords & { names: string[]; lessSpecific?: ReadWords };
 };
 
 /** `organization_name` is the value of the next request; `words` are the words of the text. */
@@ -298,8 +301,17 @@ const offeredByOthers = (words: string[], hits: NameHit[]): boolean =>
       holdsAllWords(words, h.service_name.replace(SERVICE_SUFFIX, '')),
   );
 
+interface NameReading {
+  words: string[];
+  list: NameHits;
+  /** Null: the word counts failed, so a typo cannot be told from a name. */
+  unknownWords: string[] | null;
+  /** The fused order; undefined: the keyword order stands in. */
+  fusedIds: string[] | undefined;
+}
+
 /**
- * The org(s) the query names, read from the keyword list.
+ * The org(s) that one reading of the query names, from the keyword list.
  *
  * A name that starts with the query words is a claim. A name that only holds
  * them ('Ballard Food Bank' for 'food bank') may be a place plus a topic, so
@@ -308,14 +320,7 @@ const offeredByOthers = (words: string[], hits: NameHit[]): boolean =>
  * questions stay as they are. A claim is dropped when the words are a topic of
  * the directory or a common word in the top hits.
  */
-export function claimName(i: {
-  words: string[];
-  list: NameHits;
-  /** Null: the word counts failed, so a typo cannot be told from a name. */
-  unknownWords: string[] | null;
-  /** The fused order; undefined: the keyword order stands in. */
-  fusedIds: string[] | undefined;
-}): NameClaim {
+function claimReading(i: NameReading): NameClaim {
   const none: NameClaim = { status: 'ok', org_ids: [], veto: null, pins: [] };
   const { hits, state } = i.list;
   if (state !== 'ok') {
@@ -377,6 +382,37 @@ export function claimName(i: {
   };
 }
 
+/** The claim that holds the most typed words; without a named org, a failed one, else the first. */
+const mostSpecific = (claims: NameClaim[]): NameClaim => {
+  const size = (claim: NameClaim) => claim.named?.typed.length ?? 0;
+  const best = claims.reduce((a, b) => (size(b) > size(a) ? b : a));
+  if (best.named) return best;
+  return claims.find(({ status }) => status === 'failed') ?? best;
+};
+
+/**
+ * The org(s) the query names. `words` leave out a typed place and
+ * `wordsWithPlace` keep it, so a place inside a name ('Thurston County Food
+ * Bank') still names its org. The more specific name wins.
+ */
+export function claimName({
+  wordsWithPlace,
+  ...reading
+}: NameReading & { wordsWithPlace?: string[] }): NameClaim {
+  const claims = [
+    reading.words,
+    ...(wordsWithPlace ? [wordsWithPlace] : []),
+  ].map((words) => claimReading({ ...reading, words }));
+  const best = mostSpecific(claims);
+  const other = claims.find((claim) => claim !== best)?.named;
+  if (!best.named || !other) return best;
+  const { typed, words } = other;
+  return {
+    ...best,
+    named: { ...best.named, lessSpecific: { typed, words } },
+  };
+}
+
 const phraseOf = (text: string): string =>
   ` ${queryWords(text.replace(/&/g, ' and ')).join(' ')} `;
 
@@ -400,13 +436,17 @@ export function namedOrganization(
   claim: NameClaim | undefined,
 ): NamedOrganization | undefined {
   if (!claim?.named) return undefined;
-  const words = nameSpan(text, claim.named.typed);
-  const names = claim.named.names.map(phraseOf);
-  const organization_name = [words, claim.named.words.join(' ')].find(
-    (value) =>
-      value !== '' && names.some((name) => name.includes(phraseOf(value))),
-  );
-  return organization_name ? { organization_name, words } : undefined;
+  const { lessSpecific, ...named } = claim.named;
+  const names = named.names.map(phraseOf);
+  const filterFor = (read: ReadWords): NamedOrganization | undefined => {
+    const words = nameSpan(text, read.typed);
+    const organization_name = [words, read.words.join(' ')].find(
+      (value) =>
+        value !== '' && names.some((name) => name.includes(phraseOf(value))),
+    );
+    return organization_name ? { organization_name, words } : undefined;
+  };
+  return filterFor(named) ?? (lessSpecific && filterFor(lessSpecific));
 }
 
 const stem = (w: string): string => {

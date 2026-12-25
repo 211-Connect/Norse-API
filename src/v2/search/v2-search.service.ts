@@ -38,7 +38,7 @@ import {
 import { isTier1, isTier2, NX, withParents } from '../rules/sune';
 import {
   AiClassificationSetting,
-  Decision,
+  EmergencyBand,
   FinalizeInput,
   EmergencySignal,
   RulesRequest,
@@ -57,18 +57,19 @@ import {
   V2SearchPinsResponseDto,
 } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
-import type { AppliedTown } from './typed-town/detect';
+import type { AppliedTown, PlaceName } from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
-import {
-  ClassifyResult,
-  SearchClassificationClient,
-} from './search-classification.client';
+import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { modelText } from './model-text';
 import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
-import { crisisPinsFor, type CrisisPins } from './crisis-pins';
+import {
+  crisisPinsFor,
+  crisisPinsForEmptyList,
+  type CrisisPins,
+} from './crisis-pins';
 import { marksOf } from './needs-marks';
 import { CRISIS_POOL } from './crisis-pool';
 import { envFlag } from 'src/common/config/configuration';
@@ -94,7 +95,6 @@ import {
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
 import {
-  QuickTown,
   TownResolution,
   withoutTownText,
   queryWords as allWords,
@@ -624,13 +624,16 @@ const eligibilityOf = (
 
 type TownOutcome = TownResolution & { failed?: true };
 
+const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
+  matched_text,
+  state: region.state,
+  sure: true,
+});
+
 /** A saved list keeps the town it was decided in: it is not looked up again. */
 function townRunOfSavedList(town: AppliedTown): TownRun {
-  const { matched_text, region } = town;
-  return {
-    quick: Promise.resolve({ matched_text, state: region.state }),
-    outcome: Promise.resolve(town),
-  };
+  const places = Promise.resolve([placeNameOf(town)]);
+  return { quick: places, places, outcome: Promise.resolve(town) };
 }
 
 /** A spelling correction never lowers the danger the typed text showed. */
@@ -642,6 +645,60 @@ function moreUrgent(
   const rank = (s: EmergencySignal | null) =>
     s?.status === 'ok' ? (s.floor_hit ? 1 : 0) * 2 + (s.score ?? 0) : -1;
   return rank(typed) > rank(corrected) ? typed : corrected;
+}
+
+const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  en: new Set(['in', 'near', 'for', 'at']),
+  es: new Set(['en', 'para']),
+};
+
+function placeLeadOf(lang: string): (word: string) => boolean {
+  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
+  return (word) => leads?.has(word) ?? false;
+}
+
+/** The text without the places and their lead words, the last place first. */
+function withoutPlaces(
+  text: string,
+  places: readonly PlaceName[],
+  lang: string,
+): string {
+  return places.reduceRight(
+    (rest, { matched_text, state }) =>
+      withoutTownText(rest, matched_text, state, placeLeadOf(lang)),
+    text,
+  );
+}
+
+/** The words of the text beside the places and their lead words. */
+function wordsBesidePlace(
+  text: string,
+  places: readonly PlaceName[],
+  lang: string,
+): string[] {
+  return allWords(withoutPlaces(text, places, lang));
+}
+
+function isPlaceAlone(
+  text: string,
+  places: readonly PlaceName[],
+  lang: string,
+): boolean {
+  return (
+    places.length > 0 &&
+    places.every(({ sure }) => sure) &&
+    !/\p{S}/u.test(text) &&
+    wordsBesidePlace(text, places, lang).length === 0
+  );
+}
+
+/** A place alone has no word or symbol (such as an SOS emoji) that can show danger, so the model's guess from its digits or name does not count; a crisis keyword still does. */
+function withoutPlaceGuess(
+  emergency: EmergencySignal | null,
+): EmergencySignal | null {
+  return emergency?.status === 'ok' && emergency.floor_hit === false
+    ? { ...emergency, score: 0 }
+    : emergency;
 }
 
 function offerInstead(resolution: TownOutcome): TownOutcome {
@@ -656,13 +713,11 @@ function offerInstead(resolution: TownOutcome): TownOutcome {
 
 function safeForEmergency(
   resolution: TownOutcome,
-  decision: Pick<Decision, 'emergency_band'>,
+  band: EmergencyBand | undefined,
   rulesRequest: Pick<RulesRequest, 'urgency'>,
 ): TownOutcome {
   const emergency =
-    decision.emergency_band === 'popup' ||
-    decision.emergency_band === 'unknown' ||
-    rulesRequest.urgency === 'U-0';
+    band === 'popup' || band === 'unknown' || rulesRequest.urgency === 'U-0';
   return emergency ? offerInstead(resolution) : resolution;
 }
 
@@ -688,18 +743,13 @@ function withTown(
 function isPlaceOnly(
   text: string,
   resolution: TownOutcome | undefined,
-  decision: Pick<Decision, 'emergency_band'> | undefined,
+  band: EmergencyBand | undefined,
   lang: string,
 ): boolean {
   if (resolution?.kind !== 'apply') return false;
-  if (decision?.emergency_band !== 'none') return false;
-  const rest = withoutTownText(
-    text,
-    resolution.matched_text,
-    resolution.region.state,
-  );
+  if (band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return allWords(rest).every(
+  return wordsBesidePlace(text, [placeNameOf(resolution)], lang).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
@@ -717,59 +767,14 @@ function rankingText(
   return hasContentWord(rest, lang) ? rest : text;
 }
 
-const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  en: new Set(['in', 'near', 'for', 'at']),
-  es: new Set(['en', 'para']),
-};
-
-/** The text the needs, emergency and urgency model reads: the town and one place-lead word (in, near, for, at; es en, para) right before it are out. A text that is only a town stays whole. */
+/** The only text the needs, emergency and urgency model reads: each place and one place-lead word (in, near, for, at; es en, para) right before it are out, so a place does not change the danger answer. A text with no other word stays whole. */
 function modelInputText(
   text: string,
-  town: QuickTown | undefined,
+  places: readonly PlaceName[],
   lang: string,
 ): string {
-  if (!town) return text;
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
-  const rest = withoutTownText(
-    text,
-    town.matched_text,
-    town.state,
-    (word) => leads?.has(word) ?? false,
-  );
-  return hasContentWord(rest, lang) ? rest : text;
-}
-
-const QUICK_TOWN_WAIT_MS = 300;
-
-async function quickTownWithin(
-  quick: Promise<QuickTown | undefined>,
-  ms: number,
-): Promise<QuickTown | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const slow = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-  });
-  try {
-    return await Promise.race([quick, slow]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** The full-text read keeps the emergency and urgency; the stripped read gives the needs. A failed stripped read leaves the full-text result whole. */
-function withStrippedNeeds(
-  full: ClassifyResult,
-  stripped: ClassifyResult,
-): ClassifyResult {
-  if (full.signals.emergency?.status !== 'ok') {
-    return stripped.signals.emergency?.status === 'ok' ? stripped : full;
-  }
-  if (stripped.signals.needs.status !== 'ok') return full;
-  return {
-    ...full,
-    scores: stripped.scores,
-    signals: { ...full.signals, needs: stripped.signals.needs },
-  };
+  const rest = withoutPlaces(text, places, lang);
+  return allWords(rest).length > 0 ? rest : text;
 }
 
 function locationFields(
@@ -833,18 +838,18 @@ export class V2SearchService {
     headers: HeadersDto,
     signals: Promise<EarlyTownSignals>,
   ): TownRun {
-    if (dto.town === 'off' || dto.query.trim().length === 0) {
-      return {
-        quick: Promise.resolve(undefined),
-        outcome: Promise.resolve({ kind: 'none' }),
-      };
+    const none = Promise.resolve<TownOutcome>({ kind: 'none' });
+    if (dto.query.trim().length === 0) {
+      const places = Promise.resolve([]);
+      return { quick: places, places, outcome: none };
     }
-    return this.typedTown.begin(
+    const run = this.typedTown.begin(
       dto.query,
       headers['x-tenant-id'],
       headers['accept-language'] || 'en',
       signals,
     );
+    return dto.town === 'off' ? { ...run, outcome: none } : run;
   }
 
   /** The town a saved list was decided in, else a new lookup. */
@@ -864,7 +869,7 @@ export class V2SearchService {
     dto: V2SearchQueryDto,
     headers: HeadersDto,
   ): Promise<EarlyTownSignals> {
-    if (dto.town === 'off' || dto.query.trim().length === 0) {
+    if (dto.query.trim().length === 0) {
       return Promise.resolve(NO_TOWN_SIGNALS);
     }
     return this.hybridSearch.townWordSignals({
@@ -937,7 +942,11 @@ export class V2SearchService {
   }): Promise<
     Pick<
       HybridCall,
-      'eligibility' | 'crisisPins' | 'fusionPlanFor' | 'showsNothing'
+      | 'eligibility'
+      | 'crisisPins'
+      | 'crisisPinsWhenEmpty'
+      | 'fusionPlanFor'
+      | 'showsNothing'
     >
   > {
     const { decided, searched, dto, headers, lang } = args;
@@ -948,11 +957,15 @@ export class V2SearchService {
       decided.rulesRequest,
       CRISIS_POOL,
     );
+    const pinsWhenEmpty = crisisPinsForEmptyList(decided.decision, CRISIS_POOL);
     const hasPlace = (dto.region?.length ?? 0) > 0 || dto.coords !== undefined;
+    const inState = (crisisPins: CrisisPins) =>
+      hasPlace ? crisisPins : this.withTenantState(crisisPins, headers);
     return {
       ...eligibilityOf(decided.eligibility),
-      ...(pins && {
-        crisisPins: hasPlace ? pins : await this.withTenantState(pins, headers),
+      ...(pins && { crisisPins: await inState(pins) }),
+      ...(pinsWhenEmpty && {
+        crisisPinsWhenEmpty: await inState(pinsWhenEmpty),
       }),
       fusionPlanFor: (judges, crisisPinned) =>
         fusionPlanOf(
@@ -969,6 +982,22 @@ export class V2SearchService {
     return nameWords(contentWords(text, headers['accept-language'] || 'en'));
   }
 
+  /** The words a name is read from: of the ranked text, and of the whole text when the ranked text lacks the typed place. */
+  private nameReadingsOf(
+    ranked: string,
+    whole: string,
+    headers: HeadersDto,
+  ): Pick<HybridCall, 'nameWords' | 'nameWordsWithPlace'> {
+    const words = this.orgWordsOf(ranked, headers);
+    if (words.length === 0) return {};
+    return {
+      nameWords: words,
+      ...(ranked !== whole && {
+        nameWordsWithPlace: this.orgWordsOf(whole, headers),
+      }),
+    };
+  }
+
   /**
    * One hybrid search. The language picks the index; an unknown language has
    * no index. That was a 500 (break run 2026-11-14) and is a caller error.
@@ -980,6 +1009,33 @@ export class V2SearchService {
     return this.hybridSearch
       .searchHybrid(call)
       .catch((error: unknown) => throwCallerError(error, headers));
+  }
+
+  /** The crisis services alone, as one list. A failed read leaves the list empty: the danger question still answers. */
+  private async runCrisisOnly(
+    call: HybridCall,
+    headers: HeadersDto,
+  ): Promise<HybridSearchResult | undefined> {
+    try {
+      return await withSpan('v2.retrieval.crisis_only', () =>
+        this.runSearch(
+          {
+            ...call,
+            query: { ...call.query, relevance_cutoff: 'on' },
+            list: 'best',
+            countCodes: undefined,
+            countUrgent: undefined,
+          },
+          headers,
+        ),
+      );
+    } catch (error) {
+      noteDegraded();
+      totalLogger.warn(
+        `crisis services for an empty list failed: ${(error as Error).message}`,
+      );
+      return undefined;
+    }
   }
 
   /**
@@ -1122,29 +1178,25 @@ export class V2SearchService {
     let searched = text;
     if (text.trim().length > 0) {
       ({ decided, searched } = await this.classifyCorrected(
-        { headers, dto, text, searchConfig, townQuick: townRun.quick },
+        { headers, dto, text, searchConfig, typedTown: townRun },
         this.spellingFor(dto, headers),
       ));
       needScores = decided.needScores;
       // The same urgency as the list, so the pins come from the same kept set.
       urgencyBoost = urgencyBoostOf(decided.decision, decided.signals);
     }
-    const resolution = decided
-      ? safeForEmergency(
-          await townPending,
-          decided.decision,
-          decided.rulesRequest,
-        )
-      : await townPending;
+    const townOutcome = await townPending;
     const lang = headers['accept-language'] || 'en';
-    const placeOnly =
-      !savedList && isPlaceOnly(text, resolution, decided?.decision, lang);
+    const band = decided?.decision.emergency_band;
+    const resolution = decided
+      ? safeForEmergency(townOutcome, band, decided.rulesRequest)
+      : townOutcome;
+    const placeOnly = !savedList && isPlaceOnly(text, resolution, band, lang);
     if (placeOnly) {
       needScores = undefined;
       urgencyBoost = undefined;
     }
     const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
-    const orgWords = this.orgWordsOf(ranked, headers);
     const needFilter = needFilterOf(dto, needScores);
     const placed = withTown(
       this.withCutoffDefault(dto, searchConfig),
@@ -1195,7 +1247,7 @@ export class V2SearchService {
         ...(needScores && { needScores }),
         ...needFilter,
         ...(urgencyBoost && { urgencyBoost }),
-        ...(orgWords.length > 0 && { nameWords: orgWords }),
+        ...this.nameReadingsOf(ranked, searched, headers),
         ...(list && { list }),
         ...listRanking,
       })
@@ -1236,8 +1288,11 @@ export class V2SearchService {
   }
 
   /**
-   * Classifies the typed text at once. When the index spells a word another
-   * way, classifies the corrected text too and searches that.
+   * Classifies the typed text without its possible places. When the confirmed
+   * places read the text another way ("home", "hurt" are no place), classifies
+   * it that way. After `town=off` with no picked Region the person may mean the
+   * words, so they can show danger. When the index spells a word another way,
+   * classifies the corrected text too and searches that.
    */
   private async classifyCorrected(
     args: {
@@ -1245,27 +1300,45 @@ export class V2SearchService {
       dto: V2SearchQueryDto;
       text: string;
       searchConfig: SearchConfigCache;
-      townQuick: Promise<QuickTown | undefined>;
+      typedTown: TownRun;
     },
     spelling: Promise<Record<string, string>>,
   ) {
-    const { townQuick, ...request } = args;
-    const town = await quickTownWithin(townQuick, QUICK_TOWN_WAIT_MS);
+    const { typedTown, ...request } = args;
+    const quick = await typedTown.quick;
     const lang = args.headers['accept-language'] || 'en';
-    const decide = (text: string, typedEmergency?: EmergencySignal | null) =>
+    const { dto } = args;
+    const placeRefused = dto.town === 'off' && !dto.region?.length;
+    const readOf = (text: string, places: readonly PlaceName[]) => ({
+      modelInput: modelInputText(text, places, lang),
+      placeAlone: !placeRefused && isPlaceAlone(text, places, lang),
+    });
+    const decide = (
+      text: string,
+      places: readonly PlaceName[],
+      typedEmergency?: EmergencySignal | null,
+    ) =>
       this.classifyAndDecide({
         ...request,
         text,
-        modelInput: modelInputText(text, town, lang),
+        ...readOf(text, places),
         typedEmergency,
       });
-    const [typed, corrections] = await Promise.all([
-      decide(args.text),
+    const [first, corrections, places] = await Promise.all([
+      decide(args.text, quick),
       spelling,
+      typedTown.places,
     ]);
+    const guessed = readOf(args.text, quick);
+    const confirmed = readOf(args.text, places);
+    const typed =
+      guessed.modelInput === confirmed.modelInput &&
+      guessed.placeAlone === confirmed.placeAlone
+        ? first
+        : await decide(args.text, places);
     const searched = applyCorrections(args.text, corrections);
     if (searched === args.text) return { decided: typed, searched };
-    const corrected = await decide(searched, typed.signals.emergency);
+    const corrected = await decide(searched, places, typed.signals.emergency);
     const usable = classifyOutcomeOf(corrected.signals) === 'ok';
     return { decided: usable ? corrected : typed, searched };
   }
@@ -1280,6 +1353,7 @@ export class V2SearchService {
     dto,
     text,
     modelInput = text,
+    placeAlone = false,
     searchConfig,
     typedEmergency = null,
   }: {
@@ -1287,6 +1361,7 @@ export class V2SearchService {
     dto: V2SearchQueryDto;
     text: string;
     modelInput?: string;
+    placeAlone?: boolean;
     searchConfig: SearchConfigCache;
     typedEmergency?: EmergencySignal | null;
   }) {
@@ -1306,17 +1381,11 @@ export class V2SearchService {
       : tenantAiClassification(searchConfig);
     const classified = hasText
       ? await withSpan('v2.classify', async (classifySpan) => {
-          const read = (input: string) =>
-            this.classifier.classify(
-              cutWholeCharacters(modelText(input), CLASSIFY_MAX_TEXT_LENGTH),
-              headers['x-tenant-id'],
-              aiClassification,
-            );
-          const [full, stripped] = await Promise.all([
-            read(text),
-            modelInput === text ? undefined : read(modelInput),
-          ]);
-          const result = stripped ? withStrippedNeeds(full, stripped) : full;
+          const result = await this.classifier.classify(
+            cutWholeCharacters(modelText(modelInput), CLASSIFY_MAX_TEXT_LENGTH),
+            headers['x-tenant-id'],
+            aiClassification,
+          );
           // Classify never throws; error signals mark a failed call.
           classifySpan.setAttribute(
             'v2.classify.failed',
@@ -1330,7 +1399,10 @@ export class V2SearchService {
       : aiClassification === 'off'
         ? { status: 'unknown', cause: 'ai_off' }
         : classified.eligibility;
-    const classifiedSignals = classified?.signals ?? NO_TEXT_SIGNALS;
+    const read = classified?.signals ?? NO_TEXT_SIGNALS;
+    const classifiedSignals = placeAlone
+      ? { ...read, emergency: withoutPlaceGuess(read.emergency) }
+      : read;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
     const signals = limitedLocale
       ? floorOnlyEmergency(classifiedSignals)
@@ -1342,7 +1414,7 @@ export class V2SearchService {
 
     const rulesRequest: RulesRequest = {
       has_text: hasText,
-      has_content_word: hasContentWord(text, lang),
+      has_content_word: hasContentWord(modelInput, lang),
       needs: callerNeeds,
       passed_needs: marks.notNeeded,
       taxonomy_picked: (dto.taxonomy?.length ?? 0) > 0,
@@ -1510,8 +1582,11 @@ export class V2SearchService {
     const callerNeeds = dto.needs ?? [];
     const selectedNeeds = withParents(callerNeeds.filter((c) => c !== 'N-X'));
 
-    const retrievalOptionsFor = (query: V2SearchQueryDto, ranked = text) => {
-      const orgWords = this.orgWordsOf(ranked, headers);
+    const retrievalOptionsFor = (
+      query: V2SearchQueryDto,
+      ranked = text,
+      whole = ranked,
+    ) => {
       /* eslint-disable @typescript-eslint/no-unused-vars */
       const {
         needs,
@@ -1553,7 +1628,7 @@ export class V2SearchService {
         ...(include_pins === 'true' && { withPins: true }),
         ...(selectedNeeds.length > 0 && { selectedNeeds }),
         body,
-        ...(orgWords.length > 0 && { nameWords: orgWords }),
+        ...this.nameReadingsOf(ranked, whole, headers),
       };
     };
     // Everything in retrieval that does not read the classify result starts
@@ -1582,20 +1657,20 @@ export class V2SearchService {
       this.tenantConfig.getSearchConfig(headers['x-tenant-id']),
     );
     const classifiedText = await this.classifyCorrected(
-      { headers, dto, text, searchConfig, townQuick: townRun.quick },
+      { headers, dto, text, searchConfig, typedTown: townRun },
       this.spellingFor(dto, headers, earlyStart),
     );
 
     // An area search (`region`, PR #313): an unknown Region is a 400 before
     // the search runs. The tenant config read above gives the defaults.
+    const townOutcome = await townPending;
+    const band = classifiedText.decided.decision.emergency_band;
     const resolution = safeForEmergency(
-      await townPending,
-      classifiedText.decided.decision,
+      townOutcome,
+      band,
       classifiedText.decided.rulesRequest,
     );
-    const placeOnly =
-      !savedList &&
-      isPlaceOnly(text, resolution, classifiedText.decided.decision, lang);
+    const placeOnly = !savedList && isPlaceOnly(text, resolution, band, lang);
     const searched = placeOnly ? text : classifiedText.searched;
     const decided = placeOnly
       ? await this.classifyAndDecide({
@@ -1632,6 +1707,7 @@ export class V2SearchService {
       ? retrievalOptionsFor(
           searchQuery,
           placeOnly ? '' : rankingText(searched, resolution, lang),
+          searched,
         )
       : requestOptions;
     const early = restart ? undefined : earlyStart;
@@ -1652,10 +1728,9 @@ export class V2SearchService {
       },
     );
 
-    const crisisPinsInState =
-      crisisPins && !area && !searchQuery.coords
-        ? await this.withTenantState(crisisPins, headers)
-        : crisisPins;
+    const inState = (pins: CrisisPins) =>
+      !area && !searchQuery.coords ? this.withTenantState(pins, headers) : pins;
+    const crisisPinsInState = crisisPins && (await inState(crisisPins));
 
     // The language picks the index. An unknown language has no index; that
     // was a 500 (break run 2026-11-14) and is a caller error.
@@ -1715,6 +1790,7 @@ export class V2SearchService {
       urgencyBoost: _urgencyBoost,
       crisisPins: _crisisPins,
       nameWords: _nameWords,
+      nameWordsWithPlace: _nameWordsWithPlace,
       eligibility: _eligibility,
       fusionPlanFor: _fusionPlanFor,
       ...withoutEarly
@@ -1723,6 +1799,7 @@ export class V2SearchService {
     void _urgencyBoost;
     void _crisisPins;
     void _nameWords;
+    void _nameWordsWithPlace;
     void _eligibility;
     void _fusionPlanFor;
     const tabsWanted =
@@ -1802,7 +1879,8 @@ export class V2SearchService {
       'needCounts' | 'judges' | 'totalCounted' | 'serviceTotal'
     > = firstResponse;
     let clarifyDecision = decision;
-    const partial = isPartial(first);
+    let partial = isPartial(first);
+    let shownPins = weak && callerNeeds.length === 0 ? pins && [] : pins;
     let countsFailed = needCountsFailed === true;
     let groupedBy = firstGroupedBy;
     let counts: rules.SearchCounts = {
@@ -1822,6 +1900,17 @@ export class V2SearchService {
         rulesRequest,
         tenantContext,
       );
+      const pinsWhenEmpty = crisisPinsForEmptyList(decision, CRISIS_POOL);
+      const crisisOnly = pinsWhenEmpty
+        ? this.runCrisisOnly(
+            {
+              ...withoutEarly,
+              ...eligibilityOf(eligibility),
+              crisisPins: await inState(pinsWhenEmpty),
+            },
+            headers,
+          )
+        : undefined;
       response = emptyResults(firstResponse);
       groupedBy = undefined;
       counts = { total: 0, by_code: null };
@@ -1852,6 +1941,13 @@ export class V2SearchService {
           total: countedTotal(second),
           by_code: second.needCounts ?? null,
         };
+      }
+      const crisisList = await crisisOnly;
+      if (crisisList) {
+        response = { ...response, search: crisisList.search };
+        groupedBy = crisisList.groupedBy;
+        shownPins = pins && crisisList.pins;
+        partial ||= isPartial(crisisList);
       }
     }
 
@@ -1952,11 +2048,11 @@ export class V2SearchService {
     const namedOrg =
       dto.organization_name || placeOnly
         ? undefined
-        : namedOrganization(rankingText(searched, resolution, lang), nameClaim);
+        : namedOrganization(searched, nameClaim);
     const result: V2SearchResponseDto = {
       ...response,
       grouped_by: groupedBy ?? 'location',
-      ...(pins && { pins: weak && callerNeeds.length === 0 ? [] : pins }),
+      ...(shownPins && { pins: shownPins }),
       ...(tabReply &&
         tabReply.need_tabs.length > 0 && {
           need_tabs: tabReply.need_tabs,

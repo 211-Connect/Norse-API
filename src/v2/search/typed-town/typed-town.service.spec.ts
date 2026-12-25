@@ -396,7 +396,7 @@ describe('TypedTownService', () => {
     });
   });
 
-  describe('begin: quick', () => {
+  describe('begin: quick and places', () => {
     const withSpokane = (cities = [{ key: 'Spokane', doc_count: 9 }]) => {
       const built = build();
       built.search.mockResolvedValue(
@@ -414,7 +414,9 @@ describe('TypedTownService', () => {
         'en',
         new Promise<EarlyTownSignals>(() => undefined),
       );
-      expect(await run.quick).toEqual({ matched_text: 'spokane', state: 'WA' });
+      expect(await run.quick).toEqual([
+        { matched_text: 'spokane', state: 'WA', sure: true },
+      ]);
       expect(namedIn).toHaveBeenCalledTimes(1);
     });
 
@@ -434,29 +436,59 @@ describe('TypedTownService', () => {
     it('names no town when the tenant has no service in it', async () => {
       const { service } = withSpokane([]);
       const run = service.begin('food in spokane', TENANT, 'en', signalsOf());
-      expect(await run.quick).toBeUndefined();
+      expect(await run.quick).toEqual([]);
     });
 
     it('names no town when no Region matches', async () => {
       const { service, namedIn } = withSpokane();
       namedIn.mockResolvedValue([]);
       const run = service.begin('food pantry', TENANT, 'en', signalsOf());
-      expect(await run.quick).toBeUndefined();
+      expect(await run.quick).toEqual([]);
     });
 
-    it('answers undefined on a failed lookup, and the outcome says failed', async () => {
+    it('answers no places on a failed lookup, and the outcome says failed', async () => {
       const { service, search } = build();
       search.mockRejectedValue(new Error('down'));
       const run = service.begin('food in spokane', TENANT, 'en', signalsOf());
-      expect(await run.quick).toBeUndefined();
+      expect(await run.quick).toEqual([]);
+      expect(await run.places).toEqual([]);
       expect(await run.outcome).toEqual({ kind: 'none', failed: true });
     });
 
     it('answers none for a text with no words', async () => {
       const { service } = build();
       const run = service.begin('  ?! ', TENANT, 'en', signalsOf());
-      expect(await run.quick).toBeUndefined();
+      expect(await run.quick).toEqual([]);
+      expect(await run.places).toEqual([]);
       expect(await run.outcome).toEqual({ kind: 'none' });
+    });
+
+    it('confirms the real town and leaves the common word that is also a town', async () => {
+      const { service, namedIn } = withSpokane([
+        { key: 'Spokane', doc_count: 900 },
+        { key: 'Home', doc_count: 1 },
+      ]);
+      namedIn.mockResolvedValue([
+        SPOKANE,
+        {
+          region: { ...SPOKANE.region, id: 'place:5300002', name: 'Home' },
+          names: ['Home'],
+        },
+      ]);
+      const run = service.begin(
+        'he hits me at home in spokane',
+        TENANT,
+        'en',
+        signalsOf({ spokane: 100, home: 1839 }),
+      );
+      expect((await run.quick).map((p) => p.matched_text)).toEqual([
+        'home',
+        'spokane',
+      ]);
+      expect(await run.places).toEqual([
+        { matched_text: 'spokane', state: 'WA', sure: true },
+      ]);
+      expect(namedIn).toHaveBeenCalledTimes(1);
     });
   });
 });

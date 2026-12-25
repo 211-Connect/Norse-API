@@ -73,6 +73,14 @@ const andSpellings = (name: string): string[] => [
   ]),
 ];
 
+const saintSpellings = (name: string): string[] => [
+  ...new Set([
+    name,
+    name.replace(/\bsaint\b/gi, 'St'),
+    name.replace(/\bst\b\.?\s*/gi, 'Saint ').trim(),
+  ]),
+];
+
 const APOSTROPHES = "'’‘＇";
 const LETTERS = '[\\p{L}\\p{M}\\p{N}\\p{Cf}_]';
 
@@ -265,9 +273,9 @@ export class SearchUtilsService {
           : []),
       ];
     };
-    const should = andSpellings(name.trim().replace(/^the\s+/i, '')).flatMap(
-      clauses,
-    );
+    const should = andSpellings(name.trim().replace(/^the\s+/i, ''))
+      .flatMap(saintSpellings)
+      .flatMap(clauses);
     if (should.length === 0) return { match_none: {} };
     return { bool: { should, minimum_should_match: 1 } };
   }

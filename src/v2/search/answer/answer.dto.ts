@@ -341,7 +341,7 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiPropertyOptional({
     enum: ['on', 'loose'],
     description:
-      'The list this answer holds, when relevance decided it: `on` is Best, `loose` is All (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: the search has one list, so offer no choice between Best and All. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time.',
+      'The list this answer holds, when relevance decided it: `on` is Best, `loose` is All (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: relevance did not make this answer Best or All. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time. A client can still offer both lists: `relevance_cutoff` is valid on every request, and the two can then hold the same services.',
   })
   relevance_cutoff?: 'on' | 'loose';
 

@@ -811,13 +811,13 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     enum: RESULT_LISTS,
     description:
-      'The list this answer holds, when relevance decided it (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: the search has one list, so offer no choice between `best` and `all`. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time.',
+      'The list this answer holds, when relevance decided it (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: relevance did not make this answer `best` or `all`. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time. A client can still offer both lists: `relevance_cutoff` is valid on every request, and the two can then hold the same services.',
   })
   list?: ResultList;
 
   @ApiProperty({
     description:
-      'True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
+      'True when the text found no good match (ISS-2796). Without `needs` there are no results, except crisis services beside an emergency question, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
   @ApiProperty({

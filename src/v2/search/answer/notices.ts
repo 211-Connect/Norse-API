@@ -8,7 +8,7 @@ export const PARTIAL_RESULTS_TEXT =
 
 export const NOTICE_TEXT = {
   weak_match:
-    'The text found no good match. Without `needs` there are no results; with `needs` the results are ranked without the text.',
+    'The text found no good match. Without `needs` there are no results, except crisis services beside an emergency question; with `needs` the results are ranked without the text.',
   no_nearby_results:
     'No service in the results is within 25 miles of the search point.',
   need_tabs_failed:

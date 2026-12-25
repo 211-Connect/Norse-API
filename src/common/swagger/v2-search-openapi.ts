@@ -62,7 +62,7 @@ const INTEGER_PARAMETERS = new Set(['page', 'limit', 'distance', 'age']);
 // fraction). On v2 the cut uses the dynamic ladder only (ADR 0039 Decision 77).
 const V2_PARAMETER_DESCRIPTIONS: Record<string, string> = {
   relevance_cutoff:
-    '`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).',
+    '`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` does not trim: it returns every match of the plain search, which for a text can be fewer services than `on`. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).',
 };
 
 const V2_DESCRIPTION = [

@@ -196,7 +196,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
+            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` does not trim: it returns every match of the plain search, which for a text can be fewer services than `on`. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
             "schema": {
               "enum": [
                 "off",
@@ -210,7 +210,7 @@
             "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), \"St\" or \"Saint\", a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
               "maxLength": 200,
               "example": "Salvation Army",
@@ -1776,7 +1776,7 @@
                         },
                         {
                           "code": "weak_match",
-                          "text": "The text found no good match. Without `needs` there are no results; with `needs` the results are ranked without the text."
+                          "text": "The text found no good match. Without `needs` there are no results, except crisis services beside an emergency question; with `needs` the results are ranked without the text."
                         },
                         {
                           "code": "no_nearby_results",
@@ -2026,7 +2026,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
+            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` does not trim: it returns every match of the plain search, which for a text can be fewer services than `on`. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
             "schema": {
               "enum": [
                 "off",
@@ -2040,7 +2040,7 @@
             "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), \"St\" or \"Saint\", a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
               "maxLength": 200,
               "example": "Salvation Army",
@@ -3597,7 +3597,7 @@
                         },
                         {
                           "code": "weak_match",
-                          "text": "The text found no good match. Without `needs` there are no results; with `needs` the results are ranked without the text."
+                          "text": "The text found no good match. Without `needs` there are no results, except crisis services beside an emergency question; with `needs` the results are ranked without the text."
                         },
                         {
                           "code": "no_nearby_results",
@@ -3849,7 +3849,7 @@
             "name": "relevance_cutoff",
             "required": false,
             "in": "query",
-            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` returns the full matched set. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
+            "description": "`on` is the list Best: the services that match well, up to 500. `loose` is the list All: every relevant service, Best first in the same order, then the rest. `off` does not trim: it returns every match of the plain search, which for a text can be fewer services than `on`. Absent: `on`, unless the tenant setting `cutoff_window` is `off`, then `off`. The first 20 services of the ranking are in both lists. `hits.total` counts the services of the list, and `relevance_cutoff` names the list. When a part of the search fails, the answer holds at most 100 services and names no list. There is no `relevance_cutoff_fraction` parameter (ADR 0039 Decision 77).",
             "schema": {
               "enum": [
                 "off",
@@ -3863,7 +3863,7 @@
             "name": "organization_name",
             "required": false,
             "in": "query",
-            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
+            "description": "Keeps only services whose organization name or alternate name has these words together and in order. Case, accents, punctuation, \"&\" or \"and\" (with or without spaces), periods in initials (\"Y.W.C.A.\" or \"YWCA\"), \"St\" or \"Saint\", a leading \"The\", possessive endings and (in English) word endings such as plurals do not matter. Composes with `organization_id`, the place and the filters.",
             "schema": {
               "maxLength": 200,
               "example": "Salvation Army",
@@ -5228,7 +5228,7 @@
               "on",
               "loose"
             ],
-            "description": "The list this answer holds, when relevance decided it: `on` is Best, `loose` is All (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: the search has one list, so offer no choice between Best and All. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time."
+            "description": "The list this answer holds, when relevance decided it: `on` is Best, `loose` is All (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: relevance did not make this answer Best or All. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time. A client can still offer both lists: `relevance_cutoff` is valid on every request, and the two can then hold the same services."
           },
           "location": {
             "$ref": "#/components/schemas/V2AnswerLocationDto"
