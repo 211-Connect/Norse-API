@@ -22,12 +22,7 @@ const HMAC_KEY = 'a'.repeat(64);
 /** A VisitorHashService with key version `version`, or none. */
 const visitorHashService = (version: string | null) =>
   new VisitorHashService({
-    get: (name: string) =>
-      version === null
-        ? undefined
-        : name === 'analytics.visitorHmacKeys'
-          ? `${version}:${HMAC_KEY}`
-          : version,
+    get: () => (version === null ? undefined : `${version}:${HMAC_KEY}`),
   } as never);
 
 /** Events logged by logAnalyticsEvent, parsed back. */
