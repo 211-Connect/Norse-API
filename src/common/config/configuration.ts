@@ -93,6 +93,9 @@ export default () => ({
       process.env.ANALYTICS_TRUST_CONTEXT_HEADERS,
       false,
     ),
+    // visit_link (ISS-3178): `<version>:<hex key>` pairs and the active version. Secret: never logged.
+    visitorHmacKeys: process.env.ANALYTICS_VISITOR_HMAC_KEYS || '',
+    visitorHmacKeyVersion: process.env.ANALYTICS_VISITOR_HMAC_KEY_VERSION || '',
   },
   // Lineage resolution (ADR 0039, docs/internal-lineage.md). Snowflake: key-pair in
   // production (SNOWFLAKE_PRIVATE_KEY, PEM or base64); a password only for local runs.

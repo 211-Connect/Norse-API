@@ -16,6 +16,8 @@ import { SearchPlaceService } from '../events/search-place.service';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { SearchCacheHitInputDto } from './dto/search-cache-hit-input.dto';
 import { UserCoordinatesInputDto } from './dto/user-coordinates-input.dto';
+import { VisitLinkInputDto } from './dto/visit-link-input.dto';
+import { VisitorHashService } from './visitor-hash.service';
 
 /** Runs work after the response (`afterResponse` in the controller). */
 export type RunAfterResponse = (task: () => Promise<void>) => void;
@@ -27,11 +29,13 @@ type CheckedEvent =
       kind: 'browser';
       event: Record<string, unknown>;
       userCoordinates: number[] | null | undefined;
-    };
+    }
+  /** Already in its stored shape: the raw visitorId is gone. */
+  | { kind: 'visit_link'; event: Record<string, unknown> };
 
 /**
- * The browser events Norse may send. visit_link waits for its HMAC (ISS-3178):
- * the page sends a raw visitorId, which must never be stored.
+ * The browser events Norse sends in their stored shape: every one but visit_link, whose raw visitorId is
+ * checked with VisitLinkInputDto and replaced by its HMAC (`checkVisitLink`).
  */
 function browserInputClassFor(
   payload: Record<string, unknown>,
@@ -57,6 +61,7 @@ export class AnalyticsIngestService {
   constructor(
     private readonly places: SearchPlaceService,
     private readonly queue: AnalyticsEventQueue,
+    private readonly visitorHash: VisitorHashService,
   ) {}
 
   /**
@@ -95,13 +100,15 @@ export class AnalyticsIngestService {
         consumerId,
       };
       const own = this.check(payload);
+      // A visit_link while no HMAC key is configured: off by configuration, not a broken event.
+      if ('skipped' in own) return;
       if ('errors' in own) {
         errors.push(...own.errors.map((error) => `events[${i}].${error}`));
         return;
       }
       checked.push(own.checked);
     });
-    if (checked.length === 0) {
+    if (checked.length === 0 && errors.length > 0) {
       throw new BadRequestException(errors);
     }
     if (errors.length > 0) {
@@ -119,6 +126,8 @@ export class AnalyticsIngestService {
       for (const item of checked) {
         if (item.kind === 'cache_hit') {
           await this.recordCacheHit(item.input);
+        } else if (item.kind === 'visit_link') {
+          this.recordVisitLink(item.event);
         } else {
           await this.recordBrowserEvent(item, userPlaces);
         }
@@ -130,7 +139,7 @@ export class AnalyticsIngestService {
   /** The event checked against its input class, or the violations. */
   private check(
     payload: Record<string, unknown>,
-  ): { checked: CheckedEvent } | { errors: string[] } {
+  ): { checked: CheckedEvent } | { errors: string[] } | { skipped: true } {
     // PostgreSQL text cannot hold a NUL; one would fail the writer's whole job.
     const nul = nulPaths(payload);
     if (nul.length > 0) {
@@ -147,11 +156,14 @@ export class AnalyticsIngestService {
             },
           };
     }
+    if (payload.event === 'visit_link') {
+      return this.checkVisitLink(payload);
+    }
     const cls = browserInputClassFor(payload);
     if (!cls) {
       return {
         errors: [
-          'event: not accepted here (a cache-hit search or a browser event other than visit_link)',
+          'event: not accepted here (a cache-hit search or a browser event)',
         ],
       };
     }
@@ -173,6 +185,25 @@ export class AnalyticsIngestService {
             userCoordinates: userCoordinates as number[] | null | undefined,
           },
         };
+  }
+
+  /**
+   * A visit_link checked against VisitLinkInputDto, in its stored shape: `visitorId` replaced by
+   * `visitorHash` and `keyVersion`, so the raw id is never logged or queued. Skipped without a word while no
+   * HMAC key is configured (VisitorHashService warned once at start). `userCoordinates` is dropped: a visit
+   * link has no place.
+   */
+  private checkVisitLink(
+    payload: Record<string, unknown>,
+  ): { checked: CheckedEvent } | { errors: string[] } | { skipped: true } {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { userCoordinates, ...input } = payload;
+    const errors = contractErrors(VisitLinkInputDto, input);
+    if (errors.length > 0) return { errors };
+    const { visitorId, ...event } = input;
+    const hashed = this.visitorHash.hash(visitorId as string);
+    if (!hashed) return { skipped: true };
+    return { checked: { kind: 'visit_link', event: { ...event, ...hashed } } };
   }
 
   /**
@@ -208,6 +239,16 @@ export class AnalyticsIngestService {
       this.logger.warn(
         `[analytics-event] cache-hit search event failed: ${String(error)}`,
       );
+    }
+  }
+
+  /** Stores a visit_link, already hashed. Never throws. */
+  private recordVisitLink(event: Record<string, unknown>): void {
+    try {
+      logAnalyticsEvent(this.logger, event);
+      this.queue.enqueue(event);
+    } catch (error) {
+      this.logger.warn(`[analytics-event] visit_link failed: ${String(error)}`);
     }
   }
 

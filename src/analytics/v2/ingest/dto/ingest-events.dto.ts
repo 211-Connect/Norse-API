@@ -15,7 +15,7 @@ export class IngestEventsDto {
     minItems: 1,
     maxItems: INGEST_BATCH_MAX,
     description:
-      'Events to record, all for the x-tenant-id tenant: `search` with `servedFrom: "norse_cache"`, in the shape of SearchCacheHitInputDto, and browser events (every one but visit_link, ISS-3178) in their stored shape with `userCoordinates` instead of `userPlace`. `ts` and `consumerId` are set by Norse-API.',
+      'Events to record, all for the x-tenant-id tenant: `search` with `servedFrom: "norse_cache"`, in the shape of SearchCacheHitInputDto, browser events in their stored shape with `userCoordinates` instead of `userPlace`, and visit_link in the shape of VisitLinkInputDto (its raw visitorId is replaced by an HMAC). `ts` and `consumerId` are set by Norse-API.',
   })
   @IsArray()
   @ArrayMinSize(1)
