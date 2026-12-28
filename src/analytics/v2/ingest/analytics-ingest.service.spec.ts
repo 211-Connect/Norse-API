@@ -13,6 +13,17 @@ import {
 import { fixture } from '../../contract/testing/contract-fixtures';
 import { SearchPlaceService } from '../events/search-place.service';
 import { AnalyticsIngestService } from './analytics-ingest.service';
+import { contractErrors } from '../../contract/contract-errors';
+import { VisitLinkEventDto } from '../../contract/dto/visit-link-event.dto';
+import { VisitorHashService } from './visitor-hash.service';
+
+const HMAC_KEY = 'a'.repeat(64);
+
+/** A VisitorHashService with key version `version`, or none. */
+const visitorHashService = (version: string | null) =>
+  new VisitorHashService({
+    get: () => (version === null ? undefined : `${version}:${HMAC_KEY}`),
+  } as never);
 
 /** Events logged by logAnalyticsEvent, parsed back. */
 function loggedEvents(debug: jest.SpyInstance): Record<string, unknown>[] {
@@ -61,6 +72,8 @@ describe('AnalyticsIngestService', () => {
     return result;
   };
 
+  let hashService = visitorHashService('3');
+
   beforeEach(async () => {
     queue = { enqueue: jest.fn() };
     deferred = [];
@@ -71,6 +84,7 @@ describe('AnalyticsIngestService', () => {
         AnalyticsIngestService,
         { provide: SearchPlaceService, useValue: { place, userPlace } },
         { provide: AnalyticsEventQueue, useFactory: () => queue },
+        { provide: VisitorHashService, useFactory: () => hashService },
       ],
     }).compile();
     service = moduleRef.get(AnalyticsIngestService);
@@ -389,7 +403,6 @@ describe('AnalyticsIngestService', () => {
 
   it.each([
     ['an unknown event name', { event: 'page_view' }],
-    ['a visit_link (its HMAC comes in ISS-3178)', { event: 'visit_link' }],
     ['a search Norse-API answered', { servedFrom: 'norse_api' }],
     ['a resource_fetch', { event: 'resource_fetch' }],
   ])('rejects %s with 400', (_name, overrides) => {
@@ -441,6 +454,108 @@ describe('AnalyticsIngestService', () => {
     expect(() =>
       service.ingest(TENANT, 'norse-web', [cacheHit({ tenantId: undefined })]),
     ).toThrow(BadRequestException);
+  });
+
+  describe('visit_link', () => {
+    const VISITOR_ID = '01a2ee40-1a2b-7c3d-8e4f-5a6b7c8d9e99';
+    /** A visit_link as Norse posts it: the raw visitorId, and the userCoordinates Norse adds to every event. */
+    const visitLink = (overrides: Record<string, unknown> = {}) => {
+      const event: Record<string, unknown> = {
+        ...fixture('visit_link'),
+        tenantId: TENANT,
+        visitorId: VISITOR_ID,
+        isNewVisitor: true,
+        userCoordinates: [-120.5059, 46.6021],
+      };
+      delete event.ts;
+      delete event.consumerId;
+      delete event.visitorHash;
+      delete event.keyVersion;
+      return { ...event, ...overrides };
+    };
+
+    afterEach(() => {
+      hashService = visitorHashService('3');
+    });
+
+    it('stores the HMAC of the visitorId with its key version, never the raw id or a place', async () => {
+      const result = await ingest(TENANT, 'norse-web', [visitLink()]);
+      expect(result.rejected).toEqual([]);
+      const [stored] = queued(queue);
+      expect(stored).toMatchObject({
+        event: 'visit_link',
+        keyVersion: 3,
+        isNewVisitor: true,
+        visitorHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      });
+      expect(stored).not.toHaveProperty('visitorId');
+      expect(stored).not.toHaveProperty('userCoordinates');
+      expect(stored).not.toHaveProperty('userPlace');
+      expect(JSON.stringify(queued(queue))).not.toContain(VISITOR_ID);
+      expect(JSON.stringify(loggedEvents(debug))).not.toContain(VISITOR_ID);
+      expect(userPlace).not.toHaveBeenCalled();
+      expect(contractErrors(VisitLinkEventDto, stored)).toEqual([]);
+    });
+
+    it('gives the same hash for the same visitor, in any case of the id', async () => {
+      await ingest(TENANT, 'norse-web', [
+        visitLink(),
+        visitLink({
+          eventId: '01a2ee40-1a2b-7c3d-8e4f-5a6b7c8d9e13',
+          visitorId: VISITOR_ID.toUpperCase(),
+        }),
+      ]);
+      const [first, second] = queued(queue);
+      expect(first.visitorHash).toBe(second.visitorHash);
+    });
+
+    it.each([
+      ['alone', 0],
+      ['with another event', 1],
+    ])(
+      'skips it without a word while no HMAC key is configured (%s): 202, nothing rejected',
+      async (_name, others) => {
+        hashService = visitorHashService(null);
+        const module = await Test.createTestingModule({
+          providers: [
+            AnalyticsIngestService,
+            { provide: SearchPlaceService, useValue: { place, userPlace } },
+            { provide: AnalyticsEventQueue, useFactory: () => queue },
+            { provide: VisitorHashService, useFactory: () => hashService },
+          ],
+        }).compile();
+        const result = module
+          .get(AnalyticsIngestService)
+          .ingest(
+            TENANT,
+            'norse-web',
+            [visitLink(), ...(others ? [cacheHit()] : [])],
+            (task) => {
+              deferred.push(task());
+            },
+          );
+        await Promise.all(deferred);
+        expect(result.rejected).toEqual([]);
+        expect(queued(queue)).toHaveLength(others);
+      },
+    );
+
+    it.each([
+      ['a visitorId that is not a UUIDv7', { visitorId: 'device-1' }],
+      ['a stored visitorHash sent by Norse', { visitorHash: 'f'.repeat(64) }],
+      ['a keyVersion sent by Norse', { keyVersion: 1 }],
+      ['no isNewVisitor', { isNewVisitor: undefined }],
+    ])(
+      'leaves out %s, naming the field and never the value',
+      (_name, overrides) => {
+        const messages = messagesOf(() =>
+          service.ingest(TENANT, 'norse-web', [visitLink(overrides)]),
+        );
+        expect(messages.length).toBeGreaterThan(0);
+        expect(messages.join(' ')).not.toContain('device-1');
+        expect(queue.enqueue).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('browser events', () => {
