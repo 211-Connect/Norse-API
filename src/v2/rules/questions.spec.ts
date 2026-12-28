@@ -3,7 +3,7 @@ import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
 import { isBroadenId, dangerOn, noMatchQuestion } from './questions';
 import { TIER1_CODES } from './sune';
-import { req, sig } from '../../common/testing/v2-rules-helpers';
+import { questionKey, req, sig } from '../../common/testing/v2-rules-helpers';
 
 const ids = (d: ReturnType<typeof decide>) =>
   d.candidates
@@ -18,31 +18,22 @@ describe('emergency question', () => {
   const popup = { status: 'ok' as const, score: 0.9, floor_hit: false };
   const soft = { status: 'ok' as const, score: 0.3, floor_hit: false };
   const emergencyOf = (d: ReturnType<typeof decide>) =>
-    d.candidates.find((q) => q.id === 'emergency');
-  it('popup: first, 3 options write U-0 / U-1 / U-2, carries hotlines (Lucas 2026-11-17)', () => {
+    d.candidates.find((q) => q.kind === 'emergency');
+  it('popup: first, the 5 urgency choices with danger first, carries hotlines (d2612-a87c)', () => {
     const d = decide(req(), sig({}, { emergency: popup }));
     const q = d.candidates[0];
     expect(q.id).toBe('emergency');
     expect(q.step).toBe(0);
-    // Lucas 2026-11-13 (question 24, option B2): danger answers, same codes.
-    expect(q.options).toEqual([
-      {
-        label: "Yes, I'm in danger right now",
-        parameter: 'urgency',
-        value: 'U-0',
-      },
-      {
-        label: "No, I'm safe, but I need help today",
-        parameter: 'urgency',
-        value: 'U-1',
-      },
-      {
-        label: "No, I'm safe, I need help soon (within a week)",
-        parameter: 'urgency',
-        value: 'U-2',
-      },
-    ]);
-    expect(q.stem).toBe('Are you in danger right now?');
+    expect(q.options).toEqual(
+      [
+        ['U-0', "I'm in danger right now"],
+        ['U-1', 'Today'],
+        ['U-2', 'This week'],
+        ['U-3', 'Later'],
+        ['U-4', 'Planning ahead'],
+      ].map(([value, label]) => ({ label, parameter: 'urgency', value })),
+    );
+    expect(q.stem).toBe('How soon do you need help?');
     expect(q.hotlines).toEqual([
       { label: 'Crisis line', number: '988' },
       { label: 'Emergency', number: '911' },
@@ -85,7 +76,7 @@ describe('emergency question', () => {
     const c = finalize(d, {
       counts: { total: 10, by_code: null },
     });
-    const em = c.questions.find((q) => q.id === 'emergency');
+    const em = c.questions.find((q) => q.kind === 'emergency');
     expect(em.importance).toBe('high');
     expect(
       c.questions.some((q) => q.id !== 'emergency' && q.priority > em.priority),
@@ -96,7 +87,13 @@ describe('emergency question', () => {
     const d = decide(req(), sig({}, { emergency: soft }));
     expect(d.emergency_band).toBe('soft');
     const q = emergencyOf(d);
-    expect(q.options.map((o) => o.value)).toEqual(['U-0', 'U-1', 'U-2']);
+    expect(q.options.map((o) => o.value)).toEqual([
+      'U-0',
+      'U-1',
+      'U-2',
+      'U-3',
+      'U-4',
+    ]);
     expect(q.hotlines).toHaveLength(2);
   });
   it('soft band uses the same danger labels and stem as the popup (question 24, B2)', () => {
@@ -105,9 +102,11 @@ describe('emergency question', () => {
     expect(orange.stem).toBe(red.stem);
     expect(orange.options).toEqual(red.options);
     expect(orange.options.map((o) => o.label)).toEqual([
-      "Yes, I'm in danger right now",
-      "No, I'm safe, but I need help today",
-      "No, I'm safe, I need help soon (within a week)",
+      "I'm in danger right now",
+      'Today',
+      'This week',
+      'Later',
+      'Planning ahead',
     ]);
   });
   it('time questions keep the time labels (only the emergency question changes)', () => {
@@ -844,7 +843,9 @@ describe('which kind: every Tier 2 option, scored (Lucas 2026-11-19)', () => {
       req({ needs: ['N-HOU'], passed_needs: ['N-HOU-02', 'N-HOU-03'] }),
       sig({}),
     );
-    const left = d.candidates.find((q) => q.id === 'area:N-HOU');
+    const left = d.candidates.find(
+      (q) => q.kind === 'area' && q.about === 'N-HOU',
+    );
     expect(left === undefined || left.options.length >= 2).toBe(true);
     expect(kids.length).toBeGreaterThan(0);
     for (const q of d.candidates.filter((c) => c.type === 'find_need')) {
@@ -858,14 +859,16 @@ describe('which kind: every Tier 2 option, scored (Lucas 2026-11-19)', () => {
     const r = finalize(d, {
       counts: { total: 10, by_code: { [q.options[0].value]: 4 } },
     });
-    expect(r.questions.find((x) => x.id === 'area:N-HOU')).toBeUndefined();
+    expect(
+      r.questions.find((x) => x.kind === 'area' && x.about === 'N-HOU'),
+    ).toBeUndefined();
   });
   const fin = (by_code: Record<string, number> | null, total = 10) => {
     const d = decide(req({ needs: ['N-HOU'] }), sig(housing));
     const r = finalize(d, {
       counts: { total: by_code ? total : null, by_code },
     });
-    return r.questions.find((x) => x.id === 'area:N-HOU');
+    return r.questions.find((x) => x.kind === 'area' && x.about === 'N-HOU');
   };
   const bonus = (count: number, max: number) =>
     (0.3 * Math.log(1 + count)) / Math.log(1 + max);
@@ -911,7 +914,7 @@ describe('which kind: every Tier 2 option, scored (Lucas 2026-11-19)', () => {
     const r = finalize(d, {
       counts: { total: 10, by_code: { 'N-HOU-01': 5, 'N-HOU-02': 5 } },
     });
-    const q = r.questions.find((x) => x.id === 'area:N-HOU');
+    const q = r.questions.find((x) => x.kind === 'area' && x.about === 'N-HOU');
     expect(q.options.slice(0, 2).map((o) => o.value)).toEqual([
       'N-HOU-01',
       'N-HOU-02',
@@ -928,7 +931,7 @@ describe('which kind: every Tier 2 option, scored (Lucas 2026-11-19)', () => {
     const r = finalize(d, {
       counts: { total: 10, by_code: by },
     });
-    const q = r.questions.find((x) => x.id === 'area:N-HOU');
+    const q = r.questions.find((x) => x.kind === 'area' && x.about === 'N-HOU');
     expect(q.options.map((o) => o.score)).toEqual(
       [...q.options.map((o) => o.score)].sort((a, b) => b - a),
     );
@@ -1067,7 +1070,7 @@ describe('danger signal orders crisis areas first, injects nothing (Lucas 2026-1
       expect(values.slice(0, 2)).toEqual(['N-MHS', 'N-SAF']);
     }
     expect(
-      noMatchQuestion(req(), {}, 'popup')?.options.map((o) => o.value),
+      noMatchQuestion(req(), {})?.options.map((o) => o.value),
     ).not.toContain(MHS);
   });
 
@@ -1123,7 +1126,9 @@ describe('placement follows the need bands (D1 = C + D)', () => {
     );
     const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
     const c = finalize(d, { counts: { total: 100, by_code } });
-    const food = c.questions.find((q) => q.id === 'area:N-FOD');
+    const food = c.questions.find(
+      (q) => q.kind === 'area' && q.about === 'N-FOD',
+    );
     expect(food?.options.some((o) => o.preselected)).toBe(false);
     expect(placementOf(food!)).toBe('before_results');
     for (const q of c.questions.filter((q) => q.id.startsWith('broaden:')))
@@ -1162,7 +1167,10 @@ describe('a crisis signal never lets a question block the results', () => {
     const by_code = Object.fromEntries(d.count_codes.map((c) => [c, 10]));
     const c = finalize(d, { counts: { total: 100, by_code } });
     return Object.fromEntries(
-      toContractClarification(c).questions.map((q) => [q.id, q.placement]),
+      toContractClarification(c).questions.map((q) => [
+        questionKey(q),
+        q.placement,
+      ]),
     );
   };
 

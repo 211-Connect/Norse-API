@@ -1,3 +1,8 @@
+import {
+  noteDegraded,
+  readBesideList,
+  runTrackingDegraded,
+} from 'src/common/degraded/degraded-scope';
 import { foldable, Rendezvous } from './tab-batch';
 
 const term = (v: string) => ({ term: { f: v } });
@@ -15,6 +20,19 @@ describe('Rendezvous', () => {
     const third = meet.join(2, 'c');
     await expect(Promise.all([first, third])).resolves.toEqual(['a!', 'c!']);
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('a loss of the shared run counts for the whole search, also when a tab starts it', async () => {
+    const { listComplete } = await runTrackingDegraded(async () => {
+      const meet = new Rendezvous<string, string>(2, async () => {
+        noteDegraded();
+        return new Map([[0, 'main']]);
+      });
+      const main = meet.join(0, 'a');
+      await readBesideList('need_tabs', async () => meet.skip(1));
+      await main;
+    });
+    expect(listComplete).toBe(false);
   });
 
   it('gives a party one turn only, and a failed run rejects every party', async () => {

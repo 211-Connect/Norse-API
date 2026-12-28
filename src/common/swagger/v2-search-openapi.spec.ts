@@ -12,6 +12,7 @@ describe('v2 search OpenAPI', () => {
   it('holds the v2 search routes, their parameters and their errors', async () => {
     const doc = await createV2SearchOpenApi();
     expect(Object.keys(doc.paths).sort()).toEqual([
+      '/v2/needs',
       '/v2/search',
       '/v2/search/pins',
     ]);
@@ -54,7 +55,7 @@ describe('v2 search OpenAPI', () => {
     const cutoff = get.parameters.find(
       (p: unknown) => (p as { name: string }).name === 'relevance_cutoff',
     ) as { description: string };
-    expect(cutoff.description).toContain('dynamic ladder only');
+    expect(cutoff.description).toContain('the list Best');
     expect(cutoff.description).not.toContain('query_type');
     expect(doc.info.description).toContain('enableV2Api');
     expect(get.parameters).toEqual(
@@ -71,6 +72,16 @@ describe('v2 search OpenAPI', () => {
         expect.objectContaining({ name: 'locale', required: true }),
       ]),
     );
+  });
+
+  it('does not promise 200 for a later page when classification or embedding fails', async () => {
+    const doc = await createV2SearchOpenApi();
+    for (const method of ['get', 'post']) {
+      const ok = doc.paths['/v2/search'][method].responses['200'];
+      expect((ok as { description: string }).description).toContain(
+        'When the classification or the embedding fails, a later page answers 503, unless',
+      );
+    }
   });
 
   it('states the query cap, the strict locale and the nullable answer option', async () => {
@@ -90,10 +101,14 @@ describe('v2 search OpenAPI', () => {
     expect(option.value.nullable).toBe(true);
   });
 
-  it('limits the v2 region type to place, county and zip', async () => {
+  it('types a place as a region type, or empty for sent coords', async () => {
     const doc = await createV2SearchOpenApi();
-    const region = (doc.components.schemas.V2RegionDto as any).properties;
-    expect(region.type.enum).toEqual(['place', 'county', 'zip']);
+    const place = (doc.components.schemas.V2PlaceDto as any).properties;
+    expect(place.type.enum).toEqual(['place', 'county', 'zip', 'state', '']);
+    const names = doc.paths['/v2/search'].get.parameters.map(
+      (p: any) => p.name,
+    );
+    expect(names).not.toContain('questions');
   });
 
   it('matches the committed file docs/openapi/v2-search.openapi.json', async () => {

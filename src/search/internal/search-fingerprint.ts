@@ -19,6 +19,7 @@ export interface SearchIdentity {
   age: number | undefined;
   geoType: string | undefined;
   organizationId: string | undefined;
+  organizationName?: string;
   geometry: unknown;
   /** Set for an area search only, so other searches keep their fingerprint. */
   area?: AreaFilter;
@@ -37,6 +38,9 @@ export const searchFingerprint = (search: SearchIdentity): string =>
     geoType: search.geoType ?? null,
     organizationId: search.organizationId ?? null,
     geometry: search.geometry ?? null,
+    ...(search.organizationName
+      ? { organizationName: search.organizationName }
+      : {}),
     // The grown outlines follow from the Regions and miles: leave them out.
     ...(search.area?.regionIds.length
       ? {

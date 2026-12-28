@@ -9,10 +9,11 @@ import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
   foldName,
+  confirmedPlaces,
   nameEvidence,
+  PlaceName,
+  possiblePlaces,
   queryWords,
-  QuickTown,
-  quickTown,
   resolveTown,
   toCandidate,
   townSlices,
@@ -28,8 +29,10 @@ const MAX_STATES = 10;
 const MAX_CITIES = 5000;
 
 export interface TownRun {
-  /** The town words to take out of the model text. Never rejects; a failure answers undefined. */
-  quick: Promise<QuickTown | undefined>;
+  /** The places the text may name, from names alone. Never rejects; a failure answers none. */
+  quick: Promise<PlaceName[]>;
+  /** The places to read the text without, once the word counts are in. Never rejects; a failure answers none. */
+  places: Promise<PlaceName[]>;
   /** The full answer: apply, offer or none. It waits for the early retrieval counts. */
   outcome: Promise<TownResolution & { failed?: true }>;
 }
@@ -142,8 +145,9 @@ export class TypedTownService {
 
   /**
    * Starts the lookup of the town the text names, once. `quick` comes from
-   * names alone, `outcome` adds the early retrieval counts. A failure answers
-   * `none` with `failed` and marks the request degraded.
+   * names alone, `places` and `outcome` add the early retrieval counts. A
+   * failed `outcome` answers `none` with `failed` and marks the request
+   * degraded.
    */
   begin(
     text: string,
@@ -154,7 +158,8 @@ export class TypedTownService {
     const words = queryWords(text);
     if (words.length === 0) {
       return {
-        quick: Promise.resolve(undefined),
+        quick: Promise.resolve([]),
+        places: Promise.resolve([]),
         outcome: Promise.resolve({ kind: 'none' }),
       };
     }
@@ -167,17 +172,25 @@ export class TypedTownService {
       }),
     );
     named.catch(() => undefined);
-    const quick = named.then(
-      ({ candidates, cityDocs }) => quickTown(words, candidates, cityDocs),
-      () => undefined,
+    const possible = named.then(({ candidates, cityDocs }) =>
+      possiblePlaces(words, candidates, cityDocs),
     );
+    const quick = possible.catch(() => []);
+    const counted = named.then(async ({ candidates, cityDocs }) => {
+      const { wordDocs } = await signals;
+      const evidenceOf = (slice: string) =>
+        nameEvidence(slice, cityDocs, wordDocs);
+      return { candidates, evidenceOf };
+    });
+    const places = counted
+      .then(async ({ candidates, evidenceOf }) =>
+        confirmedPlaces(words, candidates, evidenceOf, await possible),
+      )
+      .catch(() => []);
     const outcome = (async (): Promise<TownResolution & { failed?: true }> => {
       try {
-        const { candidates, cityDocs } = await named;
-        const { wordDocs } = await signals;
-        return resolveTown(words, candidates, (slice) =>
-          nameEvidence(slice, cityDocs, wordDocs),
-        );
+        const { candidates, evidenceOf } = await counted;
+        return resolveTown(words, candidates, evidenceOf);
       } catch (error) {
         this.logger.warn(
           `Typed town lookup failed: ${(error as Error)?.name ?? 'error'}`,
@@ -186,7 +199,7 @@ export class TypedTownService {
         return { kind: 'none', failed: true };
       }
     })();
-    return { quick, outcome };
+    return { quick, places, outcome };
   }
 
   /** The town the text names (`outcome` of `begin`). */

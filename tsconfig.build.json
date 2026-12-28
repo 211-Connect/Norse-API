@@ -7,6 +7,7 @@
     "**/*spec.ts",
     "src/live",
     "src/common/testing",
+    "src/search/testing",
     "src/lineage/internal/testing",
     "src/analytics/contract/testing",
     "src/analytics/v2/writer/testing"

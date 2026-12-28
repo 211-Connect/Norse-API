@@ -11,7 +11,9 @@ import {
   unpackNeedList,
 } from './hybrid-search.service';
 
-const list = () => ({
+type NeedList = Required<Omit<Parameters<typeof packNeedList>[0], 'names'>>;
+
+const list = (): NeedList => ({
   ids: ['a', 'b'],
   top: 3.5,
   scores: new Map([
@@ -30,6 +32,9 @@ const list = () => ({
     ['b', 'k2'],
   ]),
   strong: ['a'],
+  labelled: ['a', 'b'],
+  rows: new Map([['a', { service: 's', org: 'o', orgId: '1' }]]),
+  facts: new Map([['a', { docId: 'a', key: 'k1', elig_status: 'open' }]]),
 });
 
 describe('need list cache', () => {

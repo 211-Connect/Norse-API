@@ -5,9 +5,9 @@ import { AppModule } from './app.module';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { ConfigService } from '@nestjs/config';
-import { ValidationPipe } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 import { HttpExceptionFilter } from './common/filters/global-exception.filter';
+import { GlobalValidationPipe } from './common/pipes/global-validation.pipe';
 import { setupSwagger } from './common/swagger/setup-swagger';
 import { configureHttp } from './common/http/configure-http';
 import { useInternalServicesBodyLimit } from './service/internal/internal-services-body';
@@ -22,14 +22,7 @@ async function bootstrap() {
   app.useLogger(app.get(Logger));
 
   app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalPipes(
-    new ValidationPipe({
-      transform: true,
-      // `whitelist` and `forbidNonWhitelisted` should be set to `true` when zod is replaced by class-validator and all DTOs are decorated with validation decorators
-      whitelist: false,
-      forbidNonWhitelisted: false,
-    }),
-  );
+  app.useGlobalPipes(new GlobalValidationPipe());
 
   useInternalServicesBodyLimit(app);
   useInternalLineageBodyLimit(app);

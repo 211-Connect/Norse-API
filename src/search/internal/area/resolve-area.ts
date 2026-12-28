@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { ParameterBadRequestException } from '../../../common/errors/api-error';
 import type { RegionReachService, RegionService } from 'src/region/internal';
 import type { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import type { SearchResourcesQueryDto } from '../../dto/search-query.dto';
@@ -36,7 +36,9 @@ export async function resolveArea(
 
   const distance = query.distance ?? 0;
   if (distance > MAX_AREA_DISTANCE_MI) {
-    throw new BadRequestException(
+    throw ParameterBadRequestException.naming(
+      'distance',
+      'invalid_value',
       `distance must be at most ${MAX_AREA_DISTANCE_MI} with region`,
     );
   }

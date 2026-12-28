@@ -121,7 +121,7 @@ The text summary is printed and written next to a JSON file in `load-tests/v2-se
 - Group table: count, p50, p95, p99, error rate and `classify_failed` rate for popular, one-off, plain, geo, page2, `clarify=never` and `cutoff=on`. Compare popular with one-off: the gap is what an embedding cache can win.
 - Level table (ramp and spike): the same numbers per step. `OVER A LINE` marks the first level that crossed a limit.
 - `classify_failed` above 0 means `ml-broker` timed out or failed at that rate. It rises before errors do. Results with no `model_version` have no need guess.
-- `clarification present` counts answers with a clarification block. With `clarify=never` only the emergency question remains.
+- `clarification present` counts answers with a `questions` list. With `clarify=never` only the emergency question remains.
 - `dropped_iterations` above 0 means the generator could not keep the rate (VU cap `MAX_VUS`, 300, or a slow laptop). Then the numbers measure the laptop too.
 - A failed run reason is a log line starting `BRAKE` or `CANARY BRAKE`, or k6's `thresholds ... were crossed`.
 

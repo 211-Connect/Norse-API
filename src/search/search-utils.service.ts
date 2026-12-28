@@ -1,7 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import { ParameterBadRequestException } from '../common/errors/api-error';
 import {
   AggregationsStringTermsAggregate,
   AggregationsStringTermsBucketKeys,
+  QueryDslIntervalsContainer,
   QueryDslQueryContainer,
   Sort,
   SortCombinations,
@@ -19,6 +20,7 @@ import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { QueryType } from './search.service';
 import { REGION_GEOMETRY_PATH, REGIONS_INDEX } from 'src/region/internal';
 import { AreaFilter } from './internal/area/area-match';
+import { SNOWBALL_ENGLISH_STOP_WORDS } from './internal/text-matching/function-words';
 
 /**
  * Sortable field names per index. The two indices are built by separate
@@ -51,6 +53,83 @@ export const HYBRID_SORT_FIELDS: SortFieldNames = {
   name: 'name.lc',
   organizationName: 'organization.name.lc',
 };
+
+export const organizationNameOf = (query: object): string | undefined =>
+  (query as { organization_name?: string }).organization_name;
+
+export type OrganizationNameFilter = { name: string; lang: string };
+
+/** The index analyzer of the organization names per dagster's hybrid mappings: it has no synonyms, unlike the search analyzer. */
+const nameIndexAnalyzer = (lang: string): string =>
+  lang.toLowerCase() === 'en' ? 'english_text' : 'default';
+
+const SMALL_WORDS: ReadonlySet<string> = new Set(SNOWBALL_ENGLISH_STOP_WORDS);
+
+const andSpellings = (name: string): string[] => [
+  ...new Set([
+    name,
+    name.replace(/\s+and\s+/gi, ' & '),
+    name.replace(/(?<=[^\s&])\s*&\s*(?=[^\s&])/g, ' and '),
+  ]),
+];
+
+const saintSpellings = (name: string): string[] => [
+  ...new Set([
+    name,
+    name.replace(/\bsaint\b/gi, 'St'),
+    name.replace(/\bst\b\.?\s*/gi, 'Saint ').trim(),
+  ]),
+];
+
+const APOSTROPHES = "'’‘＇";
+const LETTERS = '[\\p{L}\\p{M}\\p{N}\\p{Cf}_]';
+
+/** The word boundaries of the index's `standard` tokenizer. */
+const INDEX_WORDS = new RegExp(
+  `${LETTERS}+(?:(?:(?<=\\p{L})[${APOSTROPHES}.:·](?=\\p{L})|(?<=\\p{N})[${APOSTROPHES}.,;](?=\\p{N}))${LETTERS}+)*`,
+  'gu',
+);
+const POSSESSIVE_ENDING = new RegExp(`[${APOSTROPHES}]s$`, 'iu');
+const APOSTROPHE = new RegExp(`[${APOSTROPHES}]`, 'g');
+const LATIN_WORD = new RegExp(
+  `^[\\p{Script=Latin}\\p{M}\\p{N}\\p{Cf}_${APOSTROPHES}.,;:·]+$`,
+  'u',
+);
+
+const DOTTED_INITIALS = /^(?:\p{L}\p{M}*\.)+\p{L}\p{M}*$/u;
+const BETWEEN_LETTERS = /(?<=\p{L}\p{M}*)(?=[\p{L}\u200c])/gu;
+
+/** 'YWCA' and 'Y.W.C.A' get the same pattern, which allows a period between any two letters. */
+const wordPattern = (word: string): string => {
+  const base = word.replace(POSSESSIVE_ENDING, '');
+  return (DOTTED_INITIALS.test(base) ? base.replace(/\./g, '') : base)
+    .replace(/[.,;:·]/g, '\\$&')
+    .replace(APOSTROPHE, `[${APOSTROPHES}]`)
+    .replace(BETWEEN_LETTERS, '\\.?');
+};
+
+const wordWithPossessive = (word: string): QueryDslIntervalsContainer => {
+  if (!LATIN_WORD.test(word))
+    return { match: { query: word, max_gaps: 0, ordered: true } };
+  return {
+    regexp: { pattern: `${wordPattern(word)}([${APOSTROPHES}]s)?` },
+  };
+};
+
+/**
+ * The words together and in order, each with or without a possessive ending, for fields whose analyzer keeps it.
+ * One regexp per word: Elasticsearch expands an `any_of` per word into every combination and fails on long names.
+ */
+const phraseWithPossessives = (
+  words: string[],
+  maxGaps = 0,
+): QueryDslIntervalsContainer => ({
+  all_of: {
+    ordered: true,
+    max_gaps: maxGaps,
+    intervals: words.map(wordWithPossessive),
+  },
+});
 
 export class SearchUtilsService {
   static readonly FIELDS_TO_QUERY: string[] = [
@@ -143,6 +222,64 @@ export class SearchUtilsService {
   private static readonly FACETS_LIMIT = 100;
   private static readonly FACET_SCOPE_PREFIX = 'scope_';
 
+  /**
+   * The exact words always match, with or without a possessive. On English, `english_text` widens that to other
+   * word endings ('Food Banks' finds 'Food Bank'). It drops small words, so those must also be among the exact words.
+   */
+  static buildOrganizationNameFilter({
+    name,
+    lang,
+  }: OrganizationNameFilter): QueryDslQueryContainer {
+    const analyzer = nameIndexAnalyzer(lang);
+    const otherEndings = (
+      query: string,
+      words: string[],
+    ): QueryDslQueryContainer => ({
+      bool: {
+        must: [
+          { match_phrase: { 'organization.name': { query, analyzer } } },
+          ...words
+            .map((word) => word.toLowerCase())
+            .filter((word) => SMALL_WORDS.has(word))
+            .map((word) => ({ match: { 'organization.name.clean': word } })),
+        ],
+      },
+    });
+    const alternateIntervals = (words: string[]): QueryDslQueryContainer[] => {
+      const held =
+        analyzer === 'english_text'
+          ? words.filter((word) => !SMALL_WORDS.has(word.toLowerCase()))
+          : words;
+      if (!held.length) return [];
+      const phrase = phraseWithPossessives(held, words.length - held.length);
+      return [{ intervals: { 'organization.alternate_name': phrase } }];
+    };
+    const clauses = (spelling: string): QueryDslQueryContainer[] => {
+      const words = spelling.match(INDEX_WORDS);
+      if (!words) return [];
+      const phrase = phraseWithPossessives(words);
+      return [
+        { intervals: { 'organization.name.clean': phrase } },
+        ...alternateIntervals(words),
+        ...(analyzer === 'english_text'
+          ? [
+              {
+                match_phrase: {
+                  'organization.alternate_name': { query: spelling, analyzer },
+                },
+              },
+              otherEndings(spelling, words),
+            ]
+          : []),
+      ];
+    };
+    const should = andSpellings(name.trim().replace(/^the\s+/i, ''))
+      .flatMap(saintSpellings)
+      .flatMap(clauses);
+    if (should.length === 0) return { match_none: {} };
+    return { bool: { should, minimum_should_match: 1 } };
+  }
+
   static buildFilters(
     facets: Record<string, string | string[]>,
     coords: number[] | undefined,
@@ -153,6 +290,7 @@ export class SearchUtilsService {
     organizationId?: string,
     area?: AreaFilter,
     facetMode: FacetFilterMode = 'and',
+    organizationName?: OrganizationNameFilter,
   ): QueryDslQueryContainer[] {
     const filters: QueryDslQueryContainer[] = [];
 
@@ -161,6 +299,11 @@ export class SearchUtilsService {
     // facet/geo/age filters, unlike an exclusive query_type would.
     if (organizationId) {
       filters.push({ term: { 'organization.id': organizationId } });
+    }
+    if (organizationName) {
+      filters.push(
+        SearchUtilsService.buildOrganizationNameFilter(organizationName),
+      );
     }
 
     filters.push(...SearchUtilsService.buildFacetFilters(facets, facetMode));
@@ -208,7 +351,9 @@ export class SearchUtilsService {
 
     if (geoType === 'boundary') {
       if (!geometry) {
-        throw new BadRequestException(
+        throw ParameterBadRequestException.naming(
+          'geometry',
+          'invalid_value',
           'Geometry is required for boundary search',
         );
       }
@@ -396,7 +541,7 @@ export class SearchUtilsService {
     coords: number[] | undefined;
     leadingTiers?: SortCombinations[];
     relevanceMeans?: RelevanceMeaning;
-  }): Sort {
+  }): SortCombinations[] {
     const {
       fields,
       sortOption,

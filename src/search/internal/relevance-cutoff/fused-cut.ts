@@ -1,26 +1,34 @@
-import type { RelevanceCutoffDto } from '../../dto/search-response.dto';
+export const RESULT_LISTS = ['best', 'all'] as const;
+export type ResultList = (typeof RESULT_LISTS)[number];
 
-export const FUSED_CUT_FLOOR = 20;
-export const FUSED_CUT_FRACTION = 0.2;
-export const NEAREST_CUT_FLOOR = 20;
-export const NEAREST_CUT_FRACTION = 0.5;
+/** How many rows every judge of a list search returns. */
+export const JUDGE_ROWS = 1000;
+
+/**
+ * The only place where the lists differ. `line` is the least score a service
+ * needs, `stopsAt` the most services. `uncut` serves a search the scores must
+ * not cut: a judge failed, or a picked need with weak text.
+ */
+export const CUT_TABLE: Record<
+  ResultList | 'uncut',
+  { line: number; stopsAt: number }
+> = {
+  best: { line: 0.96, stopsAt: 500 },
+  all: { line: 0.88, stopsAt: Infinity },
+  uncut: { line: 0, stopsAt: 100 },
+};
+
+/** What a yes of each judge adds to the closeness in meaning. */
+export const MARKS = { need: 0.15, topic: 0.1, word: 0.03 } as const;
+
+/** The first services of the ranking stay in every list. */
+export const ALWAYS_KEPT = 20;
 
 export interface ListScores {
   scores: ReadonlyMap<string, number>;
   complete: boolean;
   floor: number;
 }
-
-export interface FusedCutScores {
-  keyword: ListScores;
-  vector: ListScores;
-}
-
-export const NO_LEXICAL_LIST_SCORES: ListScores = {
-  scores: new Map(),
-  complete: true,
-  floor: 0,
-};
 
 export const scoredHits = (
   hits: { _id?: string | null; _score?: number | null }[],
@@ -41,102 +49,80 @@ export const scoredHits = (
   };
 };
 
-export const bestPerGroup = (
+/** Folds the locations of a list to services: a service has its best score. */
+export const bestPerService = (
   list: ListScores,
-  groups: ReadonlyMap<string, readonly string[]>,
-): ListScores => ({
-  ...list,
-  scores: new Map(
-    [...groups].flatMap(([id, members]) => {
-      const found = members.flatMap((m) => list.scores.get(m) ?? []);
-      return found.length > 0 ? [[id, Math.max(...found)] as const] : [];
-    }),
-  ),
-});
+  keys: ReadonlyMap<string, string>,
+): ListScores => {
+  const scores = new Map<string, number>();
+  for (const [id, score] of list.scores) {
+    const key = keys.get(id) ?? id;
+    scores.set(key, Math.max(score, scores.get(key) ?? 0));
+  }
+  return { ...list, scores };
+};
 
-const scoreIn = (list: ListScores | undefined, id: string): number => {
-  if (!list) return 0;
+const scoreIn = (list: ListScores, id: string): number => {
   const score = list.scores.get(id);
   if (score !== undefined) return score;
   return list.complete ? 0 : list.floor;
 };
 
-export const cutFused = (args: {
-  ids: string[];
-  keyword?: ListScores;
-  vector?: ListScores;
-  vectorWeight: number;
-  fraction?: number;
-  floor?: number;
-}): { kept: string[]; cutoff: RelevanceCutoffDto } => {
-  const { ids, keyword, vector, vectorWeight } = args;
-  const fraction = args.fraction ?? FUSED_CUT_FRACTION;
-  const floor = args.floor ?? FUSED_CUT_FLOOR;
-  const n = ids.length;
-  const untouched = (
-    reason: 'no_elbow' | 'below_min_keep',
-  ): { kept: string[]; cutoff: RelevanceCutoffDto } => ({
-    kept: ids,
-    cutoff: {
-      applied: false,
-      reason,
-      kept: n,
-      matched_before_cutoff: n,
-      cutoff_score: null,
-      candidates_examined: n,
-    },
-  });
+/**
+ * The score of each service: its closeness in meaning as a share of the best
+ * one, plus the marks. A service that a full meaning list does not hold counts
+ * with the lowest closeness of the list.
+ */
+export function serviceScores(args: {
+  keys: readonly string[];
+  closeness: ListScores;
+  marked: Record<keyof typeof MARKS, ReadonlySet<string>>;
+}): Map<string, number> {
+  const { keys, closeness, marked } = args;
+  const top = Math.max(0, ...closeness.scores.values()) || 1;
+  const marks = Object.entries(MARKS) as [keyof typeof MARKS, number][];
+  return new Map(
+    keys.map((key) => [
+      key,
+      marks.reduce(
+        (score, [name, worth]) => score + (marked[name].has(key) ? worth : 0),
+        scoreIn(closeness, key) / top,
+      ),
+    ]),
+  );
+}
 
-  if (!keyword && !vector) return untouched('no_elbow');
-  if (n <= floor) return untouched('below_min_keep');
+/** The services of one row of the table, in the order they came in. */
+export function cutTo(
+  row: keyof typeof CUT_TABLE,
+  args: {
+    order: readonly string[];
+    scores: ReadonlyMap<string, number>;
+    held: ReadonlySet<string>;
+  },
+): string[] {
+  const { line, stopsAt } = CUT_TABLE[row];
+  return args.order
+    .filter(
+      (key, i) =>
+        i < ALWAYS_KEPT ||
+        args.held.has(key) ||
+        (args.scores.get(key) ?? 0) >= line,
+    )
+    .slice(0, stopsAt);
+}
 
-  const hybrid = (id: string) =>
-    scoreIn(keyword, id) + vectorWeight * scoreIn(vector, id);
-  const sorted = ids.map(hybrid).sort((a, b) => b - a);
-  const top = sorted[0];
-  const threshold =
-    top > 0 ? Math.min(fraction * top, sorted[floor]) : -Infinity;
-  const kept = ids.filter((id, i) => i < floor || hybrid(id) >= threshold);
-  const applied = kept.length < n;
-
-  return {
-    kept,
-    cutoff: {
-      applied,
-      reason: applied ? null : 'no_elbow',
-      kept: kept.length,
-      matched_before_cutoff: n,
-      cutoff_score: applied ? threshold : null,
-      candidates_examined: n,
-    },
-  };
-};
-
-export const keptCutShare = (args: {
-  ids: string[];
-  shares: ReadonlyMap<string, number>;
-  keyword?: ListScores;
-  vector?: ListScores;
-  vectorWeight: number;
-  fraction?: number;
-  floor?: number;
-}): number => {
-  const { shares, ...cut } = args;
-  const { kept, cutoff } = cutFused(cut);
-  if (!cutoff.applied) return 0;
-  return Math.min(...kept.map((id) => shares.get(id) ?? 0));
-};
-
-export const NEAREST_SCORE_FLOOR_FRACTION = 0.5;
-
-export const floorByTopScore = (args: {
-  ids: string[];
-  scores: ReadonlyMap<string, number>;
-  fraction: number;
-}): string[] => {
-  const { ids, scores, fraction } = args;
-  const top = Math.max(0, ...ids.map((id) => scores.get(id) ?? 0));
-  if (top <= 0) return ids;
-  const threshold = fraction * top;
-  return ids.filter((id) => (scores.get(id) ?? 0) >= threshold);
-};
+/** The lowest share of the best relevance that `kept` holds; 0 when nothing is cut. */
+export function lowestShareKept(
+  order: readonly string[],
+  relevance: ReadonlyMap<string, number>,
+  kept: ReadonlySet<string>,
+): number {
+  if (order.every((key) => kept.has(key))) return 0;
+  const of = (key: string) => relevance.get(key) ?? 0;
+  const top = Math.max(0, ...order.map(of)) || 1;
+  return Math.min(
+    1,
+    ...order.filter((key) => kept.has(key)).map((key) => of(key) / top),
+  );
+}

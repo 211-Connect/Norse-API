@@ -11,7 +11,7 @@ import type { ClassifyResult } from './to-rules-signals';
  * files: `MlBrokerError` kinds (ml-broker.errors.ts), the catch in
  * SearchClassificationClient, the partial states in `toRulesSignals`, and the
  * bands and `cacheable` in the rules engine (rules/bands.ts, rules/engine.ts).
- * Search results return in every state. Eligibility (`eligibility-signal.ts`) is read apart from the outcome: an `error`, `malformed` or `failed` eligibility marks the response degraded (not stored) only when a read service has an eligibility card (`hybrid-search.service.ts`, `eligibilityWeightsFor`).
+ * Search results return in every state on page 1; on a later page a state other than `ok` is a 503, unless the answer asks an emergency question. Eligibility (`eligibility-signal.ts`) is read apart from the outcome: an `error`, `malformed` or `failed` eligibility marks the response degraded (not stored) only when a read service has an eligibility card (`hybrid-search.service.ts`, `eligibilityWeightsFor`).
  *
  * | State              | Cause                                      | Needs                               | Emergency band                   | Cacheable | Eligibility |
  * | ------------------ | ------------------------------------------ | ----------------------------------- | -------------------------------- | --------- | ----------- |

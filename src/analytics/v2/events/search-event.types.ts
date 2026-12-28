@@ -33,7 +33,6 @@ export type V1SearchFilters = SearchResourcesQueryDto['filters'];
 export type V2SearchEventQuery = Pick<
   V2SearchQueryDto,
   | 'needs'
-  | 'passed_needs'
   | 'not_needed'
   | 'urgency'
   | 'crisis'
@@ -63,7 +62,9 @@ export type V2SearchEventResponse = V1SearchEventResponse &
         'value' | 'state' | 'source' | 'confidence'
       >[];
     };
-    clarification: { questions: Pick<V2QuestionDto, 'type'>[] };
+    clarification: {
+      questions: Pick<V2QuestionDto, 'kind' | 'about' | 'placement'>[];
+    };
   };
 
 /** The location parameters `GET /search` and `GET /v2/search` share. */

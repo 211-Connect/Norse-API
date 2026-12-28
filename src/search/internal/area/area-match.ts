@@ -3,7 +3,7 @@ import { MAX_REACH_MILES } from 'src/region/internal';
 /**
  * The retired `area_match` setting — see docs/area-search.md. Still accepted on
  * `GET /search` (and a printable directory's `areaMatch`) so old callers keep
- * working, but ignored: the response carries `Deprecation: true`. Every area
+ * working, but ignored. Every area
  * search now lists a resource whose service area overlaps the area OR whose
  * location is inside it (or within `distance` miles of it).
  */
@@ -126,7 +126,7 @@ export const REGION_PARAM_DESCRIPTION =
   'from `GET /geocoding/forward` (`region_id`). See docs/area-search.md.';
 
 export const AREA_MATCH_PARAM_DESCRIPTION =
-  'Deprecated and ignored; the response carries `Deprecation: true`. An area ' +
+  'Deprecated and ignored. An area ' +
   'search lists resources whose service_area overlaps the area or whose ' +
   'location is inside it. Use `distance` and `radius_match` to reach past it.';
 

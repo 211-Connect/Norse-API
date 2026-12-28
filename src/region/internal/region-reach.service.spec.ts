@@ -158,7 +158,11 @@ describe('RegionReachService', () => {
         failing.service.outline('zip:00011'),
       ]),
     );
-    expect(failed).toEqual({ result: [null, null], degraded: true });
+    expect(failed).toEqual({
+      result: [null, null],
+      degraded: true,
+      listComplete: false,
+    });
 
     const joined = await Promise.all([
       runTrackingDegraded(() => failing.service.outline('zip:00012')),
@@ -171,7 +175,7 @@ describe('RegionReachService', () => {
     });
     expect(
       await runTrackingDegraded(() => missing.service.outline('zip:00013')),
-    ).toEqual({ result: null, degraded: false });
+    ).toEqual({ result: null, degraded: false, listComplete: true });
   });
 
   describe('core (ISS-2954)', () => {

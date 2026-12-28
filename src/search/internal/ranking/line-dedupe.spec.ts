@@ -47,4 +47,37 @@ describe('dropRepeatedLines', () => {
   it('keeps a record with no source', () => {
     expect(dropRepeatedLines(['a', 'zz'], sources)).toEqual(['a', 'zz']);
   });
+
+  describe('with the service of each record', () => {
+    const service: Record<string, string> = { a1: 'a', a2: 'a' };
+    const serviceOf = (id: string) => service[id];
+
+    it('keeps the first location of a service', () => {
+      expect(
+        dropRepeatedLines(['a1', 'a2', 'x'], new Map(), serviceOf),
+      ).toEqual(['a1', 'x']);
+    });
+
+    it('a dropped location does not drop another service with its phone', () => {
+      const phones = new Map([
+        ['a2', { phone: '555-111-2222' }],
+        ['x', { phone: '555-111-2222' }],
+      ]);
+      expect(dropRepeatedLines(['a1', 'a2', 'x'], phones, serviceOf)).toEqual([
+        'a1',
+        'x',
+      ]);
+    });
+
+    it('a repeated line does not drop the other location of its service', () => {
+      const phones = new Map([
+        ['x', { phone: '555-111-2222' }],
+        ['a1', { phone: '555-111-2222' }],
+      ]);
+      expect(dropRepeatedLines(['x', 'a1', 'a2'], phones, serviceOf)).toEqual([
+        'x',
+        'a2',
+      ]);
+    });
+  });
 });

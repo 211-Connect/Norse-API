@@ -3,6 +3,7 @@ import {
   orderByRegion,
   orderByRegionDistance,
   orderByRegionHybrid,
+  outlineCentre,
   REGION_PROXIMITY_WEIGHT,
 } from './region-distance';
 
@@ -172,8 +173,32 @@ describe('orderByRegionHybrid', () => {
         relevance,
         miles,
         bandMiles: 25,
-        weight: 0.25,
+        kindMiles: [0, 5, 10],
       }),
     ).toEqual(['inNear', 'inFar', 'outside']);
+  });
+});
+
+describe('outlineCentre', () => {
+  const square = (lon: number, lat: number, side: number) => [
+    [lon, lat],
+    [lon + side, lat],
+    [lon + side, lat + side],
+    [lon, lat + side],
+    [lon, lat],
+  ];
+  it('gives the middle of all the outlines together', () => {
+    const [lon, lat] = outlineCentre([
+      { type: 'Polygon', coordinates: [square(10, 0, 1)] },
+      {
+        type: 'MultiPolygon',
+        coordinates: [[square(12, 0, 1)], [square(12, 2, 2)]],
+      },
+    ])!;
+    expect(lon).toBeCloseTo(12);
+    expect(lat).toBeCloseTo(2);
+  });
+  it('has no middle without an outline', () => {
+    expect(outlineCentre([])).toBeUndefined();
   });
 });

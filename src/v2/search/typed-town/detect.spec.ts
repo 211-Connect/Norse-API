@@ -1,9 +1,11 @@
 import type { RegionSummaryDto } from 'src/region/internal';
 import {
   Candidate,
+  confirmedPlaces,
   foldName,
   NameEvidence,
   nameEvidence,
+  possiblePlaces,
   queryWords,
   resolveTown,
   shareBound,
@@ -346,6 +348,93 @@ describe('resolveTown', () => {
   });
 });
 
+const CITY_DOCS = new Map(
+  Object.entries(COUNTS).map(([name, [city]]) => [name, city]),
+);
+
+const possible = (text: string) =>
+  possiblePlaces(queryWords(text), CANDIDATES, CITY_DOCS).map(
+    (p) => p.matched_text,
+  );
+
+const confirmed = (
+  text: string,
+  evidence: (slice: string) => NameEvidence = evidenceOf,
+) =>
+  confirmedPlaces(
+    queryWords(text),
+    CANDIDATES,
+    evidence,
+    possiblePlaces(queryWords(text), CANDIDATES, CITY_DOCS),
+  );
+
+const uncounted = (slice: string) => nameEvidence(slice, CITY_DOCS, null);
+
+const sureName = (matched_text: string) => ({
+  matched_text,
+  state: 'WA',
+  sure: true,
+});
+
+describe('possiblePlaces', () => {
+  it('names every place with a service, a common word too', () => {
+    expect(possible('he hits me at home in yakima')).toEqual([
+      'home',
+      'yakima',
+    ]);
+    expect(possiblePlaces(['home'], CANDIDATES, CITY_DOCS)).toEqual([
+      sureName('home'),
+    ]);
+  });
+
+  it('leaves out a town with no service and keeps a ZIP', () => {
+    expect(possible('cougar cab 98901')).toEqual(['98901']);
+  });
+});
+
+describe('confirmedPlaces', () => {
+  it('leaves a common word beside a real town', () => {
+    expect(confirmed('he hits me at home in yakima')).toEqual([
+      sureName('yakima'),
+    ]);
+  });
+
+  it('gives both of two sure towns, by start', () => {
+    expect(confirmed('port angeles to forks')).toEqual([
+      sureName('port angeles'),
+      sureName('forks'),
+    ]);
+  });
+
+  it('gives only the sure one of a sure and a doubtful name', () => {
+    expect(confirmed('cougar in yakima')).toEqual([sureName('yakima')]);
+  });
+
+  it('gives none of two doubtful names', () => {
+    expect(confirmed('yakima home', uncounted)).toEqual([]);
+  });
+
+  it('keeps a doubtful name beside a common word that is a town', () => {
+    const doubtful = (slice: string) =>
+      slice === 'yakima' ? uncounted(slice) : evidenceOf(slice);
+    expect(confirmed('yakima at home', doubtful)).toEqual([]);
+  });
+
+  it('gives a doubtful name that is alone, as not sure', () => {
+    expect(confirmed('yakima', uncounted)).toEqual([
+      { matched_text: 'yakima', state: 'WA', sure: false },
+    ]);
+  });
+
+  it('gives no doubtful name without a service', () => {
+    expect(confirmed('cougar')).toEqual([]);
+  });
+
+  it('is sure of a ZIP without word counts', () => {
+    expect(confirmed('98901', uncounted)).toEqual([sureName('98901')]);
+  });
+});
+
 // Mirrors dagster-data-orchestration tests/test_census_places_normalization.py and tests/test_regions_seed_index.py. If those records change, change these and recheck toCandidate. Linked from architecture-docs INTEG-023.
 describe('Dagster region records', () => {
   const record = (
@@ -416,6 +505,10 @@ describe('withoutTownText', () => {
     ['Niño care Auburn', 'auburn', 'Niño care'],
     ['auburn', 'auburn', ''],
     ['auburndale food', 'auburn', 'auburndale food'],
+    ['food in auburn, dv help', 'auburn', 'food in, dv help'],
+    ['food in Auburn. dv help', 'auburn', 'food in. dv help'],
+    ['food, auburn, dv help', 'auburn', 'food,, dv help'],
+    ['help auburn\u{1F198}', 'auburn', 'help \u{1F198}'],
   ])('%s without %s', (text, town, left) => {
     expect(withoutTownText(text, town)).toBe(left);
   });
@@ -426,6 +519,8 @@ describe('withoutTownText with the Region state', () => {
     ['food pantry auburn wa', 'food pantry'],
     ['Auburn, WA food pantry', 'food pantry'],
     ['Auburn, WA', ''],
+    ['food Auburn, WA; dv help', 'food; dv help'],
+    ['food Auburn, WA dv help', 'food, dv help'],
     ['wa food in auburn', 'wa food in'],
   ])('drops the state code that follows the town in %p', (text, rest) => {
     expect(withoutTownText(text, 'auburn', 'WA')).toBe(rest);
