@@ -125,6 +125,16 @@ const countedTotal = (response: {
     ? null
     : (response.serviceTotal ?? hitsTotal(response));
 
+/**
+ * Locations the pages show (leaders and dealt followers): `hits.total`, which
+ * the fold sets, not `serviceTotal`. `null` when the total was unreadable.
+ */
+const locationTotal = (response: {
+  totalCounted?: false;
+  search?: { hits?: { total?: unknown } };
+}): number | null =>
+  response.totalCounted === false ? null : hitsTotal(response);
+
 /** The need area of a code: its first two parts (N-LEG-02 is in N-LEG). */
 const topNeedOf = (code: string): string =>
   code.split('-').slice(0, 2).join('-');
@@ -822,7 +832,7 @@ export class V2SearchService {
         return;
       }
       const hits = run.value.search.hits.hits as V2SearchHitDto[];
-      const count = countedTotal(run.value);
+      const count = locationTotal(run.value);
       if (hits.length === 0 && !(count !== null && count > 0)) return;
       tabs.push({
         key: defs[i].key,
@@ -1545,7 +1555,7 @@ export class V2SearchService {
         response.search.hits.hits as V2SearchHitDto[],
         tabRun.tabs,
         dto.need_tab === undefined || dto.need_tab === ALL_RESULTS_TAB
-          ? { count: counts.total }
+          ? { count: locationTotal(first) }
           : undefined,
         hasUnansweredArea(decision.needs, [
           ...selectedNeeds,
