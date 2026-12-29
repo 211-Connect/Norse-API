@@ -18,6 +18,7 @@ const NORSE_CONTEXT: AnalyticsRequestContext = {
   consumerId: 'norse-web',
   trusted: true,
   surface: 'website',
+  widgetId: null,
   sessionId: '9c1e4b7a2f3d4e8b9a1c6d5e0f7a2b3c',
   websiteId: 'de2efdc0-4651-4e1a-bcc5-32da87b5d7f1',
   utmSource: null,

@@ -37,6 +37,7 @@ const NORSE_CONTEXT: AnalyticsRequestContext = {
   consumerId: 'norse-web',
   trusted: true,
   surface: 'website',
+  widgetId: null,
   sessionId: '9c1e4b7a2f3d4e8b9a1c6d5e0f7a2b3c',
   websiteId: 'de2efdc0-4651-4e1a-bcc5-32da87b5d7f1',
   utmSource: 'newsletter',
@@ -526,6 +527,19 @@ describe('SearchEventService', () => {
     await flush();
 
     expect(loggedEvents(debug)).toHaveLength(1);
+  });
+
+  it('names the widget only on the widget surface', async () => {
+    const widget = { ...NORSE_CONTEXT, widgetId: 'yakima café' };
+    const record = (req: Request) => service.recordV1(req, v1());
+    expect(
+      await logged(record, { ...widget, surface: 'widget' }),
+    ).toMatchObject({ surface: 'widget', widgetId: 'yakima café' });
+    debug.mockClear();
+    expect(await logged(record, widget)).toMatchObject({
+      surface: 'website',
+      widgetId: null,
+    });
   });
 
   it('without x-user-coords no userPlace is looked up', async () => {

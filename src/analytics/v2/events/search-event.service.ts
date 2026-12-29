@@ -256,7 +256,7 @@ function commonSearchFields(request: SearchEventRequest) {
     requestId: request.requestId,
     parentRequestId: context?.parentRequestId ?? null,
     refinementType: context?.refinementType ?? null,
-    widgetId: null,
+    widgetId: context?.surface === 'widget' ? context.widgetId : null,
     websiteId: context?.websiteId ?? null,
     utmSource: context?.utmSource ?? null,
     referrerHost: context?.referrerHost ?? null,
