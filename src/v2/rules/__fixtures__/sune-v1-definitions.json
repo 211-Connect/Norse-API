@@ -1,362 +1,76 @@
 {
-  "N-HOU": {
-    "formal_name": "Housing",
-    "definition": "A safe, stable place to live that the person can keep and that is fit to live in."
-  },
-  "N-FOD": {
-    "formal_name": "Food & Water",
-    "definition": "Enough food and safe water, and a way to get or prepare it."
-  },
-  "N-MON": {
-    "formal_name": "Money, Income & Benefits",
-    "definition": "Enough money for living costs when the need is not tied to one specific thing, including income that is lost or missing, and the public benefits the person is entitled to."
-  },
-  "N-ESS": {
-    "formal_name": "Household Essentials",
-    "definition": "Clothing, furnishings, appliances and personal care items a household needs."
-  },
-  "N-COM": {
-    "formal_name": "Phone & Internet",
-    "definition": "A working phone, an internet connection and a device to use it on."
-  },
-  "N-HLT": {
-    "formal_name": "Health",
-    "definition": "Medical, dental, vision, hearing and reproductive care, the medicine and supplies it requires, and care at the end of life."
-  },
-  "N-DLC": {
-    "formal_name": "Daily Living & Care",
-    "definition": "Hands-on help with daily life for a person of any age: in-home help, supervision, a home with care on site, equipment, support for caregivers, and care of animals."
-  },
-  "N-MHS": {
-    "formal_name": "Mental Health & Substance Use",
-    "definition": "Emotional and psychological wellbeing, and recovery from substance use."
-  },
-  "N-SAF": {
-    "formal_name": "Safety",
-    "definition": "Protection from abuse, violence, exploitation, crime and fraud, including scams, identity theft and unfair treatment by a business."
-  },
-  "N-REL": {
-    "formal_name": "Relationships & Community",
-    "definition": "Family relationships, parenting, connection with other people, and community life: recreation, fitness, arts and culture, and a faith community."
-  },
-  "N-WRK": {
-    "formal_name": "Work",
-    "definition": "Finding, keeping or creating work."
-  },
-  "N-LRN": {
-    "formal_name": "Learning",
-    "definition": "Gaining schooling or a skill at any age."
-  },
-  "N-TRN": {
-    "formal_name": "Transportation",
-    "definition": "A way to get where other needs are met, when the trip itself is what is missing."
-  },
-  "N-LEG": {
-    "formal_name": "Legal Standing, Records & Justice",
-    "definition": "The person's standing with courts and government: legal disputes, identity and estate documents, immigration status, the justice system, and civic life: voting, jury duty, and complaints or reports to a government office."
-  },
-  "N-ACC": {
-    "formal_name": "Access & Navigation",
-    "definition": "Being understood by, and able to get through, the services the person is trying to use."
-  },
-  "N-DIS": {
-    "formal_name": "Disaster & Community Emergency",
-    "definition": "Needs arising because a community-level emergency has struck or is expected."
-  },
-  "N-HOU-01": {
-    "formal_name": "Lack of Safe Shelter",
-    "definition": "Has no safe place to stay: on the street, in a vehicle, in a shelter, or moving between other people's homes. Includes daytime drop-in help for people in this situation, and basics such as showers, laundry, restrooms, a mailing address and storage."
-  },
-  "N-HOU-02": {
-    "formal_name": "Housing Instability",
-    "definition": "Has a home but may lose it: behind on rent or mortgage, holding an eviction or foreclosure notice, or paying more than they can sustain."
-  },
-  "N-HOU-03": {
-    "formal_name": "Unsafe Housing Conditions",
-    "definition": "Lives in a home that is unsafe, unhealthy or hard to use: mold, pests, lead, broken plumbing or furnace, stairs they cannot climb."
-  },
-  "N-HOU-04": {
-    "formal_name": "Lack of Permanent Housing",
-    "definition": "Has somewhere to stay for now, but no home of their own they can afford to move into, including the move-in costs."
-  },
-  "N-HOU-05": {
-    "formal_name": "Utility Service Problems",
-    "definition": "Has lost, may lose, or cannot start electricity, gas, heating fuel, water or sewer at home, including deposits and reconnection costs, or cannot afford or pay a utility bill: payment plans, discounts, payment help."
-  },
-  "N-FOD-01": {
-    "formal_name": "Cannot Afford Enough Food",
-    "definition": "Does not have enough food, or cannot count on having it, because the household cannot pay for it."
-  },
-  "N-FOD-02": {
-    "formal_name": "Food Benefit Access",
-    "definition": "Is entitled to food benefits (SNAP, WIC, school meals) that are not reaching them: not enrolled, cut off, denied or reduced."
-  },
-  "N-FOD-03": {
-    "formal_name": "Special Dietary Needs",
-    "definition": "Needs food that ordinary pantry food cannot be: medically restricted (renal, diabetic, allergy) or infant formula."
-  },
-  "N-FOD-04": {
-    "formal_name": "Meal Access",
-    "definition": "Cannot get to food, or cannot prepare it, even when it can be paid for."
-  },
-  "N-FOD-05": {
-    "formal_name": "Drinking Water Access",
-    "definition": "Has no drinking water, or the water available to them is not safe to drink."
-  },
-  "N-FOD-06": {
-    "formal_name": "Lack of Nutritious Food",
-    "definition": "Has food to eat, but not food healthy enough to keep them well."
-  },
-  "N-MON-01": {
-    "formal_name": "Financial Hardship",
-    "definition": "Does not have enough money to cover essential living costs, recurring (several bills at once) or one-off (a funeral, a deposit, a repair)."
-  },
-  "N-MON-02": {
-    "formal_name": "Loss of Income",
-    "definition": "Has lost, or has no, earned income, and nothing is replacing it."
-  },
-  "N-MON-03": {
-    "formal_name": "Public Benefit Access",
-    "definition": "Is, or may be, eligible for a public benefit they are not receiving, or is losing one they have: not enrolled, denied, cut off or under appeal."
-  },
-  "N-MON-04": {
-    "formal_name": "Debt and Credit Problems",
-    "definition": "Has debt, credit or budget problems they cannot resolve alone: collections, a damaged credit record, payday loans, old medical debt, no plan for the money they have."
-  },
-  "N-MON-05": {
-    "formal_name": "Tax Problems",
-    "definition": "Owes taxes, is missing credits they are entitled to (EITC, child tax credit), cannot file alone, appeals a tax decision, or needs tax or tax credit information."
-  },
-  "N-ESS-01": {
-    "formal_name": "Clothing",
-    "definition": "Lacks clothing or shoes that fit the season, the person, or what the day requires."
-  },
-  "N-ESS-02": {
-    "formal_name": "Household Furnishings and Appliances",
-    "definition": "Lacks furniture or equipment a household needs: a bed, a crib, a car seat, a refrigerator, a stove, bedding, kitchenware, cleaning products, or repair of these items."
-  },
-  "N-ESS-03": {
-    "formal_name": "Hygiene Supplies",
-    "definition": "Lacks hygiene and personal care supplies: soap, toothpaste, diapers, period products, incontinence supplies."
-  },
-  "N-ESS-04": {
-    "formal_name": "School, Work and Holiday Supplies",
-    "definition": "Lacks goods tied to a school year, a job or a holiday: supplies, uniforms, tools, gifts."
-  },
-  "N-COM-01": {
-    "formal_name": "Phone Access",
-    "definition": "Has no working phone."
-  },
-  "N-COM-02": {
-    "formal_name": "Internet Access",
-    "definition": "Has no internet connection they can rely on."
-  },
-  "N-COM-03": {
-    "formal_name": "Computer Access",
-    "definition": "Has no computer or tablet."
-  },
-  "N-HLT-01": {
-    "formal_name": "Medical Care Access",
-    "definition": "Needs physical or developmental medical care for a person and cannot get it or does not have it yet: no provider, no appointment, no clinic that will see them. Includes treatment, tests, procedures, implanted or feeding devices, physical therapy, rehabilitation, speech, sensory and developmental therapy, and care for a specific physical condition."
-  },
-  "N-HLT-02": {
-    "formal_name": "Health Coverage Access",
-    "definition": "Has no health coverage, or coverage they cannot use or understand."
-  },
-  "N-HLT-03": {
-    "formal_name": "Medication and Medical Supplies",
-    "definition": "Is without medicine or prescribed supplies for a person."
-  },
-  "N-HLT-04": {
-    "formal_name": "Unaffordable Medical Bills",
-    "definition": "Has received care for a person and cannot pay for it."
-  },
-  "N-HLT-05": {
-    "formal_name": "Dental, Vision and Hearing Care",
-    "definition": "Needs dental, vision or hearing care and cannot get it or does not have it yet."
-  },
-  "N-HLT-06": {
-    "formal_name": "Reproductive Health Care",
-    "definition": "Needs pregnancy, birth or reproductive care: prenatal care, care after a birth, contraception."
-  },
-  "N-HLT-07": {
-    "formal_name": "Preventive Care",
-    "definition": "Is due for, or behind on, vaccines, tests, screenings or checkups for a person that prevent illness, or needs the record of them."
-  },
-  "N-HLT-08": {
-    "formal_name": "End of Life Care",
-    "definition": "Needs care for a person at the end of life: hospice or comfort care."
-  },
-  "N-HLT-09": {
-    "formal_name": "Health Information Access",
-    "definition": "Does not understand their condition, their treatment, or how to move through the health system for a person, and has no one to explain it."
-  },
-  "N-DLC-01": {
-    "formal_name": "Assistance With Daily Activities",
-    "definition": "Cannot do daily activities such as bathing, dressing, taking medicine, moving about, or keeping house (cleaning, laundry, chores, yard work, small home repairs) without another person's help. Any age."
-  },
-  "N-DLC-02": {
-    "formal_name": "Supervision and Day Care",
-    "definition": "Someone in their care cannot be left alone while the caregiver works, studies or rests: child care, after-school care, adult day care."
-  },
-  "N-DLC-03": {
-    "formal_name": "Supportive Living",
-    "definition": "Cannot live alone and needs a home with care or supervision on site: assisted living, a group home, a recovery house, transitional housing."
-  },
-  "N-DLC-04": {
-    "formal_name": "Equipment for Daily Living",
-    "definition": "Lacks equipment to move, speak or live safely: a wheelchair, a walker, a lift, a hospital bed, a speech aid, or adapted equipment for hearing, vision, learning or recreation, including repair or loan of it."
-  },
-  "N-DLC-05": {
-    "formal_name": "Caregiver Support",
-    "definition": "Is caring for someone and needs help doing it: training, a break, someone to share the work."
-  },
-  "N-DLC-06": {
-    "formal_name": "Animal Care",
-    "definition": "Has an animal in their care whose food, vet care, shelter or housing fees are unmet."
-  },
-  "N-MHS-01": {
-    "formal_name": "Mental Health Condition",
-    "definition": "Has a mental health condition, or distress that disrupts daily life."
-  },
-  "N-MHS-02": {
-    "formal_name": "Grief and Life Transitions",
-    "definition": "Has been through a loss or major change, or has a personal concern, and is struggling with it: grief, a breakup, job loss, a diagnosis, bullying, identity."
-  },
-  "N-MHS-03": {
-    "formal_name": "Substance Use",
-    "definition": "Has problem use of alcohol, drugs or a behavioral addiction, their own or in their household, or wants to prevent the harm from it."
-  },
-  "N-SAF-01": {
-    "formal_name": "Intimate Partner and Family Violence",
-    "definition": "Is being hurt, threatened or controlled by a partner, former partner or adult family member."
-  },
-  "N-SAF-02": {
-    "formal_name": "Child Abuse and Neglect",
-    "definition": "A child is being abused or neglected, or is at risk of it."
-  },
-  "N-SAF-03": {
-    "formal_name": "Elder and Dependent Adult Abuse",
-    "definition": "An older or dependent adult is being abused, neglected or financially exploited by someone they rely on."
-  },
-  "N-SAF-04": {
-    "formal_name": "Sexual Assault and Trafficking",
-    "definition": "Has experienced sexual violence or is being trafficked."
-  },
-  "N-SAF-05": {
-    "formal_name": "Crime Victimization",
-    "definition": "Is a victim of crime, stalking, bullying or community violence by someone outside their household, or wants to prevent it."
-  },
-  "N-SAF-06": {
-    "formal_name": "Fraud and Scams",
-    "definition": "Has been defrauded, scammed or cheated, has had their identity stolen, or has a complaint about a business or product they paid for."
-  },
-  "N-REL-01": {
-    "formal_name": "Family Conflict or Separation",
-    "definition": "Is in conflict with family or separating: divorce, custody, co-parenting."
-  },
-  "N-REL-02": {
-    "formal_name": "Parenting Support",
-    "definition": "Is raising a child without enough support: the child's behavior, discipline, no one to share the load."
-  },
-  "N-REL-03": {
-    "formal_name": "Social Isolation",
-    "definition": "Is isolated: has no one to talk to, rely on, or spend time with."
-  },
-  "N-REL-04": {
-    "formal_name": "Recreation and Community Activities",
-    "definition": "Wants recreation, enrichment, fitness, a faith community or cultural life, or has no access to it."
-  },
-  "N-WRK-01": {
-    "formal_name": "Unemployment",
-    "definition": "Is out of work, or working too little, and wants work, including help to look for it or get ready for it: job search, resumes, interviews, job readiness, career assessment and exploration."
-  },
-  "N-WRK-02": {
-    "formal_name": "Workplace Problems",
-    "definition": "Has a problem at work: unpaid wages, unsafe conditions, an injury, cut hours, a denied accommodation."
-  },
-  "N-WRK-03": {
-    "formal_name": "Business Startup",
-    "definition": "Wants to start, keep or grow a business or farm."
-  },
-  "N-LRN-01": {
-    "formal_name": "K-12 Education Problems",
-    "definition": "Schooling from preschool to grade 12 is off track or needs extra support: falling behind, tutoring and its cost, test preparation, school choice or placement, special education, suspension, not enrolled."
-  },
-  "N-LRN-02": {
-    "formal_name": "Basic Literacy and Numeracy",
-    "definition": "Cannot read, write or do arithmetic well enough for daily life, or did not finish basic education."
-  },
-  "N-LRN-03": {
-    "formal_name": "English Language Learning",
-    "definition": "Does not speak, read or write English well enough for daily life."
-  },
-  "N-LRN-04": {
-    "formal_name": "Postsecondary Education and Training",
-    "definition": "Wants education or training after high school: college, trade school, a certificate, an apprenticeship."
-  },
-  "N-LRN-05": {
-    "formal_name": "Digital Literacy",
-    "definition": "Cannot use a phone, computer or the internet well enough for daily tasks: forms, applications, telehealth."
-  },
-  "N-TRN-01": {
-    "formal_name": "No Way to Make the Trip",
-    "definition": "Has no vehicle, cannot reach transit, cannot drive, or cannot use the transit that exists, including paying the fare."
-  },
-  "N-TRN-02": {
-    "formal_name": "Vehicle Cannot Be Used",
-    "definition": "Owns a vehicle that is broken, uninsured, not legal to drive, or has no fuel."
-  },
-  "N-TRN-03": {
-    "formal_name": "Return Transportation",
-    "definition": "Is stranded away from home and has no way to get back."
-  },
-  "N-TRN-04": {
-    "formal_name": "Moving Assistance",
-    "definition": "Must move and cannot move their belongings: packing, hauling, a truck or movers."
-  },
-  "N-LEG-01": {
-    "formal_name": "Civil Legal Problem",
-    "definition": "Has a civil legal problem and no means to pay for help with it."
-  },
-  "N-LEG-02": {
-    "formal_name": "Housing Legal Dispute",
-    "definition": "Is in a legal dispute over their housing: an eviction case, a landlord who will not repair, housing discrimination."
-  },
-  "N-LEG-03": {
-    "formal_name": "Discrimination",
-    "definition": "Is being discriminated against in housing, work, services or policing, and wants it to stop or be remedied."
-  },
-  "N-LEG-04": {
-    "formal_name": "Immigration Status Problem",
-    "definition": "Has an immigration status problem or a path to status: asylum, DACA, naturalization, a relative's petition."
-  },
-  "N-LEG-05": {
-    "formal_name": "Justice System Involvement",
-    "definition": "Needs help with their own arrest, court case, jail stay, probation, release or record."
-  },
-  "N-LEG-06": {
-    "formal_name": "Identity Documents",
-    "definition": "Lacks identity, vital or official records, or needs them changed: ID, a driver license, birth, death, marriage or adoption records, a name or gender marker."
-  },
-  "N-LEG-07": {
-    "formal_name": "Guardianship and Estate Documents",
-    "definition": "Needs papers to manage their own or another person's affairs: a will, a living will, a do-not-resuscitate order, a trust, power of attorney, guardianship, settling an estate, notarizing a document."
-  },
-  "N-LEG-08": {
-    "formal_name": "Civic Matters",
-    "definition": "Has a civic duty or right they cannot complete: registering or voting, a jury summons, a complaint to a government office."
-  },
-  "N-ACC-01": {
-    "formal_name": "Language Access",
-    "definition": "Cannot understand, or be understood by, the services they are trying to use because of language, including sign language."
-  },
-  "N-ACC-02": {
-    "formal_name": "Navigation Support",
-    "definition": "Cannot get through applications, systems and appointments without someone to guide and advocate for them."
-  },
-  "N-DIS-01": {
-    "formal_name": "Community Emergency Impact",
-    "definition": "Has needs caused, or about to be caused, by a community-level emergency."
-  }
+  "N-HOU-01": "Has no safe place to stay: on the street, in a vehicle, in a shelter, or moving between other people's homes. Includes daytime drop-in help for people in this situation, and basics such as showers, laundry, restrooms, a mailing address and storage.",
+  "N-HOU-02": "Has a home but may lose it: behind on rent or mortgage, holding an eviction or foreclosure notice, or paying more than they can sustain.",
+  "N-HOU-03": "Lives in a home that is unsafe, unhealthy or hard to use: mold, pests, lead, broken plumbing or furnace, stairs they cannot climb.",
+  "N-HOU-04": "Has somewhere to stay for now, but no home of their own they can afford to move into, including the move-in costs.",
+  "N-HOU-05": "Has lost, may lose, or cannot start electricity, gas, heating fuel, water or sewer at home, including deposits and reconnection costs, or cannot afford or pay a utility bill: payment plans, discounts, payment help.",
+  "N-FOD-01": "Does not have enough food, or cannot count on having it, because the household cannot pay for it.",
+  "N-FOD-02": "Is entitled to food benefits (SNAP, WIC, school meals) that are not reaching them: not enrolled, cut off, denied or reduced.",
+  "N-FOD-03": "Needs food that ordinary pantry food cannot be: medically restricted (renal, diabetic, allergy) or infant formula.",
+  "N-FOD-04": "Cannot get to food, or cannot prepare it, even when it can be paid for.",
+  "N-FOD-05": "Has no drinking water, or the water available to them is not safe to drink.",
+  "N-FOD-06": "Has food to eat, but not food healthy enough to keep them well.",
+  "N-MON-01": "Does not have enough money to cover essential living costs, recurring (several bills at once) or one-off (a funeral, a deposit, a repair).",
+  "N-MON-02": "Has lost, or has no, earned income, and nothing is replacing it.",
+  "N-MON-03": "Is, or may be, eligible for a public benefit they are not receiving, or is losing one they have: not enrolled, denied, cut off or under appeal.",
+  "N-MON-04": "Has debt, credit or budget problems they cannot resolve alone: collections, a damaged credit record, payday loans, old medical debt, no plan for the money they have.",
+  "N-MON-05": "Owes taxes, is missing credits they are entitled to (EITC, child tax credit), cannot file alone, appeals a tax decision, or needs tax or tax credit information.",
+  "N-ESS-01": "Lacks clothing or shoes that fit the season, the person, or what the day requires.",
+  "N-ESS-02": "Lacks furniture or equipment a household needs: a bed, a crib, a car seat, a refrigerator, a stove, bedding, kitchenware, cleaning products, or repair of these items.",
+  "N-ESS-03": "Lacks hygiene and personal care supplies: soap, toothpaste, diapers, period products, incontinence supplies.",
+  "N-ESS-04": "Lacks goods tied to a school year, a job or a holiday: supplies, uniforms, tools, gifts.",
+  "N-COM-01": "Has no working phone.",
+  "N-COM-02": "Has no internet connection they can rely on.",
+  "N-COM-03": "Has no computer or tablet.",
+  "N-HLT-01": "Needs physical or developmental medical care for a person and cannot get it or does not have it yet: no provider, no appointment, no clinic that will see them. Includes treatment, tests, procedures, implanted or feeding devices, physical therapy, rehabilitation, speech, sensory and developmental therapy, and care for a specific physical condition.",
+  "N-HLT-02": "Has no health coverage, or coverage they cannot use or understand.",
+  "N-HLT-03": "Is without medicine or prescribed supplies for a person.",
+  "N-HLT-04": "Has received care for a person and cannot pay for it.",
+  "N-HLT-05": "Needs dental, vision or hearing care and cannot get it or does not have it yet.",
+  "N-HLT-06": "Needs pregnancy, birth or reproductive care: prenatal care, care after a birth, contraception.",
+  "N-HLT-07": "Is due for, or behind on, vaccines, tests, screenings or checkups for a person that prevent illness, or needs the record of them.",
+  "N-HLT-08": "Needs care for a person at the end of life: hospice or comfort care.",
+  "N-HLT-09": "Does not understand their condition, their treatment, or how to move through the health system for a person, and has no one to explain it.",
+  "N-DLC-01": "Cannot do daily activities such as bathing, dressing, taking medicine, moving about, or keeping house (cleaning, laundry, chores, yard work, small home repairs) without another person's help. Any age.",
+  "N-DLC-02": "Someone in their care cannot be left alone while the caregiver works, studies or rests: child care, after-school care, adult day care.",
+  "N-DLC-03": "Cannot live alone and needs a home with care or supervision on site: assisted living, a group home, a recovery house, transitional housing.",
+  "N-DLC-04": "Lacks equipment to move, speak or live safely: a wheelchair, a walker, a lift, a hospital bed, a speech aid, or adapted equipment for hearing, vision, learning or recreation, including repair or loan of it.",
+  "N-DLC-05": "Is caring for someone and needs help doing it: training, a break, someone to share the work.",
+  "N-DLC-06": "Has an animal in their care whose food, vet care, shelter or housing fees are unmet.",
+  "N-MHS-01": "Has a mental health condition, or distress that disrupts daily life.",
+  "N-MHS-02": "Has been through a loss or major change, or has a personal concern, and is struggling with it: grief, a breakup, job loss, a diagnosis, bullying, identity.",
+  "N-MHS-03": "Has problem use of alcohol, drugs or a behavioral addiction, their own or in their household, or wants to prevent the harm from it.",
+  "N-SAF-01": "Is being hurt, threatened or controlled by a partner, former partner or adult family member.",
+  "N-SAF-02": "A child is being abused or neglected, or is at risk of it.",
+  "N-SAF-03": "An older or dependent adult is being abused, neglected or financially exploited by someone they rely on.",
+  "N-SAF-04": "Has experienced sexual violence or is being trafficked.",
+  "N-SAF-05": "Is a victim of crime, stalking, bullying or community violence by someone outside their household, or wants to prevent it.",
+  "N-SAF-06": "Has been defrauded, scammed or cheated, has had their identity stolen, or has a complaint about a business or product they paid for.",
+  "N-REL-01": "Is in conflict with family or separating: divorce, custody, co-parenting.",
+  "N-REL-02": "Is raising a child without enough support: the child's behavior, discipline, no one to share the load.",
+  "N-REL-03": "Is isolated: has no one to talk to, rely on, or spend time with.",
+  "N-REL-04": "Wants recreation, enrichment, fitness, a faith community or cultural life, or has no access to it.",
+  "N-WRK-01": "Is out of work, or working too little, and wants work, including help to look for it or get ready for it: job search, resumes, interviews, job readiness, career assessment and exploration.",
+  "N-WRK-02": "Has a problem at work: unpaid wages, unsafe conditions, an injury, cut hours, a denied accommodation.",
+  "N-WRK-03": "Wants to start, keep or grow a business or farm.",
+  "N-LRN-01": "Schooling from preschool to grade 12 is off track or needs extra support: falling behind, tutoring and its cost, test preparation, school choice or placement, special education, suspension, not enrolled.",
+  "N-LRN-02": "Cannot read, write or do arithmetic well enough for daily life, or did not finish basic education.",
+  "N-LRN-03": "Does not speak, read or write English well enough for daily life.",
+  "N-LRN-04": "Wants education or training after high school: college, trade school, a certificate, an apprenticeship.",
+  "N-LRN-05": "Cannot use a phone, computer or the internet well enough for daily tasks: forms, applications, telehealth.",
+  "N-TRN-01": "Has no vehicle, cannot reach transit, cannot drive, or cannot use the transit that exists, including paying the fare.",
+  "N-TRN-02": "Owns a vehicle that is broken, uninsured, not legal to drive, or has no fuel.",
+  "N-TRN-03": "Is stranded away from home and has no way to get back.",
+  "N-TRN-04": "Must move and cannot move their belongings: packing, hauling, a truck or movers.",
+  "N-LEG-01": "Has a civil legal problem and no means to pay for help with it.",
+  "N-LEG-02": "Is in a legal dispute over their housing: an eviction case, a landlord who will not repair, housing discrimination.",
+  "N-LEG-03": "Is being discriminated against in housing, work, services or policing, and wants it to stop or be remedied.",
+  "N-LEG-04": "Has an immigration status problem or a path to status: asylum, DACA, naturalization, a relative's petition.",
+  "N-LEG-05": "Needs help with their own arrest, court case, jail stay, probation, release or record.",
+  "N-LEG-06": "Lacks identity, vital or official records, or needs them changed: ID, a driver license, birth, death, marriage or adoption records, a name or gender marker.",
+  "N-LEG-07": "Needs papers to manage their own or another person's affairs: a will, a living will, a do-not-resuscitate order, a trust, power of attorney, guardianship, settling an estate, notarizing a document.",
+  "N-LEG-08": "Has a civic duty or right they cannot complete: registering or voting, a jury summons, a complaint to a government office.",
+  "N-ACC-01": "Cannot understand, or be understood by, the services they are trying to use because of language, including sign language.",
+  "N-ACC-02": "Cannot get through applications, systems and appointments without someone to guide and advocate for them.",
+  "N-DIS-01": "Has needs caused, or about to be caused, by a community-level emergency."
 }

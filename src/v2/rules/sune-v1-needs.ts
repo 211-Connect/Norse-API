@@ -10,11 +10,10 @@ export interface SuneEntry {
   display: string;
   /** Spoken description (Tier 2) or definition (Tier 1), ADR 0039 Decision 31. */
   description: string;
-  /** Definition that the model's training labels followed. */
-  definition: string;
   tier1?: string;
+  /** Definition that the model's training labels followed (Tier 2). */
+  definition?: string;
   tellApart?: string;
-  nearNeeds?: readonly string[];
 }
 
 export const SUNE_VERSION = 'v1';
@@ -26,23 +25,18 @@ export const SUNE_TIER1: readonly SuneEntry[] = [
     display: 'Housing',
     description:
       'A safe, stable place to live that the person can keep and that is fit to live in.',
-    definition:
-      'A safe, stable place to live that the person can keep and that is fit to live in.',
   },
   {
     code: 'N-FOD',
     name: 'Food & Water',
     display: 'Food & Water',
     description: 'Enough food and safe water, and a way to get or prepare it.',
-    definition: 'Enough food and safe water, and a way to get or prepare it.',
   },
   {
     code: 'N-MON',
     name: 'Money, Income & Benefits',
     display: 'Money & Benefits',
     description:
-      'Enough money for living costs when the need is not tied to one specific thing, including income that is lost or missing, and the public benefits the person is entitled to.',
-    definition:
       'Enough money for living costs when the need is not tied to one specific thing, including income that is lost or missing, and the public benefits the person is entitled to.',
   },
   {
@@ -51,16 +45,12 @@ export const SUNE_TIER1: readonly SuneEntry[] = [
     display: 'Household Essentials',
     description:
       'Clothing, furnishings, appliances and personal care items a household needs.',
-    definition:
-      'Clothing, furnishings, appliances and personal care items a household needs.',
   },
   {
     code: 'N-COM',
     name: 'Phone & Internet',
     display: 'Phone & Internet',
     description:
-      'A working phone, an internet connection and a device to use it on.',
-    definition:
       'A working phone, an internet connection and a device to use it on.',
   },
   {
@@ -69,16 +59,12 @@ export const SUNE_TIER1: readonly SuneEntry[] = [
     display: 'Health Care',
     description:
       'Medical, dental, vision, hearing and reproductive care, the medicine and supplies it requires, and care at the end of life.',
-    definition:
-      'Medical, dental, vision, hearing and reproductive care, the medicine and supplies it requires, and care at the end of life.',
   },
   {
     code: 'N-DLC',
     name: 'Daily Living & Care',
     display: 'Daily Care & Support',
     description:
-      'Hands-on help with daily life for a person of any age: in-home help, supervision, a home with care on site, equipment, support for caregivers, and care of animals.',
-    definition:
       'Hands-on help with daily life for a person of any age: in-home help, supervision, a home with care on site, equipment, support for caregivers, and care of animals.',
   },
   {
@@ -87,16 +73,12 @@ export const SUNE_TIER1: readonly SuneEntry[] = [
     display: 'Mental Health & Addiction',
     description:
       'Emotional and psychological wellbeing, and recovery from substance use.',
-    definition:
-      'Emotional and psychological wellbeing, and recovery from substance use.',
   },
   {
     code: 'N-SAF',
     name: 'Safety',
     display: 'Safety',
     description:
-      'Protection from abuse, violence, exploitation, crime and fraud, including scams, identity theft and unfair treatment by a business.',
-    definition:
       'Protection from abuse, violence, exploitation, crime and fraud, including scams, identity theft and unfair treatment by a business.',
   },
   {
@@ -105,30 +87,24 @@ export const SUNE_TIER1: readonly SuneEntry[] = [
     display: 'Family & Community',
     description:
       'Family relationships, parenting, connection with other people, and community life: recreation, fitness, arts and culture, and a faith community.',
-    definition:
-      'Family relationships, parenting, connection with other people, and community life: recreation, fitness, arts and culture, and a faith community.',
   },
   {
     code: 'N-WRK',
     name: 'Work',
     display: 'Jobs & Work',
     description: 'Finding, keeping or creating work.',
-    definition: 'Finding, keeping or creating work.',
   },
   {
     code: 'N-LRN',
     name: 'Learning',
     display: 'School & Learning',
     description: 'Gaining schooling or a skill at any age.',
-    definition: 'Gaining schooling or a skill at any age.',
   },
   {
     code: 'N-TRN',
     name: 'Transportation',
     display: 'Transportation',
     description:
-      'A way to get where other needs are met, when the trip itself is what is missing.',
-    definition:
       'A way to get where other needs are met, when the trip itself is what is missing.',
   },
   {
@@ -137,8 +113,6 @@ export const SUNE_TIER1: readonly SuneEntry[] = [
     display: 'Legal Help & Records',
     description:
       "The person's standing with courts and government: legal disputes, identity and estate documents, immigration status, the justice system, and civic life: voting, jury duty, and complaints or reports to a government office.",
-    definition:
-      "The person's standing with courts and government: legal disputes, identity and estate documents, immigration status, the justice system, and civic life: voting, jury duty, and complaints or reports to a government office.",
   },
   {
     code: 'N-ACC',
@@ -146,16 +120,12 @@ export const SUNE_TIER1: readonly SuneEntry[] = [
     display: 'Getting Help',
     description:
       'Being understood by, and able to get through, the services the person is trying to use.',
-    definition:
-      'Being understood by, and able to get through, the services the person is trying to use.',
   },
   {
     code: 'N-DIS',
     name: 'Disaster & Community Emergency',
     display: 'Disaster Help',
     description:
-      'Needs arising because a community-level emergency has struck or is expected.',
-    definition:
       'Needs arising because a community-level emergency has struck or is expected.',
   },
 ];
@@ -167,12 +137,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'A Place to Sleep Tonight',
     description:
       "You don't have a safe place to stay. You may sleep outside, in a car, or in a shelter.",
+    tier1: 'N-HOU',
     definition:
       "Has no safe place to stay: on the street, in a vehicle, in a shelter, or moving between other people's homes. Includes daytime drop-in help for people in this situation, and basics such as showers, laundry, restrooms, a mailing address and storage.",
-    tier1: 'N-HOU',
     tellApart:
       'Needing a home of their own to move into is "Finding a Place to Live" (N-HOU-04). Both are often true.',
-    nearNeeds: ['N-HOU-04', 'N-SAF-01'],
   },
   {
     code: 'N-HOU-02',
@@ -180,12 +149,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Keeping My Home',
     description:
       'You have a home, but you may lose it. You may be behind on rent, or you got an eviction notice.',
+    tier1: 'N-HOU',
     definition:
       'Has a home but may lose it: behind on rent or mortgage, holding an eviction or foreclosure notice, or paying more than they can sustain.',
-    tier1: 'N-HOU',
     tellApart:
       'An eviction case or a landlord dispute is also "Facing Eviction or Landlord Problems" (N-LEG-02).',
-    nearNeeds: ['N-LEG-02'],
   },
   {
     code: 'N-HOU-03',
@@ -193,12 +161,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'My Home Needs Repairs',
     description:
       'Your home has a big problem. It may have no heat, mold, bugs, or broken pipes.',
+    tier1: 'N-HOU',
     definition:
       'Lives in a home that is unsafe, unhealthy or hard to use: mold, pests, lead, broken plumbing or furnace, stairs they cannot climb.',
-    tier1: 'N-HOU',
     tellApart:
       'A utility that is shut off is "Keeping My Lights and Heat On" (N-HOU-05). A landlord who will not repair is also "Facing Eviction or Landlord Problems" (N-LEG-02).',
-    nearNeeds: ['N-DLC-04', 'N-HOU-05', 'N-LEG-02'],
   },
   {
     code: 'N-HOU-04',
@@ -206,12 +173,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Finding a Place to Live',
     description:
       'You need a new place you can pay for. You may need help to find one or pay the deposit.',
+    tier1: 'N-HOU',
     definition:
       'Has somewhere to stay for now, but no home of their own they can afford to move into, including the move-in costs.',
-    tier1: 'N-HOU',
     tellApart:
       'Usually also "A Place to Sleep Tonight" (N-HOU-01) when the person has nowhere safe to stay tonight.',
-    nearNeeds: ['N-HOU-01', 'N-TRN-04'],
   },
   {
     code: 'N-HOU-05',
@@ -219,12 +185,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Keeping My Lights and Heat On',
     description:
       "You can't pay for power, heat, or water at home. It may be shut off soon, or it is off now.",
+    tier1: 'N-HOU',
     definition:
       'Has lost, may lose, or cannot start electricity, gas, heating fuel, water or sewer at home, including deposits and reconnection costs, or cannot afford or pay a utility bill: payment plans, discounts, payment help.',
-    tier1: 'N-HOU',
     tellApart:
       'A broken furnace or pipe is "My Home Needs Repairs" (N-HOU-03). Phone and internet are in Phone & Internet. Water that is unsafe to drink is "Safe Drinking Water" (N-FOD-05).',
-    nearNeeds: ['N-FOD-05', 'N-HOU-03'],
   },
   {
     code: 'N-FOD-01',
@@ -232,12 +197,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Money for Food',
     description:
       "You or your family don't have enough food because you can't pay for it.",
+    tier1: 'N-FOD',
     definition:
       'Does not have enough food, or cannot count on having it, because the household cannot pay for it.',
-    tier1: 'N-FOD',
     tellApart:
       'Cannot get to food or cook it is "Help Getting or Cooking Meals" (N-FOD-04) (also true). Benefits not reaching the person is "Food Stamps and WIC" (N-FOD-02) (also true). Holiday meals belong here.',
-    nearNeeds: ['N-ESS-04', 'N-FOD-02', 'N-FOD-04', 'N-FOD-06'],
   },
   {
     code: 'N-FOD-02',
@@ -245,12 +209,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Food Stamps and WIC',
     description:
       'You want food stamps (SNAP) or WIC. Or your food help stopped or got cut.',
+    tier1: 'N-FOD',
     definition:
       'Is entitled to food benefits (SNAP, WIC, school meals) that are not reaching them: not enrolled, cut off, denied or reduced.',
-    tier1: 'N-FOD',
     tellApart:
       'Not being able to afford food is "Money for Food" (N-FOD-01); this need is the benefit itself. Other public benefits are "Government Benefits" (N-MON-03).',
-    nearNeeds: ['N-FOD-01', 'N-MON-03'],
   },
   {
     code: 'N-FOD-03',
@@ -258,10 +221,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Special Food or Baby Formula',
     description:
       'You need special food for a health problem. Or you need baby formula.',
+    tier1: 'N-FOD',
     definition:
       'Needs food that ordinary pantry food cannot be: medically restricted (renal, diabetic, allergy) or infant formula.',
-    tier1: 'N-FOD',
-    nearNeeds: ['N-ESS-02', 'N-FOD-06'],
   },
   {
     code: 'N-FOD-04',
@@ -269,12 +231,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Help Getting or Cooking Meals',
     description:
       "You can't get to the store or cook. It may be because of age, illness, or a disability.",
+    tier1: 'N-FOD',
     definition:
       'Cannot get to food, or cannot prepare it, even when it can be paid for.',
-    tier1: 'N-FOD',
     tellApart:
       'A missing stove or fridge is "Furniture, Appliances, and Baby Gear" (N-ESS-02).',
-    nearNeeds: ['N-DLC-01', 'N-ESS-02', 'N-FOD-01'],
   },
   {
     code: 'N-FOD-05',
@@ -282,12 +243,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Safe Drinking Water',
     description:
       "You don't have clean water to drink. Or your water is not safe.",
+    tier1: 'N-FOD',
     definition:
       'Has no drinking water, or the water available to them is not safe to drink.',
-    tier1: 'N-FOD',
     tellApart:
       'Water service shut off at home is "Keeping My Lights and Heat On" (N-HOU-05).',
-    nearNeeds: ['N-HOU-05'],
   },
   {
     code: 'N-FOD-06',
@@ -295,12 +255,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Healthy Food',
     description:
       'You have food to eat, but it is not healthy enough to keep you well.',
+    tier1: 'N-FOD',
     definition:
       'Has food to eat, but not food healthy enough to keep them well.',
-    tier1: 'N-FOD',
     tellApart:
       'A medical restriction is "Special Food or Baby Formula" (N-FOD-03). Not enough food is "Money for Food" (N-FOD-01).',
-    nearNeeds: ['N-FOD-01', 'N-FOD-03'],
   },
   {
     code: 'N-MON-01',
@@ -308,12 +267,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Money for Basic Needs',
     description:
       "You don't have enough money for the basics. It may be bills or a big cost, like a funeral.",
+    tier1: 'N-MON',
     definition:
       'Does not have enough money to cover essential living costs, recurring (several bills at once) or one-off (a funeral, a deposit, a repair).',
-    tier1: 'N-MON',
     tellApart:
       'When the shortfall is one bill with its own need (rent, utilities, a car, a medical bill), that need applies instead.',
-    nearNeeds: ['N-HLT-08', 'N-MON-04'],
   },
   {
     code: 'N-MON-02',
@@ -321,12 +279,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: "Money When I Can't Work",
     description:
       "You lost your pay, or you can't work. You may need money to get by until you can.",
+    tier1: 'N-MON',
     definition:
       'Has lost, or has no, earned income, and nothing is replacing it.',
-    tier1: 'N-MON',
     tellApart:
       'Wanting a job is "Finding a Job" (N-WRK-01). Both are often true.',
-    nearNeeds: ['N-WRK-01'],
   },
   {
     code: 'N-MON-03',
@@ -334,12 +291,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Government Benefits',
     description:
       'You want help from a government program, like Medicaid or SSI. Or you were turned down.',
+    tier1: 'N-MON',
     definition:
       'Is, or may be, eligible for a public benefit they are not receiving, or is losing one they have: not enrolled, denied, cut off or under appeal.',
-    tier1: 'N-MON',
     tellApart:
       'Food benefits are "Food Stamps and WIC" (N-FOD-02). Health coverage is "Getting Health Insurance" (N-HLT-02).',
-    nearNeeds: ['N-FOD-02', 'N-HLT-02'],
   },
   {
     code: 'N-MON-04',
@@ -347,12 +303,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Debt, Credit, and Budgeting',
     description:
       'You have debt or credit problems. Or you want help making a budget.',
+    tier1: 'N-MON',
     definition:
       'Has debt, credit or budget problems they cannot resolve alone: collections, a damaged credit record, payday loans, old medical debt, no plan for the money they have.',
-    tier1: 'N-MON',
     tellApart:
       'Money needed for bills right now is "Money for Basic Needs" (N-MON-01).',
-    nearNeeds: ['N-HLT-04', 'N-MON-01'],
   },
   {
     code: 'N-MON-05',
@@ -360,10 +315,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Help With Taxes',
     description:
       'You need help with your taxes. You may need to file, get money back, or pay what you owe.',
+    tier1: 'N-MON',
     definition:
       'Owes taxes, is missing credits they are entitled to (EITC, child tax credit), cannot file alone, appeals a tax decision, or needs tax or tax credit information.',
-    tier1: 'N-MON',
-    nearNeeds: [],
   },
   {
     code: 'N-ESS-01',
@@ -371,12 +325,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Clothes and Shoes',
     description:
       'You need clothes or shoes, like a warm coat, work clothes, or clothes for your kids.',
+    tier1: 'N-ESS',
     definition:
       'Lacks clothing or shoes that fit the season, the person, or what the day requires.',
-    tier1: 'N-ESS',
     tellApart:
       'Uniforms are "School Supplies, Work Gear, and Holiday Gifts" (N-ESS-04).',
-    nearNeeds: ['N-ESS-04'],
   },
   {
     code: 'N-ESS-02',
@@ -384,12 +337,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Furniture, Appliances, and Baby Gear',
     description:
       'You need things for your home, like a bed or a fridge. Or you need baby things, like a crib.',
+    tier1: 'N-ESS',
     definition:
       'Lacks furniture or equipment a household needs: a bed, a crib, a car seat, a refrigerator, a stove, bedding, kitchenware, cleaning products, or repair of these items.',
-    tier1: 'N-ESS',
     tellApart:
       'Formula is "Special Food or Baby Formula" (N-FOD-03); diapers are "Soap, Diapers, and Period Products" (N-ESS-03).',
-    nearNeeds: ['N-ESS-03', 'N-FOD-03', 'N-FOD-04'],
   },
   {
     code: 'N-ESS-03',
@@ -397,10 +349,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Soap, Diapers, and Period Products',
     description:
       'You need things to keep clean, like soap, toothpaste, diapers, or pads and tampons.',
+    tier1: 'N-ESS',
     definition:
       'Lacks hygiene and personal care supplies: soap, toothpaste, diapers, period products, incontinence supplies.',
-    tier1: 'N-ESS',
-    nearNeeds: ['N-ESS-02'],
   },
   {
     code: 'N-ESS-04',
@@ -408,11 +359,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'School Supplies, Work Gear, and Holiday Gifts',
     description:
       'You need school supplies, work tools, or a uniform. Or you need gifts for the holidays.',
+    tier1: 'N-ESS',
     definition:
       'Lacks goods tied to a school year, a job or a holiday: supplies, uniforms, tools, gifts.',
-    tier1: 'N-ESS',
     tellApart: 'Holiday meals are "Money for Food" (N-FOD-01).',
-    nearNeeds: ['N-ESS-01', 'N-FOD-01'],
   },
   {
     code: 'N-COM-01',
@@ -420,11 +370,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'A Working Phone',
     description:
       "You don't have a phone that works, or you can't pay the phone bill.",
-    definition: 'Has no working phone.',
     tier1: 'N-COM',
+    definition: 'Has no working phone.',
     tellApart:
       'Not knowing how to use one is "Learning to Use a Computer or Phone" (N-LRN-05).',
-    nearNeeds: ['N-LRN-05'],
   },
   {
     code: 'N-COM-02',
@@ -432,9 +381,8 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Internet at Home',
     description:
       "You don't have internet you can count on, or you can't pay for it.",
-    definition: 'Has no internet connection they can rely on.',
     tier1: 'N-COM',
-    nearNeeds: [],
+    definition: 'Has no internet connection they can rely on.',
   },
   {
     code: 'N-COM-03',
@@ -442,9 +390,8 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'A Computer or Tablet',
     description:
       "You don't have a computer or tablet. You need one to fill out forms or do school.",
-    definition: 'Has no computer or tablet.',
     tier1: 'N-COM',
-    nearNeeds: [],
+    definition: 'Has no computer or tablet.',
   },
   {
     code: 'N-HLT-01',
@@ -452,12 +399,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Seeing a Doctor',
     description:
       'You need to see a doctor or nurse, or find a clinic that will see you.',
+    tier1: 'N-HLT',
     definition:
       'Needs physical or developmental medical care for a person and cannot get it or does not have it yet: no provider, no appointment, no clinic that will see them. Includes treatment, tests, procedures, implanted or feeding devices, physical therapy, rehabilitation, speech, sensory and developmental therapy, and care for a specific physical condition.',
-    tier1: 'N-HLT',
     tellApart:
       'Dental, vision and hearing are their own need. Getting there is "Getting Around" (N-TRN-01).',
-    nearNeeds: ['N-HLT-07', 'N-TRN-01'],
   },
   {
     code: 'N-HLT-02',
@@ -465,10 +411,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Getting Health Insurance',
     description:
       "You don't have health insurance. Or you need help to sign up for it or use it.",
+    tier1: 'N-HLT',
     definition:
       'Has no health coverage, or coverage they cannot use or understand.',
-    tier1: 'N-HLT',
-    nearNeeds: ['N-MON-03'],
   },
   {
     code: 'N-HLT-03',
@@ -476,22 +421,20 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Medicine and Medical Supplies',
     description:
       'You need medicine or medical supplies. You may be out of insulin or test strips.',
-    definition: 'Is without medicine or prescribed supplies for a person.',
     tier1: 'N-HLT',
+    definition: 'Is without medicine or prescribed supplies for a person.',
     tellApart:
       'A medical bill they cannot pay is "Medical Bills I Can\'t Pay" (N-HLT-04).',
-    nearNeeds: ['N-HLT-04'],
   },
   {
     code: 'N-HLT-04',
     name: 'Unaffordable Medical Bills',
     display: "Medical Bills I Can't Pay",
     description: "You have a doctor or hospital bill you can't pay.",
-    definition: 'Has received care for a person and cannot pay for it.',
     tier1: 'N-HLT',
+    definition: 'Has received care for a person and cannot pay for it.',
     tellApart:
       'Old medical debt in collections is also "Debt, Credit, and Budgeting" (N-MON-04). General debt, credit or budgeting help is "Debt, Credit, and Budgeting" (N-MON-04).',
-    nearNeeds: ['N-HLT-03', 'N-MON-04'],
   },
   {
     code: 'N-HLT-05',
@@ -499,10 +442,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Teeth, Eyes, and Ears',
     description:
       'You need a dentist, glasses or an eye doctor, or help with hearing.',
+    tier1: 'N-HLT',
     definition:
       'Needs dental, vision or hearing care and cannot get it or does not have it yet.',
-    tier1: 'N-HLT',
-    nearNeeds: [],
   },
   {
     code: 'N-HLT-06',
@@ -510,10 +452,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Pregnancy and Birth Control',
     description:
       'You are pregnant or might be, you just had a baby, or you need birth control.',
+    tier1: 'N-HLT',
     definition:
       'Needs pregnancy, birth or reproductive care: prenatal care, care after a birth, contraception.',
-    tier1: 'N-HLT',
-    nearNeeds: [],
   },
   {
     code: 'N-HLT-07',
@@ -521,12 +462,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Shots and Checkups',
     description:
       'You need a shot, a checkup, or a health test to stay healthy.',
+    tier1: 'N-HLT',
     definition:
       'Is due for, or behind on, vaccines, tests, screenings or checkups for a person that prevent illness, or needs the record of them.',
-    tier1: 'N-HLT',
     tellApart:
       'Care for an illness they already have is "Seeing a Doctor" (N-HLT-01).',
-    nearNeeds: ['N-HLT-01'],
   },
   {
     code: 'N-HLT-08',
@@ -534,22 +474,20 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Care at the End of Life',
     description:
       'Someone is near the end of life and needs comfort care, like hospice.',
+    tier1: 'N-HLT',
     definition:
       'Needs care for a person at the end of life: hospice or comfort care.',
-    tier1: 'N-HLT',
     tellApart:
       'Daily hands-on help is "Help With Everyday Care" (N-DLC-01). Paying for a funeral is "Money for Basic Needs" (N-MON-01).',
-    nearNeeds: ['N-DLC-01', 'N-MON-01'],
   },
   {
     code: 'N-HLT-09',
     name: 'Health Information Access',
     display: 'Understanding My Health',
     description: 'You want help to understand your health or your medicine.',
+    tier1: 'N-HLT',
     definition:
       'Does not understand their condition, their treatment, or how to move through the health system for a person, and has no one to explain it.',
-    tier1: 'N-HLT',
-    nearNeeds: ['N-ACC-02'],
   },
   {
     code: 'N-DLC-01',
@@ -557,12 +495,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Help With Everyday Care',
     description:
       'You or someone you care for needs help with daily tasks. This may be bathing, dressing, or taking medicine.',
+    tier1: 'N-DLC',
     definition:
       "Cannot do daily activities such as bathing, dressing, taking medicine, moving about, or keeping house (cleaning, laundry, chores, yard work, small home repairs) without another person's help. Any age.",
-    tier1: 'N-DLC',
     tellApart:
       'Shopping and cooking is "Help Getting or Cooking Meals" (N-FOD-04). A home that includes the help is "A Place to Live With Help" (N-DLC-03).',
-    nearNeeds: ['N-DLC-03', 'N-DLC-05', 'N-FOD-04', 'N-HLT-08'],
   },
   {
     code: 'N-DLC-02',
@@ -570,12 +507,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Child Care or Adult Day Care',
     description:
       'You need someone to watch your child or an adult in your care. You may need to work, go to school, or rest.',
+    tier1: 'N-DLC',
     definition:
       'Someone in their care cannot be left alone while the caregiver works, studies or rests: child care, after-school care, adult day care.',
-    tier1: 'N-DLC',
     tellApart:
       'School as a learning goal is "Help With My Child\'s School" (N-LRN-01).',
-    nearNeeds: ['N-LRN-01', 'N-REL-04'],
   },
   {
     code: 'N-DLC-03',
@@ -583,12 +519,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'A Place to Live With Help',
     description:
       'You or someone you care for needs a home that comes with care. It may be a group home or assisted living.',
+    tier1: 'N-DLC',
     definition:
       'Cannot live alone and needs a home with care or supervision on site: assisted living, a group home, a recovery house, transitional housing.',
-    tier1: 'N-DLC',
     tellApart:
       'Help in the person\'s own home is "Help With Everyday Care" (N-DLC-01). A home without care is Housing.',
-    nearNeeds: ['N-DLC-01'],
   },
   {
     code: 'N-DLC-04',
@@ -596,12 +531,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Wheelchairs, Walkers, and Home Equipment',
     description:
       'You need a wheelchair, a walker, or other gear to get around at home.',
+    tier1: 'N-DLC',
     definition:
       'Lacks equipment to move, speak or live safely: a wheelchair, a walker, a lift, a hospital bed, a speech aid, or adapted equipment for hearing, vision, learning or recreation, including repair or loan of it.',
-    tier1: 'N-DLC',
     tellApart:
       'A change to the building (a ramp, grab bars) is "My Home Needs Repairs" (N-HOU-03).',
-    nearNeeds: ['N-HOU-03'],
   },
   {
     code: 'N-DLC-05',
@@ -609,12 +543,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Caring for Someone Else',
     description:
       'You take care of someone, and it is a lot. You need a break, some help, or training.',
+    tier1: 'N-DLC',
     definition:
       'Is caring for someone and needs help doing it: training, a break, someone to share the work.',
-    tier1: 'N-DLC',
     tellApart:
       'The care the other person needs is "Help With Everyday Care" (N-DLC-01). Raising a child without special care needs is "Help Being a Parent" (N-REL-02).',
-    nearNeeds: ['N-DLC-01', 'N-REL-02'],
   },
   {
     code: 'N-DLC-06',
@@ -622,10 +555,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Help With My Pet',
     description:
       'You need help with a pet, like pet food, a vet bill, or a place for your pet to stay.',
+    tier1: 'N-DLC',
     definition:
       'Has an animal in their care whose food, vet care, shelter or housing fees are unmet.',
-    tier1: 'N-DLC',
-    nearNeeds: [],
   },
   {
     code: 'N-MHS-01',
@@ -633,12 +565,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Mental Health Support',
     description:
       'You or someone you know is having a hard time with feelings. You may need a counselor.',
+    tier1: 'N-MHS',
     definition:
       'Has a mental health condition, or distress that disrupts daily life.',
-    tier1: 'N-MHS',
     tellApart:
       'Stress without a condition is "Grief, Stress, and Hard Times" (N-MHS-02).',
-    nearNeeds: ['N-MHS-02'],
   },
   {
     code: 'N-MHS-02',
@@ -646,22 +577,20 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Grief, Stress, and Hard Times',
     description:
       'Something hard happened, like a death or a breakup. You need support to get through it.',
+    tier1: 'N-MHS',
     definition:
       'Has been through a loss or major change, or has a personal concern, and is struggling with it: grief, a breakup, job loss, a diagnosis, bullying, identity.',
-    tier1: 'N-MHS',
     tellApart:
       'Distress that has become a condition is "Mental Health Support" (N-MHS-01).',
-    nearNeeds: ['N-MHS-01'],
   },
   {
     code: 'N-MHS-03',
     name: 'Substance Use',
     display: 'Alcohol and Drug Help',
     description: 'You or someone you know has a problem with alcohol or drugs.',
+    tier1: 'N-MHS',
     definition:
       'Has problem use of alcohol, drugs or a behavioral addiction, their own or in their household, or wants to prevent the harm from it.',
-    tier1: 'N-MHS',
-    nearNeeds: [],
   },
   {
     code: 'N-SAF-01',
@@ -669,21 +598,19 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Safety From Someone Who Hurts Me',
     description:
       'Someone close to you is hurting you or scaring you. It may be a partner, an ex, or family.',
+    tier1: 'N-SAF',
     definition:
       'Is being hurt, threatened or controlled by a partner, former partner or adult family member.',
-    tier1: 'N-SAF',
     tellApart:
       'If they also have nowhere safe to stay, "A Place to Sleep Tonight" (N-HOU-01) is true as well.',
-    nearNeeds: ['N-HOU-01', 'N-REL-01', 'N-SAF-05'],
   },
   {
     code: 'N-SAF-02',
     name: 'Child Abuse and Neglect',
     display: "A Child Who Isn't Safe",
     description: 'A child may be hurt, neglected, or not safe at home.',
-    definition: 'A child is being abused or neglected, or is at risk of it.',
     tier1: 'N-SAF',
-    nearNeeds: [],
+    definition: 'A child is being abused or neglected, or is at risk of it.',
   },
   {
     code: 'N-SAF-03',
@@ -691,11 +618,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'An Older or Disabled Adult Being Hurt',
     description:
       'Someone is hurting an older adult or a disabled adult. It may be someone they count on.',
+    tier1: 'N-SAF',
     definition:
       'An older or dependent adult is being abused, neglected or financially exploited by someone they rely on.',
-    tier1: 'N-SAF',
     tellApart: 'A stranger\'s scam is "Scams and Identity Theft" (N-SAF-06).',
-    nearNeeds: ['N-SAF-06'],
   },
   {
     code: 'N-SAF-04',
@@ -703,10 +629,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Sexual Assault or Trafficking',
     description:
       'You or someone you know was sexually assaulted. Or someone is forcing you to work or have sex.',
-    definition: 'Has experienced sexual violence or is being trafficked.',
     tier1: 'N-SAF',
+    definition: 'Has experienced sexual violence or is being trafficked.',
     tellApart: 'Applies instead of the abuse needs when both fit.',
-    nearNeeds: [],
   },
   {
     code: 'N-SAF-05',
@@ -714,24 +639,22 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Crime, Stalking, or Threats',
     description:
       'You were the victim of a crime. Or someone is stalking you or threatening you.',
+    tier1: 'N-SAF',
     definition:
       'Is a victim of crime, stalking, bullying or community violence by someone outside their household, or wants to prevent it.',
-    tier1: 'N-SAF',
     tellApart:
       'Harm from a partner or family member is "Safety From Someone Who Hurts Me" (N-SAF-01).',
-    nearNeeds: ['N-SAF-01'],
   },
   {
     code: 'N-SAF-06',
     name: 'Fraud and Scams',
     display: 'Scams and Identity Theft',
     description: 'You were scammed or cheated. Or someone stole your identity.',
+    tier1: 'N-SAF',
     definition:
       'Has been defrauded, scammed or cheated, has had their identity stolen, or has a complaint about a business or product they paid for.',
-    tier1: 'N-SAF',
     tellApart:
       'Exploitation by someone they rely on is "An Older or Disabled Adult Being Hurt" (N-SAF-03). A lost ID document is "Getting My ID and Papers" (N-LEG-06).',
-    nearNeeds: ['N-LEG-06', 'N-SAF-03'],
   },
   {
     code: 'N-REL-01',
@@ -739,12 +662,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Divorce, Custody, and Family Problems',
     description:
       'You are going through a divorce or a breakup. Or you need help with custody or family fights.',
+    tier1: 'N-REL',
     definition:
       'Is in conflict with family or separating: divorce, custody, co-parenting.',
-    tier1: 'N-REL',
     tellApart:
       'Harm or control is "Safety From Someone Who Hurts Me" (N-SAF-01).',
-    nearNeeds: ['N-SAF-01'],
   },
   {
     code: 'N-REL-02',
@@ -752,12 +674,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Help Being a Parent',
     description:
       'You want help raising your child. You may feel like you are doing it alone.',
+    tier1: 'N-REL',
     definition:
       "Is raising a child without enough support: the child's behavior, discipline, no one to share the load.",
-    tier1: 'N-REL',
     tellApart:
       'Care for a child with a disability or illness is "Caring for Someone Else" (N-DLC-05).',
-    nearNeeds: ['N-DLC-05'],
   },
   {
     code: 'N-REL-03',
@@ -765,11 +686,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Feeling Lonely',
     description:
       'You feel lonely. You want someone to talk to or a group to join.',
+    tier1: 'N-REL',
     definition:
       'Is isolated: has no one to talk to, rely on, or spend time with.',
-    tier1: 'N-REL',
     tellApart: 'A place to go for activities is "Things to Do" (N-REL-04).',
-    nearNeeds: ['N-REL-04'],
   },
   {
     code: 'N-REL-04',
@@ -777,12 +697,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Things to Do',
     description:
       'You want things to do, like sports, camps, or a community center. They may be for you, a child, or an older adult.',
+    tier1: 'N-REL',
     definition:
       'Wants recreation, enrichment, fitness, a faith community or cultural life, or has no access to it.',
-    tier1: 'N-REL',
     tellApart:
       'Care a caregiver needs is "Child Care or Adult Day Care" (N-DLC-02).',
-    nearNeeds: ['N-DLC-02', 'N-REL-03'],
   },
   {
     code: 'N-WRK-01',
@@ -790,12 +709,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Finding a Job',
     description:
       'You need a job. You may need help to find one or write a résumé.',
+    tier1: 'N-WRK',
     definition:
       'Is out of work, or working too little, and wants work, including help to look for it or get ready for it: job search, resumes, interviews, job readiness, career assessment and exploration.',
-    tier1: 'N-WRK',
     tellApart:
       'The missing income is "Money When I Can\'t Work" (N-MON-02). Training for a trade or credential is "College and Job Training" (N-LRN-04).',
-    nearNeeds: ['N-LRN-04', 'N-MON-02'],
   },
   {
     code: 'N-WRK-02',
@@ -803,21 +721,19 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Problems at My Job',
     description:
       'You have a problem at work. You may not get paid, or you may get hurt or treated unfairly.',
+    tier1: 'N-WRK',
     definition:
       'Has a problem at work: unpaid wages, unsafe conditions, an injury, cut hours, a denied accommodation.',
-    tier1: 'N-WRK',
     tellApart:
       'Unfair treatment for who they are is also "Race, Gender, Age, or Other Discrimination" (N-LEG-03).',
-    nearNeeds: ['N-LEG-03'],
   },
   {
     code: 'N-WRK-03',
     name: 'Business Startup',
     display: 'Starting a Business',
     description: 'You want to start, keep, or grow a small business or farm.',
-    definition: 'Wants to start, keep or grow a business or farm.',
     tier1: 'N-WRK',
-    nearNeeds: [],
+    definition: 'Wants to start, keep or grow a business or farm.',
   },
   {
     code: 'N-LRN-01',
@@ -825,12 +741,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: "Help With My Child's School",
     description:
       'Your child needs help at school. It may be tutoring, special classes, or bullying.',
+    tier1: 'N-LRN',
     definition:
       'Schooling from preschool to grade 12 is off track or needs extra support: falling behind, tutoring and its cost, test preparation, school choice or placement, special education, suspension, not enrolled.',
-    tier1: 'N-LRN',
     tellApart:
       'Care while a caregiver works is "Child Care or Adult Day Care" (N-DLC-02).',
-    nearNeeds: ['N-DLC-02'],
   },
   {
     code: 'N-LRN-02',
@@ -838,22 +753,20 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Reading, Math, and GED',
     description:
       'You want to read or do math better, or get your GED or high school diploma.',
+    tier1: 'N-LRN',
     definition:
       'Cannot read, write or do arithmetic well enough for daily life, or did not finish basic education.',
-    tier1: 'N-LRN',
-    nearNeeds: [],
   },
   {
     code: 'N-LRN-03',
     name: 'English Language Learning',
     display: 'Learning English',
     description: 'You want to learn English or get better at it.',
+    tier1: 'N-LRN',
     definition:
       'Does not speak, read or write English well enough for daily life.',
-    tier1: 'N-LRN',
     tellApart:
       'Needing an interpreter for a service today is "Language Help" (N-ACC-01).',
-    nearNeeds: ['N-ACC-01'],
   },
   {
     code: 'N-LRN-04',
@@ -861,11 +774,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'College and Job Training',
     description:
       'You want to go to college or trade school. Or you want training for a better job.',
+    tier1: 'N-LRN',
     definition:
       'Wants education or training after high school: college, trade school, a certificate, an apprenticeship.',
-    tier1: 'N-LRN',
     tellApart: 'Wanting the job itself is "Finding a Job" (N-WRK-01).',
-    nearNeeds: ['N-WRK-01'],
   },
   {
     code: 'N-LRN-05',
@@ -873,11 +785,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Learning to Use a Computer or Phone',
     description:
       'You want to learn to use a computer, a phone, or the internet.',
+    tier1: 'N-LRN',
     definition:
       'Cannot use a phone, computer or the internet well enough for daily tasks: forms, applications, telehealth.',
-    tier1: 'N-LRN',
     tellApart: 'Not having a device or connection is Phone & Internet.',
-    nearNeeds: ['N-COM-01'],
   },
   {
     code: 'N-TRN-01',
@@ -885,12 +796,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Getting Around',
     description:
       "You don't have a way to get where you need to go, like work, the doctor, or the store.",
+    tier1: 'N-TRN',
     definition:
       'Has no vehicle, cannot reach transit, cannot drive, or cannot use the transit that exists, including paying the fare.',
-    tier1: 'N-TRN',
     tellApart:
       'Stranded away from home is "Getting Back Home" (N-TRN-03). A ride to a medical visit is this need with the medical need alongside it.',
-    nearNeeds: ['N-HLT-01', 'N-TRN-03'],
   },
   {
     code: 'N-TRN-02',
@@ -898,10 +808,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Car Problems',
     description:
       "You have a car, but you can't use it. It may be broken, uninsured, or out of gas.",
+    tier1: 'N-TRN',
     definition:
       'Owns a vehicle that is broken, uninsured, not legal to drive, or has no fuel.',
-    tier1: 'N-TRN',
-    nearNeeds: [],
   },
   {
     code: 'N-TRN-03',
@@ -909,9 +818,8 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Getting Back Home',
     description:
       'You are stuck far from home and need a way to get back, like a bus ticket.',
-    definition: 'Is stranded away from home and has no way to get back.',
     tier1: 'N-TRN',
-    nearNeeds: ['N-TRN-01'],
+    definition: 'Is stranded away from home and has no way to get back.',
   },
   {
     code: 'N-TRN-04',
@@ -919,12 +827,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Help Moving My Things',
     description:
       'You have to move and need help moving your things or paying for the move.',
+    tier1: 'N-TRN',
     definition:
       'Must move and cannot move their belongings: packing, hauling, a truck or movers.',
-    tier1: 'N-TRN',
     tellApart:
       'Finding a place to move to is "Finding a Place to Live" (N-HOU-04). Rent, a deposit or a listing for the new home is Housing.',
-    nearNeeds: ['N-HOU-04'],
   },
   {
     code: 'N-LEG-01',
@@ -932,12 +839,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Legal Help',
     description:
       "You have a legal problem and can't pay a lawyer. It may be a court case or debt.",
+    tier1: 'N-LEG',
     definition:
       'Has a civil legal problem and no means to pay for help with it.',
-    tier1: 'N-LEG',
     tellApart:
       'Eviction, discrimination, immigration, records and estate documents have their own needs.',
-    nearNeeds: [],
   },
   {
     code: 'N-LEG-02',
@@ -945,12 +851,11 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Facing Eviction or Landlord Problems',
     description:
       'You got an eviction notice. Or your landlord is not following the rules.',
+    tier1: 'N-LEG',
     definition:
       'Is in a legal dispute over their housing: an eviction case, a landlord who will not repair, housing discrimination.',
-    tier1: 'N-LEG',
     tellApart:
       'The money side is "Keeping My Home" (N-HOU-02); often both are true.',
-    nearNeeds: ['N-HOU-02', 'N-HOU-03'],
   },
   {
     code: 'N-LEG-03',
@@ -958,10 +863,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Race, Gender, Age, or Other Discrimination',
     description:
       'You were treated unfairly because of who you are. It may be your race, gender, age, or religion.',
+    tier1: 'N-LEG',
     definition:
       'Is being discriminated against in housing, work, services or policing, and wants it to stop or be remedied.',
-    tier1: 'N-LEG',
-    nearNeeds: ['N-WRK-02'],
   },
   {
     code: 'N-LEG-04',
@@ -969,10 +873,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Immigration Help',
     description:
       'You need help with immigration papers or your status in this country.',
+    tier1: 'N-LEG',
     definition:
       "Has an immigration status problem or a path to status: asylum, DACA, naturalization, a relative's petition.",
-    tier1: 'N-LEG',
-    nearNeeds: [],
   },
   {
     code: 'N-LEG-05',
@@ -980,10 +883,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Jail, Court, and Reentry Help',
     description:
       'You or someone you know was arrested, is in jail, or just got out.',
+    tier1: 'N-LEG',
     definition:
       'Needs help with their own arrest, court case, jail stay, probation, release or record.',
-    tier1: 'N-LEG',
-    nearNeeds: [],
   },
   {
     code: 'N-LEG-06',
@@ -991,10 +893,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Getting My ID and Papers',
     description:
       'You need an ID, a birth certificate, or a Social Security card.',
+    tier1: 'N-LEG',
     definition:
       'Lacks identity, vital or official records, or needs them changed: ID, a driver license, birth, death, marriage or adoption records, a name or gender marker.',
-    tier1: 'N-LEG',
-    nearNeeds: ['N-LEG-08', 'N-SAF-06'],
   },
   {
     code: 'N-LEG-07',
@@ -1002,10 +903,9 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Wills, Power of Attorney, and Guardianship',
     description:
       'You need papers like a will, or papers to make choices for someone else.',
+    tier1: 'N-LEG',
     definition:
       "Needs papers to manage their own or another person's affairs: a will, a living will, a do-not-resuscitate order, a trust, power of attorney, guardianship, settling an estate, notarizing a document.",
-    tier1: 'N-LEG',
-    nearNeeds: [],
   },
   {
     code: 'N-LEG-08',
@@ -1013,22 +913,20 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Voting, Jury Duty, and Reporting Problems',
     description:
       'You need help to vote or answer a jury notice. Or you want to report a problem to the government.',
+    tier1: 'N-LEG',
     definition:
       'Has a civic duty or right they cannot complete: registering or voting, a jury summons, a complaint to a government office.',
-    tier1: 'N-LEG',
     tellApart: 'ID needed to vote is "Getting My ID and Papers" (N-LEG-06).',
-    nearNeeds: ['N-LEG-06'],
   },
   {
     code: 'N-ACC-01',
     name: 'Language Access',
     display: 'Language Help',
     description: 'You need someone who speaks your language, or a translator.',
+    tier1: 'N-ACC',
     definition:
       'Cannot understand, or be understood by, the services they are trying to use because of language, including sign language.',
-    tier1: 'N-ACC',
     tellApart: 'Learning English is "Learning English" (N-LRN-03).',
-    nearNeeds: ['N-LRN-03'],
   },
   {
     code: 'N-ACC-02',
@@ -1036,11 +934,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Someone to Help Me Through It',
     description:
       'You want a person to help you fill out forms and get what you need.',
+    tier1: 'N-ACC',
     definition:
       'Cannot get through applications, systems and appointments without someone to guide and advocate for them.',
-    tier1: 'N-ACC',
     tellApart: 'For health specifically, "Understanding My Health" (N-HLT-09).',
-    nearNeeds: ['N-HLT-09'],
   },
   {
     code: 'N-DIS-01',
@@ -1048,11 +945,10 @@ export const SUNE_TIER2: readonly SuneEntry[] = [
     display: 'Disaster Help',
     description:
       'A disaster is coming or just happened, like a storm, flood, or fire. You need help.',
+    tier1: 'N-DIS',
     definition:
       'Has needs caused, or about to be caused, by a community-level emergency.',
-    tier1: 'N-DIS',
     tellApart:
       'Always recorded alongside the needs for what the person lacks (shelter, food). A program, alert or information service that exists because of a community emergency meets this need.',
-    nearNeeds: [],
   },
 ];

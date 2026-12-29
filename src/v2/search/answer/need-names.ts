@@ -1,6 +1,5 @@
 import { needName } from '../../rules/localize';
 import {
-  nearNeeds,
   needExplanation,
   needText,
   type NeedExplanation,
@@ -30,15 +29,13 @@ export function needNamesOf(
   );
 }
 
-export interface NeedCatalogEntry extends NeedExplanation {
+export interface NeedCatalogEntry {
   code: string;
   name: string;
   description?: string;
 }
 
-export interface NeedLeafEntry extends NeedCatalogEntry {
-  near_needs: string[];
-}
+export type NeedLeafEntry = NeedCatalogEntry & NeedExplanation;
 
 export interface NeedAreaEntry extends NeedCatalogEntry {
   needs: NeedLeafEntry[];
@@ -50,7 +47,6 @@ const entryOf = (code: string, locale?: string): NeedCatalogEntry => {
     code,
     name: needName(code, locale),
     ...(description && { description }),
-    ...needExplanation(code, { locale }),
   };
 };
 
@@ -61,7 +57,7 @@ export function needCatalog(locale?: string): { needs: NeedAreaEntry[] } {
       ...entryOf(area.code, locale),
       needs: SUNE_TIER2.filter((n) => n.tier1 === area.code).map((n) => ({
         ...entryOf(n.code, locale),
-        near_needs: nearNeeds(n.code),
+        ...needExplanation(n.code, { locale }),
       })),
     })),
   };

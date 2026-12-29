@@ -13,7 +13,6 @@ export interface NeedTextContext {
 
 /** What tells one need from another: for `GET /v2/needs`. */
 export interface NeedExplanation {
-  formal_name?: string;
   definition?: string;
   tell_apart?: string;
 }
@@ -45,17 +44,12 @@ export function needExplanation(
 ): NeedExplanation {
   const entry = ENTRIES.get(code);
   if (!entry || !isEnglish(ctx.locale)) return {};
-  const { name, definition, tellApart } = entry;
+  const { definition, tellApart } = entry;
   return {
-    formal_name: name,
-    definition,
+    ...(definition && { definition }),
     ...(tellApart && { tell_apart: tellApart }),
   };
 }
-
-export const nearNeeds = (code: string): string[] => [
-  ...(ENTRIES.get(code)?.nearNeeds ?? []),
-];
 
 /** The description field of a need option or intent; absent when there is no text. */
 export function needDescription(

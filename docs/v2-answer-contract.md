@@ -137,18 +137,16 @@ An old name works until a date set after the client agrees; each use adds an `ol
 
 A **need** is one thing a person lacks, with a fixed code: `N-HOU-02` is "Keeping My Home". The list has 16 areas, each with its needs. `locale` is required.
 
-| Field          | On         | What it says                                                             |
-| -------------- | ---------- | ------------------------------------------------------------------------ |
-| `code`, `name` | area, need | The code to send, and the name to show.                                  |
-| `description`  | area, need | A short text that can be said to the person.                             |
-| `formal_name`  | area, need | The name that social workers use: "Housing Instability".                 |
-| `definition`   | area, need | What the person lacks. The training of the model followed this text.     |
-| `tell_apart`   | need       | When to pick this need and when to pick another one, or both.            |
-| `near_needs`   | need       | Codes of the needs that are easy to confuse with this one. Can be empty. |
+| Field          | On         | What it says                                                         |
+| -------------- | ---------- | -------------------------------------------------------------------- |
+| `code`, `name` | area, need | The code to send, and the name to show.                              |
+| `description`  | area, need | A short text that can be said to the person.                         |
+| `definition`   | need       | What the person lacks. The training of the model followed this text. |
+| `tell_apart`   | need       | When to pick this need and when to pick another one, or both.        |
 
-`description`, `formal_name`, `definition` and `tell_apart` are English only. A field with no text is absent.
+`description`, `definition` and `tell_apart` are English only. A field with no text is absent.
 
-**To pick a need:** read `definition`, then `tell_apart`, then the same two fields of each need in `near_needs`.
+**To pick a need:** read `definition`, then `tell_apart`. When `tell_apart` names another need, read the same two fields of that need.
 
 **Worked example: a person asks for Medicaid.**
 

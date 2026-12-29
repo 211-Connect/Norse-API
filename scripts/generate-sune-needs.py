@@ -15,15 +15,15 @@ names repeat, e.g. N-DIS and N-DIS-01).
 `definition` is the source definition, unchanged. `tellApart` is the source
 Boundary text: a quoted formal name becomes the public name with its code,
 "category" becomes "need", and a sentence that uses a word of the model's own
-vocabulary is left out. `nearNeeds` are the needs that a `tellApart` names, both
-ways. Also writes the source definitions that the spec compares the list with.
+vocabulary is left out. A Tier 1 definition is its `description`, so it gets no
+second field. Also writes the source definitions that the spec compares the list
+with.
 """
 import argparse, json, os, re, subprocess, sys, tempfile
 
 FILES = ["sune_v1.py", "draft-1-extract.json"]
 BASE = "proposed-changes/sune/v1"
 MODEL_WORDS = re.compile(r"\b(Characteristic|Stance|Urgency|SUNE)\b|\bcategory yet\b")
-NEED_CODE = re.compile(r"N-[A-Z]{3}-\d\d")
 
 
 def load(arch, ref):
@@ -48,32 +48,20 @@ def public_text(boundary, labels):
     return " ".join(named).replace("categories", "needs").replace("category", "need")
 
 
-def near(tell):
-    out = {code: set() for code in tell}
-    for code, text in tell.items():
-        for other in NEED_CODE.findall(text):
-            if other != code:
-                out[code].add(other)
-                out[other].add(code)
-    return {code: sorted(others) for code, others in out.items()}
-
-
-def entry(code, name, display, description, definition, tier1=None, explains=()):
+def entry(code, name, display, description, tier1=None, definition=None, tell_apart=None):
     lines = [
         "  {",
         f"    code: {q(code)},",
         f"    name: {q(name)},",
         f"    display: {q(display)},",
         f"    description: {q(description)},",
-        f"    definition: {q(definition)},",
     ]
     if tier1:
         lines.append(f"    tier1: {q(tier1)},")
-    if explains:
-        tell_apart, near_needs = explains
-        if tell_apart:
-            lines.append(f"    tellApart: {q(tell_apart)},")
-        lines.append(f"    nearNeeds: [{', '.join(map(q, near_needs))}],")
+    if definition:
+        lines.append(f"    definition: {q(definition)},")
+    if tell_apart:
+        lines.append(f"    tellApart: {q(tell_apart)},")
     lines.append("  },")
     return "\n".join(lines)
 
@@ -100,9 +88,7 @@ def main():
     labels = {name: f'"{display}" ({c})' for c, name, display, *_ in t1}
     labels.update({r["name"]: f'"{r["display"]}" ({c})' for c, r in t2})
     tell = {c: public_text(r["boundary"], labels) for c, r in t2}
-    near_needs = near(tell)
-    source = {c: {"formal_name": name, "definition": definition} for c, name, _, definition, _ in t1}
-    source.update({c: {"formal_name": r["name"], "definition": r["state"]} for c, r in t2})
+    source = {c: r["state"] for c, r in t2}
     with open(a.fixture, "w") as fh:
         json.dump(source, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
@@ -119,21 +105,20 @@ def main():
         "  display: string;",
         "  /** Spoken description (Tier 2) or definition (Tier 1), ADR 0039 Decision 31. */",
         "  description: string;",
-        "  /** Definition that the model's training labels followed. */",
-        "  definition: string;",
         "  tier1?: string;",
+        "  /** Definition that the model's training labels followed (Tier 2). */",
+        "  definition?: string;",
         "  tellApart?: string;",
-        "  nearNeeds?: readonly string[];",
         "}",
         "",
         "export const SUNE_VERSION = 'v1';",
         "",
         "export const SUNE_TIER1: readonly SuneEntry[] = [",
     ]
-    out += [entry(c, name, d, df, df) for c, name, d, df, _ in t1]
+    out += [entry(c, name, d, df) for c, name, d, df, _ in t1]
     out += ["];", "", "export const SUNE_TIER2: readonly SuneEntry[] = ["]
     out += [
-        entry(c, r["name"], r["display"], r["spoken"], r["state"], r["tier1"], (tell[c], near_needs[c]))
+        entry(c, r["name"], r["display"], r["spoken"], r["tier1"], r["state"], tell[c])
         for c, r in t2
     ]
     out += ["];", ""]

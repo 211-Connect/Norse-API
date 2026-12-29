@@ -76,26 +76,36 @@ describe('needCatalog', () => {
 });
 
 describe('needCatalog explains each need', () => {
-  const source: Record<string, { formal_name: string; definition: string }> =
-    JSON.parse(
-      readFileSync(
-        join(__dirname, '../../rules/__fixtures__/sune-v1-definitions.json'),
-        'utf8',
-      ),
-    );
+  const source: Record<string, string> = JSON.parse(
+    readFileSync(
+      join(__dirname, '../../rules/__fixtures__/sune-v1-definitions.json'),
+      'utf8',
+    ),
+  );
   const areas = needCatalog('en').needs;
   const needs = areas.flatMap((a) => a.needs);
   const byCode = new Map(needs.map((n) => [n.code, n]));
 
-  it('gives every area and need the formal name and definition of the source', () => {
-    const told = Object.fromEntries(
-      [...areas, ...needs].map((e) => [
-        e.code,
-        { formal_name: e.formal_name, definition: e.definition },
-      ]),
-    );
-    expect(Object.keys(told)).toHaveLength(90);
+  it('gives every need the definition of the source', () => {
+    const told = Object.fromEntries(needs.map((n) => [n.code, n.definition]));
+    expect(Object.keys(told)).toHaveLength(74);
     expect(told).toEqual(source);
+  });
+
+  it('gives an area one explaining text and no extra field', () => {
+    expect(areas).toHaveLength(16);
+    for (const area of areas) {
+      expect(Object.keys(area)).toEqual([
+        'code',
+        'name',
+        'description',
+        'needs',
+      ]);
+    }
+    for (const need of needs) {
+      expect(need).not.toHaveProperty('formal_name');
+      expect(need).not.toHaveProperty('near_needs');
+    }
   });
 
   it('sends Medicaid to health insurance, not to government benefits', () => {
@@ -103,16 +113,6 @@ describe('needCatalog explains each need', () => {
     expect(byCode.get('N-MON-03')?.tell_apart).toContain(
       'Health coverage is "Getting Health Insurance" (N-HLT-02).',
     );
-    expect(byCode.get('N-HLT-02')?.near_needs).toContain('N-MON-03');
-  });
-
-  it('names in near_needs only other needs, both ways', () => {
-    for (const need of needs) {
-      for (const code of need.near_needs) {
-        expect(code).not.toBe(need.code);
-        expect(byCode.get(code)?.near_needs).toContain(need.code);
-      }
-    }
   });
 
   it('names each need in tell_apart as the list itself names it', () => {
@@ -138,11 +138,10 @@ describe('needCatalog explains each need', () => {
   it('keeps the English texts out of another language', () => {
     const [food] = needCatalog('es').needs.filter((a) => a.code === 'N-FOD');
     for (const entry of [food, ...food.needs]) {
-      expect(entry).not.toHaveProperty('formal_name');
+      expect(entry).not.toHaveProperty('description');
       expect(entry).not.toHaveProperty('definition');
       expect(entry).not.toHaveProperty('tell_apart');
     }
-    expect(food.needs[0].near_needs.length).toBeGreaterThan(0);
   });
 });
 

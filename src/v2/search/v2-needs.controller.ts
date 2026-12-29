@@ -25,7 +25,7 @@ export class V2NeedsController {
   @ApiOperation({
     summary: 'The need areas and their needs, explained (draft)',
     description:
-      'A need is one thing a person lacks, with a fixed code. This list has 16 areas, each with its needs. To pick a need, read `definition`, then `tell_apart`, and compare the needs in `near_needs`. Example: a person asks for Medicaid. The short description of `N-MON-03` (Government Benefits) names Medicaid, but its `tell_apart` says that health coverage is `N-HLT-02` (Getting Health Insurance). Send `N-HLT-02`. Names in `need_names` of a search answer come from the same list. The texts that explain a need are English only.',
+      'A need is one thing a person lacks, with a fixed code. This list has 16 areas, each with its needs. To pick a need, read `definition`, then `tell_apart`, and compare the other needs that `tell_apart` names by code. Example: a person asks for Medicaid. The short description of `N-MON-03` (Government Benefits) names Medicaid, but its `tell_apart` says that health coverage is `N-HLT-02` (Getting Health Insurance). Send `N-HLT-02`. Names in `need_names` of a search answer come from the same list. The `description`, `definition` and `tell_apart` texts are English only.',
   })
   @ApiQuery({
     name: 'locale',
