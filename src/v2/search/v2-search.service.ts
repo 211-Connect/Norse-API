@@ -930,8 +930,8 @@ export class V2SearchService {
 
   /**
    * What the list also reads to rank and cut: eligibility, crisis pins and the
-   * weak match. With the lists Best and All the pins read the same, so they
-   * hold exactly the services of the list.
+   * weak match. The pins of a text search read the same, with or without the
+   * lists Best and All.
    */
   private async listRankingOf(args: {
     decided: Awaited<ReturnType<typeof this.classifyAndDecide>>;
@@ -1204,7 +1204,7 @@ export class V2SearchService {
     );
     const list = ranked.trim() ? resultListOf(placed) : undefined;
     const listRanking =
-      list && decided
+      ranked.trim() && decided
         ? await this.listRankingOf({
             decided,
             searched,
