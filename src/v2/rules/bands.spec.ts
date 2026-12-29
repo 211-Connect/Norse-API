@@ -36,6 +36,19 @@ describe('emergencyBand', () => {
     expect(emergencyBand(ok(0.1, { dv_shelter: true }))).toBe('soft');
     expect(emergencyBand(ok(0.7, { dv_shelter: true }))).toBe('popup');
   });
+  describe('two signals at once: the first rule decides', () => {
+    const floor = { floor_hit: true };
+    const calm = { calm_context: true };
+    const shelter = { dv_shelter: true };
+    it.each([
+      ['floor before calm, low score', 0.1, { ...floor, ...calm }, 'soft'],
+      ['floor before calm, high score', 0.9, { ...floor, ...calm }, 'popup'],
+      ['calm before shelter, low score', 0.1, { ...calm, ...shelter }, 'none'],
+      ['calm before shelter, high score', 0.9, { ...calm, ...shelter }, 'soft'],
+    ])('%s', (_name, score, signals, band) => {
+      expect(emergencyBand(ok(score, signals))).toBe(band);
+    });
+  });
 });
 
 describe('urgencyState', () => {
