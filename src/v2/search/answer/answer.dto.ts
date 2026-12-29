@@ -408,10 +408,36 @@ export class V2NeedDto {
       'The spoken description. Absent when there is none in the language of the request (English only today).',
   })
   description?: string;
+  @ApiPropertyOptional({
+    example: 'Housing Instability',
+    description:
+      'The name that social workers and the need list use. English only.',
+  })
+  formal_name?: string;
+  @ApiPropertyOptional({
+    description:
+      'What the person lacks, in the words that the training of the model followed. English only.',
+  })
+  definition?: string;
+}
+
+export class V2NeedLeafDto extends V2NeedDto {
+  @ApiPropertyOptional({
+    description:
+      'When to pick this need and when to pick another one, or both. Absent when the need list has no such text. English only.',
+  })
+  tell_apart?: string;
+  @ApiProperty({
+    type: [String],
+    example: ['N-LEG-02'],
+    description:
+      'Codes of the needs that are easy to confuse with this one. Compare them before you pick. Can be empty.',
+  })
+  near_needs: string[];
 }
 
 export class V2NeedAreaDto extends V2NeedDto {
-  @ApiProperty({ type: [V2NeedDto] }) needs: V2NeedDto[];
+  @ApiProperty({ type: [V2NeedLeafDto] }) needs: V2NeedLeafDto[];
 }
 
 export class V2NeedCatalogDto {

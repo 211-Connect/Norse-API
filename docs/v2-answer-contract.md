@@ -133,6 +133,34 @@ An old name works until a date set after the client agrees; each use adds an `ol
 | `crisis=declined` | `crisis=no`     |
 | `area_match`      | none (ignored)  |
 
+## `GET /v2/needs`: the need list
+
+A **need** is one thing a person lacks, with a fixed code: `N-HOU-02` is "Keeping My Home". The list has 16 areas, each with its needs. `locale` is required.
+
+| Field          | On         | What it says                                                             |
+| -------------- | ---------- | ------------------------------------------------------------------------ |
+| `code`, `name` | area, need | The code to send, and the name to show.                                  |
+| `description`  | area, need | A short text that can be said to the person.                             |
+| `formal_name`  | area, need | The name that social workers use: "Housing Instability".                 |
+| `definition`   | area, need | What the person lacks. The training of the model followed this text.     |
+| `tell_apart`   | need       | When to pick this need and when to pick another one, or both.            |
+| `near_needs`   | need       | Codes of the needs that are easy to confuse with this one. Can be empty. |
+
+`description`, `formal_name`, `definition` and `tell_apart` are English only. A field with no text is absent.
+
+**To pick a need:** read `definition`, then `tell_apart`, then the same two fields of each need in `near_needs`.
+
+**Worked example: a person asks for Medicaid.**
+
+1. "Government Benefits" (`N-MON-03`) looks right, because its short `description` names Medicaid.
+2. Its `tell_apart` says: `Health coverage is "Getting Health Insurance" (N-HLT-02).`
+3. The `definition` of `N-HLT-02` is about health coverage.
+4. Send `needs=N-HLT-02`.
+
+When `description` and `definition` disagree, follow `definition`. The texts explain what the model aims for. The model does not read them during a search, so its pick can differ.
+
+The API builds the list from the need vocabulary with `scripts/generate-sune-needs.py`. Change a text in the vocabulary, not in this repository.
+
 ## `GET /v2/search/pins`
 
 Each pin has `lat` and `lng`, as the pins in the answer. The old `coordinates: [lng, lat]` is gone.

@@ -1,5 +1,10 @@
 import { needName } from '../../rules/localize';
-import { needText } from '../../rules/need-text';
+import {
+  nearNeeds,
+  needExplanation,
+  needText,
+  type NeedExplanation,
+} from '../../rules/need-text';
 import { SUNE_TIER1, SUNE_TIER2 } from '../../rules/sune-v1-needs';
 
 const NEED_CODE = /^N-[A-Z]{3}(-\d{2})?$/;
@@ -25,14 +30,18 @@ export function needNamesOf(
   );
 }
 
-export interface NeedCatalogEntry {
+export interface NeedCatalogEntry extends NeedExplanation {
   code: string;
   name: string;
   description?: string;
 }
 
+export interface NeedLeafEntry extends NeedCatalogEntry {
+  near_needs: string[];
+}
+
 export interface NeedAreaEntry extends NeedCatalogEntry {
-  needs: NeedCatalogEntry[];
+  needs: NeedLeafEntry[];
 }
 
 const entryOf = (code: string, locale?: string): NeedCatalogEntry => {
@@ -41,6 +50,7 @@ const entryOf = (code: string, locale?: string): NeedCatalogEntry => {
     code,
     name: needName(code, locale),
     ...(description && { description }),
+    ...needExplanation(code, { locale }),
   };
 };
 
@@ -49,9 +59,10 @@ export function needCatalog(locale?: string): { needs: NeedAreaEntry[] } {
   return {
     needs: SUNE_TIER1.map((area) => ({
       ...entryOf(area.code, locale),
-      needs: SUNE_TIER2.filter((n) => n.tier1 === area.code).map((n) =>
-        entryOf(n.code, locale),
-      ),
+      needs: SUNE_TIER2.filter((n) => n.tier1 === area.code).map((n) => ({
+        ...entryOf(n.code, locale),
+        near_needs: nearNeeds(n.code),
+      })),
     })),
   };
 }

@@ -1,5 +1,5 @@
 import { matchLocale } from '../../common/locales';
-import { SUNE_TIER1, SUNE_TIER2 } from './sune-v1-needs';
+import { SUNE_TIER1, SUNE_TIER2, type SuneEntry } from './sune-v1-needs';
 
 /** The words a need shows: the short name on the button and the spoken description under it (ADR 0039 Decision 31). */
 export interface NeedText {
@@ -11,9 +11,16 @@ export interface NeedTextContext {
   locale?: string;
 }
 
-const DEFAULTS = new Map<string, NeedText>();
-for (const e of [...SUNE_TIER1, ...SUNE_TIER2])
-  DEFAULTS.set(e.code, { display: e.display, description: e.description });
+/** What tells one need from another: for `GET /v2/needs`. */
+export interface NeedExplanation {
+  formal_name?: string;
+  definition?: string;
+  tell_apart?: string;
+}
+
+const ENTRIES = new Map<string, SuneEntry>(
+  [...SUNE_TIER1, ...SUNE_TIER2].map((e) => [e.code, e]),
+);
 
 const isEnglish = (locale: string | undefined): boolean =>
   !locale || matchLocale(locale, (tag) => tag === 'en' || undefined) === true;
@@ -24,12 +31,31 @@ const isEnglish = (locale: string | undefined): boolean =>
  * another locale gets none.
  */
 export function needText(code: string, ctx: NeedTextContext = {}): NeedText {
-  const base = DEFAULTS.get(code) ?? { display: code, description: '' };
+  const entry = ENTRIES.get(code);
   return {
-    display: base.display,
-    description: isEnglish(ctx.locale) ? base.description : '',
+    display: entry?.display ?? code,
+    description: isEnglish(ctx.locale) ? (entry?.description ?? '') : '',
   };
 }
+
+/** The SUNE texts are English: another locale, or a missing text, gets no field. */
+export function needExplanation(
+  code: string,
+  ctx: NeedTextContext = {},
+): NeedExplanation {
+  const entry = ENTRIES.get(code);
+  if (!entry || !isEnglish(ctx.locale)) return {};
+  const { name, definition, tellApart } = entry;
+  return {
+    formal_name: name,
+    definition,
+    ...(tellApart && { tell_apart: tellApart }),
+  };
+}
+
+export const nearNeeds = (code: string): string[] => [
+  ...(ENTRIES.get(code)?.nearNeeds ?? []),
+];
 
 /** The description field of a need option or intent; absent when there is no text. */
 export function needDescription(
