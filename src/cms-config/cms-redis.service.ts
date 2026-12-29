@@ -39,12 +39,6 @@ export class CmsRedisService implements OnModuleInit, OnModuleDestroy {
         connectTimeout: 10_000,
         keepAliveInitialDelay: 0,
         reconnectStrategy: (retries) => {
-          if (retries > 10) {
-            this.logger.error(
-              'Redis (DB 2): Max reconnection attempts reached',
-            );
-            return new Error('Max reconnection attempts reached');
-          }
           const delay = Math.min(Math.max(100, retries * 100), 5000);
           this.logger.warn(
             `Redis (DB 2): Reconnecting in ${delay}ms (attempt ${retries + 1})`,
@@ -89,7 +83,7 @@ export class CmsRedisService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     if (this.client) {
-      await this.client.quit();
+      await this.client.close();
       this.logger.log('Redis client (DB 2) disconnected');
     }
   }
