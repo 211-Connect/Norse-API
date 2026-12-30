@@ -16,6 +16,7 @@ import {
   SearchClassificationClient,
 } from './search-classification.client';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { UnderstandingService } from './understanding/understanding.service';
 import { PAGE_NOT_READ_TEXT, V2SearchService } from './v2-search.service';
 import { topTexts } from './questions-for';
 import { tenantHotlines } from './tenant-settings';
@@ -172,17 +173,22 @@ function build(opts: {
       },
     ),
   };
+  const hybrid = {
+    searchHybrid,
+    searchPins,
+    createTabBatch,
+    startEarlyRetrieval,
+    earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
+    spellingOf: jest.fn().mockResolvedValue(opts.spelling ?? {}),
+    townWordSignals,
+  } as unknown as HybridSearchService;
   const service = new V2SearchService(
-    { classify } as unknown as SearchClassificationClient,
-    {
-      searchHybrid,
-      searchPins,
-      createTabBatch,
-      startEarlyRetrieval,
-      earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
-      spellingOf: jest.fn().mockResolvedValue(opts.spelling ?? {}),
-      townWordSignals,
-    } as unknown as HybridSearchService,
+    new UnderstandingService(
+      { classify } as unknown as SearchClassificationClient,
+      hybrid,
+      typedTown as unknown as TypedTownService,
+    ),
+    hybrid,
     { getSearchConfig } as unknown as TenantConfigService,
     { getSummaries } as unknown as RegionService,
     {
@@ -402,7 +408,7 @@ describe('V2SearchService', () => {
     const final = searchHybrid.mock.calls[0][0];
     expect(final.early).toBe(handle);
     expect(final.headers).toBe(started.headers);
-    expect(final.query).toBe(started.query);
+    expect(final.query).toEqual(started.query);
     expect(final.body).toBe(started.body);
   });
 
@@ -2539,7 +2545,7 @@ describe('V2SearchService.pins', () => {
     classify.mockClear();
     await service.pins({ headers, query: dto({ query: '' }) });
     expect(classify).not.toHaveBeenCalled();
-    expect(searchPins.mock.calls[1][0]).not.toHaveProperty('needScores');
+    expect(searchPins.mock.calls[1][0].needScores).toEqual([]);
   });
 
   it('P9. text pins get the same urgencyBoost as search (ISS-2867); none without urgency', async () => {
@@ -3283,7 +3289,7 @@ describe('V2SearchService name match (question rule v1)', () => {
       query: 'the compass housing',
     });
     expect(call(searchHybrid).nameWords).toEqual(['compass', 'housing']);
-    expect(call(startEarlyRetrieval).nameWords).toBe(
+    expect(call(startEarlyRetrieval).nameWords).toEqual(
       call(searchHybrid).nameWords,
     );
   });
@@ -6883,5 +6889,53 @@ describe('V2SearchService need tabs: which tab opens', () => {
         { needs: ['N-FOD-01', 'N-HOU-02'] },
       ),
     ).toEqual(['all_results']);
+  });
+});
+
+describe('V2SearchService: what may be stored', () => {
+  const FOUND = hybridResponse();
+  const answerWith = async (
+    found: object,
+    town: object = { kind: 'none' },
+    over: Partial<V2SearchQueryDto> = {},
+  ) => {
+    const writeListOrder = jest.fn().mockResolvedValue(undefined);
+    const { service } = build({
+      search: jest.fn().mockResolvedValue({ ...FOUND, ...found }),
+      typedTown: { resolve: jest.fn().mockResolvedValue(town) },
+      answerCache: {
+        read: jest.fn().mockResolvedValue(undefined),
+        write: jest.fn().mockResolvedValue(undefined),
+        readListOrder: jest.fn().mockResolvedValue(undefined),
+        writeListOrder,
+      } as unknown as V2AnswerCache,
+    });
+    const answer = await service.search({
+      headers,
+      query: dto({ query: 'i need food', clarify: 'never', ...over }),
+    });
+    return { stored: !isMarkedNotStorable(answer), writeListOrder };
+  };
+  const heard = { nameClaim: { status: 'ok', org_ids: [], pins: [] } };
+
+  it('an answer that read everything is stored', async () => {
+    expect((await answerWith(heard)).stored).toBe(true);
+  });
+
+  it.each([
+    ['the crisis services', { crisisPinsFailed: true }, undefined],
+    ['the map pins', { pinsFailed: true }, undefined],
+    ['the need counts', { needCountsFailed: true }, undefined],
+    ['the typed town', {}, { kind: 'none', failed: true }],
+  ])('an answer that lost %s is not stored', async (_name, lost, town) => {
+    expect((await answerWith({ ...heard, ...lost }, town)).stored).toBe(false);
+  });
+
+  it('a list is kept, but not one that crisis services lead', async () => {
+    const decided = { ...heard, decided: { order: [] } };
+    const usual = await answerWith(decided);
+    expect(usual.writeListOrder).toHaveBeenCalledTimes(1);
+    const crisis = await answerWith(decided, undefined, { urgency: 'U-0' });
+    expect(crisis.writeListOrder).not.toHaveBeenCalled();
   });
 });

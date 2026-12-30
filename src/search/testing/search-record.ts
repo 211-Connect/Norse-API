@@ -12,6 +12,7 @@ import { RequestCacheService } from 'src/common/services/cache/request-cache.ser
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { SearchClassificationClient } from 'src/v2/search/search-classification.client';
+import { UnderstandingService } from 'src/v2/search/understanding/understanding.service';
 import { TypedTownService } from 'src/v2/search/typed-town/typed-town.service';
 import { V2AnswerCache } from 'src/v2/search/v2-answer-cache';
 import { V2SearchService } from 'src/v2/search/v2-search.service';
@@ -269,6 +270,7 @@ export class World {
         HybridSearchV1Service,
         SearchService,
         V2SearchService,
+        UnderstandingService,
         V2AnswerCache,
         {
           provide: ElasticsearchService,

@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import type { HybridSearchResult } from 'src/search/hybrid-search.service';
+import type { Decision, SearchCounts } from '../rules/types';
 
 const totalLogger = new Logger('V2SearchService');
 
@@ -41,19 +42,97 @@ export const isPartial = ({
 }: Pick<HybridSearchResult, 'search' | 'totalCounted'>): boolean =>
   search.timed_out || search._shards.failed > 0 || totalCounted === false;
 
+/** The part of a search result that the answer sends on. */
+export type Page = Omit<
+  HybridSearchResult,
+  | 'judges'
+  | 'needCounts'
+  | 'urgentCount'
+  | 'needCountsFailed'
+  | 'totalCounted'
+  | 'serviceTotal'
+  | 'nameClaim'
+  | 'crisisPinned'
+  | 'crisisMore'
+  | 'crisisPinsFailed'
+  | 'groupedBy'
+  | 'pins'
+  | 'pinsFailed'
+  | 'decided'
+>;
+
+/** What the person sees, and the counts that the questions read. */
+export type Shown = {
+  page: Page;
+  groupedBy: HybridSearchResult['groupedBy'];
+  pins: HybridSearchResult['pins'];
+  crisisMore: HybridSearchResult['crisisMore'];
+  /** The judges trust nothing that the text found. */
+  weak: boolean;
+  /** Weak, and the person answered no need question: the list is empty or holds crisis services only. */
+  noMatch: boolean;
+  /** The decision that the questions come from. */
+  decision: Decision;
+  counts: SearchCounts;
+  countsFailed: boolean;
+  /** Elasticsearch cut the page short. */
+  partial: boolean;
+};
+
+/** The list as the search read it. */
+export function shownList(
+  read: HybridSearchResult,
+  decision: Decision,
+  weak: boolean,
+): Shown {
+  /* eslint-disable @typescript-eslint/no-unused-vars */
+  const {
+    judges,
+    needCounts,
+    urgentCount,
+    needCountsFailed,
+    totalCounted,
+    serviceTotal,
+    nameClaim,
+    crisisPinned,
+    crisisMore,
+    crisisPinsFailed,
+    groupedBy,
+    pins,
+    pinsFailed,
+    decided,
+    ...page
+  } = read;
+  /* eslint-enable @typescript-eslint/no-unused-vars */
+  return {
+    page,
+    groupedBy,
+    pins,
+    crisisMore,
+    weak,
+    noMatch: false,
+    decision,
+    counts: {
+      total: countedTotal(read),
+      // by_code null means "not counted" (clarify=never, no codes asked, or
+      // the count failed): every option is kept. An object means "counted";
+      // the search fills 0 for each requested code the aggregation omits.
+      by_code: needCounts ?? null,
+      urgent: urgentCount ?? null,
+    },
+    countsFailed: needCountsFailed === true,
+    partial: isPartial(read),
+  };
+}
+
 /** A weak match shows no results, no facets and no relevance cut (Lucas 2026-11-18). */
-export function emptyResults<T extends HybridSearchResult>(
-  response: Omit<T, 'needCounts' | 'judges'>,
-): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff' | 'nearby' | 'list'> {
+function emptyPage(page: Page): Page {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { relevance_cutoff, nearby, list, ...rest } = response as Record<
-    string,
-    unknown
-  >;
+  const { relevance_cutoff, nearby, list, ...rest } = page;
   return {
     ...rest,
     search: {
-      ...(response as HybridSearchResult).search,
+      ...page.search,
       hits: {
         total: { value: 0, relation: 'eq' },
         max_score: null,
@@ -61,5 +140,35 @@ export function emptyResults<T extends HybridSearchResult>(
       },
     },
     facets: [],
-  } as never;
+  };
+}
+
+/** Nothing of a weak list: the crisis services when they were read, and the counts of a search with no text. */
+export function shownNoMatch(
+  list: Shown,
+  decision: Decision,
+  crisis: HybridSearchResult | undefined,
+  counted: HybridSearchResult | undefined,
+): Shown {
+  const page = emptyPage(list.page);
+  return {
+    ...list,
+    page: crisis ? { ...page, search: crisis.search } : page,
+    groupedBy: crisis?.groupedBy,
+    pins: list.pins && (crisis ? crisis.pins : []),
+    crisisMore: undefined,
+    noMatch: true,
+    decision,
+    counts: counted
+      ? {
+          total: countedTotal(counted),
+          by_code: counted.needCounts ?? null,
+        }
+      : { total: 0, by_code: null },
+    countsFailed:
+      list.countsFailed ||
+      (counted !== undefined &&
+        (counted.needCountsFailed === true || isPartial(counted))),
+    partial: list.partial || (crisis !== undefined && isPartial(crisis)),
+  };
 }

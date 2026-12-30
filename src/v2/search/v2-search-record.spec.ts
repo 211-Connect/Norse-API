@@ -79,6 +79,16 @@ const SEARCHES: Case[] = [
     shows: (a) => a.resolved_location.regions[0].id === SPOKANE.id,
   },
   {
+    name: 'a region with a distance',
+    query: { region: [SPOKANE.id], distance: 25 },
+    shows: (a) => a.resolved_location.distance === 25,
+  },
+  {
+    name: 'a place alone with a pick',
+    query: { query: 'spokane', town: 'auto', needs: [FOOD], urgency: 'U-1' },
+    shows: (a) => a.weak_match === false && a.location_used.source === 'query',
+  },
+  {
     name: 'weak text',
     query: { query: 'qwerty' },
     reads: NO_IDEA,

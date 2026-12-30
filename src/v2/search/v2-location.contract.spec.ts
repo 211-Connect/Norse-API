@@ -59,7 +59,10 @@ const build = () => {
     {} as never,
   );
   const run = jest
-    .spyOn(service as unknown as { run: () => Promise<unknown> }, 'run')
+    .spyOn(
+      service as unknown as { newAnswer: () => Promise<unknown> },
+      'newAnswer',
+    )
     .mockImplementation(async () => typedUsedAnswer());
   const controller = new V2SearchController(
     service,

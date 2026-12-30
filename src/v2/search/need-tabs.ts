@@ -8,7 +8,6 @@ import type {
   V2SearchResponseDto,
 } from './dto/v2-search-response.dto';
 import type { RequestLists } from './request-lists';
-import { fusionOf } from './search-plan';
 
 /** The need area of a code: its first two parts (N-LEG-02 is in N-LEG). */
 const topNeedOf = (code: string): string =>
@@ -39,7 +38,7 @@ export type NeedTabRun = {
   decided: [tab: string, list: DecidedList][];
 };
 
-export const needTabDefs = (
+const needTabDefs = (
   selectedNeeds: string[],
   sentNeeds: string[],
   needScores: NeedScore[],
@@ -73,31 +72,32 @@ export const needTabDefs = (
   ];
 };
 
-/**
- * The pins' share of what the list does with picks: they rank and cut the kept
- * set, and an open need tab keeps only its members, with that tab's need list.
- */
-export const needFilterOf = (
+/** The needs that the person picked, with their areas. N-X ("something else") is no pick. */
+export const pickedNeedsOf = ({ needs = [] }: V2SearchQueryDto): string[] =>
+  withParents(needs.filter((code) => code !== NX));
+
+export const asksTabs = (dto: V2SearchQueryDto): boolean =>
+  (dto.tabs === 'need' || dto.need_tab !== undefined) &&
+  pickedNeedsOf(dto).length > 0;
+
+/** The need tabs that the request asks for: all of them, or the one that is open. */
+export const tabsToShow = (
   dto: V2SearchQueryDto,
-  needScores: NeedScore[] | undefined,
-) => {
-  const sentNeeds = dto.needs ?? [];
-  const picked = withParents(sentNeeds.filter((c) => c !== 'N-X'));
-  if (picked.length === 0) return {};
-  const tab = needTabDefs(picked, sentNeeds, needScores ?? []).find(
-    (def) => def.key === dto.need_tab,
-  );
-  return {
-    selectedNeeds: tab?.picks ?? picked,
-    fusion: fusionOf({ picked: true }),
-    ...(tab && {
-      listNeeds: { needScores, selectedNeeds: picked },
-      needScores: tab.scores,
-      memberNeeds: tab.memberNeeds,
-      memberStrong: true,
-    }),
-  };
-};
+  needScores: NeedScore[],
+): NeedTabDef[] =>
+  asksTabs(dto)
+    ? needTabDefs(pickedNeedsOf(dto), dto.needs ?? [], needScores).filter(
+        ({ key }) => dto.need_tab === undefined || key === dto.need_tab,
+      )
+    : [];
+
+/** What a search changes to show one tab: only its members, ranked by its own needs. */
+export const tabCallOf = ({ scores, picks, memberNeeds }: NeedTabDef) => ({
+  needScores: scores,
+  selectedNeeds: picks,
+  memberNeeds,
+  memberStrong: true,
+});
 
 /** A likely area the person has neither picked nor denied (Lucas 2026-12-14). */
 export const hasUnansweredArea = (
