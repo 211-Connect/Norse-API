@@ -38,8 +38,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 15', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(15);
+  it('uses key version 16', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(16);
   });
 
   it('is stable for equal requests, whatever the field order', () => {

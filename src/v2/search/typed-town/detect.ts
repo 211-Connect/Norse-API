@@ -1,4 +1,5 @@
 import type { RegionSummaryDto } from 'src/region/internal';
+import { wordsOf } from 'src/search/internal/text-matching/words';
 
 export interface Candidate {
   region: RegionSummaryDto;
@@ -13,7 +14,12 @@ export interface TownMatch {
 
 export type TownResolution =
   | { kind: 'none' }
-  | { kind: 'apply'; region: RegionSummaryDto; matched_text: string }
+  | {
+      kind: 'apply';
+      region: RegionSummaryDto;
+      matched_text: string;
+      street?: true;
+    }
   | {
       kind: 'offer';
       reason: 'weak_match' | 'several_places';
@@ -29,9 +35,11 @@ export interface TownSlices {
 
 const MAX_WORDS = 40;
 const MAX_SLICE_WORDS = 3;
+const HOUSE_NUMBER_AND_WORDS = /(?<= )\d+(?: (?!\d+(?: |$))\S+)+$/;
 const CENSUS_SUFFIXES = new Set(['city', 'town', 'cdp', 'village']);
 
 export const COMMON_CITY_SHARE_MAX = 0.05;
+export const STREET_WORD_SHARE_MIN = 0.5;
 export const SHARE_CONFIDENCE_Z = 1.64;
 
 /**
@@ -208,6 +216,50 @@ export function nameEvidence(
     return { kind: 'unsure', cityDocs: 0 };
   }
   return { kind: shareKind(city, text), cityDocs: city };
+}
+
+export interface WordUse {
+  address: number;
+  text: number;
+}
+
+export function wordsFromHouseNumber(
+  words: readonly string[],
+  matchedText: string,
+): string[] {
+  const text = ` ${words.join(' ')} `;
+  const townAt = text.lastIndexOf(` ${matchedText} `);
+  const before = text.slice(0, Math.max(0, townAt));
+  return HOUSE_NUMBER_AND_WORDS.exec(before)?.[0].split(' ') ?? [];
+}
+
+export function placeLeadOf(lang: string): (word: string) => boolean {
+  const leads = wordsOf(lang.slice(0, 2), 'placeLead');
+  return (word) => leads?.has(word) ?? false;
+}
+
+export function withoutTrailingLeads(
+  span: readonly string[],
+  lang: string,
+): string[] {
+  const isLead = placeLeadOf(lang);
+  let end = span.length;
+  while (end > 0 && isLead(span[end - 1])) end--;
+  return span.slice(0, end);
+}
+
+export function isStreet(
+  span: readonly string[],
+  uses: ReadonlyMap<string, WordUse>,
+): boolean {
+  const street = span.slice(1).map((word) => uses.get(word));
+  const last = street[street.length - 1];
+  return (
+    last !== undefined &&
+    shareBound(last.address, last.address + last.text, 'lower') >
+      STREET_WORD_SHARE_MIN &&
+    street.every((use) => use && shareKind(use.address, use.text) !== 'common')
+  );
 }
 
 interface Hit {
