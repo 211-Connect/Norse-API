@@ -2,11 +2,11 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { HybridSearchService } from './hybrid-search.service';
 import {
-  HybridSearchService,
   VIRTUAL_DISTANCE_IN_SCALES,
   virtualDistanceWeight,
-} from './hybrid-search.service';
+} from './internal/ranking/summed-score';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { SearchUtilsService } from './search-utils.service';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';

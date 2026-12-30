@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
 import { SearchUtilsService } from './search-utils.service';
+import { buildLexicalShouldClauses } from './internal/ranking/summed-score';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -312,10 +313,7 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     expect(rarityRequests).toHaveLength(0);
     const sent = JSON.stringify(requests);
     expect(sent).toContain('"fuzziness"');
-    const built = (service as any).buildLexicalShouldClauses(
-      'food shelter',
-      null,
-    ) as any[];
+    const built = buildLexicalShouldClauses('food shelter', null) as any[];
     expect(fuzzyClauses(built)).toHaveLength(2);
     for (const clause of built) {
       expect(sent).toContain(JSON.stringify(clause));
@@ -323,12 +321,13 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   });
 
   it('typoClauses false removes exactly the two typo clauses and keeps every other clause in place', () => {
-    const build2 = (service as any).buildLexicalShouldClauses.bind(service);
-    const kept = build2('food shelter', null) as any[];
-    const gated = build2('food shelter', {
+    const kept = buildLexicalShouldClauses('food shelter', null) as any[];
+    const gated = buildLexicalShouldClauses('food shelter', {
       words: {},
       splits: [],
       typoClauses: false,
+      unknown: [],
+      docs: {},
     }) as any[];
     expect(fuzzyClauses(kept)).toHaveLength(2);
     expect(fuzzyClauses(gated)).toHaveLength(0);
