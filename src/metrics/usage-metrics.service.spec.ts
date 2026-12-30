@@ -20,11 +20,17 @@ const getMetric = (name: string): Counter<string> => {
 
 describe('UsageMetricsService', () => {
   let service: UsageMetricsService;
-  let tenantConfig: { getCachedTenantLocales: jest.Mock };
+  let tenantConfig: {
+    getCachedTenantLocales: jest.Mock;
+    isKnownTenant: jest.Mock;
+  };
 
   beforeEach(() => {
     register.clear();
-    tenantConfig = { getCachedTenantLocales: jest.fn() };
+    tenantConfig = {
+      getCachedTenantLocales: jest.fn(),
+      isKnownTenant: jest.fn().mockReturnValue(true),
+    };
     service = new UsageMetricsService(
       tenantConfig as unknown as TenantConfigService,
     );
@@ -181,8 +187,8 @@ describe('UsageMetricsService', () => {
       expect(tenantConfig.getCachedTenantLocales).not.toHaveBeenCalled();
     });
 
-    it('maps an uncached tenant UUID to unknown instead of creating a series', async () => {
-      tenantConfig.getCachedTenantLocales.mockReturnValue(undefined);
+    it('maps an unknown tenant UUID to unknown instead of creating a series', async () => {
+      tenantConfig.isKnownTenant.mockReturnValue(false);
 
       service.recordSearchRequest(
         { tenantId: '00000000-0000-4000-8000-000000000000' },
