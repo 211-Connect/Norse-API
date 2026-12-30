@@ -1,7 +1,7 @@
 export const PARENT_CREDIT = 0.7;
 export const SIBLING_CREDIT = 0.35;
 
-export const CHILD_MAX_BELOW = 18;
+export const CHILD_ONLY_MAX = 18;
 export const OLDER_MIN = 50;
 
 export const FALLBACK_CUTOFF = 0.5;
@@ -18,6 +18,7 @@ export const HEAD_DEV_THRESHOLDS: Readonly<Record<string, number>> = {
   'E-ID-02': 0.3158,
   'AGE-CHILD': 0.9931,
   'AGE-OLDER': 0.573,
+  'AGE-YOUTH': 0.785,
 };
 
 export interface EligibilityCutoffs {

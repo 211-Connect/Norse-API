@@ -120,7 +120,7 @@ describe('answerCacheKey', () => {
     },
   );
 
-  it.each(['CHILD_MAX_BELOW', 'OLDER_MIN'])(
+  it.each(['CHILD_ONLY_MAX', 'OLDER_MIN'])(
     'changes when %s changes',
     (name) => {
       const digestWith = (over: Record<string, number>): string => {

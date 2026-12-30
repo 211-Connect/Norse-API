@@ -5,7 +5,7 @@ import tree from '../../search/internal/eligibility-tree.json';
 import { RULES_VERSION } from '../rules';
 import { ELIGIBILITY_DEMOTE } from '../rules/config';
 import {
-  CHILD_MAX_BELOW,
+  CHILD_ONLY_MAX,
   OLDER_MIN,
   PARENT_CREDIT,
   SIBLING_CREDIT,
@@ -40,7 +40,7 @@ export const eligibilityDemoteDigest = (): string => {
         ELIGIBILITY_DEMOTE,
         PARENT_CREDIT,
         SIBLING_CREDIT,
-        CHILD_MAX_BELOW,
+        CHILD_ONLY_MAX,
         OLDER_MIN,
         tree,
       ]),
