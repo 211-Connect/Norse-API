@@ -313,7 +313,7 @@ export class V2AnswerLocationDto {
   @ApiProperty({
     type: [V2PlaceDto],
     description:
-      'Places named in the query. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).',
+      'Places named in the query, or the town a misspelled word most likely means (`used` is false). When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).',
   })
   typed: V2PlaceDto[];
 

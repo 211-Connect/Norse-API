@@ -74,7 +74,7 @@ export const SPELL_COUNT_INDEX =
   'hybrid_search_resources_en,hybrid_search_resources_es';
 export const SPELL_MIN_WORD = 5;
 const SPELL_MIN_FREQ = 20;
-const SPELL_TENANT_RATIO = 10;
+export const SPELL_TENANT_RATIO = 10;
 const SPELL_INDEX_RATIO = 100;
 
 const KEY_ROWS = [
@@ -99,7 +99,7 @@ function areNeighbourKeys(a: string, b: string): boolean {
  * added, two letters swapped, or a neighbouring key. Another letter from
  * across the keyboard makes another word.
  */
-function isKeySlip(typed: string, meant: string): boolean {
+export function isKeySlip(typed: string, meant: string): boolean {
   if (typed.length !== meant.length) return true;
   const [i, j, more] = [...typed]
     .map((_, at) => at)
