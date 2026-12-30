@@ -19,7 +19,7 @@ const KEY_VERSION = 'v1';
 /** Outlines change only with a Dagster reload, which keeps Region ids. */
 const REDIS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-const OUTLINE_FAILED = Symbol('outline read failed');
+const NOT_READ = Symbol('Region not read');
 
 /**
  * Grown outlines are a few KB (tens for a state), cores up to about three
@@ -39,17 +39,9 @@ const memory = new LRUCache<string, { geometry: OutlineGeometry | null }>({
 @Injectable()
 export class RegionReachService {
   private readonly logger = new Logger(RegionReachService.name);
-  private readonly inFlight = new Map<
+  private readonly reads = new Map<
     string,
-    Promise<OutlineGeometry | null>
-  >();
-  private readonly outlineReads = new Map<
-    string,
-    Promise<OutlineGeometry | null | typeof OUTLINE_FAILED>
-  >();
-  private readonly coreReads = new Map<
-    string,
-    Promise<OutlineGeometry | null>
+    Promise<OutlineGeometry | null | typeof NOT_READ>
   >();
 
   constructor(
@@ -66,27 +58,19 @@ export class RegionReachService {
   async reach(id: string, miles: number): Promise<OutlineGeometry | null> {
     if (!(miles > 0)) return null;
     const key = `region_reach:${KEY_VERSION}:${id}:${miles}`;
-    const remembered = memory.get(key);
-    if (remembered) return remembered.geometry;
-
-    const pending = this.inFlight.get(key);
-    if (pending) return pending;
-    const loading = this.load(key, id, miles).finally(() =>
-      this.inFlight.delete(key),
+    return this.fromRegion(id, key, `${miles} mi radius`, (outline) =>
+      this.reachOf(id, miles, outline),
     );
-    this.inFlight.set(key, loading);
-    return loading;
   }
 
   async outline(id: string): Promise<OutlineGeometry | null> {
     const key = `region_outline:${KEY_VERSION}:${id}`;
-    const remembered = memory.get(key);
-    if (remembered) return remembered.geometry;
-
-    const read = await this.sharedOutlineRead(key, id);
-    if (read !== OUTLINE_FAILED) return read;
-    noteDegraded();
-    return null;
+    return this.fromRegion(id, key, 'outline', async (outline) => {
+      if (!isUsableOutline(outline)) return null;
+      memory.set(key, { geometry: outline });
+      await this.store(key, outline);
+      return outline;
+    });
   }
 
   /**
@@ -99,27 +83,8 @@ export class RegionReachService {
   async core(id: string): Promise<OutlineGeometry | null> {
     const insetM = Math.round(CORE_INSET_KM * 1000);
     const key = `region_core:${KEY_VERSION}:${insetM}:${id}`;
-    const remembered = memory.get(key);
-    if (remembered) return remembered.geometry;
-
-    const pending = this.coreReads.get(key);
-    if (pending) return pending;
-    const loading = this.loadCore(key, id).finally(() =>
-      this.coreReads.delete(key),
-    );
-    this.coreReads.set(key, loading);
-    return loading;
-  }
-
-  private async loadCore(
-    key: string,
-    id: string,
-  ): Promise<OutlineGeometry | null> {
-    const stored = await this.fromRedis(key);
-    if (stored) return stored.geometry;
-    try {
-      const region = await this.regionService.get(id);
-      const geometry = coreGeometry(region.geometry);
+    return this.fromRegion(id, key, 'core', async (outline) => {
+      const geometry = coreGeometry(outline);
       if (!geometry) {
         this.logger.warn(`Region ${id} has no outline to take a core from`);
       }
@@ -128,25 +93,53 @@ export class RegionReachService {
       memory.set(key, { geometry });
       if (geometry) await this.store(key, geometry);
       return geometry;
-    } catch (error) {
-      this.logger.warn(
-        `Region ${id} core could not be built: ${(error as Error)?.message}`,
-      );
-      return null;
-    }
+    });
   }
 
-  private sharedOutlineRead(
-    key: string,
+  /**
+   * One shape of a Region, from memory, Redis or `derive`. A shape that could
+   * not be read or built gives `null` and marks the answer of every waiting
+   * request degraded.
+   */
+  private async fromRegion(
     id: string,
-  ): Promise<OutlineGeometry | null | typeof OUTLINE_FAILED> {
-    const pending = this.outlineReads.get(key);
-    if (pending) return pending;
-    const loading = this.loadOutline(key, id).finally(() =>
-      this.outlineReads.delete(key),
-    );
-    this.outlineReads.set(key, loading);
-    return loading;
+    key: string,
+    what: string,
+    derive: (outline: unknown) => Promise<OutlineGeometry | null>,
+  ): Promise<OutlineGeometry | null> {
+    const remembered = memory.get(key);
+    if (remembered) return remembered.geometry;
+
+    let pending = this.reads.get(key);
+    if (!pending) {
+      pending = this.load(id, key, what, derive).finally(() =>
+        this.reads.delete(key),
+      );
+      this.reads.set(key, pending);
+    }
+    const read = await pending;
+    if (read !== NOT_READ) return read;
+    noteDegraded();
+    return null;
+  }
+
+  private async load(
+    id: string,
+    key: string,
+    what: string,
+    derive: (outline: unknown) => Promise<OutlineGeometry | null>,
+  ): Promise<OutlineGeometry | null | typeof NOT_READ> {
+    const stored = await this.fromRedis(key);
+    if (stored) return stored.geometry;
+    try {
+      const region = await this.regionService.get(id);
+      return await derive(region.geometry);
+    } catch (error) {
+      this.logger.warn(
+        `Region ${id} ${what} could not be built: ${(error as Error)?.message}`,
+      );
+      return NOT_READ;
+    }
   }
 
   /**
@@ -178,48 +171,6 @@ export class RegionReachService {
     memory.set(key, { geometry });
     if (geometry) await this.store(key, geometry);
     return geometry;
-  }
-
-  private async load(
-    key: string,
-    id: string,
-    miles: number,
-  ): Promise<OutlineGeometry | null> {
-    const stored = await this.fromRedis(key);
-    if (stored) return stored.geometry;
-    try {
-      const region = await this.regionService.get(id);
-      return await this.reachOf(id, miles, region.geometry);
-    } catch (error) {
-      this.logger.warn(
-        `Region ${id} could not be loaded for a ${miles} mi radius: ${(error as Error)?.message}`,
-      );
-      return null;
-    }
-  }
-
-  private async loadOutline(
-    key: string,
-    id: string,
-  ): Promise<OutlineGeometry | null | typeof OUTLINE_FAILED> {
-    const stored = await this.fromRedis(key);
-    if (stored) return stored.geometry;
-    try {
-      const region = await this.regionService.get(id);
-      const geometry = isUsableOutline(region.geometry)
-        ? region.geometry
-        : null;
-      if (geometry) {
-        memory.set(key, { geometry });
-        await this.store(key, geometry);
-      }
-      return geometry;
-    } catch (error) {
-      this.logger.warn(
-        `Region ${id} outline could not be loaded: ${(error as Error)?.message}`,
-      );
-      return OUTLINE_FAILED;
-    }
   }
 
   private async fromRedis(
