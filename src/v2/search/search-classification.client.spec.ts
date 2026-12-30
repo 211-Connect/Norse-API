@@ -91,19 +91,19 @@ describe('SearchClassificationClient', () => {
     global.fetch = realFetch;
   });
 
-  describe('emergency_only (AI classification off)', () => {
+  describe('AI classification off', () => {
     const sentBody = () => JSON.parse(fetchMock.mock.calls[0][1].body);
-    const emergencyOnlyBody = brokerBody({
+    const nullUrgencyBody = brokerBody({
       needs: { scores: [] },
       urgency: null,
     });
-    it('not sent, even for AI off', async () => {
+    it('sends only the query and the tenant', async () => {
       fetchMock.mockResolvedValue(jsonResponse(brokerBody()));
       await build(fullConfig).classify('q', 't1', 'off');
-      expect(sentBody()).not.toHaveProperty('emergency_only');
+      expect(sentBody()).toEqual({ query: 'q', tenant_id: 't1' });
     });
-    it('urgency null without emergency_only sent marks only needs as error', async () => {
-      fetchMock.mockResolvedValue(jsonResponse(emergencyOnlyBody));
+    it('urgency null with working needs marks only needs as error', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(nullUrgencyBody));
       const { signals } = await build(fullConfig).classify('q', 't1', 'off');
       expect(signals.needs).toEqual({ status: 'error' });
       expect(signals.emergency?.status).toBe('ok');

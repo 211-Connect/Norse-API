@@ -26,9 +26,9 @@ export function floorOnlyEmergency(signals: RulesSignals): RulesSignals {
 }
 
 const text = (
-  group: Partial<Record<string, { text: string }>> | undefined,
+  group: Partial<Record<string, string>> | undefined,
   key: string | null | undefined,
-): string | undefined => (key ? group?.[key]?.text : undefined);
+): string | undefined => (key ? group?.[key] : undefined);
 
 /** The name of a need in `lang`; the English name when that language has none. */
 export const needName = (code: string, lang: string | undefined): string =>
