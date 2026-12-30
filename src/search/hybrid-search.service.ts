@@ -54,6 +54,7 @@ import {
 } from './internal/ranking/document-facts-reads';
 import { type CrisisPins } from 'src/v2/search/crisis-pins';
 import {
+  CRISIS_FALLBACK_TAXONOMY_CODES,
   CRISIS_P_FIELD,
   CrisisPoolSettings,
   gradePool,
@@ -859,7 +860,6 @@ const MATCHING_IDS_CHUNK = 5000;
 const RRF_LIST_SIZE = 100;
 const CRISIS_CANDIDATE_FACTOR = 3;
 
-const CRISIS_SCOPE = ['RP-1500'];
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
@@ -3976,7 +3976,7 @@ export class HybridSearchService {
     const { count } = args;
     const crisisFilters = [
       ...args.filters,
-      this.buildHardTaxonomyScopeFilter(CRISIS_SCOPE, {
+      this.buildHardTaxonomyScopeFilter(CRISIS_FALLBACK_TAXONOMY_CODES, {
         includeChildren: true,
       }),
     ];
