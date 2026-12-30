@@ -635,7 +635,7 @@ export class V2LocationNoteDto {
   @ApiProperty({
     enum: ['weak_match', 'several_places'],
     description:
-      '`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
+      '`weak_match`: a common or misspelled word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
   })
   reason: 'weak_match' | 'several_places';
 
