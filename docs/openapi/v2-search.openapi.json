@@ -4164,7 +4164,14 @@
             "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
           },
           "503": {
-            "description": "The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key."
+            "description": "A search with a text could not read the need list. Send the same request again. The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -4191,6 +4198,15 @@
               "default": "en"
             },
             "description": "Required. Exactly one supported language code, for example `en` or `es`."
+          },
+          {
+            "name": "x-tenant-id",
+            "in": "header",
+            "description": "Tenant UUID. The permission of the key is checked against this tenant.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4219,7 +4235,7 @@
             }
           },
           "400": {
-            "description": "Missing or unsupported `locale`."
+            "description": "Missing or unsupported `locale`, or no `x-tenant-id` header (`message` `tenant_target_required`) or one that is not a UUID (`tenant_target_invalid`)."
           },
           "401": {
             "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."

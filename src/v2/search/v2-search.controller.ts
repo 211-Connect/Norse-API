@@ -63,6 +63,7 @@ const BAD_REQUEST =
 const PAGE_NOT_READ =
   'A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.';
 const SEARCH_UNAVAILABLE = `${PAGE_NOT_READ} ${GATEWAY_UNAVAILABLE}`;
+const PINS_UNAVAILABLE = `A search with a text could not read the need list. Send the same request again. ${GATEWAY_UNAVAILABLE}`;
 const NOT_FOUND =
   'The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`.';
 
@@ -193,6 +194,11 @@ export class V2SearchController {
   @ApiResponse({ status: 200, type: V2SearchPinsResponseDto })
   @ApiResponse({ status: 400, type: V2ErrorDto, description: BAD_REQUEST })
   @ApiResponse({ status: 404, description: NOT_FOUND })
+  @ApiResponse({
+    status: 503,
+    type: V2ErrorDto,
+    description: PINS_UNAVAILABLE,
+  })
   @ApiQuery({
     name: 'tenant_id',
     required: true,

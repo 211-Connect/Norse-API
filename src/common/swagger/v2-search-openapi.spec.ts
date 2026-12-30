@@ -9,6 +9,26 @@ import {
 } from './v2-search-openapi';
 
 describe('v2 search OpenAPI', () => {
+  it('names what a gateway client needs on the need list and can get from the pins', async () => {
+    const doc = await createV2SearchOpenApi();
+    const needs = doc.paths['/v2/needs'].get;
+    expect(needs.parameters).toContainEqual(
+      expect.objectContaining({
+        in: 'header',
+        name: 'x-tenant-id',
+        required: true,
+      }),
+    );
+    expect(JSON.stringify(needs.responses['400'])).toContain(
+      'tenant_target_required',
+    );
+    const pins = JSON.stringify(
+      doc.paths['/v2/search/pins'].get.responses['503'],
+    );
+    expect(pins).toContain('need list');
+    expect(pins).toContain('permissions_unavailable');
+  });
+
   it('holds the v2 search routes, their parameters and their errors', async () => {
     const doc = await createV2SearchOpenApi();
     expect(Object.keys(doc.paths).sort()).toEqual([
