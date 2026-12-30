@@ -59,6 +59,7 @@ const V1_QUERY: V1SearchEventQuery = {
   limit: 25,
   distance: 0,
   filters: {},
+  sort: 'relevance',
 };
 
 /** A v2 request with the DTO defaults. */
@@ -190,6 +191,7 @@ describe('SearchEventService', () => {
                 languages: ['Spanish', 'English'],
                 service_type: 'Food',
               },
+              sort: 'distance',
             },
             response,
             startedAt: Date.now() - 50,
@@ -235,6 +237,7 @@ describe('SearchEventService', () => {
           'languages:Spanish',
           'service_type:Food',
         ],
+        sort: 'distance',
         place: PLACE,
         userPlace: USER_PLACE,
       });
@@ -462,6 +465,7 @@ describe('SearchEventService', () => {
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
         questions: ['urgency::3', 'narrow:N-FOD:2'],
+        sort: null,
         resultCount: 2,
         weakMatch: false,
         results: ['sal-7', 'sal-8'],

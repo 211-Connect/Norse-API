@@ -47,9 +47,9 @@ A header that fails its check is stored as `null` and logged at debug level. The
 | `x-search-id`, `x-parent-request-id`    | a UUIDv7, lower-cased (the event contract requires v7; Norse-API issues only v7)                                                                                                                           |
 | `x-rank`                                | an integer from 1 to 2147483647 (Postgres `int4`)                                                                                                                                                          |
 | `x-entry`                               | `RESOURCE_ENTRIES`: `search_card`, `topic_card`, `deep_link`                                                                                                                                               |
-| `x-refinement-type`                     | `REFINEMENT_TYPES`: `next_page`, `refine`, `widened_distance`, `answered_questions`                                                                                                                        |
+| `x-refinement-type`                     | `REFINEMENT_TYPES`: `next_page`, `refine`, `widened_distance`, `answered_questions`, `filter_changed`, `sort_changed`, `age_changed`, `narrowed_distance`, `area_changed`                                  |
 
-The two lists live in the event contract (`src/analytics/contract/analytics-event.constants.ts`), which checks the same values (`@IsIn`). A new verdict or refinement type starts in Norse; add it there in the same change, or Norse-API stores `null`.
+The two lists live in the event contract (`src/analytics/contract/analytics-event.constants.ts`), which checks the same values (`@IsIn`). The database checks them too. A new verdict or refinement type goes to the database first (a migration), then to the list there, then to Norse: a value the list does not know is stored as `null`, one the database does not know fails the writer's whole batch.
 
 ## Routes
 

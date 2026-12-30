@@ -25,6 +25,7 @@ export type V1SearchEventQuery = Pick<
   | 'distance'
   | 'region'
   | 'filters'
+  | 'sort'
 >;
 
 /** The v1 result-panel filters as the request DTO types them: `{}` when the request has none. */

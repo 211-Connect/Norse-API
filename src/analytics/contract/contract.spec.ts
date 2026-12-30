@@ -284,12 +284,36 @@ describe('analytics event contract (class-validator)', () => {
 
     it('a refinementType, botVerdict or entry outside its list', () => {
       expect(isValid(API, { ...v2(), refinementType: 'sort' })).toBe(false);
+      expect(isValid(API, { ...v2(), sort: 'newest' })).toBe(false);
       expect(isValid(API, { ...v2(), botVerdict: 'maybe' })).toBe(false);
       expect(isValid(FETCH, { ...fetch(), entry: 'search' })).toBe(false);
       for (const entry of ['search_card', 'topic_card', 'deep_link', null]) {
         expect(isValid(FETCH, { ...fetch(), entry })).toBe(true);
       }
     });
+
+    it.each([
+      'next_page',
+      'refine',
+      'widened_distance',
+      'answered_questions',
+      'filter_changed',
+      'sort_changed',
+      'age_changed',
+      'narrowed_distance',
+      'area_changed',
+    ])('accepts refinementType %s', (refinementType) => {
+      expect(isValid(API, { ...v2(), refinementType })).toBe(true);
+      expect(isValid(CACHE, { ...cache(), refinementType })).toBe(true);
+    });
+
+    it.each(['relevance', 'distance', 'name', 'organization', null])(
+      'accepts sort %s',
+      (sort) => {
+        expect(isValid(API, { ...v2(), sort })).toBe(true);
+        expect(isValid(CACHE, { ...cache(), sort })).toBe(true);
+      },
+    );
 
     it('a malformed zip, county FIPS or state', () => {
       for (const place of [

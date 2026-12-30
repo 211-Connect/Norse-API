@@ -437,7 +437,12 @@
                 "next_page",
                 "refine",
                 "widened_distance",
-                "answered_questions"
+                "answered_questions",
+                "filter_changed",
+                "sort_changed",
+                "age_changed",
+                "narrowed_distance",
+                "area_changed"
               ]
             }
           },

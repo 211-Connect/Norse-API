@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { REFINEMENT_TYPES } from '../../../contract/analytics-event.constants';
 import { fixture } from '../../../contract/testing/contract-fixtures';
 import {
   Event,
@@ -32,8 +33,15 @@ function tableColumns(table: string): string[] {
   const body = new RegExp(
     `CREATE TABLE analytics\\.${table} \\(([\\s\\S]*?)\\n\\) PARTITION BY`,
   ).exec(SCHEMA_SQL)![1];
+  // Columns a later migration added.
+  const added = SCHEMA_SQL.matchAll(
+    new RegExp(
+      `^ALTER TABLE analytics\\.${table} ADD COLUMN ([a-z_]+) .*$`,
+      'gm',
+    ),
+  );
   // Columns with a DEFAULT (inserted_at) are filled by the database.
-  return [...body.matchAll(/^\s+([a-z_]+)\s+[a-z].*$/gm)]
+  return [...body.matchAll(/^\s+([a-z_]+)\s+[a-z].*$/gm), ...added]
     .filter((m) => !m[0].includes('DEFAULT'))
     .map((m) => m[1])
     .filter(
@@ -53,6 +61,8 @@ describe('writer rows', () => {
     );
     expect(row.result_limit).toBe(v2.limit);
     expect(row.request_id).toBe(v2.requestId);
+    expect(row.sort).toBeNull();
+    expect(searchRow({ ...v2, sort: 'name' }).sort).toBe('name');
     expect(row.results_from_search_id).toBeNull();
   });
 
@@ -114,6 +124,16 @@ describe('writer rows', () => {
         tableColumns(table).sort(),
       );
     }
+  });
+
+  it('knows every refinement type the contract allows', () => {
+    // The last CHECK wins: a later migration replaces it.
+    const checks = [
+      ...SCHEMA_SQL.matchAll(/CHECK \(refinement_type IN \(([^)]*)\)/g),
+    ];
+    const list = checks[checks.length - 1][1];
+    const inDatabase = [...list.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+    expect(inDatabase.sort()).toEqual([...REFINEMENT_TYPES].sort());
   });
 
   it('puts each browser event in its table', () => {
