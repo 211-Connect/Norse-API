@@ -57,3 +57,41 @@ jobs:
       # Elasticsearch (verified locally: 1 suite, 35 tests).
       - name: Run v2 e2e spec
         run: npx jest --ci --config ./test/jest-e2e.json v2-search-versioning
+
+  # The deploy runs the same migrations (deploy.yaml), so a broken one must fail here first.
+  analytics-db:
+    name: Analytics database migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ADMIN_URL: postgresql://analytics_admin:analytics@localhost:5433/analytics
+      DATABASE_URL: postgres://analytics_migrator:analytics@localhost:5433/analytics?sslmode=disable
+      DBMATE_MIGRATIONS_DIR: migrations
+      DBMATE_NO_DUMP_SCHEMA: "true"
+    steps:
+      - name: Checkout code
+        # actions/checkout v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      - name: Install dbmate
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          scripts/install-dbmate.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # compose.yaml creates the roles (local-roles.sql) on the empty volume.
+      - name: Start PostgreSQL
+        run: docker compose up --detach --wait analytics-db
+
+      - name: Migrate and test the schema
+        working-directory: analytics-db
+        run: |
+          dbmate --wait migrate
+          psql "$ADMIN_URL" --file test/schema.test.sql
+
+      - name: Undo every migration, run them again and test
+        working-directory: analytics-db
+        run: |
+          for _ in migrations/*.sql; do dbmate rollback; done
+          dbmate migrate
+          psql "$ADMIN_URL" --file test/schema.test.sql
