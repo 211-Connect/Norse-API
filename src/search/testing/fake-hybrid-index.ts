@@ -10,6 +10,9 @@ export type FakeDoc = {
   meters?: number;
   /** The eligibility items of a labelled service. */
   card?: string[];
+  pinned?: true;
+  /** How surely the service helps in a crisis, 0 to 1. */
+  crisisP?: number;
 };
 
 const TEXT_CLAUSES = [
@@ -42,9 +45,22 @@ const sourceOf = (doc: FakeDoc) => ({
   facets: doc.facets ?? {},
   elig_status: doc.card ? 'labelled' : 'open',
   elig_restrictions: doc.card ?? [],
+  ...(doc.crisisP !== undefined && { crisis_p: doc.crisisP }),
   ...(doc.meters !== undefined && {
     location: { point: { lat: 47, lon: -122 } },
   }),
+});
+
+const topHitsOf = (matches: { doc: FakeDoc; score: number }[]) => ({
+  top: {
+    hits: {
+      hits: matches.map(({ doc, score }) => ({
+        _id: doc.id,
+        _score: score,
+        _source: sourceOf(doc),
+      })),
+    },
+  },
 });
 
 /**
@@ -68,6 +84,7 @@ export class FakeHybridIndex {
     if (field === 'elig_status') return [doc.card ? 'labelled' : 'open'];
     if (field === 'id') return [idFieldOf(doc)];
     if (field === 'tenant_id') return ['tenant-a'];
+    if (field === 'pinned') return [String(doc.pinned === true)];
     const facet = /^facets\.(.+)\.keyword$/.exec(field)?.[1];
     return facet ? (doc.facets?.[facet] ?? []) : [];
   }
@@ -89,9 +106,16 @@ export class FakeHybridIndex {
       case 'term':
       case 'terms': {
         const [field, raw] = Object.entries<any>(body)[0];
-        const wanted = [raw?.value ?? raw].flat();
+        const wanted = [raw?.value ?? raw].flat().map(String);
         const held = this.fieldValues(doc, field);
         return wanted.some((w) => held.includes(w)) ? 0 : undefined;
+      }
+      case 'range': {
+        const least = body.crisis_p?.gte;
+        if (least === undefined) throw new Error('fake index: unknown range');
+        return doc.crisisP !== undefined && doc.crisisP >= least
+          ? 0
+          : undefined;
       }
       case 'exists':
         return body.field !== 'location.point' || doc.meters !== undefined
@@ -128,7 +152,7 @@ export class FakeHybridIndex {
           : doc.closeness;
       }
       case 'bool': {
-        const must = [...(body.filter ?? []), ...(body.must ?? [])];
+        const must = [body.filter ?? [], body.must ?? []].flat();
         if (must.some((c: any) => this.score(doc, c, {}) === undefined)) {
           return undefined;
         }
@@ -189,7 +213,9 @@ export class FakeHybridIndex {
     const matches = this.docs.flatMap((doc, position) => {
       const names: Record<string, number> = {};
       const score = this.score(doc, request.query, names);
-      return score === undefined ? [] : [{ doc, score, names, position }];
+      return score === undefined || score < (request.min_score ?? 0)
+        ? []
+        : [{ doc, score, names, position }];
     });
     const clauses = [request.sort ?? '_score']
       .flat()
@@ -236,7 +262,12 @@ export class FakeHybridIndex {
             ...(request._source !== false && { _source: sourceOf(doc) }),
           })),
       },
-      aggregations: {},
+      aggregations: request.aggs?.pinned
+        ? {
+            pinned: topHitsOf(matches.filter(({ doc }) => doc.pinned)),
+            other: topHitsOf(matches.filter(({ doc }) => !doc.pinned)),
+          }
+        : {},
     });
   };
 }
