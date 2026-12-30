@@ -111,6 +111,37 @@ describe('v2 search OpenAPI', () => {
     expect(names).not.toContain('questions');
   });
 
+  it('names the servers, the API key and the gateway errors in the committed file', () => {
+    const doc = JSON.parse(readFileSync(V2_SEARCH_OPENAPI_PATH, 'utf8'));
+    expect(doc.servers.map((server: { url: string }) => server.url)).toEqual([
+      'https://services.c211.io/norse-api',
+      'https://dev-services.c211.io/norse-api',
+    ]);
+    expect(doc.components.securitySchemes['X-API-Key']).toEqual(
+      expect.objectContaining({
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-API-Key',
+      }),
+    );
+    const operations = Object.entries(doc.paths).flatMap(([path, item]) =>
+      Object.entries(item as Record<string, any>).map(
+        ([method, operation]) => ({ route: `${method} ${path}`, operation }),
+      ),
+    );
+    expect(operations.length).toBeGreaterThan(0);
+    for (const { route, operation } of operations) {
+      expect({ route, security: operation.security }).toEqual({
+        route,
+        security: [{ 'X-API-Key': [] }],
+      });
+      expect({ route, statuses: Object.keys(operation.responses) }).toEqual({
+        route,
+        statuses: expect.arrayContaining(['401', '403', '429', '503']),
+      });
+    }
+  });
+
   it('matches the committed file docs/openapi/v2-search.openapi.json', async () => {
     const doc = await createV2SearchOpenApi();
     expect(readFileSync(V2_SEARCH_OPENAPI_PATH, 'utf8')).toBe(
