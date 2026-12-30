@@ -31,6 +31,7 @@ describe('MetricsInterceptor', () => {
     interceptor = new MetricsInterceptor(
       metricsMock as never,
       reflectorMock as never,
+      { isKnownTenant: () => true } as never,
     );
     subject = new Subject<string>();
   });

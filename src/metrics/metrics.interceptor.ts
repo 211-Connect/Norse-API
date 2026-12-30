@@ -8,8 +8,10 @@ import {
 import { Reflector } from '@nestjs/core';
 import { Observable, throwError } from 'rxjs';
 import { catchError, finalize, tap } from 'rxjs/operators';
+import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { MetricsService } from './metrics.service';
 import { SKIP_METRICS_KEY } from './skip-metrics.decorator';
+import { tenantLabel } from './tenant-label';
 
 /**
  * Records norse_http_requests_total and norse_http_request_duration_seconds
@@ -20,6 +22,7 @@ export class MetricsInterceptor implements NestInterceptor {
   constructor(
     private readonly metrics: MetricsService,
     private readonly reflector: Reflector,
+    private readonly tenants: TenantConfigService,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
@@ -39,13 +42,6 @@ export class MetricsInterceptor implements NestInterceptor {
         .getClass()
         .name.replace(/Controller$/, '')
         .toLowerCase() || 'unknown';
-    // Use the tenant id validated by TenantMiddleware (request.tenantId).
-    // The raw header is unbounded on controllers without TenantMiddleware.
-    const tenantId =
-      typeof request.tenantId === 'string' && request.tenantId
-        ? request.tenantId
-        : 'unknown';
-
     const start = performance.now();
     let recorded = false;
 
@@ -58,7 +54,7 @@ export class MetricsInterceptor implements NestInterceptor {
         handler,
         domain,
         String(status),
-        tenantId,
+        tenantLabel(request.tenantId, this.tenants),
         durationSeconds,
       );
     };

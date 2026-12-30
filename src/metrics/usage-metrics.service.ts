@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Counter, register } from '@prometheus-io/client';
 import { acceptLanguageSchema } from '../common/dto/headers.dto';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
+import { tenantLabel, UNKNOWN_TENANT } from './tenant-label';
 
 /**
  * Search engines a search request can exercise. Mirrors the actual code paths:
@@ -29,7 +30,6 @@ export type ResourceOutcome = 'found' | 'not_found' | 'error';
 
 const DEFAULT_LOCALE = 'en';
 const OTHER_LOCALE = 'other';
-const UNKNOWN_TENANT = 'unknown';
 
 /**
  * Locales the platform ships, reduced to their lowercase primary subtag so a
@@ -239,23 +239,16 @@ export class UsageMetricsService {
     tenant_id: string;
     locale: string;
   } {
-    const tenantId =
-      typeof context.tenantId === 'string' && context.tenantId.length > 0
-        ? context.tenantId
-        : UNKNOWN_TENANT;
-
+    const label = tenantLabel(context.tenantId, this.tenantConfigService);
     // Cached locale values only: this runs on the request hot path and must
     // not add Redis or CMS calls.
     const tenantLocales =
-      tenantId === UNKNOWN_TENANT
+      label === UNKNOWN_TENANT
         ? undefined
-        : this.tenantConfigService.getCachedTenantLocales(tenantId);
-
-    // A format-valid but uncached UUID must not create its own metric series.
-    const tenantLabel = tenantLocales === undefined ? UNKNOWN_TENANT : tenantId;
+        : this.tenantConfigService.getCachedTenantLocales(label);
 
     return {
-      tenant_id: tenantLabel,
+      tenant_id: label,
       locale: resolveLocale(context.acceptLanguage, tenantLocales),
     };
   }
