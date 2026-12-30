@@ -42,8 +42,8 @@ services:
       timeout: 3s
       retries: 5
 
-  # Stores the queued events in analytics-db (src/analytics/v2/writer/README.md). The database
-  # must be migrated first (analytics-db/README.md); until then jobs are retried.
+  # Stores the queued events in analytics-db (src/analytics/v2/writer/README.md). It runs the
+  # pending migrations first.
   # The Norse-API image with the writer's command.
   analytics-writer:
     build: .
@@ -54,6 +54,7 @@ services:
     environment:
       ANALYTICS_REDIS_URL: redis://:${ANALYTICS_REDIS_PASSWORD:-analytics}@analytics-redis:6379
       ANALYTICS_WRITER_DATABASE_URL: postgresql://analytics_writer:analytics@analytics-db:5432/analytics
+      ANALYTICS_MIGRATOR_DATABASE_URL: postgres://analytics_migrator:analytics@analytics-db:5432/analytics?sslmode=disable
     depends_on:
       analytics-redis:
         condition: service_healthy

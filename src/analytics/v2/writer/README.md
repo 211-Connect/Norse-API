@@ -53,8 +53,7 @@ On `ANALYTICS_WRITER_PORT` (default 9464):
 ## Local run
 
 `docker compose up -d --build` from the repo root starts it with `analytics-redis` and
-`analytics-db`. The database must be migrated (`analytics-db/README.md`); until then the jobs
-are retried. It consumes the real `analytics-events` queue: whatever Norse-API queued is stored.
+`analytics-db`. It runs the pending migrations first. It consumes the real `analytics-events` queue: whatever Norse-API queued is stored.
 
 To run it from the source instead, stop the container first (`docker compose stop
 analytics-writer`): there must be one writer, and both use port 9464.
@@ -65,7 +64,7 @@ npm run build
 npm run analytics-writer
 ```
 
-It reads only its own `.env`, not the app's.
+It reads only its own `.env`, not the app's (dbmate, when it runs the migrations, loads both).
 
 ## Tests
 
@@ -86,8 +85,11 @@ The Norse-API image with another command, one replica: `node dist/analytics/v2/w
 (as `analytics-writer` in `compose.yaml`), so the writer is always the API's version. The image
 has no health check of its own: probe `/healthz` (the compose file does it with `node -e fetch`).
 Configuration by environment: `ANALYTICS_REDIS_URL`, `ANALYTICS_WRITER_DATABASE_URL` (role
-`analytics_writer`), `ANALYTICS_WRITER_PORT`.
+`analytics_writer`), `ANALYTICS_WRITER_PORT`, and `ANALYTICS_MIGRATOR_DATABASE_URL` (role
+`analytics_migrator`) to run the pending migrations at start (`analytics-db/README.md`, Deploy).
 
+- **Slow start.** `/healthz` answers only after the migrations. Give the container time to start
+  (Kubernetes: a `startupProbe`), so that a long migration is not killed and started again.
 - **Redis.** Waiting and failed jobs live in `analytics-redis`, so it must keep its data:
   persistence on (`appendonly yes`) and no eviction (`maxmemory-policy noeviction`, which BullMQ
   requires anyway), as in `compose.yaml`.
