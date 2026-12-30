@@ -182,12 +182,14 @@ const NAME_FUNCTION = new Set([
 
 const NAME_SEP = /,|\s[-\u2013]\s|['’]s\s|\sof\s|\(|:|\sat\s|\//i;
 
+function distinctNameWords(text: string): string[] {
+  const words = queryWords(text).filter((w) => !NAME_FUNCTION.has(w));
+  return words.filter((w, i) => words.indexOf(w) === i);
+}
+
 /** The leading part of an org name, without function words, in order. */
 export function nameHead(name: string): string[] {
-  const head = queryWords(name.split(NAME_SEP)[0]).filter(
-    (w) => !NAME_FUNCTION.has(w),
-  );
-  return head.filter((w, i) => head.indexOf(w) === i);
+  return distinctNameWords(name.split(NAME_SEP)[0]);
 }
 
 const headWordHit = (w: string, t: string): boolean =>
@@ -202,15 +204,21 @@ export function capsTokens(name: string): string[] {
   return (name.match(/\b[A-Z]{3,}\b/g) ?? []).map((w) => w.toLowerCase());
 }
 
-function nameFits(qt: string[], name: string, prefix: boolean): boolean {
+function nameFits(
+  qt: string[],
+  name: string,
+  { part = nameHead(name), prefix = false } = {},
+): boolean {
   if (qt.length === 1 && capsTokens(name).includes(qt[0])) return true;
   if (!holdsAllWords(qt, name)) return false;
-  const head = nameHead(name);
-  if (head.length === 0) return false;
-  const covered = head.filter((w) => qt.some((t) => headWordHit(w, t)));
-  if (covered.length / head.length < NAME.headCoverMin) return false;
-  return !prefix || covered.includes(head[0]);
+  if (part.length === 0) return false;
+  const covered = part.filter((w) => qt.some((t) => headWordHit(w, t)));
+  if (covered.length / part.length < NAME.headCoverMin) return false;
+  return !prefix || covered.includes(part[0]);
 }
+
+const wholeNameFits = (qt: string[], name: string): boolean =>
+  nameFits(qt, name, { part: distinctNameWords(name) });
 
 export interface NameCandidate {
   id: string;
@@ -220,8 +228,11 @@ export interface NameCandidate {
 
 /**
  * The candidates the query names, or null. A name that starts with the query
- * words counts (`start`); otherwise at least `nonStartNamesMin` different names
- * that share their first head word ('red cross': two American Red Cross regions).
+ * words counts (`start`). Otherwise two things count: at least
+ * `nonStartNamesMin` different names that hold the words in their main part and
+ * share its first word ('red cross': two American Red Cross regions), and a name
+ * whose main part does not hold them but whose full text does ('st vincent de
+ * paul' for 'Society of St. Vincent de Paul').
  */
 export function nameMatch(
   words: string[],
@@ -231,22 +242,27 @@ export function nameMatch(
   if (qt.length === 0) return null;
   const start: string[] = [];
   const other: { id: string; name: string; first: string }[] = [];
+  const whole: string[] = [];
   for (const c of candidates) {
     const names = [c.name, ...c.alternate_names];
-    if (names.some((n) => nameFits(qt, n, true))) {
+    if (names.some((n) => nameFits(qt, n, { prefix: true }))) {
       start.push(c.id);
       continue;
     }
-    const name = names.find((n) => nameFits(qt, n, false));
+    const name = names.find((n) => nameFits(qt, n));
     if (name !== undefined)
       other.push({ id: c.id, name, first: nameHead(name)[0] });
+    else if (names.some((n) => wholeNameFits(qt, n))) whole.push(c.id);
   }
   if (start.length > 0) return { start: true, org_ids: start };
   const different = new Set(other.map((x) => x.name.toLowerCase())).size;
-  return different >= NAME.nonStartNamesMin &&
+  const agreed =
+    different >= NAME.nonStartNamesMin &&
     other.every((x) => x.first === other[0].first)
-    ? { start: false, org_ids: other.map((x) => x.id) }
-    : null;
+      ? other.map((x) => x.id)
+      : [];
+  const org_ids = [...agreed, ...whole];
+  return org_ids.length > 0 ? { start: false, org_ids } : null;
 }
 
 /** Many hits hold the words but few have them in the org name: a common word, not a name. */

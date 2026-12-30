@@ -420,6 +420,41 @@ describe('name helpers', () => {
 
 describe('nameMatch', () => {
   const run = (q: string, c: NameCandidate[]) => nameMatch(q.split(' '), c);
+  it.each([
+    ['st vincent de paul', 'Society of St. Vincent de Paul'],
+    ['vincent de paul', 'Society of St. Vincent de Paul'],
+    ['ymca', 'YMCA of Greater Seattle'],
+  ])('%s: claims %s, on the main part or the full name', (q, name) => {
+    expect(run(q, [cand('1', name)])?.org_ids).toEqual(['1']);
+  });
+  it.each(['seattle', 'greater'])(
+    '%s: does not claim YMCA of Greater Seattle',
+    (q) => {
+      expect(run(q, [cand('1', 'YMCA of Greater Seattle')])).toBeNull();
+    },
+  );
+  it('a full name claim does not count as a start of the name', () => {
+    expect(
+      run('st vincent de paul', [cand('1', 'Society of St. Vincent de Paul')]),
+    ).toEqual({ start: false, org_ids: ['1'] });
+  });
+  it('a name that starts with the words wins over a full name claim', () => {
+    expect(
+      run('st vincent de paul', [
+        cand('1', 'Society of St. Vincent de Paul'),
+        cand('2', 'St. Vincent de Paul Center'),
+      ]),
+    ).toEqual({ start: true, org_ids: ['2'] });
+  });
+  it('a full name claim keeps the names that agree on the main part', () => {
+    expect(
+      run('food bank', [
+        cand('1', 'Friends of the Food Bank'),
+        cand('2', 'Ballard Food Bank'),
+        cand('3', 'Ballard Food Bank, Annex'),
+      ])?.org_ids.sort(),
+    ).toEqual(['1', '2', '3']);
+  });
   it('compass housing + Compass Housing Alliance: named', () => {
     const r = run('compass housing', [cand('1', 'Compass Housing Alliance')]);
     expect(r).toEqual({ start: true, org_ids: ['1'] });
