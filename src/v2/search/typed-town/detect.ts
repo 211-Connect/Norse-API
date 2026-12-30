@@ -13,7 +13,13 @@ export interface TownMatch {
 
 export type TownResolution =
   | { kind: 'none' }
-  | { kind: 'apply'; region: RegionSummaryDto; matched_text: string }
+  | {
+      kind: 'apply';
+      region: RegionSummaryDto;
+      matched_text: string;
+      /** The street of a typed address, right before the town: `400 broad st`. */
+      street?: string;
+    }
   | {
       kind: 'offer';
       reason: 'weak_match' | 'several_places';
@@ -29,9 +35,11 @@ export interface TownSlices {
 
 const MAX_WORDS = 40;
 const MAX_SLICE_WORDS = 3;
+const HOUSE_NUMBER_AND_WORDS = /(?<= )\d+(?: (?!\d+(?: |$))\S+)+$/;
 const CENSUS_SUFFIXES = new Set(['city', 'town', 'cdp', 'village']);
 
 export const COMMON_CITY_SHARE_MAX = 0.05;
+export const STREET_WORD_SHARE_MIN = 0.5;
 export const SHARE_CONFIDENCE_Z = 1.64;
 
 /**
@@ -208,6 +216,42 @@ export function nameEvidence(
     return { kind: 'unsure', cityDocs: 0 };
   }
   return { kind: shareKind(city, text), cityDocs: city };
+}
+
+/** How many documents hold a word in a street address, and how many in their text. */
+export interface WordUse {
+  address: number;
+  text: number;
+}
+
+/** The words from the last number before the town up to the town, when there are any between them. */
+export function wordsFromHouseNumber(
+  words: readonly string[],
+  matchedText: string,
+): string[] {
+  const text = ` ${words.join(' ')} `;
+  const townAt = text.lastIndexOf(` ${matchedText} `);
+  const before = text.slice(0, Math.max(0, townAt));
+  return HOUSE_NUMBER_AND_WORDS.exec(before)?.[0].split(' ') ?? [];
+}
+
+/**
+ * A house number and its street, told from a need with a number ("8 housing")
+ * by how the documents use the words: the last word is mostly an address word
+ * ("st", "avenue") and no word between is a common text word.
+ */
+export function isStreet(
+  span: readonly string[],
+  uses: ReadonlyMap<string, WordUse>,
+): boolean {
+  const street = span.slice(1).map((word) => uses.get(word));
+  const last = street[street.length - 1];
+  return (
+    last !== undefined &&
+    shareBound(last.address, last.address + last.text, 'lower') >
+      STREET_WORD_SHARE_MIN &&
+    street.every((use) => use && shareKind(use.address, use.text) !== 'common')
+  );
 }
 
 interface Hit {

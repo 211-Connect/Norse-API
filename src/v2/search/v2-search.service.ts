@@ -630,6 +630,12 @@ const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
   sure: true,
 });
 
+/** The place as the person typed it, with the street of an address. */
+const addressOf = (town: AppliedTown): PlaceName => ({
+  ...placeNameOf(town),
+  ...(town.street && { matched_text: `${town.street} ${town.matched_text}` }),
+});
+
 /** A saved list keeps the town it was decided in: it is not looked up again. */
 function townRunOfSavedList(town: AppliedTown): TownRun {
   const places = Promise.resolve([placeNameOf(town)]);
@@ -749,7 +755,7 @@ function isPlaceOnly(
   if (resolution?.kind !== 'apply') return false;
   if (band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return wordsBesidePlace(text, [placeNameOf(resolution)], lang).every(
+  return wordsBesidePlace(text, [addressOf(resolution)], lang).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
@@ -759,10 +765,10 @@ function rankingText(
   lang: string,
 ): string {
   if (resolution?.kind !== 'apply') return text;
-  const rest = withoutTownText(
+  const rest = [addressOf(resolution), placeNameOf(resolution)].reduce(
+    (left, { matched_text, state }) =>
+      withoutTownText(left, matched_text, state),
     text,
-    resolution.matched_text,
-    resolution.region.state,
   );
   return hasContentWord(rest, lang) ? rest : text;
 }

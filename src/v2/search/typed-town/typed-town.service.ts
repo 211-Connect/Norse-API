@@ -1,15 +1,24 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
-import { noteDegraded } from 'src/common/degraded/degraded-scope';
+import {
+  isPartialElasticsearchResult,
+  noteDegraded,
+} from 'src/common/degraded/degraded-scope';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
+import { hashCacheKey } from 'src/common/lib/hash-cache-key';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionService, type NameSlices } from 'src/region/internal';
 import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
 import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
+  SPELL_COUNT_INDEX,
+  WORD_RARITY_FIELDS,
+} from 'src/search/internal/text-matching/word-rarity';
+import {
   foldName,
   confirmedPlaces,
+  isStreet,
   nameEvidence,
   PlaceName,
   possiblePlaces,
@@ -18,12 +27,15 @@ import {
   toCandidate,
   townSlices,
   TownResolution,
+  wordsFromHouseNumber,
 } from './detect';
 
 export const TENANT_STATES_TTL_MS = 60 * 60 * 1000;
 export const NAMED_IN_TTL_MS = 60 * 60 * 1000;
+export const STREET_TTL_MS = 24 * 60 * 60 * 1000;
 export const TENANT_STATE_MIN_SHARE = 0.01;
 const STATE_FIELD = 'location.physical_address.state';
+const STREET_FIELD = 'location.physical_address.address_1';
 const CITY_FIELD = 'location.physical_address.city';
 const MAX_STATES = 10;
 const MAX_CITIES = 5000;
@@ -143,6 +155,73 @@ export class TypedTownService {
     );
   }
 
+  /** The street of a typed address, right before its town. A failed count answers none and marks the request degraded. */
+  private async streetBefore(
+    words: readonly string[],
+    matchedText: string,
+  ): Promise<string | undefined> {
+    const span = wordsFromHouseNumber(words, matchedText);
+    if (span.length === 0) return undefined;
+    try {
+      const found = await this.cache.getOrSet(
+        `typed-town:street:${hashCacheKey(span.slice(1))}`,
+        () => this.readIsStreet(span),
+        STREET_TTL_MS,
+      );
+      return found ? span.join(' ') : undefined;
+    } catch (error) {
+      this.logger.warn(
+        `Street words unreadable: ${(error as Error)?.name ?? 'error'}`,
+      );
+      noteDegraded();
+      return undefined;
+    }
+  }
+
+  /** Counts over every tenant: one tenant can write only "Street" and never "St". */
+  private async readIsStreet(span: readonly string[]): Promise<boolean> {
+    const words = [...new Set(span.slice(1))];
+    const filters = Object.fromEntries(
+      words.flatMap((query) => [
+        [`address:${query}`, { match: { [STREET_FIELD]: query } }],
+        [
+          `text:${query}`,
+          { multi_match: { query, fields: WORD_RARITY_FIELDS } },
+        ],
+      ]),
+    );
+    const response = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'typed_town_street',
+      () =>
+        this.elasticsearch.search({
+          index: SPELL_COUNT_INDEX,
+          size: 0,
+          track_total_hits: false,
+          aggs: { words: { filters: { filters } } },
+        }),
+    );
+    const buckets = (
+      response.aggregations?.words as
+        { buckets?: Record<string, { doc_count: number }> } | undefined
+    )?.buckets;
+    if (isPartialElasticsearchResult(response) || !buckets) {
+      throw new Error('Street word counts unreadable');
+    }
+    return isStreet(
+      span,
+      new Map(
+        words.map((word) => [
+          word,
+          {
+            address: buckets[`address:${word}`].doc_count,
+            text: buckets[`text:${word}`].doc_count,
+          },
+        ]),
+      ),
+    );
+  }
+
   /**
    * Starts the lookup of the town the text names, once. `quick` comes from
    * names alone, `places` and `outcome` add the early retrieval counts. A
@@ -190,7 +269,10 @@ export class TypedTownService {
     const outcome = (async (): Promise<TownResolution & { failed?: true }> => {
       try {
         const { candidates, evidenceOf } = await counted;
-        return resolveTown(words, candidates, evidenceOf);
+        const resolution = resolveTown(words, candidates, evidenceOf);
+        if (resolution.kind !== 'apply') return resolution;
+        const street = await this.streetBefore(words, resolution.matched_text);
+        return street ? { ...resolution, street } : resolution;
       } catch (error) {
         this.logger.warn(
           `Typed town lookup failed: ${(error as Error)?.name ?? 'error'}`,

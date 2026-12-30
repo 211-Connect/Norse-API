@@ -4667,6 +4667,52 @@ describe('V2SearchService typed town (G6)', () => {
       }
     });
 
+    describe('a typed street address', () => {
+      const address = { ...apply, street: '400 broad st' };
+      const callsFor = async (text: string, town: object = address) => {
+        const { service, searchHybrid, searchPins, classify } = build({
+          typedTown: typed(town),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        const query = dto({ query: text });
+        await service.search({ headers, query });
+        await service.pins({ headers, query });
+        const calls = [
+          searchHybrid.mock.calls[0][0],
+          searchPins.mock.calls[0][0],
+        ];
+        return { calls, classify };
+      };
+
+      it.each([
+        ['food 400 Broad St Spokane WA', 'food'],
+        ['food 400 Broad St., Spokane, WA', 'food'],
+        ['400 Broad St Spokane food for 3 kids', 'food for 3 kids'],
+      ])(
+        'ranks %s as %s, on the list and on the pins',
+        async (text, ranked) => {
+          const { calls } = await callsFor(text);
+          for (const { query } of calls) {
+            expect(query.query).toBe(ranked);
+            expect(query.region).toEqual(['place:5367000']);
+          }
+        },
+      );
+
+      it('the danger check still reads the street', async () => {
+        const { classify } = await callsFor('food 400 Broad St Spokane WA');
+        expect(classify.mock.calls[0][0]).toBe('food 400 broad st');
+      });
+
+      it('an address alone lists the area', async () => {
+        const { calls } = await callsFor('400 Broad St Spokane WA');
+        for (const { query } of calls) {
+          expect(query.query).toBe('');
+          expect(query.region).toEqual(['place:5367000']);
+        }
+      });
+    });
+
     describe('the words a name is read from', () => {
       const readings = async (
         text: string,
