@@ -13,9 +13,8 @@ Tier 1 definition. Rows are keyed by code, never by display name (display
 names repeat, e.g. N-DIS and N-DIS-01).
 
 `definition` is the source definition, unchanged. `tellApart` is the source
-Boundary text: a quoted formal name becomes the public name with its code,
-"category" becomes "need", and a sentence that uses a word of the model's own
-vocabulary is left out. A Tier 1 definition is its `description`, so it gets no
+`public_boundary`, where a quoted formal name becomes the public name with its
+code. The source `private_boundary` is never read. A Tier 1 definition is its `description`, so it gets no
 second field. Also writes the source definitions that the spec compares the list
 with.
 """
@@ -23,7 +22,6 @@ import argparse, json, os, re, subprocess, sys, tempfile
 
 FILES = ["sune_v1.py", "draft-1-extract.json"]
 BASE = "proposed-changes/sune/v1"
-MODEL_WORDS = re.compile(r"\b(Characteristic|Stance|Urgency|SUNE)\b|\bcategory yet\b")
 
 
 def load(arch, ref):
@@ -42,10 +40,8 @@ def q(s):
     return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def public_text(boundary, labels):
-    sentences = (t for t in re.split(r"(?<=\.)\s+", boundary) if t and not MODEL_WORDS.search(t))
-    named = (re.sub(r'"([^"]+)"', lambda m: labels[m[1]], t) for t in sentences)
-    return " ".join(named).replace("categories", "needs").replace("category", "need")
+def name_needs(text, labels):
+    return re.sub(r'"([^"]+)"', lambda m: labels[m[1]], text)
 
 
 def entry(code, name, display, description, tier1=None, definition=None, tell_apart=None):
@@ -87,7 +83,7 @@ def main():
         assert r["display"].strip() and r["spoken"].strip(), c
     labels = {name: f'"{display}" ({c})' for c, name, display, *_ in t1}
     labels.update({r["name"]: f'"{r["display"]}" ({c})' for c, r in t2})
-    tell = {c: public_text(r["boundary"], labels) for c, r in t2}
+    tell = {c: name_needs(r["public_boundary"], labels) for c, r in t2}
     source = {c: r["state"] for c, r in t2}
     with open(a.fixture, "w") as fh:
         json.dump(source, fh, indent=2, ensure_ascii=False)
