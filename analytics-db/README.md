@@ -71,5 +71,5 @@ Without it the writer skips the migrations and a person runs them.
   migration again; then run `dbmate rollback` from a checkout that still has the file. It deletes
   what the migration added, data included.
 
-A change in `analytics-db/migrations` alone does not start the deploy workflow: it runs with the next
-image that is built. CI does not run the migrations either, so test them locally (Local setup).
+A change in `analytics-db/migrations` alone also builds and deploys a new image (`deploy.yaml`). CI does
+not run the migrations, so test them locally (Local setup).
