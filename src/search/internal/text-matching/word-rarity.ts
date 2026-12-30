@@ -73,7 +73,7 @@ export const SPELL_OWN_NAME_FIELDS = [
 export const SPELL_COUNT_INDEX =
   'hybrid_search_resources_en,hybrid_search_resources_es';
 export const SPELL_MIN_WORD = 5;
-const SPELL_MIN_FREQ = 20;
+export const SPELL_MIN_FREQ = 20;
 export const SPELL_TENANT_RATIO = 10;
 const SPELL_INDEX_RATIO = 100;
 

@@ -138,9 +138,7 @@ describe('TypedTownService', () => {
           { key: 'NM ', doc_count: 5 },
         ]),
       );
-      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
-        'AZ',
-      ]);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual(['AZ']);
     });
 
     it('drops a state key that is empty after the trim', async () => {
@@ -151,9 +149,7 @@ describe('TypedTownService', () => {
           { key: 'AZ ', doc_count: 900 },
         ]),
       );
-      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
-        'AZ',
-      ]);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual(['AZ']);
     });
 
     it('answers from the cache for an hour', async () => {
@@ -508,6 +504,8 @@ describe('TypedTownService', () => {
       'Walla Walla': 600,
       Clarkston: 90,
       Stanwood: 80,
+      Starbuck: 3,
+      Seatle: 1,
     };
 
     const misspelled = async (
@@ -528,6 +526,7 @@ describe('TypedTownService', () => {
       namedIn.mockImplementation(({ names }: { names: string[] }) =>
         Promise.resolve(
           Object.keys(CITY_DOCS)
+            .filter((town) => town !== 'Seatle')
             .filter((town) => names.includes(town.toLowerCase()))
             .map((town) => ({
               region: {
@@ -599,6 +598,15 @@ describe('TypedTownService', () => {
       const out = await misspelled(text, wordDocs);
 
       expect(out.kind === 'offer' && out.reason).not.toBe('weak_match');
+    });
+
+    it('offers no town that only a few services are in', async () => {
+      expect(
+        await misspelled('coffee near starbucks', {
+          coffee: 50,
+          starbucks: 0,
+        }),
+      ).toEqual({ kind: 'none' });
     });
 
     it('offers nothing when two towns are misspelled', async () => {
