@@ -1,15 +1,12 @@
-import { matchLocale } from '../../common/locales';
+import { isFullLanguage, matchLocale } from '../../common/locales';
 import { LOCALE_TABLES } from './locales';
 import { STEMS } from './config';
 import { needText } from './need-text';
 import { Clarification, Question, QuestionOption, RulesSignals } from './types';
 
 /** Languages with the full v2 features (Lucas 2026-11-20). Every other locale gets the danger question only. */
-const FULL_V2_LANGUAGES = new Set(['en', 'es']);
-
 export const isFullV2Locale = (lang: string | undefined): boolean =>
-  !lang ||
-  !!matchLocale(lang, (t) => (FULL_V2_LANGUAGES.has(t) ? t : undefined));
+  !lang || !!matchLocale(lang, (t) => (isFullLanguage(t) ? t : undefined));
 
 /**
  * For a limited locale the danger question needs a keyword-floor hit. The
