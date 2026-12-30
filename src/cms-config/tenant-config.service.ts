@@ -26,6 +26,16 @@ import { noteDegraded } from 'src/common/degraded/degraded-scope';
 
 const CMS_FETCH_TIMEOUT_MS = 10_000;
 
+const TENANT_KEY_PREFIXES = [
+  'keycloak_realm_id',
+  'facets',
+  'enabled_locales',
+  'search_config',
+  'topics',
+  'suggestions',
+  'orchestration_config',
+];
+
 @Injectable()
 export class TenantConfigService {
   private readonly logger = new Logger(TenantConfigService.name);
@@ -55,6 +65,7 @@ export class TenantConfigService {
   >(LRU_CACHE_CONFIG);
 
   private readonly knownTenants = new Set<string>();
+  private readonly tenantLookups = new Set<string>();
 
   constructor(
     private readonly cmsRedisService: CmsRedisService,
@@ -64,7 +75,26 @@ export class TenantConfigService {
   ) {}
 
   isKnownTenant(tenantId: string): boolean {
-    return this.knownTenants.has(tenantId);
+    if (this.knownTenants.has(tenantId)) return true;
+    void this.learnTenant(tenantId);
+    return false;
+  }
+
+  private async learnTenant(tenantId: string) {
+    if (this.tenantLookups.has(tenantId)) return;
+    this.tenantLookups.add(tenantId);
+    try {
+      const values = await this.cmsRedisService.mGet(
+        TENANT_KEY_PREFIXES.map((prefix) => `${prefix}:${tenantId}`),
+      );
+      if (values.some(Boolean)) this.knownTenants.add(tenantId);
+    } catch (error) {
+      this.logger.debug(
+        `Tenant lookup failed for ${tenantId}: ${error.message}`,
+      );
+    } finally {
+      this.tenantLookups.delete(tenantId);
+    }
   }
 
   private async readTenantKey(tenantId: string, redisKey: string) {

@@ -19,6 +19,9 @@ describe('tenant_id label of the HTTP counter', () => {
       get: jest.fn(async (key: string) =>
         key === `search_config:${KNOWN}` ? '{}' : null,
       ),
+      mGet: jest.fn(async (keys: string[]) =>
+        keys.map((key) => (key === `search_config:${KNOWN}` ? '{}' : null)),
+      ),
     };
     tenants = new TenantConfigService(
       redis as never,
@@ -33,8 +36,8 @@ describe('tenant_id label of the HTTP counter', () => {
     );
   });
 
-  const request = async (tenantId: string) => {
-    await tenants.getSearchConfig(tenantId);
+  const request = async (tenantId: string, readsConfig = true) => {
+    if (readsConfig) await tenants.getSearchConfig(tenantId);
     const context = {
       getClass: () => ({ name: 'FakeController' }),
       getHandler: () => ({ name: 'fakeHandler' }),
@@ -65,5 +68,13 @@ describe('tenant_id label of the HTTP counter', () => {
 
     expect(tenants.isKnownTenant(KNOWN)).toBe(true);
     expect(await seriesTenants()).toEqual([KNOWN]);
+  });
+
+  it('labels a tenant on routes that read no tenant config', async () => {
+    await request(KNOWN, false);
+    await new Promise(setImmediate);
+    await request(KNOWN, false);
+
+    expect(await seriesTenants()).toContain(KNOWN);
   });
 });

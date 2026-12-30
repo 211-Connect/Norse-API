@@ -162,8 +162,9 @@ search/resource usage, in which language, with which result". They are recorded
 per Elasticsearch call. Routes under `/internal/*` are not wired, so they are
 excluded.
 
-- `tenant_id`: `request.tenantId` when the pod has read a CMS Redis entry for that
-  tenant since it started, else `unknown`. `norse_http_requests_total` uses the same
+- `tenant_id`: `request.tenantId` when the tenant has a CMS Redis entry, else
+  `unknown`. A pod learns a tenant from any config read, or from a background
+  lookup, so its first request for a tenant can count as `unknown`. `norse_http_requests_total` uses the same
   rule (`src/metrics/tenant-label.ts`), so an invented UUID creates no series.
 - `locale`: lowercase primary subtag of the highest-priority `accept-language`
   entry (`es-MX,es;q=0.9` → `es`, `ES` → `es`, `zh-Hant-TW` → `zh`). The subtag is
