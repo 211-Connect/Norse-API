@@ -1,4 +1,3 @@
-import type { ResultList } from '../../search/internal/relevance-cutoff/fused-cut';
 import { MetricsService } from 'src/metrics/metrics.service';
 import {
   HttpException,
@@ -6,7 +5,6 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ParameterBadRequestException } from '../../common/errors/api-error';
 import { ConfigService } from '@nestjs/config';
 import { Span } from '@opentelemetry/api';
 import { withSpan, withSpanSync } from 'src/common/tracing/with-span';
@@ -16,17 +14,15 @@ import {
   EarlyTownSignals,
   HybridSearchResult,
   HybridSearchService,
-  isBoostableUrgency,
   NeedScore,
 } from 'src/search/hybrid-search.service';
 import { MAIN_PARTY, TabBatch } from 'src/search/tab-batch';
 import * as rules from '../rules';
-import { MATCH, Match, matchOf } from '../rules/match';
+import { Match, matchOf } from '../rules/match';
 import {
   namedOrganization,
   nameWords,
 } from 'src/search/internal/name-match/name-match';
-import { hitText } from 'src/search/internal/text-matching/hit-text';
 import { needDescription } from '../rules/need-text';
 import { toContractClarification } from '../rules/contract';
 import {
@@ -34,40 +30,26 @@ import {
   isFullV2Locale,
   localizeClarification,
 } from '../rules/localize';
-import {
-  Fusion,
-  FusionPlan,
-  TEXT_ONLY,
-} from 'src/search/internal/ranking/fusion-plan';
 import { isTier1, isTier2, NX, withParents } from '../rules/sune';
 import {
   AiClassificationSetting,
-  EmergencyBand,
   FinalizeInput,
   EmergencySignal,
   RulesRequest,
   RulesSignals,
-  Hotline,
 } from '../rules/types';
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
+import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
-  V2RelevanceCutoffValue,
-  V2SearchQueryDto,
-} from './dto/v2-search-query.dto';
-import {
-  V2NeedTabDto,
   V2SearchHitDto,
   V2SearchResponseDto,
   V2SearchPinsResponseDto,
 } from './dto/v2-search-response.dto';
-import { toV2Region } from './typed-town/to-v2-region';
-import type { AppliedTown, PlaceName } from './typed-town/detect';
+import type { PlaceName } from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
-import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
-import { wordsOfEveryLanguage } from 'src/search/internal/text-matching/words';
 import { modelText } from './model-text';
 import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
 import {
@@ -88,7 +70,6 @@ import { toV2PinsResponse } from './answer/pins';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
 import {
   DEFAULT_RADIUS_MATCH,
-  MAX_AREA_DISTANCE_MI,
   DEFAULT_UNLOCATED,
 } from 'src/search/internal/area/area-match';
 import {
@@ -99,13 +80,6 @@ import {
   runReportingLoss,
 } from 'src/common/degraded/degraded-scope';
 import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
-import {
-  TownResolution,
-  withoutTownText,
-  placeLeadOf,
-  queryWords as allWords,
-  wordsFromHouseNumber,
-} from './typed-town/detect';
 import { TownRun, TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
 import { EligibilitySignal } from './eligibility-signal';
@@ -116,203 +90,61 @@ import {
   isMarkedNotStorable,
   markNotStorable,
 } from 'src/common/interceptors/cdn-cache-control.interceptor';
+import {
+  cutWholeCharacters,
+  TownOutcome,
+  townRunOfSavedList,
+  isPlaceAlone,
+  isPlaceOnly,
+  rankingText,
+  modelInputText,
+  CLASSIFY_MAX_TEXT_LENGTH,
+  hasContentWord,
+} from './understanding/typed-text';
+import {
+  moreUrgent,
+  withoutPlaceGuess,
+  safeForEmergency,
+} from './understanding/danger';
+import { throwCallerError } from './caller-error';
+import {
+  tenantAiClassification,
+  tenantCutoffWindow,
+  tenantHotlines,
+} from './tenant-settings';
+import {
+  ALL_RESULTS_TAB,
+  NeedTabDef,
+  NeedTabRead,
+  NeedTabRun,
+  needTabDefs,
+  needFilterOf,
+  hasUnansweredArea,
+  needTabsReply,
+  savedTabsOf,
+  newTabsOf,
+} from './need-tabs';
+import {
+  HybridCall,
+  resultListOf,
+  oneCutoffOf,
+  fusionOf,
+  urgencyBoostOf,
+  ELIGIBILITY_FAILED_CAUSES,
+  eligibilityOf,
+  withTown,
+} from './search-plan';
+import { countedTotal, isPartial, emptyResults } from './shown';
+import { topTexts } from './questions-for';
+import { locationFields } from './answer-of';
+
+const totalLogger = new Logger('V2SearchService');
 
 // Signals when there is no typed text: nothing to classify. `emergency: null`
 // means the check did not run (same as the rules engine's own specs).
 const NO_TEXT_SIGNALS: RulesSignals = {
   needs: { status: 'ok', scores: {} },
   emergency: null,
-};
-
-const totalLogger = new Logger('V2SearchService');
-
-/**
- * Hit total, or `null` ("not counted") when Elasticsearch sent a shape that
- * cannot be read. 0 would be wrong: finalize drops every needs question at 0.
- * Logs the shape type only, never the query (David, PR #279 review).
- */
-const hitsTotal = (response: {
-  search?: { hits?: { total?: unknown } };
-}): number | null => {
-  const total = response.search?.hits?.total;
-  if (typeof total === 'number' && Number.isFinite(total)) return total;
-  const value = (total as { value?: unknown } | null | undefined)?.value;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  totalLogger.warn(
-    `hits.total unreadable (${total === null ? 'null' : typeof total}); treated as not counted`,
-  );
-  return null;
-};
-
-/**
- * Hit total for the clarify counts: `null` ("not counted") when searchHybrid
- * flagged the total as unreadable (`totalCounted: false`), else `hitsTotal`.
- */
-const countedTotal = (response: {
-  totalCounted?: false;
-  serviceTotal?: number;
-  search?: { hits?: { total?: unknown } };
-}): number | null =>
-  response.totalCounted === false
-    ? null
-    : (response.serviceTotal ?? hitsTotal(response));
-
-/** The need area of a code: its first two parts (N-LEG-02 is in N-LEG). */
-const topNeedOf = (code: string): string =>
-  code.split('-').slice(0, 2).join('-');
-
-const ALL_RESULTS_TAB = 'all_results';
-const ALL_NEEDS_TAB = 'all_needs';
-
-type NeedTabDef = {
-  key: string;
-  areas: string[];
-  coversAll: boolean;
-  memberNeeds: string[][];
-  picks: string[];
-  scores: NeedScore[];
-};
-
-type NeedTabRead = Pick<NeedTabDef, 'key' | 'areas' | 'coversAll'> & {
-  count: number | null;
-  facets: V2SearchResponseDto['facets'];
-  hits: V2SearchHitDto[];
-};
-
-type NeedTabRun = {
-  tabs: NeedTabRead[];
-  failed: boolean;
-  decided: [tab: string, list: DecidedList][];
-};
-
-const needTabDefs = (
-  selectedNeeds: string[],
-  sentNeeds: string[],
-  needScores: NeedScore[],
-): NeedTabDef[] => {
-  const areas = [...new Set(selectedNeeds.map(topNeedOf))];
-  const picksIn = (area: string) =>
-    selectedNeeds.filter((code) => topNeedOf(code) === area);
-  const sentIn = (area: string) =>
-    sentNeeds.filter((code) => topNeedOf(code) === area);
-  return [
-    ...(areas.length > 1
-      ? [
-          {
-            key: ALL_NEEDS_TAB,
-            areas,
-            coversAll: true,
-            memberNeeds: areas.map(sentIn),
-            picks: selectedNeeds,
-            scores: needScores,
-          },
-        ]
-      : []),
-    ...areas.map((area) => ({
-      key: area,
-      areas: [area],
-      coversAll: areas.length === 1,
-      memberNeeds: [sentIn(area)],
-      picks: picksIn(area),
-      scores: needScores.filter((n) => topNeedOf(n.code) === area),
-    })),
-  ];
-};
-
-/**
- * The pins' share of what the list does with picks: they rank and cut the kept
- * set, and an open need tab keeps only its members, with that tab's need list.
- */
-const needFilterOf = (
-  dto: V2SearchQueryDto,
-  needScores: NeedScore[] | undefined,
-) => {
-  const sentNeeds = dto.needs ?? [];
-  const picked = withParents(sentNeeds.filter((c) => c !== 'N-X'));
-  if (picked.length === 0) return {};
-  const tab = needTabDefs(picked, sentNeeds, needScores ?? []).find(
-    (def) => def.key === dto.need_tab,
-  );
-  return {
-    selectedNeeds: tab?.picks ?? picked,
-    fusion: fusionOf({ picked: true }),
-    ...(tab && {
-      listNeeds: { needScores, selectedNeeds: picked },
-      needScores: tab.scores,
-      memberNeeds: tab.memberNeeds,
-      memberStrong: true,
-    }),
-  };
-};
-
-/** A likely area the person has neither picked nor denied (Lucas 2026-12-14). */
-const hasUnansweredArea = (
-  needs: { code: string; state: string }[],
-  answered: string[],
-): boolean => {
-  const answeredAreas = new Set(answered.map(topNeedOf));
-  return needs.some(
-    (n) =>
-      n.state === 'use' &&
-      n.code !== NX &&
-      !answeredAreas.has(topNeedOf(n.code)),
-  );
-};
-
-const needTabsReply = (
-  main: V2SearchHitDto[],
-  tabs: NeedTabRead[],
-  all: Pick<NeedTabRead, 'count' | 'facets'> | undefined,
-  waiting: boolean,
-): { need_tabs: V2NeedTabDto[]; hits: V2SearchHitDto[] } => {
-  const cards = new Map<string, V2SearchHitDto>(
-    main.map((hit) => [hit._id, hit]),
-  );
-  for (const hit of tabs.flatMap((tab) => tab.hits)) {
-    const held = cards.get(hit._id);
-    cards.set(
-      hit._id,
-      held
-        ? {
-            ...held,
-            ...(held.matched_needs && {
-              matched_needs: [
-                ...new Set([
-                  ...held.matched_needs,
-                  ...(hit.matched_needs ?? []),
-                ]),
-              ],
-            }),
-          }
-        : hit,
-    );
-  }
-  const opens = (tab: NeedTabRead) => (!waiting || !all) && tab.coversAll;
-  return {
-    hits: [...cards.values()],
-    need_tabs: [
-      ...(all
-        ? [
-            {
-              key: ALL_RESULTS_TAB,
-              areas: [],
-              count: all.count,
-              facets: all.facets,
-              ids: main.map((hit) => hit._id),
-              default: !tabs.some(opens),
-            },
-          ]
-        : []),
-      ...tabs.map((tab) => ({
-        key: tab.key,
-        areas: tab.areas,
-        count: tab.count,
-        facets: tab.facets,
-        ids: tab.hits.map((hit) => hit._id),
-        default: opens(tab),
-      })),
-    ],
-  };
 };
 
 export const PAGE_NOT_READ_TEXT =
@@ -338,126 +170,6 @@ function throwPageError(error: unknown, page: number): never {
   throw new ServiceUnavailableException(PAGE_NOT_READ_TEXT);
 }
 
-/** The page is cut short (timeout, failed shard), or its total failed. */
-const isPartial = ({
-  search,
-  totalCounted,
-}: Pick<HybridSearchResult, 'search' | 'totalCounted'>): boolean =>
-  search.timed_out || search._shards.failed > 0 || totalCounted === false;
-
-// ml-broker rejects classify text longer than 512 characters after stripping
-// (422). See ml-broker/src/tasks/search_classification/schemas.py. A longer
-// text would turn into error signals and hide the emergency band, so the text
-// sent to classify is cut to this length. The search itself uses the full query.
-export const CLASSIFY_MAX_TEXT_LENGTH = 512;
-
-/**
- * At most `max` UTF-16 units, never ending on the first half of a surrogate
- * pair: half an emoji is not valid text for ml-broker, and a failed classify
- * hides the emergency band (David, PR #279 review).
- */
-function cutWholeCharacters(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const last = text.charCodeAt(max - 1);
-  const splitsPair = last >= 0xd800 && last <= 0xdbff;
-  return text.slice(0, splitsPair ? max - 1 : max);
-}
-
-// Filler the function-word lists do not hold ("ok" is not a stop word in
-// search, so it is kept out of the stop words).
-const FILLER_WORDS = wordsOfEveryLanguage('filler');
-
-/**
- * True when the text has a content word: a token with 2 or more letters
- * (Unicode letters; digits-only does not count) that is not a function word of
- * the request language. A language with no list counts any such token. The soft
- * emergency card needs one (Lucas 2026-11-17): "i", "ok", "123" and "?" get no card.
- */
-export function hasContentWord(text: string, lang: string): boolean {
-  return contentWords(text, lang).some(
-    (w) => !FILLER_WORDS.has(w) && /\p{L}.*\p{L}/u.test(w),
-  );
-}
-
-const TOO_COMPLEX_TYPE = 'too_complex_to_determinize_exception';
-
-/** Elasticsearch said the index does not exist (`hybrid_search_resources_<lang>`). */
-function isIndexNotFound(error: unknown): boolean {
-  const body = (error as { meta?: { body?: { error?: { type?: unknown } } } })
-    ?.meta?.body;
-  return body?.error?.type === 'index_not_found_exception';
-}
-
-/**
- * Elasticsearch refused to build the query because the text is too large: a
- * prefix longer than index.max_regex_length (1000), or a prefix automaton with
- * more than 1000 states (non-ASCII text reaches it under 1000 characters).
- */
-function isQueryTooLarge(error: unknown): boolean {
-  const err = (
-    error as {
-      meta?: {
-        body?: {
-          error?: {
-            root_cause?: { type?: unknown; reason?: unknown }[];
-            caused_by?: { type?: unknown };
-          };
-        };
-      };
-    }
-  )?.meta?.body?.error;
-  const causes = err?.root_cause;
-  if (err?.caused_by?.type === TOO_COMPLEX_TYPE) return true;
-  if (!Array.isArray(causes)) return false;
-  return causes.some(
-    (c) =>
-      c?.type === TOO_COMPLEX_TYPE ||
-      // Message match kept on purpose: Elasticsearch gives the prefix-length
-      // and automaton-size errors only the generic `query_shard_exception`
-      // type, which also covers unrelated query errors. No narrower type exists.
-      (typeof c?.reason === 'string' &&
-        (c.reason.includes('automaton is too large') ||
-          c.reason.includes('has exceeded the allowed maximum'))),
-  );
-}
-
-/**
- * Tenant setting "AI classification off" (ADR 0039 Decisions 52, 60), read from
- * the `ai_classification` field of the `search_config:<tenant>` Redis value.
- * v2 has its own field: the v1 `search_engine` (classic or hybrid) must not
- * switch v2 AI off. Only exactly `off` is off; missing, null or unknown is on,
- * so a tenant is never switched off by a gap.
- */
-export function tenantAiClassification(
-  config: SearchConfigCache | null | undefined,
-): AiClassificationSetting {
-  return config?.ai_classification === 'off' ? 'off' : 'on';
-}
-
-/**
- * Tenant setting "relevance cutoff default" (`cutoff_window` in the
- * `search_config:<tenant>` Redis value). Only exactly `off` is off; missing,
- * null or unknown is on, so a gap never turns the cut off.
- */
-export function tenantCutoffWindow(
-  config: SearchConfigCache | null | undefined,
-): boolean {
-  return config?.cutoff_window !== 'off';
-}
-
-const LIST_OF_CUTOFF: Partial<
-  Record<V2RelevanceCutoffValue, ResultList | undefined>
-> = { on: 'best', loose: 'all' };
-
-const resultListOf = (query: V2SearchQueryDto): ResultList | undefined =>
-  LIST_OF_CUTOFF[query.relevance_cutoff ?? 'off'];
-
-/** The search itself knows `on` and `off`; `loose` is `on` with the list All. */
-const oneCutoffOf = (query: V2SearchQueryDto) =>
-  query.relevance_cutoff === 'loose' ? { relevance_cutoff: 'on' as const } : {};
-
-const MAX_HOTLINES = 4;
-
 const isTextList = (query: V2SearchQueryDto): boolean =>
   !!resultListOf(query) && !!query.query.trim();
 
@@ -476,355 +188,7 @@ const cacheRequestOf = (
   };
 };
 
-const savedTabsOf = async (
-  lists: RequestLists,
-  defs: NeedTabDef[],
-): Promise<Map<string, DecidedList>> => {
-  const reads = await Promise.all(
-    defs.map(async ({ key }) => ({ key, saved: await lists.read(key) })),
-  );
-  return new Map(
-    reads.flatMap(({ key, saved }) =>
-      saved ? [[key, saved.list] as const] : [],
-    ),
-  );
-};
-
-const newTabsOf = (
-  defs: NeedTabDef[],
-  saved: ReadonlyMap<string, DecidedList>,
-): NeedTabDef[] => defs.filter(({ key }) => !saved.has(key));
-
-/**
- * Tenant hotlines from `search_config:<tenant>` (ADR 0039: shown only in the
- * emergency question). Keeps entries with a non-empty label and number, trimmed,
- * at most 4, in order. Anything malformed gives [], and the rules engine then
- * uses its default hotlines (988 and 911).
- */
-export function tenantHotlines(
-  config: SearchConfigCache | null | undefined,
-): Hotline[] {
-  const raw: unknown = config?.hotlines;
-  if (!Array.isArray(raw)) return [];
-  const out: Hotline[] = [];
-  for (const item of raw) {
-    const { label, number } = (item ?? {}) as Record<string, unknown>;
-    if (typeof label !== 'string' || typeof number !== 'string') continue;
-    const l = label.trim();
-    const n = number.trim();
-    if (l && n) out.push({ label: l, number: n });
-    if (out.length === MAX_HOTLINES) break;
-  }
-  return out;
-}
-
 const NO_TOWN_SIGNALS: EarlyTownSignals = { wordDocs: null };
-
-type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
-
-const WEAK_TEXT_WEIGHT = 0.25;
-
-const PICKED_NEED_WEIGHT = 2;
-const PICKED_NAME_LIFT_WEIGHT = 1;
-
-const PICKED_PLAN: FusionPlan = {
-  textWeight: 1,
-  needWeight: PICKED_NEED_WEIGHT,
-  nameLiftWeight: PICKED_NAME_LIFT_WEIGHT,
-  tieAwareNeeds: true,
-  cut: 'always',
-};
-const WEAK_PLAN: FusionPlan = { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
-
-/** A sent need leads a weak text, so only a search with sent needs has `weakUnder`. */
-function fusionOf({
-  picked,
-  weakUnder,
-}: {
-  picked: boolean;
-  weakUnder?: rules.JudgeTops;
-}): Fusion {
-  return {
-    plan: picked ? PICKED_PLAN : TEXT_ONLY.plan,
-    ...(weakUnder && { weak: { under: weakUnder, plan: WEAK_PLAN } }),
-  };
-}
-
-/** The texts of a result page's top hits. */
-export function topTexts(response: {
-  search?: { hits?: { hits?: unknown[] } };
-}): string[] {
-  return (response.search?.hits?.hits ?? [])
-    .slice(0, MATCH.topN)
-    .map((h) => hitText((h as { _source?: unknown })._source));
-}
-
-/** A weak match shows no results, no facets and no relevance cut (Lucas 2026-11-18). */
-function emptyResults<T extends HybridSearchResult>(
-  response: Omit<T, 'needCounts' | 'judges'>,
-): Omit<T, 'needCounts' | 'judges' | 'relevance_cutoff' | 'nearby' | 'list'> {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { relevance_cutoff, nearby, list, ...rest } = response as Record<
-    string,
-    unknown
-  >;
-  return {
-    ...rest,
-    search: {
-      ...(response as HybridSearchResult).search,
-      hits: {
-        total: { value: 0, relation: 'eq' },
-        max_score: null,
-        hits: [],
-      },
-    },
-    facets: [],
-  } as never;
-}
-
-/**
- * An Elasticsearch failure that the caller caused becomes a 400: an unknown
- * language has no index, and a too-large query text cannot be built. Any other
- * error is rethrown unchanged.
- */
-function throwCallerError(error: unknown, headers: HeadersDto): never {
-  if (isIndexNotFound(error)) {
-    const message = `no search index for accept-language ${headers['accept-language']}`;
-    throw ParameterBadRequestException.naming(
-      'locale',
-      'unsupported_value',
-      message,
-    );
-  }
-  if (isQueryTooLarge(error)) {
-    const message = 'query is too long for search';
-    throw new ParameterBadRequestException(message, [
-      { parameter: 'query', code: 'too_long', message },
-    ]);
-  }
-  throw error;
-}
-
-/**
- * A used urgency U-1..U-4 lifts services tagged with that level (ISS-2867).
- * U-0 comes only from the emergency check and has no service weights. Shared
- * by the list and the pins, so both rank the same kept set.
- */
-function urgencyBoostOf(
-  decision: { urgency: { source?: string; state: string; value: string } },
-  signals: { urgency?: { score?: number } | null },
-): HybridCall['urgencyBoost'] {
-  const u = decision.urgency;
-  const urgencyScore =
-    u.source === 'caller' ? 1 : (signals.urgency?.score ?? 0);
-  return u.state === 'use' && isBoostableUrgency(u.value, urgencyScore)
-    ? { code: u.value, score: urgencyScore }
-    : undefined;
-}
-
-const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
-  'error',
-  'malformed',
-  'failed',
-  'missing',
-]);
-
-const eligibilityOf = (
-  signal: EligibilitySignal,
-): Pick<HybridCall, 'eligibility'> => {
-  if (signal.status === 'ok') return { eligibility: { values: signal.codes } };
-  return ELIGIBILITY_FAILED_CAUSES.has(signal.cause)
-    ? { eligibility: { values: [], unavailable: true } }
-    : {};
-};
-
-type TownOutcome = TownResolution & { failed?: true };
-
-const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
-  matched_text,
-  state: region.state,
-  sure: true,
-});
-
-const addressOf = (town: AppliedTown, text: string): PlaceName => ({
-  ...placeNameOf(town),
-  ...(town.street && {
-    matched_text: [
-      ...wordsFromHouseNumber(allWords(text), town.matched_text),
-      town.matched_text,
-    ].join(' '),
-  }),
-});
-
-/** A saved list keeps the town it was decided in: it is not looked up again. */
-function townRunOfSavedList(town: AppliedTown): TownRun {
-  const places = Promise.resolve([placeNameOf(town)]);
-  return { quick: places, places, outcome: Promise.resolve(town) };
-}
-
-/** A spelling correction never lowers the danger the typed text showed. */
-function moreUrgent(
-  typed: EmergencySignal | null,
-  corrected: EmergencySignal | null,
-): EmergencySignal | null {
-  if (typed?.status !== 'ok') return corrected;
-  const rank = (s: EmergencySignal | null) =>
-    s?.status === 'ok' ? (s.floor_hit ? 1 : 0) * 2 + (s.score ?? 0) : -1;
-  return rank(typed) > rank(corrected) ? typed : corrected;
-}
-
-/** The text without the places and their lead words, the last place first. */
-function withoutPlaces(
-  text: string,
-  places: readonly PlaceName[],
-  lang: string,
-): string {
-  return places.reduceRight(
-    (rest, { matched_text, state }) =>
-      withoutTownText(rest, matched_text, state, placeLeadOf(lang)),
-    text,
-  );
-}
-
-/** The words of the text beside the places and their lead words. */
-function wordsBesidePlace(
-  text: string,
-  places: readonly PlaceName[],
-  lang: string,
-): string[] {
-  return allWords(withoutPlaces(text, places, lang));
-}
-
-function isPlaceAlone(
-  text: string,
-  places: readonly PlaceName[],
-  lang: string,
-): boolean {
-  return (
-    places.length > 0 &&
-    places.every(({ sure }) => sure) &&
-    !/\p{S}/u.test(text) &&
-    wordsBesidePlace(text, places, lang).length === 0
-  );
-}
-
-/** A place alone has no word or symbol (such as an SOS emoji) that can show danger, so the model's guess from its digits or name does not count; a crisis keyword still does. */
-function withoutPlaceGuess(
-  emergency: EmergencySignal | null,
-): EmergencySignal | null {
-  return emergency?.status === 'ok' && emergency.floor_hit === false
-    ? { ...emergency, score: 0 }
-    : emergency;
-}
-
-function offerInstead(resolution: TownOutcome): TownOutcome {
-  if (resolution.kind !== 'apply') return resolution;
-  const { region, matched_text } = resolution;
-  return {
-    kind: 'offer',
-    reason: 'weak_match',
-    options: [{ region, matched_text }],
-  };
-}
-
-function safeForEmergency(
-  resolution: TownOutcome,
-  band: EmergencyBand | undefined,
-  rulesRequest: Pick<RulesRequest, 'urgency'>,
-): TownOutcome {
-  const emergency =
-    band === 'popup' || band === 'unknown' || rulesRequest.urgency === 'U-0';
-  return emergency ? offerInstead(resolution) : resolution;
-}
-
-/** The query the search runs: a typed town replaces `region`. */
-function withTown(
-  dto: V2SearchQueryDto,
-  resolution: TownOutcome | undefined,
-): V2SearchQueryDto {
-  if (resolution?.kind !== 'apply') return dto;
-  return {
-    ...dto,
-    coords: undefined,
-    region: [resolution.region.id],
-    ...(dto.distance > MAX_AREA_DISTANCE_MI && { distance: 0 }),
-  };
-}
-
-/**
- * The typed place applied, the text holds nothing else and it reads as no
- * emergency: the area is listed like an empty query. Every word counts here,
- * a single digit or letter too.
- */
-function isPlaceOnly(
-  text: string,
-  resolution: TownOutcome | undefined,
-  band: EmergencyBand | undefined,
-  lang: string,
-): boolean {
-  if (resolution?.kind !== 'apply') return false;
-  if (band !== 'none') return false;
-  const functionWords = functionWordsFor(lang);
-  return wordsBesidePlace(text, [addressOf(resolution, text)], lang).every(
-    (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
-  );
-}
-function rankingText(
-  text: string,
-  resolution: TownOutcome | undefined,
-  lang: string,
-): string {
-  if (resolution?.kind !== 'apply') return text;
-  const rest = withoutPlaces(
-    text,
-    [placeNameOf(resolution), addressOf(resolution, text)],
-    lang,
-  );
-  return hasContentWord(rest, lang) ? rest : text;
-}
-
-/** The only text the needs, emergency and urgency model reads: each place and one place-lead word (in, near, for, at; es en, para) right before it are out, so a place does not change the danger answer. A text with no other word stays whole. */
-function modelInputText(
-  text: string,
-  places: readonly PlaceName[],
-  lang: string,
-): string {
-  const rest = withoutPlaces(text, places, lang);
-  return allWords(rest).length > 0 ? rest : text;
-}
-
-function locationFields(
-  dto: V2SearchQueryDto,
-  resolution: TownOutcome | undefined,
-): Pick<V2SearchResponseDto, 'location_used' | 'location_note'> {
-  if (!resolution) return {};
-  if (resolution.kind === 'apply') {
-    return {
-      location_used: {
-        source: 'query',
-        region: toV2Region(resolution.region),
-        matched_text: resolution.matched_text,
-      },
-    };
-  }
-  const location_used: V2SearchResponseDto['location_used'] = {
-    source: dto.region?.length || dto.coords ? 'request' : 'none',
-    ...(resolution.failed && { town_lookup_failed: true as const }),
-  };
-  return resolution.kind === 'offer'
-    ? {
-        location_used,
-        location_note: {
-          type: 'offer',
-          reason: resolution.reason,
-          options: resolution.options.map((option) => ({
-            ...option,
-            region: toV2Region(option.region),
-          })),
-        },
-      }
-    : { location_used };
-}
 
 export interface SelectedRegions {
   regions: ReadonlyMap<string, RegionSummaryDto>;

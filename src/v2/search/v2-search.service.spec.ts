@@ -16,13 +16,10 @@ import {
   SearchClassificationClient,
 } from './search-classification.client';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
-import {
-  hasContentWord,
-  PAGE_NOT_READ_TEXT,
-  V2SearchService,
-  tenantHotlines,
-  topTexts,
-} from './v2-search.service';
+import { PAGE_NOT_READ_TEXT, V2SearchService } from './v2-search.service';
+import { topTexts } from './questions-for';
+import { tenantHotlines } from './tenant-settings';
+import { hasContentWord } from './understanding/typed-text';
 import { V2AnswerCache } from './v2-answer-cache';
 import { modelText } from './model-text';
 import { TypedTownService } from './typed-town/typed-town.service';
