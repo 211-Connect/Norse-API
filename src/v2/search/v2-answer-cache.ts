@@ -136,7 +136,7 @@ const holdsWholeText = (held: string, text: string): boolean => {
 };
 
 /**
- * The one rule for what Redis may hold of a person's text: never all of it.
+ * The one rule for what a stored answer may hold of a person's text: never all of it.
  * `undefined` when the answer cannot be stored within that rule. A new field
  * that repeats the text belongs here.
  */
@@ -149,19 +149,16 @@ const toStoredAnswer = (answer: InternalAnswer): StoredAnswer | undefined => {
   const corrections =
     corrected === undefined ? [] : changedWords(text, corrected);
   if (!corrections) return undefined;
-  const echoes = [
-    corrections.map(([, word]) => word).join(' '),
+  const echoed = [
+    ...corrections.map(([, word]) => word),
     answer.named_organization?.words,
     answer.named_organization?.organization_name,
     answer.location_used?.matched_text,
     ...(answer.location_note?.options.map((o) => o.matched_text) ?? []),
-  ];
-  const whole = echoes.some(
-    (echo) =>
-      !!echo &&
-      [text, corrected ?? ''].some((full) => holdsWholeText(echo, full)),
-  );
-  if (whole) return undefined;
+  ].join(' ');
+  if ([text, corrected ?? ''].some((full) => holdsWholeText(echoed, full))) {
+    return undefined;
+  }
   return {
     ...rest,
     ...(corrections.length > 0 && { corrections }),

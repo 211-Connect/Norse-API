@@ -103,6 +103,15 @@ describe('V2AnswerCache', () => {
         corrected_query: 'Salvation Army',
       },
     ],
+    [
+      'organization, place and corrected words together',
+      {
+        intent: { query: 'Salvaton Army Yakima', needs: [] },
+        corrected_query: 'Salvation Army Yakima',
+        named_organization: { words: 'Salvation Army' },
+        location_used: { matched_text: 'yakima' },
+      },
+    ],
   ])('stores no answer whose %s make up the whole text', async (_n, over) => {
     const { cache, setMany } = build(undefined);
     await cache.write('k', echoing(over));
