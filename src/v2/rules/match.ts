@@ -1,4 +1,5 @@
 import { queryWords } from '../../search/internal/text-matching/query-words';
+import { wordsOfEveryLanguage } from '../../search/internal/text-matching/words';
 import {
   holdsWord,
   queryTokens,
@@ -22,7 +23,7 @@ export const MATCH = {
  * Spanish joining words: the hits need not hold them ('ayuda con renta' on an
  * English page). Only here: in the name match they are name words ('Con Edison').
  */
-const JOINING_WORDS = new Set(['por', 'para', 'con']);
+const JOINING_WORDS = wordsOfEveryLanguage('joining');
 
 /** The query words the hits must hold: no request words, no ZIP, no joining words. */
 export const coverageTokens = (words: string[]): string[] =>
