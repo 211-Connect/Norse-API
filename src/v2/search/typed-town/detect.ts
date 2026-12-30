@@ -1,3 +1,4 @@
+import { wordsOf } from 'src/search/internal/text-matching/words';
 import type { RegionSummaryDto } from 'src/region/internal';
 import { withinOneEdit } from 'src/search/internal/text-matching/word-match';
 import {
@@ -239,13 +240,8 @@ export function wordsFromHouseNumber(
   return HOUSE_NUMBER_AND_WORDS.exec(before)?.[0].split(' ') ?? [];
 }
 
-const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  en: new Set(['in', 'near', 'for', 'at']),
-  es: new Set(['en', 'para']),
-};
-
 export function placeLeadOf(lang: string): (word: string) => boolean {
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
+  const leads = wordsOf(lang.slice(0, 2), 'placeLead');
   return (word) => leads?.has(word) ?? false;
 }
 

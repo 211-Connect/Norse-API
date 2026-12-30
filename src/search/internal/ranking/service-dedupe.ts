@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { wordsOfEveryLanguage } from '../text-matching/words';
 
 export const FOLLOWERS_PER_GROUP_ADDRESS = 3;
 export const FOLLOWERS_PER_GROUP_REGION = 10;
@@ -15,19 +16,7 @@ export const SERVICE_KEY_SOURCE = [
   'organization.name',
 ];
 
-const ORG_STOP_WORDS = new Set([
-  'the',
-  'inc',
-  'incorporated',
-  'llc',
-  'of',
-  'corp',
-  'corporation',
-  'co',
-  'pllc',
-  'pc',
-  'dba',
-]);
+const ORG_STOP_WORDS = wordsOfEveryLanguage('organization');
 
 function normalizeText(value: unknown): string {
   if (typeof value !== 'string') return '';

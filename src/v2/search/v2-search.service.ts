@@ -63,6 +63,7 @@ import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
+import { wordsOfEveryLanguage } from 'src/search/internal/text-matching/words';
 import { modelText } from './model-text';
 import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
 import {
@@ -359,8 +360,8 @@ function cutWholeCharacters(text: string, max: number): string {
 }
 
 // Filler the function-word lists do not hold ("ok" is not a stop word in
-// search, so it is kept out of the shared lists). Only this check reads it.
-const FILLER_WORDS = new Set(['ok', 'okay']);
+// search, so it is kept out of the stop words).
+const FILLER_WORDS = wordsOfEveryLanguage('filler');
 
 /**
  * True when the text has a content word: a token with 2 or more letters
@@ -761,10 +762,10 @@ function rankingText(
   lang: string,
 ): string {
   if (resolution?.kind !== 'apply') return text;
-  const rest = [addressOf(resolution, text), placeNameOf(resolution)].reduce(
-    (left, { matched_text, state }) =>
-      withoutTownText(left, matched_text, state),
+  const rest = withoutPlaces(
     text,
+    [placeNameOf(resolution), addressOf(resolution, text)],
+    lang,
   );
   return hasContentWord(rest, lang) ? rest : text;
 }

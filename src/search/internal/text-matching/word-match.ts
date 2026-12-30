@@ -1,4 +1,5 @@
 import { queryWords } from './query-words';
+import { wordsOfEveryLanguage } from './words';
 
 /**
  * Words of a request that say nothing about the thing asked for. Hits do not
@@ -8,62 +9,7 @@ import { queryWords } from './query-words';
  * Spanish joining words ('con', 'para'): names start with them ('Con Edison').
  * Accents are already removed (`queryWords`).
  */
-const REQUEST_WORDS = new Set([
-  'i',
-  'im',
-  'me',
-  'my',
-  'we',
-  'need',
-  'needs',
-  'help',
-  'want',
-  'looking',
-  'find',
-  'get',
-  'please',
-  'assistance',
-  'near',
-  'nearby',
-  // Spanish.
-  'necesito',
-  'necesita',
-  'necesitamos',
-  'necesitan',
-  'necesitar',
-  'ayuda',
-  'ayudar',
-  'ayudame',
-  'ayudarme',
-  'ayudenme',
-  'asistencia',
-  'quiero',
-  'quiere',
-  'queremos',
-  'quisiera',
-  'busco',
-  'busca',
-  'buscamos',
-  'buscan',
-  'buscar',
-  'buscando',
-  'encontrar',
-  'favor',
-  'cerca',
-  // Stop words: the hits need not hold them either ('i need food and housing').
-  'and',
-  'or',
-  'the',
-  'of',
-  'for',
-  'a',
-  'an',
-  'in',
-  'to',
-  'with',
-  'at',
-  'on',
-]);
+const REQUEST_WORDS = wordsOfEveryLanguage('request');
 
 /** A US ZIP code names a place; the hits need not hold it as text. */
 const isZip = (w: string): boolean => /^\d{5}$/.test(w);
