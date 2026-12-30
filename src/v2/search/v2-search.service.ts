@@ -630,7 +630,6 @@ const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
   sure: true,
 });
 
-/** The place as the person typed it, with the street of an address. */
 const addressOf = (town: AppliedTown): PlaceName => ({
   ...placeNameOf(town),
   ...(town.street && { matched_text: `${town.street} ${town.matched_text}` }),

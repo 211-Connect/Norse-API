@@ -155,7 +155,6 @@ export class TypedTownService {
     );
   }
 
-  /** The street of a typed address, right before its town. A failed count answers none and marks the request degraded. */
   private async streetBefore(
     words: readonly string[],
     matchedText: string,
@@ -178,7 +177,6 @@ export class TypedTownService {
     }
   }
 
-  /** Counts over every tenant: one tenant can write only "Street" and never "St". */
   private async readIsStreet(span: readonly string[]): Promise<boolean> {
     const words = [...new Set(span.slice(1))];
     const filters = Object.fromEntries(

@@ -17,7 +17,6 @@ export type TownResolution =
       kind: 'apply';
       region: RegionSummaryDto;
       matched_text: string;
-      /** The street of a typed address, right before the town: `400 broad st`. */
       street?: string;
     }
   | {
@@ -218,13 +217,11 @@ export function nameEvidence(
   return { kind: shareKind(city, text), cityDocs: city };
 }
 
-/** How many documents hold a word in a street address, and how many in their text. */
 export interface WordUse {
   address: number;
   text: number;
 }
 
-/** The words from the last number before the town up to the town, when there are any between them. */
 export function wordsFromHouseNumber(
   words: readonly string[],
   matchedText: string,
@@ -235,11 +232,6 @@ export function wordsFromHouseNumber(
   return HOUSE_NUMBER_AND_WORDS.exec(before)?.[0].split(' ') ?? [];
 }
 
-/**
- * A house number and its street, told from a need with a number ("8 housing")
- * by how the documents use the words: the last word is mostly an address word
- * ("st", "avenue") and no word between is a common text word.
- */
 export function isStreet(
   span: readonly string[],
   uses: ReadonlyMap<string, WordUse>,
