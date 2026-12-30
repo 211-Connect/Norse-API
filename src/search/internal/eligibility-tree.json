@@ -12,7 +12,8 @@
     {"code": "E-VET-02", "tier": "tier2", "parent": "E-VET", "group": "E-VET", "card": true, "query": true}
   ],
   "age_bands": [
-    {"code": "AGE-CHILD", "tier": "tier2", "group": "AGE-CHILD"},
-    {"code": "AGE-OLDER", "tier": "tier2", "group": "AGE-OLDER"}
+    {"code": "AGE-CHILD", "tier": "tier2", "group": "AGE-CHILD", "min": 0, "max": 17},
+    {"code": "AGE-OLDER", "tier": "tier2", "group": "AGE-OLDER", "min": 50, "max": null},
+    {"code": "AGE-YOUTH", "tier": "tier2", "group": "AGE-YOUTH", "min": 0, "max": 24}
   ]
 }

@@ -2,17 +2,50 @@
   "rows": [
     {
       "es_fields": {
+        "elig_restrictions": [
+          "E-DIS-05:hiv"
+        ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "26"
+      "row": "2"
     },
     {
       "es_fields": {
+        "elig_status": "open",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "10"
+    },
+    {
+      "es_fields": {
+        "elig_restrictions": [
+          "AGE:65-|AGE:0-17"
+        ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "27"
+      "row": "49"
+    },
+    {
+      "es_fields": {
+        "elig_restrictions": [
+          "E-VET-01|E-VET-02"
+        ],
+        "elig_status": "labelled",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "81"
+    },
+    {
+      "es_fields": {
+        "elig_restrictions": [
+          "E-VET"
+        ],
+        "elig_status": "labelled",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "89"
     },
     {
       "es_fields": {
@@ -22,19 +55,22 @@
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "95"
-    },
-    {
-      "es_fields": {
-        "elig_status": "labelled",
-        "elig_version": "v|p|l|ffffffffffff"
-      },
-      "row": "113"
+      "row": "92"
     },
     {
       "es_fields": {
         "elig_restrictions": [
-          "E-ID-02"
+          "AGE:0-17"
+        ],
+        "elig_status": "labelled",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "108"
+    },
+    {
+      "es_fields": {
+        "elig_restrictions": [
+          "AGE:0-12|E-ID-02"
         ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
@@ -44,13 +80,43 @@
     {
       "es_fields": {
         "elig_restrictions": [
-          "E-ID-02",
-          "AGE:50-"
+          "AGE:0-5"
+        ],
+        "elig_status": "labelled",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "128"
+    },
+    {
+      "es_fields": {
+        "elig_restrictions": [
+          "E-DIS-01|E-DIS-02"
+        ],
+        "elig_status": "labelled",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "149"
+    },
+    {
+      "es_fields": {
+        "elig_restrictions": [
+          "AGE:50-",
+          "E-ID-02"
         ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
       "row": "175"
+    },
+    {
+      "es_fields": {
+        "elig_restrictions": [
+          "AGE:55-"
+        ],
+        "elig_status": "labelled",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "199"
     },
     {
       "es_fields": {
@@ -65,13 +131,19 @@
     {
       "es_fields": {
         "elig_restrictions": [
-          "AGE:0-2",
-          "E-DIS-02"
+          "AGE:60-|E-DIS"
         ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "225"
+      "row": "215"
+    },
+    {
+      "es_fields": {
+        "elig_status": "abstain",
+        "elig_version": "v|p|l|ffffffffffff"
+      },
+      "row": "216"
     },
     {
       "es_fields": {
@@ -86,47 +158,47 @@
     {
       "es_fields": {
         "elig_restrictions": [
-          "AGE:60-"
+          "AGE:14-24"
         ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "242"
+      "row": "youth-14-24"
     },
     {
       "es_fields": {
         "elig_restrictions": [
-          "AGE:0-5"
+          "AGE:5-18"
         ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "248"
+      "row": "child-5-18"
     },
     {
       "es_fields": {
         "elig_restrictions": [
-          "E-VET-01"
+          "AGE:62-|E-DIS"
         ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "97"
+      "row": "older-62"
     },
     {
       "es_fields": {
         "elig_restrictions": [
-          "E-VET-01"
+          "AGE:18-64"
         ],
         "elig_status": "labelled",
         "elig_version": "v|p|l|ffffffffffff"
       },
-      "row": "101"
+      "row": "adult-18-64"
     }
   ],
   "source": {
-    "produced_by": "lib/enrichments/tests/test_mirror_fixture.py: es_fields() over lib/enrichments/tests/fixtures/haiku_cards.json, cards that pass parse_card",
+    "produced_by": "lib/enrichments/tests/test_mirror_fixture.py: es_fields() over card_from_answers over lib/enrichments/tests/fixtures/decider_answers.json",
     "repo": "dagster-data-orchestration",
-    "tree_sha1": "afcb03b514bbc59792f109cb1a48680f533d8f94"
+    "tree_sha1": "7a0e737fd0865344390f77e8d41ec786bd6ca233"
   }
 }

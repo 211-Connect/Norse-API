@@ -2,12 +2,12 @@ import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
-import { CHILD_MAX_BELOW, OLDER_MIN } from 'src/v2/rules/eligibility-settings';
 import {
   eligibilityWeights,
   ELIGIBILITY_SOURCE_FIELDS,
   EligibilityFields,
 } from './eligibility-demote';
+import { treeCodeOf } from './eligibility-codes';
 import { stripEnrichment } from './enrichment-fields';
 
 const SETTINGS = {
@@ -204,27 +204,55 @@ describe('identical card clauses count once', () => {
   });
 });
 
-describe('age bounds', () => {
+describe('age ranges', () => {
+  const LOWERED = 0.4;
+
   it.each([
-    [CHILD_MAX_BELOW - 1, 'AGE-CHILD'],
-    [CHILD_MAX_BELOW, null],
-    [OLDER_MIN - 1, null],
-    [OLDER_MIN, 'AGE-OLDER'],
-  ] as const)(
-    'a service for exactly age %i is demoted only for group %s',
-    (age, group) => {
-      const card = labelled(`AGE:${age}-${age}`);
-      if (group === null) {
-        expect(weightOf(card)).toBe(1);
-        return;
-      }
-      expect(weightOf(card)).toBeCloseTo(0.4);
-      expect(weightOf(card, [group])).toBe(1);
+    ['AGE:14-24', [], 1],
+    ['AGE:14-24', ['AGE-CHILD'], 1],
+    ['AGE:14-24', ['AGE-YOUTH'], 1],
+    ['AGE:14-24', ['AGE-OLDER'], LOWERED],
+    ['AGE:13-24', ['AGE-OLDER'], LOWERED],
+    ['AGE:0-19', ['AGE-OLDER'], LOWERED],
+    ['AGE:18-24', ['AGE-CHILD'], LOWERED],
+    ['AGE:18-', ['AGE-CHILD'], LOWERED],
+    ['AGE:18-', ['AGE-YOUTH'], 1],
+    ['AGE:18-', ['AGE-OLDER'], 1],
+    ['AGE:18-', ['AGE-CHILD', 'AGE-YOUTH'], 1],
+    ['AGE:18-49', ['AGE-OLDER'], LOWERED],
+    ['AGE:14-100', ['AGE-OLDER'], 1],
+    ['AGE:62-', ['AGE-CHILD'], LOWERED],
+    ['AGE:62-', ['AGE-YOUTH'], LOWERED],
+    ['AGE:0-2', ['AGE-YOUTH'], 1],
+  ])(
+    'weighs a service for %s in a search that names %j as %d',
+    (restriction, values, expected) => {
+      expect(weightOf(labelled(restriction), values)).toBeCloseTo(expected);
     },
   );
 
-  it('keeps the bounds at 18 and 50', () => {
-    expect([CHILD_MAX_BELOW, OLDER_MIN]).toEqual([18, 50]);
+  it.each([
+    ['AGE:0-17', LOWERED],
+    ['AGE:5-18', LOWERED],
+    ['AGE:0-19', 1],
+    ['AGE:18-', 1],
+    ['AGE:49-', 1],
+    ['AGE:50-', LOWERED],
+    ['AGE:62-', LOWERED],
+  ])(
+    'with no age word lowers only children-only and older-only services: %s is %d',
+    (restriction, expected) => {
+      expect(weightOf(labelled(restriction))).toBeCloseTo(expected);
+      expect(
+        weightOf(labelled(restriction, 'E-VET-01'), ['E-VET-01']),
+      ).toBeCloseTo(expected);
+    },
+  );
+
+  it('meets a clause through its other item when the ages do not overlap', () => {
+    const card = labelled('AGE:62-|E-DIS');
+    expect(weightOf(card, ['AGE-YOUTH', 'E-DIS'])).toBe(1);
+    expect(weightOf(card, ['AGE-YOUTH'])).toBeCloseTo(LOWERED);
   });
 });
 
@@ -243,25 +271,37 @@ describe('eligibility tree copy', () => {
     expect(sha1).toBe(dagster.source.tree_sha1);
   });
 
-  it('reads every row dagster es_fields wrote: a named restriction is met, an unnamed one demotes', () => {
+  it('reads every row dagster es_fields wrote: each code is in the tree or is an age range, and a named one is met', () => {
     expect(dagster.rows.length).toBeGreaterThan(5);
     for (const { row, es_fields } of dagster.rows) {
-      const restrictions: string[] = es_fields.elig_restrictions ?? [];
-      const fields: EligibilityFields = {
-        elig_status: es_fields.elig_status,
-        elig_restrictions: restrictions,
-      };
-      expect([row, es_fields.elig_status]).toEqual([row, 'labelled']);
-      const unnamed = weightOf(fields, []);
-      if (restrictions.length === 0) expect([row, unnamed]).toEqual([row, 1]);
-      else expect(unnamed).toBeLessThan(1);
-      const named = restrictions.flatMap((r) =>
-        r.startsWith('AGE:') ? [] : r.split('|'),
-      );
-      if (restrictions.every((r) => !r.startsWith('AGE:')))
-        expect([row, weightOf(fields, named)]).toEqual([row, 1]);
+      const clauses: string[] = es_fields.elig_restrictions ?? [];
+      const codes = clauses
+        .flatMap((clause) => clause.split('|'))
+        .filter((code) => !/^AGE:(\d+-\d*|-\d+)$/.test(code));
+      expect([row, codes.filter((code) => !treeCodeOf(code))]).toEqual([
+        row,
+        [],
+      ]);
+      const ages = ['AGE-CHILD', 'AGE-YOUTH', 'AGE-OLDER'];
+      expect([row, weightOf(es_fields, [...codes, ...ages])]).toEqual([row, 1]);
     }
   });
+
+  it.each([
+    ['youth-14-24', 'AGE-YOUTH', 'AGE-OLDER'],
+    ['child-5-18', 'AGE-CHILD', 'AGE-OLDER'],
+    ['older-62', 'AGE-OLDER', 'AGE-CHILD'],
+    ['adult-18-64', 'AGE-OLDER', 'AGE-CHILD'],
+  ])(
+    'reads the stated ages of dagster row %s: met by %s, lowered for %s',
+    (name, met, missed) => {
+      const { es_fields } = dagster.rows.find(
+        (r: { row: string }) => r.row === name,
+      );
+      expect(weightOf(es_fields, [met])).toBe(1);
+      expect(weightOf(es_fields, [missed])).toBeCloseTo(0.4);
+    },
+  );
 
   it('strips every elig_* and crisis_* name dagster writes from a response', () => {
     const written = new Set<string>(
