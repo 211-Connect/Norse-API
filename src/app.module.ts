@@ -1,9 +1,4 @@
-import {
-  MiddlewareConsumer,
-  Module,
-  NestModule,
-  RequestMethod,
-} from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { RedisWarmupService } from './common/services/cache/redis-warmup.service';
 import { ArcjetModule, cloudflare } from '@arcjet/nest';
 import { TracingShutdownService } from './common/lifecycle/tracing-shutdown.service';
@@ -25,7 +20,6 @@ import configuration, {
 import { createKeyv } from '@keyv/redis';
 import { CacheModule } from '@nestjs/cache-manager';
 import { V2ElasticScopeMiddleware } from './common/elasticsearch/v2-isolation';
-import { ServiceProviderMiddleware } from './common/middleware/ServiceProviderMiddleware';
 import {
   ApiVersionMiddleware,
   API_VERSION_MIDDLEWARE_ROUTES,
@@ -167,11 +161,6 @@ export class AppModule implements NestModule {
     consumer
       .apply(ApiVersionMiddleware)
       .forRoutes(API_VERSION_MIDDLEWARE_ROUTES);
-
-    consumer.apply(ServiceProviderMiddleware).forRoutes({
-      path: '*',
-      method: RequestMethod.ALL,
-    });
 
     consumer.apply(V2ElasticScopeMiddleware).forRoutes(V2SearchController);
 

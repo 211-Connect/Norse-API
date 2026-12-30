@@ -49,7 +49,7 @@ export function toRulesSignals(
   return {
     signals: {
       needs: needsFailed ? { status: 'error' } : { status: 'ok', scores },
-      // urgency null (emergency_only, or needs failed): no urgency field, as
+      // urgency null (needs failed): no urgency field, as
       // for AI off. A failed needs model never lends an urgency.
       ...(!needsFailed &&
         body.urgency && {
