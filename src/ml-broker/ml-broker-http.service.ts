@@ -214,7 +214,8 @@ export class MlBrokerHttpService {
 
   /**
    * Hand-written body check: the one place a schema (zod) will replace.
-   * Checks exactly what the mapping relies on, no more.
+   * Checks exactly what the mapping relies on, no more. A bad needs or urgency
+   * value comes back as `needs.status: 'error'` when the emergency block is ok.
    */
   private assertSearchClassificationShape(
     body: unknown,
@@ -232,13 +233,20 @@ export class MlBrokerHttpService {
       ((emergencyOnly || needsStatus === 'error') && b?.urgency === null) ||
       (URGENCY_LEVELS.includes(b?.urgency?.level as string) &&
         typeof b?.urgency?.score === 'number');
-    if (!b || !statusOk || !scoresOk(b.needs?.scores) || !urgencyOk) {
+    if (statusOk && scoresOk(b?.needs?.scores) && urgencyOk) {
+      return b as SearchClassificationResponse;
+    }
+    if (b?.emergency?.status !== 'ok') {
       throw new MlBrokerError(
         'malformed',
         SEARCH_CLASSIFICATION,
         'unexpected body shape',
       );
     }
-    return b as SearchClassificationResponse;
+    return {
+      ...b,
+      needs: { status: 'error', scores: [] },
+      urgency: null,
+    } as SearchClassificationResponse;
   }
 }
