@@ -213,6 +213,25 @@ SELECT pg_temp.check_fails('analytics_writer',
 SELECT pg_temp.check_fails('analytics_migrator',
   $$SELECT analytics.rebuild_daily('2026-11-01', '2026-11-30')$$, 'P0001', 'rebuild_daily refuses days without raw events');
 
+-- Refinement types and sort (ISS-3462): every type is stored, an unknown one is not.
+DO $$
+BEGIN
+  SET LOCAL ROLE analytics_writer;
+  INSERT INTO analytics.search_events (event_id, ts, tenant_id, surface, event_version, search_id, request_id, served_from,
+    page, result_limit, api_version, locale, questions, result_count, results, refinement_type, sort)
+  SELECT id, '2026-12-16', '00000000-0000-0000-0000-0000000000cc', 'website', 1, id, gen_random_uuid(), 'norse_api',
+    1, 25, 'v1', 'en', '{}', 0, '{}', type, 'name'
+  FROM (SELECT gen_random_uuid() AS id, type FROM unnest(ARRAY['next_page', 'refine', 'widened_distance', 'answered_questions',
+    'filter_changed', 'sort_changed', 'age_changed', 'narrowed_distance', 'area_changed']) AS type) AS t;
+  RESET ROLE;
+  PERFORM pg_temp.check((SELECT count(DISTINCT refinement_type) = 9 AND bool_and(sort = 'name') FROM analytics.search_events
+    WHERE tenant_id = '00000000-0000-0000-0000-0000000000cc'), 'every refinement type is stored, with the sort');
+END $$;
+SELECT pg_temp.check_fails('analytics_writer',
+  $$INSERT INTO analytics.search_events (event_id, ts, tenant_id, surface, event_version, search_id, request_id, served_from, page, result_limit, api_version, locale, questions, result_count, results, refinement_type)
+    VALUES ('00000000-0000-7000-8000-0000000000f3', '2026-12-16', gen_random_uuid(), 'website', 1, '00000000-0000-7000-8000-0000000000f3', gen_random_uuid(), 'norse_api', 1, 25, 'v1', 'en', '{}', 0, '{}', 'sort')$$,
+  '23514', 'unknown refinement type is rejected');
+
 -- Browser event tables (second migration): one valid row of each kind, then the checks.
 DO $$
 BEGIN

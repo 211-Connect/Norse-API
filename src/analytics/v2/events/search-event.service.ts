@@ -133,6 +133,7 @@ export class SearchEventService {
           ? query.query
           : null,
       filters: facetFilters(query.filters),
+      sort: query.sort,
       limitedLocale: null,
       request: null,
       needs: [],
@@ -268,6 +269,7 @@ function commonSearchFields(request: SearchEventRequest) {
     locale: searchLocale(request.acceptLanguage),
     place: request.place,
     filters: null,
+    sort: null,
     cacheHits: null,
     latencyMs: Math.max(0, Math.round(request.latencyMs)),
   };

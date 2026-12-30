@@ -84,16 +84,33 @@ export type BotVerdict = (typeof BOT_VERDICTS)[number];
 
 /**
  * Why a search follows parentRequestId (x-refinement-type, from Norse's
- * nav-from cookie). Closed: a new type starts in Norse and is added here in
- * the same change.
+ * nav-from cookie). Closed, and the database checks the same list: a new type
+ * needs a migration first, then this list, then Norse.
+ *
+ * `refine` is any other change of the search: several changes at once,
+ * and every filter, sort, age or smaller distance stored before ISS-3462.
  */
 export const REFINEMENT_TYPES = [
   'next_page',
   'refine',
   'widened_distance',
   'answered_questions',
+  'filter_changed',
+  'sort_changed',
+  'age_changed',
+  'narrowed_distance',
+  'area_changed',
 ] as const;
 export type RefinementType = (typeof REFINEMENT_TYPES)[number];
+
+/** The orders `GET /search` takes in `sort` (SearchResourcesQueryDto). Closed. */
+export const SEARCH_SORTS = [
+  'relevance',
+  'distance',
+  'name',
+  'organization',
+] as const;
+export type SearchSort = (typeof SEARCH_SORTS)[number];
 
 /** found: returned; not_found: 404; error: the fetch failed. Closed. */
 export const RESOURCE_FETCH_OUTCOMES = ['found', 'not_found', 'error'] as const;

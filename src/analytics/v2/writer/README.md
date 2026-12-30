@@ -99,3 +99,6 @@ Configuration by environment: `ANALYTICS_REDIS_URL`, `ANALYTICS_WRITER_DATABASE_
 - **Order.** A cache-hit search must carry the fields of the search it shows (ISS-3068). Until
   Norse sends them, the database refuses cache hits and the jobs holding one fail: deploy the
   writer after ISS-3068.
+- **Migrations first.** The writer names every column it fills, so an image that knows a new column
+  fails on a database without it, and so does a batch holding a value the database does not know
+  yet. Run `analytics-db/migrations` before the new image; to undo, roll back the image first.

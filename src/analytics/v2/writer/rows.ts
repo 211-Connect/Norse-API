@@ -78,6 +78,7 @@ export function searchRow(event: Event): Row {
     place_county_fips: nested(place, 'countyFips'),
     place_state: nested(place, 'state'),
     filters: event.filters ?? null,
+    sort: event.sort ?? null,
     result_count: event.resultCount ?? null,
     weak_match: event.weakMatch ?? null,
     results: event.results ?? null,

@@ -296,6 +296,16 @@ describe('AnalyticsIngestService', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('stores the sort and the refinement type of a cache hit', async () => {
+    const fields = {
+      sort: 'name',
+      parentRequestId: '01a2ee42-cddc-7dde-a1dd-0ba00ab49001',
+      refinementType: 'sort_changed',
+    };
+    await ingest(TENANT, 'norse-web', [cacheHit(fields)]);
+    expect(queued(queue)).toEqual([expect.objectContaining(fields)]);
+  });
+
   it('records a batch in one task after the response, in order', async () => {
     const later: (() => Promise<void>)[] = [];
     const ids = Array.from(

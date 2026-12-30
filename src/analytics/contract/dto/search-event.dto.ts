@@ -27,6 +27,8 @@ import {
   ID_MAX_LENGTH,
   NORSE_SURFACES,
   REFINEMENT_TYPES,
+  SEARCH_SORTS,
+  SearchSort,
   RefinementType,
   SEARCH_API_VERSIONS,
   SEARCH_LIMIT_MAX,
@@ -76,7 +78,7 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
     enum: REFINEMENT_TYPES,
     nullable: true,
     description:
-      "Why this search follows parentRequestId (x-refinement-type, from Norse's nav-from cookie). Closed: a new type is added here and in Norse together.",
+      "Why this search follows parentRequestId (x-refinement-type, from Norse's nav-from cookie). Closed: a new type is added to the database, then here, then in Norse.",
   })
   @IsOptional()
   @IsIn(REFINEMENT_TYPES)
@@ -299,6 +301,16 @@ export abstract class SearchResultsEventDto extends SearchEventDto {
   @IsString({ each: true })
   @MaxLength(FILTER_MAX_LENGTH, { each: true })
   filters?: string[] | null;
+
+  @ApiPropertyOptional({
+    enum: SEARCH_SORTS,
+    nullable: true,
+    description:
+      'v1: the order the search was asked for (`sort` of GET /search, relevance when the request had none), chosen by the visitor or the default. null when not recorded (v2).',
+  })
+  @IsOptional()
+  @IsIn(SEARCH_SORTS)
+  sort?: SearchSort | null;
 
   @ApiProperty({ minimum: 0, description: 'Results the search returned.' })
   @IsInt()
