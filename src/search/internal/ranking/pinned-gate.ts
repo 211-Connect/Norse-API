@@ -46,17 +46,6 @@ export function selectGatedPinnedIds(
 }
 
 /**
- * True when the v2 query path drops the pinned bonus and the gate decides
- * the lead: v2, a ranked request and a non-empty query.
- */
-export function pinnedGateUsesQuery(args: {
-  rank: boolean;
-  queryStr: string;
-}): boolean {
-  return args.rank && args.queryStr.trim().length > 0;
-}
-
-/**
  * In v2 the tenant `pinned_resources_mode` has two states only (Lucas
  * 2026-11-18): `care` (boost or top) and `do_not_care` (ignore). The boost/top
  * difference does not change any v2 request.

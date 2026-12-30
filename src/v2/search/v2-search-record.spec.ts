@@ -16,6 +16,7 @@ import {
   SPOKANE,
   WEAK_DOCS,
 } from 'src/search/testing/search-record';
+import { ALWAYS_KEPT } from 'src/search/internal/relevance-cutoff/fused-cut';
 import { V2SearchService } from './v2-search.service';
 
 const FOLDER = join(__dirname, '__fixtures__', 'search-record');
@@ -252,5 +253,38 @@ describe('v2 search: the order of the leaders', () => {
   it('a pinned service leads by relevance only', async () => {
     expect((await leading({ query: {} }))[0]).toBe(PINNED.id);
     expect((await leading({ query: { sort: 'name' } }))[0]).not.toBe(PINNED.id);
+  });
+
+  it('a far pinned service waits behind the Best services that pass the filter, not behind the rest of All', async () => {
+    const near = (id: string, language: string, more = {}) => ({
+      id,
+      service: id,
+      closeness: 0.8,
+      word: 3,
+      meters: 1000,
+      facets: { languages: [language] },
+      ...more,
+    });
+    const { answer } = await recordOf(
+      {
+        name: 'far pin',
+        docs: [
+          near('best', 'Spanish'),
+          ...Array.from({ length: ALWAYS_KEPT }, (_, i) =>
+            near(`other${i}`, 'English'),
+          ),
+          near(PINNED.id, 'Spanish', { pinned: true, meters: 200_000 }),
+          near('more1', 'Spanish', { closeness: 0.73, word: 0 }),
+          near('more2', 'Spanish', { closeness: 0.72, word: 0 }),
+        ],
+        query: {
+          ...NEAR,
+          relevance_cutoff: 'loose',
+          filters: { languages: ['Spanish'] },
+        },
+      },
+      'search',
+    );
+    expect(idsOf(answer)).toEqual(['best', PINNED.id, 'more1', 'more2']);
   });
 });

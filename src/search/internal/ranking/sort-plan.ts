@@ -3,13 +3,15 @@ import type { AreaFilter, ReachGeometry } from '../area/area-match';
 
 type SortBy = SearchResourcesQueryDto['sort'];
 
+export const isByRelevance = (sort: SortBy): boolean =>
+  (sort ?? 'relevance') === 'relevance';
+
 /** Relevance, or distance without a point (it falls back to relevance). */
 export const ordersByFusion = (
   sort: SortBy,
   coords: number[] | undefined,
 ): boolean =>
-  (sort ?? 'relevance') === 'relevance' ||
-  (sort === 'distance' && coords?.length !== 2);
+  isByRelevance(sort) || (sort === 'distance' && coords?.length !== 2);
 
 /** What the sort, the search point and the area say about the order of the list. */
 export function sortPlanOf({
@@ -36,8 +38,7 @@ export function sortPlanOf({
   );
   const outlines = presentOutlines?.length ? presentOutlines : undefined;
   // Near-you list: sort relevance with a point and no area (plan rule 2).
-  const nearYou =
-    (sort ?? 'relevance') === 'relevance' && hasPoint && !hasRegions;
+  const nearYou = isByRelevance(sort) && hasPoint && !hasRegions;
   return {
     orderedByFusion,
     outlines,
