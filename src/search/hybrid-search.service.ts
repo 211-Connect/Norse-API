@@ -612,7 +612,6 @@ export type GateArgs = {
   predicted: PredictedTaxonomy[];
   filters: QueryDslQueryContainer[];
   wordRarity: WordRarity;
-  keyword: boolean;
   coords: number[] | undefined;
   distance: number;
   v2: boolean;
@@ -2335,7 +2334,6 @@ export class HybridSearchService {
               filters: [...listFilters],
               queryStr,
               wordRarity,
-              keyword: true,
               nameWords: options.nameWords,
               dedupe,
               listSize,
@@ -2406,7 +2404,6 @@ export class HybridSearchService {
         searchConfigPromise,
         wordRarityPromise,
       ]);
-    const keyword = true;
 
     const pinnedMode =
       SearchUtilsService.resolvePinnedResourcesMode(searchConfig);
@@ -2473,7 +2470,6 @@ export class HybridSearchService {
       crisisGateActive,
       crisisDedupe,
       wordRarity,
-      keyword,
       probeCut,
       fuseEligible,
       dedupe,
@@ -2520,7 +2516,6 @@ export class HybridSearchService {
       crisisGateActive,
       crisisDedupe,
       wordRarity,
-      keyword,
       probeCut,
       fuseEligible,
       dedupe,
@@ -2606,17 +2601,10 @@ export class HybridSearchService {
         distance: distance ?? 0,
         pinnedMode: rankingPinnedMode,
         wordRarity,
-        keyword,
         v2,
       });
-    // v2 with the cutoff and the boost both active: the cut happens after the
-    // boost (ADR 0039, option A). The probe sizes its own boost, so the main
-    // search's top-score call no longer needs the cut's ids and starts now, in
-    // parallel with the probe's own top-score call. v1 keeps its old order.
-    const boostTopScorePromise =
-      probeCut && v2 && boostActive ? needBoostTopScore() : undefined;
     let probeKeptIds: string[] | null = null;
-    const runCutoffProbe = async (needs: NeedScore[] | undefined) => {
+    const runCutoffProbe = async (needs?: NeedScore[]) => {
       const cacheKey = relevanceCutoffCacheKey({
         ...identity,
         ...(v2 && { filters: {} }),
@@ -2636,7 +2624,6 @@ export class HybridSearchService {
             filters: cutFilters,
             pinnedMode,
             wordRarity,
-            keyword,
             needs,
           }),
         );
@@ -2671,11 +2658,8 @@ export class HybridSearchService {
       }
     };
 
-    const probeNeeds =
-      boostTopScorePromise !== undefined ? boostTerms : undefined;
-
     if (probeCut) {
-      await runCutoffProbe(probeNeeds);
+      await runCutoffProbe();
     }
 
     // v2 sort=distance with a search point: nearest first. A service with no
@@ -2719,7 +2703,6 @@ export class HybridSearchService {
             predicted: predictedTaxonomies,
             filters: [...baseFilters],
             wordRarity,
-            keyword,
             coords,
             distance: distance ?? 0,
             v2,
@@ -2750,7 +2733,6 @@ export class HybridSearchService {
         queryVector,
         predicted: predictedTaxonomies,
         wordRarity,
-        keyword,
         needs: boostActive ? boostTerms : [],
         eligibility: options.eligibility,
         gate: crisisGateActive,
@@ -2784,13 +2766,7 @@ export class HybridSearchService {
 
     let needShould: QueryDslQueryContainer[] = [];
 
-    if (boostTopScorePromise) {
-      // Already started before the cutoff probe (v2, cutoff on).
-      const topScore = await boostTopScorePromise;
-      if (topScore > 0) {
-        needShould = this.buildNeedBoostClauses(boostTerms, topScore);
-      }
-    } else if (boostActive && !(fuseEligible && !probeCut)) {
+    if (boostActive && !(fuseEligible && !probeCut)) {
       // Not fused, or the probe cut is on: the top-score request is sent here.
       // A fused request (fusedCut or no cut) skips it: the need list replaces
       // the boost, so the organic tail after the fused top 100 has no need
@@ -2831,7 +2807,6 @@ export class HybridSearchService {
           queryVector,
           predicted: predictedTaxonomies,
           wordRarity,
-          keyword,
           needs: boostActive ? boostTerms : [],
           nameWords: options.nameWords,
           nameWordsWithPlace: options.nameWordsWithPlace,
@@ -2882,7 +2857,6 @@ export class HybridSearchService {
                 distance: distance ?? 0,
                 pinnedMode: rankingPinnedMode,
                 wordRarity,
-                keyword,
                 v2,
               }),
               sort: this.buildHybridSort(sort, coords, rankingPinnedMode),
@@ -2975,8 +2949,7 @@ export class HybridSearchService {
           }
         }
       }
-      // The weak-match test needs the keyword judge; without it no weak match.
-      judges = keyword ? fusedOrder.judges : undefined;
+      judges = fusedOrder.judges;
       const probeByDesign =
         dedupeInfo !== undefined && fusedOrder.judges !== undefined;
       if (
@@ -3315,7 +3288,6 @@ export class HybridSearchService {
           leadIds: crisisIds,
           extraShould: needShould,
           wordRarity,
-          keyword,
           fusedIds,
           orderedByFusion: orderedByFusion && !pinsAtDocumentGrain,
           fusionOnlyOrders: !queryStr.trim(),
@@ -3376,7 +3348,6 @@ export class HybridSearchService {
             leadIds: crisisIds,
             extraShould: needShould,
             wordRarity,
-            keyword,
             fusedIds: responsePins.ids,
             orderedByFusion: false,
             fusionOnlyOrders: !queryStr.trim(),
@@ -3560,14 +3531,13 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     queryStr: string;
     wordRarity: WordRarity;
-    keyword: boolean;
     nameWords?: string[];
     dedupe?: boolean;
     listSize?: number;
   }): Promise<RankedList> | undefined {
-    const { filters, queryStr, wordRarity, keyword } = args;
+    const { filters, queryStr, wordRarity } = args;
     const lexical =
-      keyword && queryStr.trim().length > 0
+      queryStr.trim().length > 0
         ? this.buildLexicalShouldClauses(queryStr, wordRarity)
         : [];
     if (lexical.length === 0) return undefined;
@@ -3747,7 +3717,6 @@ export class HybridSearchService {
     queryVector: number[] | undefined;
     predicted: PredictedTaxonomy[];
     wordRarity: WordRarity;
-    keyword: boolean;
     needs: NeedScore[];
     eligibility?: { values: string[]; unavailable?: boolean };
     gate?: boolean;
@@ -3798,7 +3767,6 @@ export class HybridSearchService {
           predicted: args.predicted,
           filters,
           wordRarity: args.wordRarity,
-          keyword: args.keyword,
           keysOut: args.keysOut ?? new Map(),
           coords: undefined,
           distance: 0,
@@ -4332,7 +4300,6 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     queryStr: string;
     wordRarity: WordRarity;
-    keyword: boolean;
     needs: NeedScore[];
     coords: number[] | undefined;
     nearYou: boolean;
@@ -4340,7 +4307,7 @@ export class HybridSearchService {
     outlines?: ReachGeometry[];
     sortByOutline?: boolean;
   }): Promise<number[] | undefined> {
-    const { filters, outlines, keyword, queryStr } = args;
+    const { filters, outlines, queryStr } = args;
     try {
       const point =
         args.nearYou && args.coords?.length === 2
@@ -4354,7 +4321,7 @@ export class HybridSearchService {
       const kind =
         needs.length > 0
           ? this.needRankFeatureClauses(needs, 1)
-          : keyword && queryStr.trim().length > 0
+          : queryStr.trim().length > 0
             ? this.buildLexicalShouldClauses(queryStr, args.wordRarity)
             : [];
       const read = async (size: number) => {
@@ -4448,7 +4415,6 @@ export class HybridSearchService {
     queryVector: number[] | undefined;
     predicted: PredictedTaxonomy[];
     wordRarity: WordRarity;
-    keyword: boolean;
     needs: NeedScore[];
     nameWords?: string[];
     nameWordsWithPlace?: string[];
@@ -4590,10 +4556,7 @@ export class HybridSearchService {
             }
           : undefined;
 
-      const plan = args.fusionPlanFor?.(
-        args.keyword ? judges : undefined,
-        args.crisisRequested,
-      );
+      const plan = args.fusionPlanFor?.(judges, args.crisisRequested);
       const textWeight = plan?.textWeight ?? 1;
       const nameLiftWeight =
         plan?.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
@@ -7229,7 +7192,6 @@ export class HybridSearchService {
     filters: QueryDslQueryContainer[];
     pinnedMode: PinnedResourcesMode;
     wordRarity: WordRarity;
-    keyword: boolean;
     /** Active needs; set only for v2 with the need boost active (option A). */
     needs?: NeedScore[];
   }): Promise<{ keptIds: string[] | null; cutoff: RelevanceCutoffDto }> {
@@ -7242,14 +7204,11 @@ export class HybridSearchService {
       filters,
       pinnedMode,
       wordRarity,
-      keyword,
       needs,
     } = args;
 
     const should = [
-      ...(queryStr && keyword
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
-        : []),
+      ...(queryStr ? this.buildLexicalShouldClauses(queryStr, wordRarity) : []),
       ...this.buildTaxonomyBoostClauses(predicted, queryStr),
       ...(pinnedMode === 'ignore'
         ? []
@@ -7626,7 +7585,6 @@ export class HybridSearchService {
     distance: number;
     pinnedMode: PinnedResourcesMode;
     wordRarity: WordRarity;
-    keyword: boolean;
     v2: boolean;
   }): Promise<number> {
     const { index, preference, ...queryArgs } = args;
@@ -7666,7 +7624,6 @@ export class HybridSearchService {
       predicted,
       filters,
       wordRarity,
-      keyword,
       coords,
       distance,
       v2,
@@ -7676,7 +7633,7 @@ export class HybridSearchService {
         minimum_should_match: 0,
         filter: filters,
         should: [
-          ...(queryStr && keyword
+          ...(queryStr
             ? this.buildLexicalShouldClauses(queryStr, wordRarity)
             : []),
           ...this.buildTaxonomyBoostClauses(predicted, queryStr),
@@ -7929,7 +7886,6 @@ export class HybridSearchService {
     leadIds: string[];
     extraShould?: QueryDslQueryContainer[];
     wordRarity: WordRarity;
-    keyword: boolean;
     fusedIds?: string[];
     /** With `fusedIds`: the page is in the fused order (sort relevance). */
     orderedByFusion?: boolean;
@@ -7957,7 +7913,6 @@ export class HybridSearchService {
       leadIds,
       extraShould,
       wordRarity,
-      keyword,
       fusedIds,
       orderedByFusion,
       fusionOnlyOrders,
@@ -7990,7 +7945,6 @@ export class HybridSearchService {
         pinnedMode,
         extraShould,
         wordRarity,
-        keyword,
         v2,
         gatedPinnedIds,
       });
@@ -8035,7 +7989,6 @@ export class HybridSearchService {
     pinnedMode: PinnedResourcesMode;
     extraShould?: QueryDslQueryContainer[];
     wordRarity: WordRarity;
-    keyword: boolean;
     v2: boolean;
     /** v2 pinned gate: pinned ids that lead on the summed path. */
     gatedPinnedIds?: string[];
@@ -8050,17 +8003,15 @@ export class HybridSearchService {
       pinnedMode,
       extraShould,
       wordRarity,
-      keyword,
       v2,
       gatedPinnedIds,
     } = args;
 
     // Browse mode (empty query): omit lexical should clauses; filters + vector +
     // geo + taxonomy boosts still produce a valid ranked, counted, paginated set.
-    const lexicalShould =
-      queryStr && keyword
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
-        : [];
+    const lexicalShould = queryStr
+      ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+      : [];
     const taxonomyShould = this.buildTaxonomyBoostClauses(predicted, queryStr);
     // When pinned_resources_mode is `boost`, pinned becomes a small additive
     // score contribution (constant_score) instead of a hard sort tier. When it
