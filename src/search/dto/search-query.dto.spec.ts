@@ -219,3 +219,21 @@ describe.each([
     );
   });
 });
+
+describe('SearchResourcesQueryDto query_label', () => {
+  it.each([
+    ['Food Pantries', 'Food Pantries'],
+    [['a', 'b'], undefined],
+    [{ a: 'b' }, undefined],
+    [undefined, undefined],
+    ['a'.repeat(5000), 'a'.repeat(5000)],
+  ])('never fails the search: %p', (query_label, expected) => {
+    const dto = plainToInstance(SearchResourcesQueryDto, {
+      query: 'BD-1800',
+      query_type: 'taxonomy',
+      query_label,
+    });
+    expect(validateSync(dto, { whitelist: true })).toEqual([]);
+    expect(dto.query_label).toBe(expected);
+  });
+});

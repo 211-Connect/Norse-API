@@ -19,6 +19,7 @@ export type V1SearchEventQuery = Pick<
   SearchResourcesQueryDto,
   | 'query'
   | 'query_type'
+  | 'query_label'
   | 'page'
   | 'limit'
   | 'coords'

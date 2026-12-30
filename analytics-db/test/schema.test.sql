@@ -232,6 +232,20 @@ SELECT pg_temp.check_fails('analytics_writer',
     VALUES ('00000000-0000-7000-8000-0000000000f3', '2026-12-16', gen_random_uuid(), 'website', 1, '00000000-0000-7000-8000-0000000000f3', gen_random_uuid(), 'norse_api', 1, 25, 'v1', 'en', '{}', 0, '{}', 'sort')$$,
   '23514', 'unknown refinement type is rejected');
 
+-- The category name of a taxonomy search (ISS-3466).
+DO $$
+BEGIN
+  SET LOCAL ROLE analytics_writer;
+  INSERT INTO analytics.search_events (event_id, ts, tenant_id, surface, event_version, search_id, request_id, served_from,
+    page, result_limit, api_version, locale, questions, result_count, results, query_type, query, query_label)
+  VALUES ('00000000-0000-7000-8000-0000000000f4', '2026-12-16', '00000000-0000-0000-0000-0000000000cd', 'website', 1,
+    '00000000-0000-7000-8000-0000000000f4', gen_random_uuid(), 'norse_api', 1, 25, 'v1', 'en', '{}', 0, '{}',
+    'taxonomy', 'BD-1800', 'Food Pantries');
+  RESET ROLE;
+  PERFORM pg_temp.check((SELECT query = 'BD-1800' AND query_label = 'Food Pantries' FROM analytics.search_events
+    WHERE tenant_id = '00000000-0000-0000-0000-0000000000cd'), 'a category search keeps its code and its name');
+END $$;
+
 -- Browser event tables (second migration): one valid row of each kind, then the checks.
 DO $$
 BEGIN
