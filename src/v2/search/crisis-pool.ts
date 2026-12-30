@@ -1,4 +1,5 @@
 export const CRISIS_P_FIELD = 'crisis_p';
+export const CRISIS_FALLBACK_TAXONOMY_CODES = ['RP-1500'];
 export type CrisisPoolSettings = { cutoff: number; grade: number };
 
 export const CRISIS_POOL: CrisisPoolSettings = { cutoff: 0.3, grade: 0.15 };
