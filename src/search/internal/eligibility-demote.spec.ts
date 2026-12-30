@@ -277,7 +277,7 @@ describe('eligibility tree copy', () => {
       const clauses: string[] = es_fields.elig_restrictions ?? [];
       const codes = clauses
         .flatMap((clause) => clause.split('|'))
-        .filter((code) => !code.startsWith('AGE:'));
+        .filter((code) => !/^AGE:(\d+-\d*|-\d+)$/.test(code));
       expect([row, codes.filter((code) => !treeCodeOf(code))]).toEqual([
         row,
         [],
