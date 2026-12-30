@@ -77,4 +77,47 @@ describe('V2AnswerCache', () => {
     expect(DEFAULT_V2_ANSWER_CACHE_TTL_MS).toBe(300_000);
     expect(setMany).toHaveBeenCalledWith({ k: answer }, 300_000);
   });
+
+  const echoing = (over: object) =>
+    ({
+      ...answer,
+      intent: { query: 'Salvation Army', needs: [] },
+      ...over,
+    }) as unknown as V2SearchResponseDto;
+
+  it.each([
+    ['organization words', { named_organization: { words: 'Salvation Army' } }],
+    [
+      'organization name',
+      { named_organization: { organization_name: 'salvation army' } },
+    ],
+    ['place words', { location_used: { matched_text: 'salvation army' } }],
+    [
+      'offered place words',
+      { location_note: { options: [{ matched_text: 'salvation army' }] } },
+    ],
+    [
+      'corrected words, one by one',
+      {
+        intent: { query: 'Salvaton Amry', needs: [] },
+        corrected_query: 'Salvation Army',
+      },
+    ],
+  ])('stores no answer whose %s make up the whole text', async (_n, over) => {
+    const { cache, setMany } = build(undefined);
+    await cache.write('k', echoing(over));
+    expect(setMany).not.toHaveBeenCalled();
+  });
+
+  it('stores an answer that echoes only a part of the text', async () => {
+    const { cache, setMany } = build(undefined);
+    await cache.write(
+      'k',
+      echoing({
+        intent: { query: 'food in Yakima', needs: [] },
+        location_used: { matched_text: 'yakima' },
+      }),
+    );
+    expect(setMany).toHaveBeenCalled();
+  });
 });
