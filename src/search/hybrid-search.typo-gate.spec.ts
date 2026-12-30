@@ -246,6 +246,25 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     ).toBe(true);
   });
 
+  it('v2 reads the eligibility text in the keyword list and the rarity count', async () => {
+    await run('homebound meals');
+    const recall = (keywordLists()[0].query.bool.should as any[]).find(
+      (c) => c.multi_match?.minimum_should_match && !c.multi_match.fuzziness,
+    );
+    expect(recall.multi_match.fields).toContain('service.eligibility');
+    expect(
+      rarityRequests[0].aggs.df.filters.filters.c0.multi_match.fields,
+    ).toContain('service.eligibility');
+  });
+
+  it('v1 never reads the eligibility text', async () => {
+    await run('homebound meals', false);
+    expect(searchRequests().length).toBeGreaterThan(0);
+    expect(JSON.stringify(searchRequests())).not.toContain(
+      'service.eligibility',
+    );
+  });
+
   it('keeps the typo clauses when a word has 0 documents', async () => {
     docsByWord = { food: 600, shelter: 0 };
     await run('food shelter');
@@ -301,7 +320,7 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     expect(filters.c0).toEqual({
       multi_match: {
         query: 'food',
-        fields: SearchUtilsService.GENERAL_RECALL_FIELDS,
+        fields: SearchUtilsService.V2_GENERAL_RECALL_FIELDS,
       },
     });
     expect(filters.c1.multi_match.query).toBe('shelter');

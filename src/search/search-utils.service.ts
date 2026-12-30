@@ -211,6 +211,11 @@ export class SearchUtilsService {
       (f) => f !== 'organization.name' && f !== 'organization.description',
     );
 
+  static readonly V2_GENERAL_RECALL_FIELDS: string[] = [
+    ...SearchUtilsService.GENERAL_RECALL_FIELDS,
+    'service.eligibility',
+  ];
+
   static readonly NESTED_FIELDS_TO_QUERY: string[] = [
     'taxonomies.name',
     'taxonomies.description',
