@@ -226,4 +226,49 @@ describe('RegionReachService', () => {
       expect(cache.set).not.toHaveBeenCalled();
     });
   });
+
+  describe('a failed Region read', () => {
+    const failing = () =>
+      build({
+        get: jest.fn(async () => {
+          throw new Error('ES down');
+        }),
+      }).service;
+
+    it.each([
+      ['reach', (s: RegionReachService) => s.reach('zip:00101', 10)],
+      ['core', (s: RegionReachService) => s.core('zip:00102')],
+      ['outline', (s: RegionReachService) => s.outline('zip:00103')],
+    ])('%s marks the answer degraded', async (_name, read) => {
+      const { result, degraded } = await runTrackingDegraded(() =>
+        read(failing()),
+      );
+      expect(result).toBeNull();
+      expect(degraded).toBe(true);
+    });
+
+    it.each([
+      ['reach', (s: RegionReachService) => s.reach('zip:00104', 10)],
+      ['core', (s: RegionReachService) => s.core('zip:00105')],
+    ])('%s marks every request that shares the read', async (_name, read) => {
+      const service = failing();
+      const answers = await Promise.all([
+        runTrackingDegraded(() => read(service)),
+        runTrackingDegraded(() => read(service)),
+      ]);
+      expect(answers.map((a) => a.degraded)).toEqual([true, true]);
+    });
+
+    it('a read that succeeds leaves the answer complete', async () => {
+      const { service } = build();
+      const { degraded } = await runTrackingDegraded(() =>
+        Promise.all([
+          service.reach('zip:00106', 10),
+          service.core('zip:00106'),
+          service.outline('zip:00106'),
+        ]),
+      );
+      expect(degraded).toBe(false);
+    });
+  });
 });

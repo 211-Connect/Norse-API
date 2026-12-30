@@ -10,6 +10,8 @@ import { SearchService } from './search.service';
 import { HybridSearchService } from './hybrid-search.service';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { SearchUtilsService } from './search-utils.service';
+import { isMarkedNotStorable } from '../common/interceptors/cdn-cache-control.interceptor';
+import { runTrackingDegraded } from '../common/degraded/degraded-scope';
 
 const KING = {
   id: 'county:53033',
@@ -41,7 +43,7 @@ describe('SearchService area search (region)', () => {
   const searchHybrid = jest.fn();
   const buildPinsRequest = jest.fn();
   const grown = { type: 'Polygon', coordinates: [[[0, 0]]] };
-  const reach = jest.fn(async () => grown);
+  const reach = jest.fn(async (): Promise<unknown> => grown);
   const core = jest.fn(async (): Promise<unknown> => null);
   const sentFilters = () => search.mock.calls[0][0].query.bool.filter;
 
@@ -255,6 +257,51 @@ describe('SearchService area search (region)', () => {
       reach: [grown],
     });
     expect(call.query.distance).toBe(0);
+  });
+
+  describe('a failed Region read (ISS-3390)', () => {
+    const unreadable = new RegionReachService({
+      get: async () => {
+        throw new Error('ES down');
+      },
+    } as any);
+    const region = { region: ['county:53033'], distance: 25 };
+
+    it('keeps the search answer out of the CDN', async () => {
+      reach.mockImplementationOnce(() => unreadable.reach('county:53033', 25));
+      const response = await service.searchResources({
+        headers,
+        query: query(region),
+      });
+      expect(isMarkedNotStorable(response)).toBe(true);
+    });
+
+    it('keeps the map pins out of the CDN', async () => {
+      core.mockImplementationOnce(() => unreadable.core('county:53033'));
+      const response = await service.searchPins({
+        headers,
+        query: query(region),
+      });
+      expect(isMarkedNotStorable(response)).toBe(true);
+    });
+
+    it('leaves a complete answer storable', async () => {
+      const response = await service.searchResources({
+        headers,
+        query: query(region),
+      });
+      const pins = await service.searchPins({ headers, query: query(region) });
+      expect(isMarkedNotStorable(response)).toBe(false);
+      expect(isMarkedNotStorable(pins)).toBe(false);
+    });
+
+    it('still counts for a caller that tracks degraded answers', async () => {
+      core.mockImplementationOnce(() => unreadable.core('county:53033'));
+      const { degraded } = await runTrackingDegraded(() =>
+        service.searchPins({ headers, query: query(region) }),
+      );
+      expect(degraded).toBe(true);
+    });
   });
 
   it('applies the area to map pins, ignoring area_match', async () => {

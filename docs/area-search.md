@@ -138,7 +138,8 @@ How the core is built (`coreGeometry`, Turf `@turf/simplify` and
 `CORE_INSET_KM` never reads a core built with the old one). A Region with no usable outline is
 remembered as having no core. A Region whose core cannot be built (the
 `regions` read fails, Turf throws) uses its full outline, as before, with a
-warning in the log; it is tried again on the next search.
+warning in the log; the answer is not cached (see below) and it is tried again
+on the next search.
 
 Real outlines (Washington data, measured with a 1 km inset; 750 m is
 similar): a county core has 85–410 points (3–17 KB,
@@ -239,6 +240,12 @@ any index. The request a client sends is still only `region` + `distance`, so
 `GET /search` stays CDN-cacheable. A Region whose grown outline cannot be
 built (Turf throws, Elasticsearch is down) is searched as its outline only,
 with a warning in the log.
+
+A Region read is **found**, **not there** or **not read**. Not there is a 400
+(`Unknown Region id`; `GET /regions/:id` answers 404). Not read (a failed shard,
+a timeout) is never a 400 or 404: the existence check answers 502/503, and a
+lost outline, core or radius marks the search degraded, so the answer is
+`no-store`.
 
 Draw the same shape with `GET /regions/:id?distance=<miles>`: it returns the
 Region plus `distance` and `reach_geometry`, the grown outline (or `null`
