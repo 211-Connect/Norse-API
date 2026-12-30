@@ -4,6 +4,9 @@ import { scoreOf } from './scores';
 import { NX } from './sune';
 import { AiClassificationSetting, RulesRequest, RulesSignals } from './types';
 
+/** Raw top score of the keyword list and of the vector list; 0 when a list has no hit. */
+export type JudgeTops = { keyword_top: number; vector_top: number };
+
 /**
  * Weak match (ISS-2796, signal D; Lucas 2026-11-18): the text found nothing
  * the three judges trust. All rules must hold:
@@ -16,18 +19,20 @@ import { AiClassificationSetting, RulesRequest, RulesSignals } from './types';
  * 6. Vector judge V < vectorBelow.
  * 7. The judges are known. Without them (the search did not take the fused
  *    path) the query is never weak.
+ *
+ * Rules 1, 2, 3 and 5 need no search: `weakLimitsOf` reads them and says under
+ * which judge tops the text is weak. Rules 4, 6 and 7 are `isUnder`.
  */
-export function isWeakMatch(input: {
+export function weakLimitsOf(input: {
   req: RulesRequest;
   signals: RulesSignals;
   ai: AiClassificationSetting;
-  judges: { keyword_top: number; vector_top: number } | null;
   has_content_word_raw: boolean;
-}): boolean {
-  const { req, signals, ai, judges, has_content_word_raw } = input;
+}): JudgeTops | undefined {
+  const { req, signals, ai, has_content_word_raw } = input;
   const cut = CUTOFFS.weakMatch;
-  if (!req.has_text || ai !== 'on') return false;
-  if (signals.needs.status !== 'ok') return false;
+  if (!req.has_text || ai !== 'on') return undefined;
+  if (signals.needs.status !== 'ok') return undefined;
   // Signal D as measured: the popup band, a floor hit or a failed check
   // protects the text. The soft band does not: its card shows next to
   // crisis services only (Lucas 2026-11-17: "help" is nonsense).
@@ -38,19 +43,33 @@ export function isWeakMatch(input: {
     signals.emergency?.floor_hit === true ||
     req.urgency === 'U-0'
   ) {
-    return false;
+    return undefined;
   }
-  if (!judges) return false;
-
-  const keyword = has_content_word_raw ? judges.keyword_top : 0;
-  if (!(keyword < cut.keywordBelow)) return false;
 
   const scores = signals.needs.scores ?? {};
   let need = 0;
   for (const code of Object.keys(scores)) {
     if (code !== NX) need = Math.max(need, scoreOf(scores, code));
   }
-  if (!(need < cut.needBelow)) return false;
+  if (!(need < cut.needBelow)) return undefined;
 
-  return judges.vector_top < cut.vectorBelow;
+  return {
+    keyword_top: has_content_word_raw ? cut.keywordBelow : Infinity,
+    vector_top: cut.vectorBelow,
+  };
 }
+
+export const isUnder = (
+  judges: JudgeTops | null | undefined,
+  limits: JudgeTops | undefined,
+): boolean =>
+  judges != null &&
+  limits !== undefined &&
+  judges.keyword_top < limits.keyword_top &&
+  judges.vector_top < limits.vector_top;
+
+export const isWeakMatch = ({
+  judges,
+  ...text
+}: Parameters<typeof weakLimitsOf>[0] & { judges: JudgeTops | null }) =>
+  isUnder(judges, weakLimitsOf(text));

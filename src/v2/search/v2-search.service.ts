@@ -14,7 +14,6 @@ import { HeadersDto } from 'src/common/dto/headers.dto';
 import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
 import {
   EarlyTownSignals,
-  FusionPlan,
   HybridSearchResult,
   HybridSearchService,
   isBoostableUrgency,
@@ -35,6 +34,11 @@ import {
   isFullV2Locale,
   localizeClarification,
 } from '../rules/localize';
+import {
+  Fusion,
+  FusionPlan,
+  TEXT_ONLY,
+} from 'src/search/internal/ranking/fusion-plan';
 import { isTier1, isTier2, NX, withParents } from '../rules/sune';
 import {
   AiClassificationSetting,
@@ -231,7 +235,7 @@ const needFilterOf = (
   );
   return {
     selectedNeeds: tab?.picks ?? picked,
-    fusionPlanFor: () => fusionPlanOf(false, true),
+    fusion: fusionOf({ picked: true }),
     ...(tab && {
       listNeeds: { needScores, selectedNeeds: picked },
       needScores: tab.scores,
@@ -523,18 +527,27 @@ const WEAK_TEXT_WEIGHT = 0.25;
 const PICKED_NEED_WEIGHT = 2;
 const PICKED_NAME_LIFT_WEIGHT = 1;
 
-function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
-  if (weakWithPicks) return { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
-  if (picked) {
-    return {
-      textWeight: 1,
-      needWeight: PICKED_NEED_WEIGHT,
-      nameLiftWeight: PICKED_NAME_LIFT_WEIGHT,
-      tieAwareNeeds: true,
-      cut: 'always',
-    };
-  }
-  return { textWeight: 1, cut: 'always' };
+const PICKED_PLAN: FusionPlan = {
+  textWeight: 1,
+  needWeight: PICKED_NEED_WEIGHT,
+  nameLiftWeight: PICKED_NAME_LIFT_WEIGHT,
+  tieAwareNeeds: true,
+  cut: 'always',
+};
+const WEAK_PLAN: FusionPlan = { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
+
+/** A sent need leads a weak text, so only a search with sent needs has `weakUnder`. */
+function fusionOf({
+  picked,
+  weakUnder,
+}: {
+  picked: boolean;
+  weakUnder?: rules.JudgeTops;
+}): Fusion {
+  return {
+    plan: picked ? PICKED_PLAN : TEXT_ONLY.plan,
+    ...(weakUnder && { weak: { under: weakUnder, plan: WEAK_PLAN } }),
+  };
 }
 
 /** The texts of a result page's top hits. */
@@ -908,26 +921,20 @@ export class V2SearchService {
   }
 
   /** Weak match (ISS-2796): the text found nothing the judges trust. */
-  private weakTestOf(
+  private weakLimitsOf(
     decided: Pick<
       Awaited<ReturnType<typeof this.classifyAndDecide>>,
       'rulesRequest' | 'signals' | 'aiClassification'
     >,
     searched: string,
-    callerNeeds: string[],
     lang: string,
   ) {
-    return (
-      judges: HybridSearchResult['judges'],
-      crisisPinned: boolean,
-    ): boolean =>
-      rules.isWeakMatch({
-        req: decided.rulesRequest,
-        signals: decided.signals,
-        ai: decided.aiClassification,
-        judges: judges ?? null,
-        has_content_word_raw: contentWords(searched, lang).length > 0,
-      }) && !(crisisPinned && callerNeeds.length === 0);
+    return rules.weakLimitsOf({
+      req: decided.rulesRequest,
+      signals: decided.signals,
+      ai: decided.aiClassification,
+      has_content_word_raw: contentWords(searched, lang).length > 0,
+    });
   }
 
   /**
@@ -947,13 +954,13 @@ export class V2SearchService {
       | 'eligibility'
       | 'crisisPins'
       | 'crisisPinsWhenEmpty'
-      | 'fusionPlanFor'
-      | 'showsNothing'
+      | 'fusion'
+      | 'emptyUnder'
     >
   > {
     const { decided, searched, dto, headers, lang } = args;
     const callerNeeds = dto.needs ?? [];
-    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
+    const weakUnder = this.weakLimitsOf(decided, searched, lang);
     const pins = crisisPinsFor(
       decided.decision,
       decided.rulesRequest,
@@ -969,13 +976,14 @@ export class V2SearchService {
       ...(pinsWhenEmpty && {
         crisisPinsWhenEmpty: await inState(pinsWhenEmpty),
       }),
-      fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(
-          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          callerNeeds.some((code) => code !== 'N-X'),
-        ),
-      showsNothing: (judges, crisisPinned) =>
-        callerNeeds.length === 0 && isWeak(judges, crisisPinned),
+      ...(callerNeeds.length > 0
+        ? {
+            fusion: fusionOf({
+              picked: callerNeeds.some((code) => code !== NX),
+              weakUnder,
+            }),
+          }
+        : { emptyUnder: weakUnder }),
     };
   }
 
@@ -1770,7 +1778,7 @@ export class V2SearchService {
           : 'skipped',
     );
 
-    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
+    const weakUnder = this.weakLimitsOf(decided, searched, lang);
 
     const hybridCall: HybridCall = {
       ...retrievalOptions,
@@ -1787,11 +1795,10 @@ export class V2SearchService {
       ...(countUrgent && { countUrgent }),
       ...eligibilityOf(eligibility),
       nullCountsWithoutNeedTags: true,
-      fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(
-          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          selectedNeeds.length > 0,
-        ),
+      fusion: fusionOf({
+        picked: selectedNeeds.length > 0,
+        weakUnder: callerNeeds.length > 0 ? weakUnder : undefined,
+      }),
     };
     // The weak-match count call starts from this call minus the text-only
     // parts and every boost (ISS-2867).
@@ -1802,7 +1809,7 @@ export class V2SearchService {
       nameWords: _nameWords,
       nameWordsWithPlace: _nameWordsWithPlace,
       eligibility: _eligibility,
-      fusionPlanFor: _fusionPlanFor,
+      fusion: _fusion,
       ...withoutEarly
     } = hybridCall;
     void _early;
@@ -1811,7 +1818,7 @@ export class V2SearchService {
     void _nameWords;
     void _nameWordsWithPlace;
     void _eligibility;
-    void _fusionPlanFor;
+    void _fusion;
     const tabsWanted =
       (dto.tabs === 'need' || dto.need_tab !== undefined) &&
       selectedNeeds.length > 0;
@@ -1881,7 +1888,8 @@ export class V2SearchService {
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
     const weak = savedMain
       ? savedMain.weak
-      : isWeak(judges, (crisisPinned ?? []).length > 0);
+      : rules.isUnder(judges, weakUnder) &&
+        !(crisisPinned?.length && callerNeeds.length === 0);
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<

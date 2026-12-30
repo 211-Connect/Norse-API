@@ -910,12 +910,14 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
           needScores: [
             { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
           ],
-          fusionPlanFor: () => ({
-            textWeight: 1,
-            needWeight: 1,
-            tieAwareNeeds: true,
-            cut: 'always',
-          }),
+          fusion: {
+            plan: {
+              textWeight: 1,
+              needWeight: 1,
+              tieAwareNeeds: true,
+              cut: 'always',
+            },
+          },
         },
       );
       const order = mainIds();

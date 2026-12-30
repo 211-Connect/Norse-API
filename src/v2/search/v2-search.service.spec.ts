@@ -1,5 +1,7 @@
 import { TIER1_CODES } from '../rules/sune';
 /* eslint-disable @typescript-eslint/no-require-imports */
+import { planUnder } from 'src/search/internal/ranking/fusion-plan';
+import { isUnder } from 'src/v2/rules/weak-match';
 import { CRISIS_POOL } from './crisis-pool';
 import { errors } from '@elastic/elasticsearch';
 import { trace } from '@opentelemetry/api';
@@ -1943,7 +1945,7 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       const { res, search, call } = await run({ needs: ['N-HOU', 'N-FOD'] });
       expect(search).toHaveBeenCalledTimes(1);
       expect(call).not.toHaveProperty('needFilter');
-      expect(call.fusionPlanFor(quietJudges, false)).toEqual({
+      expect(planUnder(call.fusion, quietJudges)).toEqual({
         textWeight: 0.25,
         cut: 'never',
       });
@@ -1970,17 +1972,13 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
         tieAwareNeeds: true,
         cut: 'always',
       };
-      expect(call.fusionPlanFor(loudJudges, false)).toEqual(pickedPlan);
-      expect(call.fusionPlanFor(undefined, false)).toEqual(pickedPlan);
+      expect(planUnder(call.fusion, loudJudges)).toEqual(pickedPlan);
+      expect(planUnder(call.fusion, undefined)).toEqual(pickedPlan);
     });
 
     it('no pick: weak text keeps the default plan', async () => {
       const { call } = await run({ clarify: 'never' });
-      expect(call.fusionPlanFor(quietJudges, false)).toEqual({
-        textWeight: 1,
-        cut: 'always',
-      });
-      expect(call.fusionPlanFor(quietJudges, true)).toEqual({
+      expect(planUnder(call.fusion, quietJudges)).toEqual({
         textWeight: 1,
         cut: 'always',
       });
@@ -2412,26 +2410,27 @@ describe('V2SearchService.pins', () => {
       expect(pins.eligibility).toEqual(page.eligibility);
       expect(pins.crisisPins).toEqual(page.crisisPins);
       const strong = { keyword_top: 100, vector_top: 0.8 };
-      expect(pins.fusionPlanFor(strong, false)).toEqual(
-        page.fusionPlanFor(strong, false),
+      expect(planUnder(pins.fusion, strong)).toEqual(
+        planUnder(page.fusion, strong),
       );
     });
 
     it('needs=N-X is no pick, on the page and on the pins', async () => {
       const { page, pins } = await calls({ needs: ['N-X'] });
       const strong = { keyword_top: 100, vector_top: 0.8 };
-      expect(pins.fusionPlanFor(strong, false)).toEqual(
-        page.fusionPlanFor(strong, false),
+      expect(planUnder(pins.fusion, strong)).toEqual(
+        planUnder(page.fusion, strong),
       );
     });
 
     it('a search that shows no results has no pins', async () => {
       const { service, searchPins } = build({});
       await service.pins({ headers, query: dto({ query: 'xq zzv' }) });
-      const { showsNothing } = searchPins.mock.calls[0][0];
-      const none = { keyword_top: 0, vector_top: 0.1 };
-      expect(showsNothing(none, false)).toBe(true);
-      expect(showsNothing({ keyword_top: 100, vector_top: 0.8 }, false)).toBe(
+      const { emptyUnder } = searchPins.mock.calls[0][0];
+      expect(isUnder({ keyword_top: 0, vector_top: 0.1 }, emptyUnder)).toBe(
+        true,
+      );
+      expect(isUnder({ keyword_top: 100, vector_top: 0.8 }, emptyUnder)).toBe(
         false,
       );
     });
@@ -2487,7 +2486,7 @@ describe('V2SearchService.pins', () => {
         expect(sent).not.toHaveProperty('memberNeeds');
         expect(sent).not.toHaveProperty('memberStrong');
         expect(sent.selectedNeeds).toEqual(['N-FOD', 'N-HOU-02', 'N-HOU']);
-        expect(sent.fusionPlanFor()).toMatchObject({ tieAwareNeeds: true });
+        expect(sent.fusion.plan).toMatchObject({ tieAwareNeeds: true });
       },
     );
 

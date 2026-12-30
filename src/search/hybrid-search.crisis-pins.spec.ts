@@ -670,21 +670,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       );
       expect(JSON.stringify(crisisGate.query)).not.toContain('gauss');
     });
-
-    it('sets the main fusion flag from the crisis request, not from its result', async () => {
-      poolList = [];
-      plainCrisisIds = [];
-      const fusionPlanFor = jest.fn();
-      const result = await run({ crisisPins: pins(), fusionPlanFor });
-      expect(result.crisisPinned).toBeUndefined();
-      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), true);
-    });
-
-    it('sets the flag false when no crisis search is requested', async () => {
-      const fusionPlanFor = jest.fn();
-      await run({ fusionPlanFor });
-      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), false);
-    });
   });
 
   describe('no crisis option', () => {

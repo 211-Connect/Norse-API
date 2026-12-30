@@ -55,6 +55,8 @@ import { SearchUtilsService } from './search-utils.service';
 import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from 'src/v2/search/v2-answer-cache';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import { tier1Of } from 'src/v2/rules/sune';
+import { isUnder, type JudgeTops } from 'src/v2/rules/weak-match';
+import { Fusion, planUnder, TEXT_ONLY } from './internal/ranking/fusion-plan';
 import {
   ELIGIBILITY_SOURCE_FIELDS,
   EligibilityFields,
@@ -452,7 +454,7 @@ export type HybridSearchResult = SearchResponse & {
    * weak-match judges (ISS-2796). Absent when the fused path did not run.
    * The v1 /search never fuses, so it never gets this field.
    */
-  judges?: Judges;
+  judges?: JudgeTops;
   /** v2 only: whether the kept result set has a service near the search point; absent when the distance read did not run. */
   nearby?: 'some' | 'none';
   /**
@@ -495,20 +497,6 @@ export function nearbyOf(
     ? 'some'
     : 'none';
 }
-
-/** Raw top `_score` of the RRF keyword list and of the RRF vector list; 0 when a list has no hit. */
-export type Judges = { keyword_top: number; vector_top: number };
-
-export type FusionPlan = {
-  textWeight: number;
-  /** The need list's fusion weight; default: the pick-aware weight of the need scores. */
-  needWeight?: number;
-  /** The name-lift list's fusion weight; default: RRF_SERVICE_NAME_LIST_WEIGHT x textWeight. */
-  nameLiftWeight?: number;
-  /** Equal need scores take equal ranks in the need list. */
-  tieAwareNeeds?: boolean;
-  cut: 'always' | 'never';
-};
 
 type RankedList = {
   ids: string[];
@@ -646,7 +634,7 @@ type PreparedSearch = {
   lang: string;
   fused: boolean;
   fusedOrder: boolean;
-  judges?: Judges;
+  judges?: JudgeTops;
   nearby?: 'some' | 'none';
   nameClaim?: NameClaim;
   crisisPinned?: string[];
@@ -681,8 +669,8 @@ export type HybridSearchOptions = {
   listNeeds?: Pick<HybridSearchOptions, 'needScores' | 'selectedNeeds'>;
   /** v2 only. A list decided before: show its cards and decide nothing. */
   decided?: DecidedList;
-  /** v2 pins only. True for a search that shows no results. */
-  showsNothing?: (judges: Judges | undefined, crisisPinned: boolean) => boolean;
+  /** v2 pins only. The judge tops under which the search shows no results, unless crisis services lead. */
+  emptyUnder?: JudgeTops;
   /** v2 pins only. The crisis services that a search with no results shows instead. */
   crisisPinsWhenEmpty?: CrisisPins;
   needScores?: NeedScore[];
@@ -730,14 +718,8 @@ export type HybridSearchOptions = {
    * Absent or false: the count request is the one from before this option.
    */
   nullCountsWithoutNeedTags?: boolean;
-  /**
-   * v2 only. Called once with the judges, before the lists fuse. Absent: full
-   * text weight and the cut as requested.
-   */
-  fusionPlanFor?: (
-    judges: Judges | undefined,
-    crisisPinned: boolean,
-  ) => FusionPlan;
+  /** v2 only. The weights of the lists. Absent: full text weight and the cut as requested. */
+  fusion?: Fusion;
   /**
    * v2 only. An embedding the caller already started with startEmbedding for
    * this same query text. When present, prepareHybridSearch awaits it instead
@@ -1563,13 +1545,14 @@ export class HybridSearchService {
       ? this.prepareNeedTab(options, prepare)
       : prepare(options));
     if (crisisPinsFailed) noteDegraded();
-    const empty = options.showsNothing?.(judges, crisisPinned !== undefined);
+    const empty =
+      crisisPinned === undefined && isUnder(judges, options.emptyUnder);
     if (empty && options.crisisPinsWhenEmpty) {
       return this.buildPinsRequest({
         ...options,
         crisisPins: options.crisisPinsWhenEmpty,
         crisisPinsWhenEmpty: undefined,
-        showsNothing: undefined,
+        emptyUnder: undefined,
       });
     }
 
@@ -2506,7 +2489,7 @@ export class HybridSearchService {
     let pageFollowerIds: string[] = [];
     const followerCap = followerCapOf(options);
     let keptSetEmpty = false;
-    let judges: Judges | undefined;
+    let judges: JudgeTops | undefined;
     let nearby: 'some' | 'none' | undefined;
     let probeFallback = false;
     let nameHits: NameHits | undefined;
@@ -2548,8 +2531,7 @@ export class HybridSearchService {
           }),
           wantsMeters,
           strictDistance,
-          fusionPlanFor: options.fusionPlanFor,
-          crisisRequested: crisisPins !== undefined && crisisPins.count > 0,
+          fusion: options.fusion,
           ...(options.memberStrong && {
             strongOut,
             cacheNeedList: true,
@@ -3372,7 +3354,6 @@ export class HybridSearchService {
       nearYou: false,
       wantsMeters: false,
       strictDistance: false,
-      crisisRequested: false,
     });
     const pool = await this.gradedPoolPins(args, fused);
     const { ids: lifted } = await gated;
@@ -4024,8 +4005,7 @@ export class HybridSearchService {
     sortByOutline?: boolean;
     wantsMeters: boolean;
     strictDistance: boolean;
-    fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
-    crisisRequested: boolean;
+    fusion?: Fusion;
     browse?: { query: QueryDslQueryContainer; sort: Sort };
     strongOut?: { ids?: string[]; failed?: true };
     cacheNeedList?: boolean;
@@ -4033,10 +4013,9 @@ export class HybridSearchService {
     batch?: BatchSeat;
     narrowFilters?: () => QueryDslQueryContainer[] | undefined;
   }): Promise<{
-    plan?: FusionPlan;
     ids?: string[];
     claimIds?: string[];
-    judges?: Judges;
+    judges?: JudgeTops;
     names: NameHits;
     dedupe?: RankedDedupe;
     meters?: ReadonlyMap<string, number>;
@@ -4137,7 +4116,7 @@ export class HybridSearchService {
 
       // Judges only when the keyword and the vector list both fully succeeded. No
       // lexical clause sends no keyword list: that is a success with top 0.
-      const judges: Judges | undefined =
+      const judges: JudgeTops | undefined =
         keywordRes.status === 'fulfilled' &&
         !keywordList?.partial &&
         vectorList !== undefined &&
@@ -4148,10 +4127,10 @@ export class HybridSearchService {
             }
           : undefined;
 
-      const plan = args.fusionPlanFor?.(judges, args.crisisRequested);
-      const textWeight = plan?.textWeight ?? 1;
+      const plan = planUnder(args.fusion ?? TEXT_ONLY, judges);
+      const { textWeight } = plan;
       const nameLiftWeight =
-        plan?.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
+        plan.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
 
       // Order: browse, keyword, vector, taxonomy, need. The weights follow the lists.
       const lists: string[][] = [];
@@ -4164,14 +4143,14 @@ export class HybridSearchService {
         [keywordList, textWeight],
         [vectorList, textWeight],
         [taxonomyList, textWeight],
-        [needList, plan?.needWeight ?? needListWeightOf(needs)],
+        [needList, plan.needWeight ?? needListWeightOf(needs)],
       ] as const) {
         if (list === undefined) continue;
         lists.push(list.ids);
         weights.push(weight);
         itemWeights.push(list.itemWeights);
         tieScores.push(
-          plan?.tieAwareNeeds && list === needList ? list.scores : undefined,
+          plan.tieAwareNeeds && list === needList ? list.scores : undefined,
         );
         rankedLists.push(list);
       }
@@ -4200,7 +4179,7 @@ export class HybridSearchService {
         const judgeFailed = [keywordRes, vectorRes, taxonomyRes, needRes].some(
           (res) => res.status === 'rejected' || res.value?.partial,
         );
-        const cuts = args.list && plan?.cut !== 'never';
+        const cuts = args.list && plan.cut !== 'never';
         if (cuts && (judgeFailed || !vectorList)) noteDegraded();
         const closeness = cuts && !judgeFailed ? vectorList : undefined;
         const fused = await this.fuseByService({
@@ -4229,7 +4208,7 @@ export class HybridSearchService {
           needIds: needList?.ids,
           kindMiles: await kindMiles,
         });
-        return { ...fused, judges, names, plan };
+        return { ...fused, judges, names };
       }
       const lift = nameLift;
       const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
@@ -4262,7 +4241,7 @@ export class HybridSearchService {
         liftedTieScores,
       );
       const kept = keptScored.map((e) => e.id);
-      if (kept.length === 0) return { judges, names, plan };
+      if (kept.length === 0) return { judges, names };
 
       let ordered = kept;
       if (args.sortByOutline && args.outlines) {
@@ -4364,7 +4343,6 @@ export class HybridSearchService {
         names,
         ...(args.wantsMeters && meters && { meters }),
         scores: new Map(keptScored.map((e) => [e.id, e.score])),
-        plan,
       };
     } catch (error) {
       noteDegraded();

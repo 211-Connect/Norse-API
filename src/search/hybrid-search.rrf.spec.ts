@@ -1159,8 +1159,9 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       id: 'n1',
       source: { sune_need_weights: { 'N-FOD-01': 0.95 } },
     };
-    const planOf = (textWeight: number, cutMode: string) =>
-      jest.fn().mockReturnValue({ textWeight, cut: cutMode });
+    const planOf = (textWeight: number, cut: string) => ({
+      plan: { textWeight, cut },
+    });
     const fusedIds = () => mainRequest().query.pinned.ids;
 
     beforeEach(async () => {
@@ -1170,20 +1171,21 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     });
 
     it('a weak plan weighs text 0.25 and a pick 4: the picked service leads', async () => {
-      await run({}, { needScores: PICK, fusionPlanFor: planOf(0.25, 'never') });
+      await run({}, { needScores: PICK, fusion: planOf(0.25, 'never') });
       expect(fusedIds()).toEqual(['n1', ...FUSED]);
     });
 
-    const planWith = (needWeight: number) =>
-      jest.fn().mockReturnValue({ textWeight: 1, needWeight, cut: 'always' });
+    const planWith = (needWeight: number) => ({
+      plan: { textWeight: 1, needWeight, cut: 'always' },
+    });
 
     it('a plan needWeight of 2 keeps the picked service first', async () => {
-      await run({}, { needScores: PICK, fusionPlanFor: planWith(2) });
+      await run({}, { needScores: PICK, fusion: planWith(2) });
       expect(fusedIds()[0]).toBe('n1');
     });
 
     it('a plan needWeight of 0.5 lets text agreement lead', async () => {
-      await run({}, { needScores: PICK, fusionPlanFor: planWith(0.5) });
+      await run({}, { needScores: PICK, fusion: planWith(0.5) });
       expect(fusedIds()[0]).toBe('b');
     });
 
@@ -1202,26 +1204,39 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         { coords: [-93.1, 44.9], distance: 25, sort: 'relevance' },
         {
           needScores: PICK,
-          fusionPlanFor: jest.fn().mockReturnValue({
-            textWeight: 1,
-            needWeight: 1,
-            tieAwareNeeds: true,
-            cut: 'always',
-          }),
+          fusion: {
+            plan: {
+              textWeight: 1,
+              needWeight: 1,
+              tieAwareNeeds: true,
+              cut: 'always',
+            },
+          },
         },
       );
       const ids = mainRequest().query.pinned.ids;
       expect(ids.slice(0, 2)).toEqual(['n2', 'n1']);
     });
 
-    it('the plan reads the judges and whether crisis pins lead', async () => {
-      const fusionPlanFor = planOf(1, 'always');
-      await run({}, { fusionPlanFor });
-      expect(fusionPlanFor).toHaveBeenCalledTimes(1);
-      expect(fusionPlanFor).toHaveBeenCalledWith(
-        { keyword_top: 12.5, vector_top: 0.61 },
-        false,
+    it.each([
+      ['under the limits of both judges: the weak plan', 13, 0.62, 'n1'],
+      ['keyword at its limit: the usual plan', 12.5, 0.62, 'b'],
+      ['vector at its limit: the usual plan', 13, 0.61, 'b'],
+    ])('%s', async (_name, keyword_top, vector_top, first) => {
+      await run(
+        {},
+        {
+          needScores: PICK,
+          fusion: {
+            ...planWith(0.5),
+            weak: {
+              under: { keyword_top, vector_top },
+              ...planOf(0.25, 'never'),
+            },
+          },
+        },
       );
+      expect(fusedIds()[0]).toBe(first);
     });
 
     it('no plan: full text weight, a guess does not outrank strong text', async () => {
@@ -1233,7 +1248,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       overrides = {};
       await run(
         { coords: [-93.1, 44.9], distance: 25, sort: 'distance' },
-        { fusionPlanFor: planOf(0.25, 'never') },
+        { fusion: planOf(0.25, 'never') },
       );
       const ids = mainRequest().query.bool.filter.find((f: any) => f.ids).ids
         .values;
@@ -1244,7 +1259,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       (service as any).runClassifyIndependentStage.mockRestore();
       const response = await run(
         { relevance_cutoff: 'on' },
-        { fusionPlanFor: planOf(1, 'never'), groupBy: 'service' },
+        { fusion: planOf(1, 'never'), groupBy: 'service' },
       );
       expect(response.relevance_cutoff).toBeUndefined();
       const shown = mainFilterOf(mainRequest()).find((f: any) => f.ids);
