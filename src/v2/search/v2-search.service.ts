@@ -97,7 +97,9 @@ import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
 import {
   TownResolution,
   withoutTownText,
+  placeLeadOf,
   queryWords as allWords,
+  wordsFromHouseNumber,
 } from './typed-town/detect';
 import { TownRun, TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
@@ -630,9 +632,14 @@ const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
   sure: true,
 });
 
-const addressOf = (town: AppliedTown): PlaceName => ({
+const addressOf = (town: AppliedTown, text: string): PlaceName => ({
   ...placeNameOf(town),
-  ...(town.street && { matched_text: `${town.street} ${town.matched_text}` }),
+  ...(town.street && {
+    matched_text: [
+      ...wordsFromHouseNumber(allWords(text), town.matched_text),
+      town.matched_text,
+    ].join(' '),
+  }),
 });
 
 /** A saved list keeps the town it was decided in: it is not looked up again. */
@@ -650,16 +657,6 @@ function moreUrgent(
   const rank = (s: EmergencySignal | null) =>
     s?.status === 'ok' ? (s.floor_hit ? 1 : 0) * 2 + (s.score ?? 0) : -1;
   return rank(typed) > rank(corrected) ? typed : corrected;
-}
-
-const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  en: new Set(['in', 'near', 'for', 'at']),
-  es: new Set(['en', 'para']),
-};
-
-function placeLeadOf(lang: string): (word: string) => boolean {
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
-  return (word) => leads?.has(word) ?? false;
 }
 
 /** The text without the places and their lead words, the last place first. */
@@ -754,7 +751,7 @@ function isPlaceOnly(
   if (resolution?.kind !== 'apply') return false;
   if (band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return wordsBesidePlace(text, [addressOf(resolution)], lang).every(
+  return wordsBesidePlace(text, [addressOf(resolution, text)], lang).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
@@ -764,7 +761,7 @@ function rankingText(
   lang: string,
 ): string {
   if (resolution?.kind !== 'apply') return text;
-  const rest = [addressOf(resolution), placeNameOf(resolution)].reduce(
+  const rest = [addressOf(resolution, text), placeNameOf(resolution)].reduce(
     (left, { matched_text, state }) =>
       withoutTownText(left, matched_text, state),
     text,

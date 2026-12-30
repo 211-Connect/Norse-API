@@ -28,6 +28,7 @@ import {
   townSlices,
   TownResolution,
   wordsFromHouseNumber,
+  withoutTrailingLeads,
 } from './detect';
 
 export const TENANT_STATES_TTL_MS = 60 * 60 * 1000;
@@ -155,25 +156,28 @@ export class TypedTownService {
     );
   }
 
-  private async streetBefore(
+  private async hasStreetBefore(
     words: readonly string[],
     matchedText: string,
-  ): Promise<string | undefined> {
-    const span = wordsFromHouseNumber(words, matchedText);
-    if (span.length === 0) return undefined;
+    lang: string,
+  ): Promise<boolean> {
+    const span = withoutTrailingLeads(
+      wordsFromHouseNumber(words, matchedText),
+      lang,
+    );
+    if (span.length === 0) return false;
     try {
-      const found = await this.cache.getOrSet(
+      return await this.cache.getOrSet(
         `typed-town:street:${hashCacheKey(span.slice(1))}`,
         () => this.readIsStreet(span),
         STREET_TTL_MS,
       );
-      return found ? span.join(' ') : undefined;
     } catch (error) {
       this.logger.warn(
         `Street words unreadable: ${(error as Error)?.name ?? 'error'}`,
       );
       noteDegraded();
-      return undefined;
+      return false;
     }
   }
 
@@ -269,7 +273,11 @@ export class TypedTownService {
         const { candidates, evidenceOf } = await counted;
         const resolution = resolveTown(words, candidates, evidenceOf);
         if (resolution.kind !== 'apply') return resolution;
-        const street = await this.streetBefore(words, resolution.matched_text);
+        const street = await this.hasStreetBefore(
+          words,
+          resolution.matched_text,
+          lang,
+        );
         return street ? { ...resolution, street } : resolution;
       } catch (error) {
         this.logger.warn(

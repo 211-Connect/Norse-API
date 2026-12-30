@@ -17,7 +17,7 @@ export type TownResolution =
       kind: 'apply';
       region: RegionSummaryDto;
       matched_text: string;
-      street?: string;
+      street?: true;
     }
   | {
       kind: 'offer';
@@ -230,6 +230,26 @@ export function wordsFromHouseNumber(
   const townAt = text.lastIndexOf(` ${matchedText} `);
   const before = text.slice(0, Math.max(0, townAt));
   return HOUSE_NUMBER_AND_WORDS.exec(before)?.[0].split(' ') ?? [];
+}
+
+const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  en: new Set(['in', 'near', 'for', 'at']),
+  es: new Set(['en', 'para']),
+};
+
+export function placeLeadOf(lang: string): (word: string) => boolean {
+  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
+  return (word) => leads?.has(word) ?? false;
+}
+
+export function withoutTrailingLeads(
+  span: readonly string[],
+  lang: string,
+): string[] {
+  const isLead = placeLeadOf(lang);
+  let end = span.length;
+  while (end > 0 && isLead(span[end - 1])) end--;
+  return span.slice(0, end);
 }
 
 export function isStreet(

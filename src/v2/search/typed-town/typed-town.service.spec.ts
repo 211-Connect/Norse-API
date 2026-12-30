@@ -538,13 +538,21 @@ describe('TypedTownService', () => {
       expect(first.result).toMatchObject({
         kind: 'apply',
         matched_text: 'spokane',
-        street: '400 broad st',
+        street: true,
       });
       expect(first.search).toHaveBeenCalledTimes(2);
       const again = await outcomeOf(text, BROAD_ST, memory);
       expect(again.result).toEqual(first.result);
       expect(again.search).toHaveBeenCalledTimes(1);
       expect([...memory.keys()].join()).not.toContain('broad');
+    });
+
+    it('reads the street past the word that leads to the town', async () => {
+      const { result } = await outcomeOf(
+        'food near 400 Broad St in Spokane',
+        BROAD_ST,
+      );
+      expect(result).toMatchObject({ street: true });
     });
 
     it('is absent when the words are no street', async () => {

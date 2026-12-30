@@ -4668,7 +4668,7 @@ describe('V2SearchService typed town (G6)', () => {
     });
 
     describe('a typed street address', () => {
-      const address = { ...apply, street: '400 broad st' };
+      const address = { ...apply, street: true };
       const callsFor = async (text: string, town: object = address) => {
         const { service, searchHybrid, searchPins, classify } = build({
           typedTown: typed(town),
@@ -4688,6 +4688,8 @@ describe('V2SearchService typed town (G6)', () => {
         ['food 400 Broad St Spokane WA', 'food'],
         ['food 400 Broad St., Spokane, WA', 'food'],
         ['400 Broad St Spokane food for 3 kids', 'food for 3 kids'],
+        ['food near 400 Broad St in Spokane', 'food near'],
+        ['food 400 Westlake Ave Spokane', 'food'],
       ])(
         'ranks %s as %s, on the list and on the pins',
         async (text, ranked) => {
@@ -4698,6 +4700,19 @@ describe('V2SearchService typed town (G6)', () => {
           }
         },
       );
+
+      it('leaves out a street whose spelling was corrected', async () => {
+        const { service, searchHybrid } = build({
+          typedTown: typed(address),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+          spelling: { wetlake: 'westlake' },
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food 400 Wetlake Ave Spokane' }),
+        });
+        expect(searchHybrid.mock.calls[0][0].query.query).toBe('food');
+      });
 
       it('the danger check still reads the street', async () => {
         const { classify } = await callsFor('food 400 Broad St Spokane WA');
