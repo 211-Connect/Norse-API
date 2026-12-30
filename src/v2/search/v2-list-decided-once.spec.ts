@@ -10,7 +10,6 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { HybridSearchService } from 'src/search/hybrid-search.service';
-import { SearchService } from 'src/search/search.service';
 import { FakeDoc, FakeHybridIndex } from 'src/search/testing/fake-hybrid-index';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchClassificationClient } from './search-classification.client';
@@ -207,6 +206,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       ],
     }).compile();
     const hybrid = module.get(HybridSearchService);
+    jest.spyOn(hybrid, 'searchPins').mockImplementation(searchPins);
     jest
       .spyOn(hybrid, 'embedQuery')
       .mockImplementation(() =>
@@ -236,7 +236,6 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
         core: () => Promise.resolve(undefined),
         reach: () => Promise.resolve(undefined),
       } as unknown as RegionReachService,
-      { searchPins } as unknown as SearchService,
       config as unknown as ConfigService,
       new V2AnswerCache(
         requestCache as unknown as RequestCacheService,

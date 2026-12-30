@@ -4,8 +4,14 @@ import {
   SEARCH_PINS_LIMIT,
   ResponsePin,
   toPinsRequest,
+  toPinsResponse,
   toResponsePins,
 } from './internal/search-pins';
+import {
+  publicSourceOf,
+  runFactsOf,
+  totalOf,
+} from './internal/hybrid-response';
 import { noTextOrder } from './internal/list-order';
 import { searchPastWindow } from './internal/search-past-window';
 import { withSpan } from 'src/common/tracing/with-span';
@@ -14,17 +20,18 @@ import {
   Injectable,
   Logger,
   InternalServerErrorException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import {
   AggregationsStringTermsAggregate,
   QueryDslQueryContainer,
-  QueryDslFunctionScoreContainer,
   SearchHit as EsHit,
   SearchRequest,
   Sort,
 } from '@elastic/elasticsearch/lib/api/types';
+import { SearchPinsResponseDto } from './dto/search-pins-response.dto';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { SearchResourcesBodyDto } from './dto/search-body.dto';
 import { AreaFilter } from './internal/area/area-match';
@@ -159,7 +166,6 @@ import {
   TYPO_GATE_MAX_DOCS,
   needsTypoClauses,
 } from './internal/text-matching/fuzzy-match';
-import { stripEnrichment } from './internal/enrichment-fields';
 import { resolveHybridIndex as resolveTenantHybridIndex } from './internal/hybrid-index';
 import {
   getOrSetComplete,
@@ -388,7 +394,8 @@ const boostFactor = (n: NeedScore): number =>
     : n.tier === 'urgency'
       ? URGENCY_BOOST_FACTOR
       : 1;
-export type RankingVersion = 'v1' | 'v2';
+/** `race` asks the own embedding server too and takes the first good answer. */
+export type EmbeddingSource = 'remote' | 'race';
 
 /**
  * The one match rule: a service carries a sent need when `sune_needs` holds
@@ -581,7 +588,6 @@ export type GateArgs = {
   wordRarity: WordRarity;
   coords: number[] | undefined;
   distance: number;
-  v2: boolean;
   outlines?: ReachGeometry[];
 };
 
@@ -622,7 +628,6 @@ type ListScope = {
   index: string;
   preference: string;
   lang: string;
-  v2: boolean;
   tenantFacets: FacetConfig[];
   facetGroups: Record<string, QueryDslQueryContainer[]>;
   filters: QueryDslQueryContainer[];
@@ -741,12 +746,6 @@ export type HybridSearchOptions = {
     crisisPinned: boolean,
   ) => FusionPlan;
   /**
-   * Internal switch, not a DTO field and not a query parameter. Set only by
-   * the future /v2/search; today's /search never sets it, so it always runs
-   * v1 (flat name edge match, approximate taxonomy knn).
-   */
-  rankingVersion?: RankingVersion;
-  /**
    * v2 only. An embedding the caller already started with startEmbedding for
    * this same query text. When present, prepareHybridSearch awaits it instead
    * of embedding again. undefined result = lexical-only fallback.
@@ -849,7 +848,6 @@ const SERVICE_COPIES_LIMIT = 1000;
 const NAMED_COPIES_LIMIT = 10_000;
 
 const TAXONOMY_K = 10;
-const TAXONOMY_NUM_CANDIDATES = 500;
 
 /**
  * Keep everything scoring at least this fraction of the top score.
@@ -957,7 +955,7 @@ const MIN_CUT_REDUCTION = 0.9;
  * so the ids filter still resolves — it just resolves to a stale decision, and
  * silently.
  */
-const CUTOFF_PROBE_TTL_MS = 5 * 60 * 1000;
+export const CUTOFF_PROBE_TTL_MS = 5 * 60 * 1000;
 
 // Word rarity moves slowly (corpus-wide document counts), so a day is fresh enough.
 const WORD_RARITY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1068,18 +1066,6 @@ const MAX_SPLIT_BUCKETS = 60;
 
 const LABELLED_DOCS_TTL_MS = 60_000;
 
-const scoreFunctionsOf = (args: {
-  queryVector: number[] | undefined;
-  coords: number[] | undefined;
-  distance: number;
-  v2: boolean;
-}): QueryDslFunctionScoreContainer[] =>
-  (args.v2 ? buildScoreFunctionsWithVirtual : buildScoreFunctions)(
-    args.queryVector,
-    args.coords,
-    args.distance,
-  );
-
 @Injectable()
 export class HybridSearchService {
   private readonly logger = new Logger(HybridSearchService.name);
@@ -1114,7 +1100,7 @@ export class HybridSearchService {
       this.configService.get<string>('EMBEDDING_LOCAL_BASE_URL')?.trim() ||
       undefined;
     // On by default (ADR 0039 Decision 79, Lucas and David, 2026-11-18).
-    // Only `false` turns it off. Only v2 passes needScores, so v1 is unchanged.
+    // Only `false` turns it off.
     this.needBoostEnabled = envFlag(
       this.configService.get<string>('NEED_BOOST_ENABLED'),
       true,
@@ -1241,7 +1227,7 @@ export class HybridSearchService {
     } = await withSpan('hybrid.prepare', async (span) => {
       const prepared = options.decided
         ? await this.showSavedList(options, options.decided)
-        : await this.prepareHybridSearch(options, { rank: true, fuse: true });
+        : await this.prepareHybridSearch(options, { rank: true });
       span.setAttributes({
         'hybrid.fused': prepared.fused,
         'hybrid.cutoff': prepared.cutoff !== undefined,
@@ -1322,20 +1308,13 @@ export class HybridSearchService {
     };
     const toHit = (hit: EsHit<SearchSource>): SearchHit => {
       const miles = milesOf(hit._source);
-      const normalizedFacets = SearchUtilsService.normalizeDocFacets(
-        hit._source,
-        lang,
-      );
       return {
         _index: hit._index,
         _id: hit._id,
         // A pinned query scores about 1.7e38, and a filter-only query 0:
         // neither means anything to a caller.
         _score: hasPinnedScores ? null : (hit._score ?? null),
-        _source: stripEnrichment({
-          ...hit._source,
-          facets: normalizedFacets,
-        }),
+        _source: publicSourceOf(hit._source, lang),
         // A search ordered by the fused ranking sorts by the pinned score
         // (~1.7e38), so it has no sort to show. Name and distance keep theirs.
         ...(fusedOrder
@@ -1376,19 +1355,12 @@ export class HybridSearchService {
     );
 
     const rawTotal: unknown = listPage?.total ?? data.hits.total;
-    const readTotal: number | null =
-      typeof rawTotal === 'number' && Number.isFinite(rawTotal)
-        ? rawTotal
-        : typeof (rawTotal as { value?: unknown } | null | undefined)?.value ===
-              'number' && Number.isFinite((rawTotal as { value: number }).value)
-          ? (rawTotal as { value: number }).value
-          : null;
+    const readTotal = totalOf(rawTotal);
     const totalHits =
       readTotal === null ? 0 : (dedupeInfo?.foldTotal ?? readTotal);
     // v2 reads 0 as "no results" and drops needs questions, so an unreadable
     // total is flagged. The shape type is logged, never the value or query.
-    const totalUnreadable =
-      readTotal === null && options.rankingVersion === 'v2';
+    const totalUnreadable = readTotal === null;
     if (totalUnreadable) {
       this.logger.warn(
         `hits.total unreadable (${rawTotal === null ? 'null' : typeof rawTotal}); treated as not counted`,
@@ -1404,14 +1376,7 @@ export class HybridSearchService {
 
     return {
       search: {
-        took: data.took,
-        timed_out: data.timed_out,
-        _shards: {
-          total: data._shards.total,
-          successful: data._shards.successful,
-          skipped: data._shards.skipped ?? 0,
-          failed: data._shards.failed,
-        },
+        ...runFactsOf(data),
         hits: {
           total: { value: totalHits, relation: 'eq' },
           max_score: hits[0]?._score ?? null,
@@ -1558,20 +1523,40 @@ export class HybridSearchService {
    * query and running exact cosine over the population would buy only the order
    * of a truncated set. `relevance_cutoff` does read scores, so it keeps them.
    */
+  /** Every location of the services that the list of the same search holds. */
+  async searchPins(
+    options: HybridSearchOptions,
+  ): Promise<SearchPinsResponseDto> {
+    const { request, groupKeyOfDoc, needListFailed } =
+      await this.buildPinsRequest({
+        ...options,
+        query: { ...options.query, page: 1, limit: SEARCH_PINS_LIMIT },
+      });
+    if (needListFailed) {
+      throw new ServiceUnavailableException('the need list could not be read');
+    }
+    const data = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'hybrid_pins',
+      () =>
+        this.elasticsearchService.search<SearchSource>(
+          toPinsRequest(request, true),
+        ),
+    );
+    return toPinsResponse(data, groupKeyOfDoc, true);
+  }
+
   async buildPinsRequest(options: HybridSearchOptions): Promise<{
     request: SearchRequest;
     groupKeyOfDoc?: Map<string, string>;
     needListFailed?: true;
   }> {
-    // v2 with text: the pins use the same kept set as the search page, so the
-    // map shows what the list shows (plan rule 7). Everything else is unranked.
-    const sameKeptSet =
-      options.rankingVersion === 'v2' &&
-      String(options.query.query ?? '').trim().length > 0;
+    // With text the pins use the same kept set as the search page, so the map
+    // shows what the list shows (plan rule 7). Everything else is unranked.
+    const hasText = String(options.query.query ?? '').trim().length > 0;
     const prepare = (call: HybridSearchOptions) =>
       this.prepareHybridSearch(call, {
-        rank: sameKeptSet || options.query.relevance_cutoff === 'on',
-        fuse: sameKeptSet,
+        rank: hasText,
         allCopies: true,
       }).finally(() => call.batch?.batch.done(call.batch.party));
     const {
@@ -1636,7 +1621,7 @@ export class HybridSearchService {
    */
   startEarlyRetrieval(options: HybridSearchOptions): EarlyRetrieval {
     const stage = withSpan('hybrid.early_start', () =>
-      this.runClassifyIndependentStage(options, { rank: true, fuse: true }),
+      this.runClassifyIndependentStage(options, { rank: true }),
     );
     // The consumer is searchHybrid; this only prevents an unhandled rejection
     // if the request ends before it gets there.
@@ -1832,12 +1817,11 @@ export class HybridSearchService {
       q;
     const { geometry } = options.body || {};
     const tenantId = headers['x-tenant-id'];
-    const v2 = options.rankingVersion === 'v2';
     const lang = headers['accept-language'] || 'en';
     const queryStr = typeof query === 'string' ? query : String(query);
     assertQueryLength(queryStr);
     const hardScopeCodes = q.taxonomy ?? [];
-    const organizationName = v2 ? organizationNameOf(q) : undefined;
+    const organizationName = organizationNameOf(q);
 
     const index = await this.resolveHybridIndex(tenantId, lang);
     const identity: SearchIdentity = {
@@ -1857,7 +1841,7 @@ export class HybridSearchService {
     };
     const preference = shardPreference(
       'hybrid',
-      searchFingerprint(v2 ? { ...identity, filters: {} } : identity),
+      searchFingerprint({ ...identity, filters: {} }),
     );
 
     // buildFilters keeps the existing geo semantics: service_area "contains" AND
@@ -1879,15 +1863,15 @@ export class HybridSearchService {
         geometry,
         organization_id,
         options.area,
-        v2 ? 'or-within-facet' : 'and',
+        'or-within-facet',
         organizationName && { name: organizationName, lang },
       );
       scope.unshift({ term: { tenant_id: tenantId } });
       if (hardScopeCodes.length > 0) {
         scope.push(
           buildHardTaxonomyScopeFilter(hardScopeCodes, {
-            includeChildren: v2,
-            anyCase: v2,
+            includeChildren: true,
+            anyCase: true,
           }),
         );
       }
@@ -1898,12 +1882,11 @@ export class HybridSearchService {
     };
     const facetGroups = SearchUtilsService.buildFacetFilterGroups(
       filters,
-      v2 ? 'or-within-facet' : 'and',
+      'or-within-facet',
     );
 
     return {
       tenantId,
-      v2,
       lang,
       queryStr,
       index,
@@ -1926,7 +1909,6 @@ export class HybridSearchService {
   ): Promise<ListScope> {
     const {
       tenantId,
-      v2,
       lang,
       queryStr,
       index,
@@ -1943,7 +1925,6 @@ export class HybridSearchService {
       index,
       preference,
       lang,
-      v2,
       tenantFacets,
       facetGroups,
       filters: buildScopeFilters(filters, undefined),
@@ -2012,7 +1993,7 @@ export class HybridSearchService {
             ids: keptLocationsOf(list),
             within: { filters, alsoIds: crisisIds },
           }),
-          scope.v2,
+          true,
           true,
         )
       : undefined;
@@ -2150,13 +2131,12 @@ export class HybridSearchService {
    */
   private async runClassifyIndependentStage(
     options: HybridSearchOptions,
-    { rank, fuse }: { rank: boolean; fuse: boolean },
+    { rank }: { rank: boolean },
   ) {
     const { query: q } = options;
     const { filters, coords, sort } = q;
     const {
       tenantId,
-      v2,
       lang,
       queryStr,
       index,
@@ -2177,8 +2157,6 @@ export class HybridSearchService {
     // scoring is simply omitted for browse.
     const wantsVector = rank && queryStr.trim().length > 0;
 
-    // Known before any await. With the probe cut (cut on, no fusion) the lists
-    // wait for the cut's `ids` filter, so nothing starts early.
     const cutoffRequested = (q.relevance_cutoff ?? 'off') === 'on';
     // The embedding is not a condition: a missing vector is a failed vector
     // list, and the other lists still fuse.
@@ -2188,28 +2166,20 @@ export class HybridSearchService {
       this.needBoostEnabled &&
       (options.selectedNeeds ?? []).length > 0 &&
       ordersByFusion(sort, coords);
-    const fuseEligible = this.shouldFuse({
-      fuse,
-      v2,
-      rank,
-      queryStr,
-      browsesWithPicks,
-    });
+    const fuseEligible = rank && (hasQuery || browsesWithPicks);
     const list: ResultList | undefined =
       cutoffRequested && fuseEligible && hasQuery
         ? (options.list ?? 'best')
         : undefined;
-    const probeCut = cutoffRequested && !list;
     const listSize = list && JUDGE_ROWS;
 
     // The relevance cut runs on the search without its facet filters, then the
     // facet filters narrow the kept set, so a facet count equals the results
     // after a click.
-    const cutFilters = buildScopeFilters(v2 ? {} : filters, list);
+    const cutFilters = buildScopeFilters({}, list);
     const baseFilters = buildScopeFilters(filters, list);
     const facetFilters = Object.values(facetGroups).flat();
 
-    const startLists = fuseEligible && !probeCut;
     const listFilters = list ? cutFilters : baseFilters;
     const crisisDedupe =
       fuseEligible &&
@@ -2220,33 +2190,28 @@ export class HybridSearchService {
       (list !== undefined || (sort ?? 'relevance') === 'relevance');
 
     const embedPromise: Promise<number[] | undefined> = wantsVector
-      ? (options.queryVector ??
-        this.startEmbedding(queryStr, options.rankingVersion))
+      ? (options.queryVector ?? this.startEmbedding(queryStr, 'race'))
       : Promise.resolve(undefined);
     const facetsPromise = this.readTenantFacets(tenantId);
     const searchConfigPromise =
       this.tenantConfigService.getSearchConfig(tenantId);
-    const wordRarityPromise: Promise<WordRarity> =
-      v2 && wantsVector
-        ? withSpan('hybrid.word_rarity', async (span) => {
-            const rarity = await this.getWordRarity(
-              index,
-              tenantId,
-              lang,
-              queryStr,
-              preference,
-            );
-            span.setAttribute(
-              'hybrid.typo_clauses',
-              rarity?.typoClauses ?? true,
-            );
-            return rarity;
-          })
-        : Promise.resolve(null);
+    const wordRarityPromise: Promise<WordRarity> = wantsVector
+      ? withSpan('hybrid.word_rarity', async (span) => {
+          const rarity = await this.getWordRarity(
+            index,
+            tenantId,
+            lang,
+            queryStr,
+            preference,
+          );
+          span.setAttribute('hybrid.typo_clauses', rarity?.typoClauses ?? true);
+          return rarity;
+        })
+      : Promise.resolve(null);
 
     // The keyword list needs word rarity only, not the embedding.
     const keywordPromise: Promise<RankedList | undefined> | undefined =
-      startLists
+      fuseEligible
         ? wordRarityPromise.then((wordRarity) =>
             this.fetchKeywordList({
               index,
@@ -2263,7 +2228,7 @@ export class HybridSearchService {
         : undefined;
     // The vector list needs the embedding only, not word rarity.
     const vectorPromise: Promise<RankedList | undefined> | undefined =
-      startLists
+      fuseEligible
         ? embedPromise.then((queryVector) =>
             queryVector
               ? this.fetchVectorList({
@@ -2284,11 +2249,11 @@ export class HybridSearchService {
     const taxonomyStart = embedPromise.then(async (queryVector) => ({
       queryVector,
       predicted: queryVector
-        ? await this.getTaxonomyCodes(queryVector, tenantId, preference, v2)
+        ? await this.closestTopics(queryVector, tenantId, preference)
         : [],
     }));
     const taxonomyPromise: Promise<RankedList | undefined> | undefined =
-      startLists
+      fuseEligible
         ? taxonomyStart.then(({ queryVector, predicted }) => {
             if (!predicted) throw new Error('taxonomy code lookup failed');
             return queryVector
@@ -2329,31 +2294,29 @@ export class HybridSearchService {
     const pinnedMode =
       SearchUtilsService.resolvePinnedResourcesMode(searchConfig);
     // v2 with a query: no pinned bonus anywhere in the ranking; the gate below
-    // decides which pinned services lead (Lucas 2026-11-18). v1 and browse keep pinnedMode.
-    const gateByQuery = pinnedGateUsesQuery({ v2, rank, queryStr });
+    // decides which pinned services lead (Lucas 2026-11-18). A browse keeps pinnedMode.
+    const gateByQuery = pinnedGateUsesQuery({ rank, queryStr });
     // v2 ranked requests treat boost and top as one state (v2RankingPinnedMode).
-    const rankingPinnedMode: PinnedResourcesMode =
-      v2 && rank
-        ? v2RankingPinnedMode({ mode: pinnedMode, queryStr, sort })
-        : gateByQuery
-          ? 'ignore'
-          : pinnedMode;
+    const rankingPinnedMode: PinnedResourcesMode = rank
+      ? v2RankingPinnedMode({ mode: pinnedMode, queryStr, sort })
+      : gateByQuery
+        ? 'ignore'
+        : pinnedMode;
     const crisisGateActive = gateByQuery && pinnedMode !== 'ignore';
     const gateActive =
       crisisGateActive && (sort ?? 'relevance') === 'relevance';
 
     // Handed to fetchFusedOrder, which awaits the original promises: a failed
     // list is logged and the surviving lists fuse.
-    const earlyLists: EarlyLists | undefined =
-      fuseEligible && !probeCut
-        ? {
-            keyword: keywordPromise!,
-            vector: vectorPromise!,
-            taxonomy: taxonomyPromise!,
-          }
-        : undefined;
+    const earlyLists: EarlyLists | undefined = fuseEligible
+      ? {
+          keyword: keywordPromise!,
+          vector: vectorPromise!,
+          taxonomy: taxonomyPromise!,
+        }
+      : undefined;
 
-    const scopedFacets = v2 && (facetFilters.length > 0 || dedupe);
+    const scopedFacets = facetFilters.length > 0 || dedupe;
     const aggs = scopedFacets
       ? undefined
       : SearchUtilsService.buildFacetAggregations(tenantFacets, lang);
@@ -2375,7 +2338,6 @@ export class HybridSearchService {
     );
 
     return {
-      v2,
       lang,
       queryStr,
       index,
@@ -2391,7 +2353,6 @@ export class HybridSearchService {
       crisisGateActive,
       crisisDedupe,
       wordRarity,
-      probeCut,
       fuseEligible,
       dedupe,
       list,
@@ -2409,19 +2370,14 @@ export class HybridSearchService {
 
   private async prepareHybridSearch(
     options: HybridSearchOptions,
-    {
-      rank,
-      fuse,
-      allCopies = false,
-    }: { rank: boolean; fuse: boolean; allCopies?: boolean },
+    { rank, allCopies = false }: { rank: boolean; allCopies?: boolean },
   ): Promise<PreparedSearch> {
     const stage1 = options.early
       ? ((await options.early.stage) as Awaited<
           ReturnType<typeof this.runClassifyIndependentStage>
         >)
-      : await this.runClassifyIndependentStage(options, { rank, fuse });
+      : await this.runClassifyIndependentStage(options, { rank });
     const {
-      v2,
       lang,
       queryStr,
       index,
@@ -2437,7 +2393,6 @@ export class HybridSearchService {
       crisisGateActive,
       crisisDedupe,
       wordRarity,
-      probeCut,
       fuseEligible,
       dedupe,
       list,
@@ -2462,16 +2417,15 @@ export class HybridSearchService {
     const listFilters = list ? cutFilters : baseFilters;
     const { query: q } = options;
     const { page, limit, coords, distance } = q;
-    const sort =
-      v2 && !queryStr.trim()
-        ? noTextOrder({
-            sort: q.sort,
-            picks: options.selectedNeeds,
-            taxonomy: q.taxonomy,
-            coords,
-            regionIds: options.area?.regionIds,
-          })
-        : q.sort;
+    const sort = !queryStr.trim()
+      ? noTextOrder({
+          sort: q.sort,
+          picks: options.selectedNeeds,
+          taxonomy: q.taxonomy,
+          coords,
+          regionIds: options.area?.regionIds,
+        })
+      : q.sort;
 
     // Stage 2: everything below depends on needScores, the cutoff probe or the
     // selected needs.
@@ -2522,17 +2476,15 @@ export class HybridSearchService {
         distance: distance ?? 0,
         pinnedMode: rankingPinnedMode,
         wordRarity,
-        v2,
       });
     let probeKeptIds: string[] | null = null;
     const runCutoffProbe = async (needs?: NeedScore[]) => {
-      const cacheKey = relevanceCutoffCacheKey({
+      const cacheKey = `${relevanceCutoffCacheKey({
         ...identity,
-        ...(v2 && { filters: {} }),
+        filters: {},
         pinnedMode,
-        rankingVersion: v2 ? 'v2' : 'v1',
         needs,
-      });
+      })}:v2`;
 
       const runProbe = () =>
         withSpan('hybrid.cutoff_probe', () =>
@@ -2553,7 +2505,7 @@ export class HybridSearchService {
       // re-running it — and so the kept set cannot drift between pages. A v2
       // probe scored after a failed rarity lookup (null) is flat; caching it
       // would cut later pages, whose lookup succeeds, with that flat probe.
-      const rarityFailed = v2 && wantsVector && wordRarity === null;
+      const rarityFailed = wantsVector && wordRarity === null;
       const cachedProbe = (compute: typeof runProbe) =>
         this.requestCacheService.getOrSet(
           cacheKey,
@@ -2562,9 +2514,7 @@ export class HybridSearchService {
         );
       const probed = rarityFailed
         ? await runProbe()
-        : v2
-          ? await getOrSetComplete(cachedProbe, runProbe)
-          : await cachedProbe(runProbe);
+        : await getOrSetComplete(cachedProbe, runProbe);
 
       cutoff = probed.cutoff;
 
@@ -2579,10 +2529,6 @@ export class HybridSearchService {
       }
     };
 
-    if (probeCut) {
-      await runCutoffProbe();
-    }
-
     // v2 sort=distance with a search point: nearest first. A service with no
     // map point (virtual, hotline) is not hidden (Lucas 2026-11-23, David on
     // PR #364, ADR 0039 Decision 83). Its sort value is Infinity, so it ranks
@@ -2590,7 +2536,7 @@ export class HybridSearchService {
     // gives the same service `virtualDistanceWeight()`. Nothing is filtered, so
     // the counts and the page total agree.
     const distanceWithPoint =
-      v2 && sort === 'distance' && coords !== undefined && coords.length === 2;
+      sort === 'distance' && coords !== undefined && coords.length === 2;
     // The kept set is ordered by the fused ranking when the sort is relevance,
     // or distance without a point (it falls back to relevance).
     const orderedByFusion = ordersByFusion(sort, coords);
@@ -2626,7 +2572,6 @@ export class HybridSearchService {
             wordRarity,
             coords,
             distance: distance ?? 0,
-            v2,
             outlines,
           },
           options.batch,
@@ -2665,7 +2610,7 @@ export class HybridSearchService {
       });
     };
     const crisisPromise: Promise<string[] | null> =
-      v2 && crisisPins && crisisPins.count > 0
+      crisisPins && crisisPins.count > 0
         ? crisisPoolWith(crisisPins.stateArea)
             .then((ids) => {
               if (!crisisPins.stateArea || (ids !== null && ids.length > 0)) {
@@ -2687,7 +2632,7 @@ export class HybridSearchService {
 
     let needShould: QueryDslQueryContainer[] = [];
 
-    if (boostActive && !(fuseEligible && !probeCut)) {
+    if (boostActive && !fuseEligible) {
       // Not fused, or the probe cut is on: the top-score request is sent here.
       // A fused request (fusedCut or no cut) skips it: the need list replaces
       // the boost, so the organic tail after the fused top 100 has no need
@@ -2773,12 +2718,11 @@ export class HybridSearchService {
                 queryStr,
                 predicted: predictedTaxonomies,
                 filters: listFilters,
-                scoreFunctions: scoreFunctionsOf({
+                scoreFunctions: buildScoreFunctionsWithVirtual(
                   queryVector,
                   coords,
-                  distance: distance ?? 0,
-                  v2,
-                }),
+                  distance ?? 0,
+                ),
                 pinnedMode: rankingPinnedMode,
                 wordRarity,
               }),
@@ -2888,7 +2832,7 @@ export class HybridSearchService {
         );
       }
 
-      if (fusedIds === undefined && boostActive && !probeCut) {
+      if (fusedIds === undefined && boostActive) {
         // Fusion failed after the top-score request was skipped: fall back
         // to today's summed ranking, need boost included.
         const topScore = await needBoostTopScore();
@@ -3082,7 +3026,6 @@ export class HybridSearchService {
         index,
         preference,
         lang,
-        v2,
         tenantFacets,
         facetGroups,
         filters: baseFilters,
@@ -3216,7 +3159,6 @@ export class HybridSearchService {
           fusionOnlyOrders: !queryStr.trim(),
           gatedPinnedIds: fusedIds === undefined ? gatedPinnedIds : [],
           selectedNeeds: matchedNeeds,
-          v2,
         });
 
     const facetRequest: SearchRequest | undefined =
@@ -3276,9 +3218,8 @@ export class HybridSearchService {
             fusionOnlyOrders: !queryStr.trim(),
             gatedPinnedIds: [],
             selectedNeeds: matchedNeeds,
-            v2,
           }),
-          v2,
+          true,
           true,
         )
       : undefined;
@@ -3407,32 +3348,6 @@ export class HybridSearchService {
       ),
     ];
     return { ids, groupKeyOfDoc: publicKeys };
-  }
-
-  /**
-   * Whether the search fuses ranked lists into a kept set (ISS-2766, simple
-   * location model 2026-11-23). Every v2 text query fuses, under every sort,
-   * with or without coords. Each condition has a reason:
-   * - `fuse`: only the ranked search page and its pins fuse.
-   * - `v2`: v1 must not change at all.
-   * - `rank`: an unranked request has no scores to order.
-   * - a query, or a browse with picked needs in a relevance order. That browse
-   *   fuses its own order with the need list; its membership does not change.
-   * - not a condition: the embedding (a missing vector is a failed vector
-   *   list, the other lists still fuse), `coords` and `sort` (the sort only
-   *   re-orders the kept set), and the need boost (the need list replaces it).
-   */
-  private shouldFuse(args: {
-    fuse: boolean;
-    v2: boolean;
-    rank: boolean;
-    queryStr: string;
-    browsesWithPicks: boolean;
-  }): boolean {
-    const { fuse, v2, rank, queryStr, browsesWithPicks } = args;
-    return (
-      fuse && v2 && rank && (queryStr.trim().length > 0 || browsesWithPicks)
-    );
   }
 
   /**
@@ -3687,7 +3602,6 @@ export class HybridSearchService {
           keysOut: args.keysOut ?? new Map(),
           coords: undefined,
           distance: 0,
-          v2: true,
           fraction: CRISIS_PINNED_GATE_FRACTION,
         })
       : Promise.resolve({ ids: [] as string[] });
@@ -6156,9 +6070,9 @@ export class HybridSearchService {
   /** Starts the query embedding. Never rejects: a failure logs the same warning as before and resolves undefined (lexical-only fallback). */
   startEmbedding(
     query: string,
-    rankingVersion?: RankingVersion,
+    from: EmbeddingSource = 'remote',
   ): Promise<number[] | undefined> {
-    return this.embedQuery(query, rankingVersion).catch((err: Error) => {
+    return this.embedQuery(query, from).catch((err: Error) => {
       noteDegraded();
       this.logger.warn(
         `Embedding failed, falling back to lexical-only: ${err.message}`,
@@ -6468,19 +6382,19 @@ export class HybridSearchService {
    * failure never fails the search: RequestCacheService treats a Redis error
    * as a miss, and a thrown factory writes nothing.
    *
-   * v1 (also the default) asks EMBEDDING_BASE_URL only (Lucas 2026-11-25). For
-   * v2 with EMBEDDING_LOCAL_BASE_URL set, a miss asks the own TEI server and
-   * EMBEDDING_BASE_URL at once and takes the first good answer. Such an answer
-   * has its own cache key, so v1 never reads a vector that TEI made.
+   * `remote` asks EMBEDDING_BASE_URL only (Lucas 2026-11-25). With
+   * EMBEDDING_LOCAL_BASE_URL set, a `race` that misses asks the own TEI server
+   * and EMBEDDING_BASE_URL at once and takes the first good answer. Such an
+   * answer has its own cache key, so `remote` never reads a vector that TEI made.
    */
   async embedQuery(
     query: string,
-    rankingVersion: RankingVersion = 'v1',
+    from: EmbeddingSource = 'remote',
   ): Promise<number[]> {
     return withSpan('hybrid.embed', async (span) => {
       const text = normalizeQueryText(query);
       const localBaseUrl =
-        rankingVersion === 'v2' ? this.embeddingLocalBaseUrl : undefined;
+        from === 'race' ? this.embeddingLocalBaseUrl : undefined;
       if (!this.embeddingCacheEnabled || !this.embeddingModel) {
         span.setAttribute('hybrid.embed_cache_hit', false);
         return this.fetchEmbedding(text, span, localBaseUrl);
@@ -6628,11 +6542,34 @@ export class HybridSearchService {
     }
   }
 
-  private async getTaxonomyCodes(
+  /**
+   * Exact cosine over the tenant's codes. (1 + cos) / 2 is the same scale as the
+   * knn _score for cosine similarity, so BASE_TAXONOMY_BOOST x score keeps its
+   * meaning. Approximate knn matched the exact top 10 on 73% of 300 real queries
+   * (ISS-2692).
+   */
+  private closestTopics(
     queryVector: number[],
     tenantId: string,
     preference: string,
-    exact: boolean,
+  ): Promise<PredictedTaxonomy[] | undefined> {
+    return this.getTaxonomyCodes(preference, {
+      query: {
+        script_score: {
+          query: { term: { tenant_id: tenantId } },
+          script: {
+            source: "(cosineSimilarity(params.qv, 'embedding') + 1.0) / 2.0",
+            params: { qv: queryVector },
+          },
+        },
+      },
+    });
+  }
+
+  /** The topics that `closest` finds; undefined when the lookup failed. */
+  async getTaxonomyCodes(
+    preference: string,
+    closest: Pick<SearchRequest, 'query' | 'knn'>,
   ): Promise<PredictedTaxonomy[] | undefined> {
     try {
       const result = await this.metrics.observeDownstream(
@@ -6649,33 +6586,7 @@ export class HybridSearchService {
             size: TAXONOMY_K,
             track_total_hits: false,
             _source: ['code', 'name'],
-            ...(exact
-              ? {
-                  // Exact cosine over the tenant's codes. (1 + cos) / 2 is the
-                  // same scale as the knn _score for cosine similarity, so
-                  // BASE_TAXONOMY_BOOST x score keeps its meaning. Approximate
-                  // knn matched the exact top 10 on 73% of 300 real queries
-                  // (ISS-2692).
-                  query: {
-                    script_score: {
-                      query: { term: { tenant_id: tenantId } },
-                      script: {
-                        source:
-                          "(cosineSimilarity(params.qv, 'embedding') + 1.0) / 2.0",
-                        params: { qv: queryVector },
-                      },
-                    },
-                  },
-                }
-              : {
-                  knn: {
-                    field: 'embedding',
-                    query_vector: queryVector,
-                    k: TAXONOMY_K,
-                    num_candidates: TAXONOMY_NUM_CANDIDATES,
-                    filter: [{ term: { tenant_id: tenantId } }],
-                  },
-                }),
+            ...closest,
           }),
       );
 
@@ -6729,7 +6640,7 @@ export class HybridSearchService {
     });
   }
 
-  private async probeRelevanceCutoff(args: {
+  async probeRelevanceCutoff(args: {
     index: string;
     preference: string;
     queryStr: string;
@@ -7131,7 +7042,6 @@ export class HybridSearchService {
     distance: number;
     pinnedMode: PinnedResourcesMode;
     wordRarity: WordRarity;
-    v2: boolean;
   }): Promise<number> {
     const { index, preference, ...queryArgs } = args;
     return this.fetchTopScore('hybrid_need_boost_top_score', {
@@ -7139,7 +7049,11 @@ export class HybridSearchService {
       preference,
       query: buildHybridScoredQuery({
         ...queryArgs,
-        scoreFunctions: scoreFunctionsOf(queryArgs),
+        scoreFunctions: buildScoreFunctionsWithVirtual(
+          queryArgs.queryVector,
+          queryArgs.coords,
+          queryArgs.distance,
+        ),
       }),
     });
   }
@@ -7175,7 +7089,6 @@ export class HybridSearchService {
       wordRarity,
       coords,
       distance,
-      v2,
     } = args;
     const innerBool: QueryDslQueryContainer = {
       bool: {
@@ -7187,12 +7100,11 @@ export class HybridSearchService {
         ],
       },
     };
-    const scoreFunctions = scoreFunctionsOf({
+    const scoreFunctions = buildScoreFunctionsWithVirtual(
       queryVector,
       coords,
       distance,
-      v2,
-    });
+    );
     const query: QueryDslQueryContainer =
       scoreFunctions.length > 0
         ? {
@@ -7440,7 +7352,6 @@ export class HybridSearchService {
     fusionOnlyOrders?: boolean;
     gatedPinnedIds?: string[];
     selectedNeeds?: string[];
-    v2: boolean;
   }): SearchRequest {
     const {
       index,
@@ -7465,7 +7376,6 @@ export class HybridSearchService {
       fusionOnlyOrders,
       gatedPinnedIds,
       selectedNeeds,
-      v2,
     } = args;
 
     const sort = buildHybridSort(sortOption, coords, pinnedMode);
@@ -7486,7 +7396,11 @@ export class HybridSearchService {
         queryStr,
         predicted,
         filters,
-        scoreFunctions: scoreFunctionsOf({ queryVector, coords, distance, v2 }),
+        scoreFunctions: buildScoreFunctionsWithVirtual(
+          queryVector,
+          coords,
+          distance,
+        ),
         pinnedMode,
         extraShould,
         wordRarity,
@@ -7524,7 +7438,7 @@ export class HybridSearchService {
   }
 
   /** The tenant's alias when it has one, else the shared index (`resolveHybridIndex`). */
-  private resolveHybridIndex(tenantId: string, lang: string): Promise<string> {
+  resolveHybridIndex(tenantId: string, lang: string): Promise<string> {
     return resolveTenantHybridIndex(
       {
         elasticsearch: this.elasticsearchService,

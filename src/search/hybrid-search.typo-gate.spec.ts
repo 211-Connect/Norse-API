@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import { v1Of } from './testing/v1-of';
 import { SearchUtilsService } from './search-utils.service';
 import { buildLexicalShouldClauses } from './internal/ranking/summed-score';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
@@ -195,8 +196,11 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
-  const run = (query: string, v2 = true) =>
-    service.searchHybrid({
+  const run = (
+    query: string,
+    searchOf = (options: any): Promise<any> => service.searchHybrid(options),
+  ) =>
+    searchOf({
       headers,
       query: {
         query,
@@ -206,7 +210,6 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
         distance: 0,
         taxonomy: [] as string[],
       } as any,
-      ...(v2 ? { rankingVersion: 'v2' } : {}),
     } as any);
 
   const searchRequests = () => requests;
@@ -309,7 +312,7 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   });
 
   it('v1: no rarity request, typo clauses present, clauses equal the null-rarity build', async () => {
-    await run('food shelter', false);
+    await run('food shelter', (options) => v1Of(service).search(options));
     expect(rarityRequests).toHaveLength(0);
     const sent = JSON.stringify(requests);
     expect(sent).toContain('"fuzziness"');

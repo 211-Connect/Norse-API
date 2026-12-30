@@ -16,6 +16,7 @@ import { TypedTownService } from 'src/v2/search/typed-town/typed-town.service';
 import { V2AnswerCache } from 'src/v2/search/v2-answer-cache';
 import { V2SearchService } from 'src/v2/search/v2-search.service';
 import { HybridSearchService } from '../hybrid-search.service';
+import { HybridSearchV1Service } from '../hybrid-search-v1.service';
 import { SearchService } from '../search.service';
 import { FakeDoc, FakeHybridIndex } from './fake-hybrid-index';
 import { shouldRecordFixture } from './should-record-fixture';
@@ -265,6 +266,7 @@ export class World {
     const module = await Test.createTestingModule({
       providers: [
         HybridSearchService,
+        HybridSearchV1Service,
         SearchService,
         V2SearchService,
         V2AnswerCache,

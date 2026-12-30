@@ -148,7 +148,6 @@ describe('HybridSearchService - the lists Best and All', () => {
       relevance_cutoff: 'on',
       ...query,
     },
-    rankingVersion: 'v2',
     groupBy: 'service',
     needScores: [{ code: NEED, tier: 'tier2', score: 0.99 }],
     ...extra,

@@ -13,7 +13,6 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { HybridSearchService } from 'src/search/hybrid-search.service';
-import { SearchService } from 'src/search/search.service';
 import { FakeDoc, FakeHybridIndex } from 'src/search/testing/fake-hybrid-index';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchClassificationClient } from './search-classification.client';
@@ -187,7 +186,6 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
       tenantConfig as unknown as TenantConfigService,
       {} as RegionService,
       {} as RegionReachService,
-      {} as SearchService,
       config as unknown as ConfigService,
       {
         read: () => Promise.resolve(undefined),

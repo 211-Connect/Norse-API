@@ -50,11 +50,10 @@ export function selectGatedPinnedIds(
  * the lead: v2, a ranked request and a non-empty query.
  */
 export function pinnedGateUsesQuery(args: {
-  v2: boolean;
   rank: boolean;
   queryStr: string;
 }): boolean {
-  return args.v2 && args.rank && args.queryStr.trim().length > 0;
+  return args.rank && args.queryStr.trim().length > 0;
 }
 
 /**

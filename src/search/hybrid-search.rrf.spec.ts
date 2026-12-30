@@ -4,6 +4,7 @@ import { join } from 'path';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { v1Of } from './testing/v1-of';
 import { HybridSearchService } from './hybrid-search.service';
 import { shouldRecordFixture } from './testing/should-record-fixture';
 import * as degradedScope from 'src/common/degraded/degraded-scope';
@@ -386,8 +387,13 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     service.searchHybrid({
       headers,
       query: { ...baseQuery, ...queryOverrides },
-      rankingVersion: 'v2',
       ...extra,
+    } as any);
+
+  const runV1 = (queryOverrides: Record<string, unknown> = {}): Promise<any> =>
+    v1Of(service).search({
+      headers,
+      query: { ...baseQuery, ...queryOverrides },
     } as any);
 
   beforeEach(async () => {
@@ -407,7 +413,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
   });
 
   it('1. v1: no list requests and no pinned query', async () => {
-    await run({}, { rankingVersion: undefined });
+    await runV1();
 
     expect(lists()).toHaveLength(0);
     expect(mainRequest().query.pinned).toBeUndefined();
@@ -461,7 +467,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     expect(fused.search.hits.hits[0]).not.toHaveProperty('sort');
 
     await build();
-    const v1: any = await run({}, { rankingVersion: undefined });
+    const v1 = await runV1();
     expect(v1.search.hits.hits[0].sort).toEqual([1.7e38, 7]);
   });
 
@@ -1058,11 +1064,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         expect(noRestrictions).toBe(withoutCard);
       });
     });
-
-    it('v1 sends no field read', async () => {
-      await run({}, { rankingVersion: undefined, eligibility: { values: [] } });
-      expect(eligRequests()).toHaveLength(0);
-    });
   });
 
   it('6. the vector list fails: keyword and taxonomy still fuse, no judges, a warning', async () => {
@@ -1143,10 +1144,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       expect(noted).toHaveBeenCalled();
     });
 
-    it('J4. v1 has no judges; coords and any sort have them (fusion runs everywhere)', async () => {
-      expect((await run({}, { rankingVersion: undefined })).judges).toBe(
-        undefined,
-      );
+    it('J4. coords and any sort have judges (fusion runs everywhere)', async () => {
       const judges = { keyword_top: 12.5, vector_top: 0.61 };
       expect(
         (await run({ coords: [-93.1, 44.9], distance: 25 })).judges,
@@ -1315,7 +1313,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
         .buildPinsRequest({
           headers,
           query: { ...baseQuery, ...q },
-          rankingVersion: 'v2',
           ...extra,
         } as any)
         .then((built) => built.request as any);
@@ -1372,7 +1369,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       const built = await service.buildPinsRequest({
         headers,
         query: { ...baseQuery },
-        rankingVersion: 'v2',
         ...tab,
       } as any);
       expect(built.needListFailed).toBe(true);
@@ -1389,7 +1385,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       const built = await service.buildPinsRequest({
         headers,
         query: { ...baseQuery },
-        rankingVersion: 'v2',
         ...tab,
       } as any);
       expect(built.needListFailed).toBeUndefined();
@@ -1418,7 +1413,6 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       const built = await service.buildPinsRequest({
         headers,
         query: { ...baseQuery },
-        rankingVersion: 'v2',
         needScores: [
           { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
           { code: 'N-HOU-02', tier: 'tier2', score: 1, picked: true },
@@ -1432,7 +1426,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     });
 
     it('P5. v1 pins: no lists', async () => {
-      await service.buildPinsRequest({
+      await v1Of(service).buildPinsRequest({
         headers,
         query: { ...baseQuery },
       } as any);
@@ -1644,7 +1638,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       ],
     ] as const;
     it.each(cases)('v1 text + %s', async (name, q) => {
-      await run({ ...q }, { rankingVersion: undefined });
+      await runV1({ ...q });
       const file = join(
         __dirname,
         '__fixtures__',

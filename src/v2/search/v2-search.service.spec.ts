@@ -6,7 +6,6 @@ import { trace } from '@opentelemetry/api';
 import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HeadersDto } from 'src/common/dto/headers.dto';
-import { SearchService } from 'src/search/search.service';
 import { HybridSearchService } from 'src/search/hybrid-search.service';
 import { SearchResponse } from 'src/search/dto/search-response.dto';
 import { RULES_VERSION } from '../rules';
@@ -178,6 +177,7 @@ function build(opts: {
     { classify } as unknown as SearchClassificationClient,
     {
       searchHybrid,
+      searchPins,
       createTabBatch,
       startEarlyRetrieval,
       earlyTownSignals: jest.fn().mockResolvedValue({ wordDocs: null }),
@@ -191,7 +191,6 @@ function build(opts: {
       outline: jest.fn(async () => null),
       core: jest.fn(async () => null),
     } as unknown as RegionReachService,
-    { searchPins } as unknown as SearchService,
     {
       get: (key: string) => opts.config?.[key],
     } as unknown as ConfigService,
@@ -251,7 +250,6 @@ describe('V2SearchService', () => {
         limit: 50,
         query_type: 'hybrid',
       });
-      expect(arg.rankingVersion).toBe('v2');
       expect(arg.query).not.toHaveProperty('needs');
       expect(arg.query).not.toHaveProperty('classify');
     });
@@ -388,7 +386,6 @@ describe('V2SearchService', () => {
       query: 'food shelf',
       query_type: 'hybrid',
     });
-    expect(early.rankingVersion).toBe('v2');
     expect(early.selectedNeeds).toEqual(['N-01']);
     expect(early).not.toHaveProperty('needScores');
     expect(early).not.toHaveProperty('countCodes');
@@ -408,7 +405,6 @@ describe('V2SearchService', () => {
     expect(final.headers).toBe(started.headers);
     expect(final.query).toBe(started.query);
     expect(final.body).toBe(started.body);
-    expect(final.rankingVersion).toBe(started.rankingVersion);
   });
 
   describe('relevance_cutoff default follows the tenant cutoff_window setting', () => {
@@ -847,7 +843,7 @@ describe('V2SearchService', () => {
     );
   });
 
-  it('runs hybrid ranking v2 and keeps v2-only fields out of the v1 query', async () => {
+  it('runs the hybrid search and keeps v2-only fields out of the v1 query', async () => {
     const { service, searchHybrid } = build({});
     await service.search({
       headers,
@@ -862,7 +858,6 @@ describe('V2SearchService', () => {
       }),
     });
     const arg = searchHybrid.mock.calls[0][0];
-    expect(arg.rankingVersion).toBe('v2');
     expect(arg.headers).toBe(headers);
     expect(arg.query.query_type).toBe('hybrid');
     expect(arg.query.page).toBe(2);
@@ -2296,6 +2291,22 @@ describe('V2SearchService.pins', () => {
     ],
   };
 
+  it('pins of an area keep services with no map point as virtual, whatever the tenant setting', async () => {
+    const { service, searchPins } = build({
+      searchConfig: { unlocated_in_area_search: 'none' } as never,
+    });
+
+    await service.pins({
+      headers,
+      query: dto({ query: 'food', region: ['county:53033'] }),
+    });
+
+    expect(searchPins.mock.calls[0][0].area).toMatchObject({
+      regionIds: ['county:53033'],
+      unlocated: 'virtual',
+    });
+  });
+
   it('asks for hybrid pins with v2 rules, the region and no v2-only fields', async () => {
     const searchPins = jest.fn().mockResolvedValue(pinsResponse);
     const { service, classify, startEarlyRetrieval } = build({ searchPins });
@@ -2316,7 +2327,6 @@ describe('V2SearchService.pins', () => {
 
     expect(result).toEqual(v2Pins);
     const sent = searchPins.mock.calls[0][0];
-    expect(sent.rankingVersion).toBe('v2');
     expect(sent.query).toMatchObject({
       query: 'food',
       query_type: 'hybrid',

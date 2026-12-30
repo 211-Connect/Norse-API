@@ -50,7 +50,6 @@ const build = () => {
     { getSearchConfig: async () => ({}) } as never,
     { findSummaries } as never,
     {} as never,
-    {} as never,
     { get: () => undefined } as never,
     new V2AnswerCache(
       requestCache as never,

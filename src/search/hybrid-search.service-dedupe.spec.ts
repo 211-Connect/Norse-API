@@ -513,7 +513,6 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     ({
       headers,
       query: { ...baseQuery, ...queryOverrides },
-      rankingVersion: 'v2',
       groupBy: 'service',
       ...extra,
     }) as any;
@@ -1518,8 +1517,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
     it('sends no pins and makes no pin read when fusion does not run', async () => {
       const response = await run(
-        { coords: COORDS },
-        { withPins: true, rankingVersion: 'v1' },
+        { query: '', coords: COORDS },
+        { withPins: true },
       );
 
       expect(response.pins).toBeUndefined();

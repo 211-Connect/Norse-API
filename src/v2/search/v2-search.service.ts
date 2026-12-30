@@ -79,13 +79,13 @@ import {
   RegionService,
   RegionSummaryDto,
 } from 'src/region/internal';
-import { SearchService } from 'src/search/search.service';
 import { SearchPinsResponseDto } from '../../search/dto/search-pins-response.dto';
 import { toV2PinsResponse } from './answer/pins';
 import { resolveArea } from 'src/search/internal/area/resolve-area';
 import {
   DEFAULT_RADIUS_MATCH,
   MAX_AREA_DISTANCE_MI,
+  DEFAULT_UNLOCATED,
 } from 'src/search/internal/area/area-match';
 import {
   noteDegraded,
@@ -828,7 +828,6 @@ export class V2SearchService {
     private readonly tenantConfig: TenantConfigService,
     private readonly regionService: RegionService,
     private readonly regionReach: RegionReachService,
-    private readonly searchService: SearchService,
     private readonly configService: ConfigService,
     private readonly answerCache: V2AnswerCache,
     private readonly metrics: MetricsService,
@@ -1234,30 +1233,46 @@ export class V2SearchService {
       ...v1Fields
     } = placed;
     /* eslint-enable @typescript-eslint/no-unused-vars */
-    return this.searchService
-      .searchPins({
-        headers,
-        query: {
-          ...v1Fields,
-          // The same text form as the list, so the pins keep the same set.
-          ...(text.trim().length > 0 && { query: modelText(ranked) }),
-          query_type: 'hybrid',
-          ...oneCutoffOf(placed),
-          ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
-        } as SearchResourcesQueryDto,
-        rankingVersion: 'v2',
-        groupBy: dto.group_by,
-        ...(needScores && { needScores }),
-        ...needFilter,
-        ...(urgencyBoost && { urgencyBoost }),
-        ...this.nameReadingsOf(ranked, searched, headers),
-        ...(list && { list }),
-        ...listRanking,
-      })
+    return this.areaOf(placed, searchConfig, { outlines: false })
+      .then(({ area }) =>
+        this.hybridSearch.searchPins({
+          headers,
+          query: {
+            ...v1Fields,
+            // The same text form as the list, so the pins keep the same set.
+            ...(text.trim().length > 0 && { query: modelText(ranked) }),
+            query_type: 'hybrid',
+            ...oneCutoffOf(placed),
+            ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
+          } as SearchResourcesQueryDto,
+          ...(area && { area }),
+          groupBy: dto.group_by,
+          ...(needScores && { needScores }),
+          ...needFilter,
+          ...(urgencyBoost && { urgencyBoost }),
+          ...this.nameReadingsOf(ranked, searched, headers),
+          ...(list && { list }),
+          ...listRanking,
+        }),
+      )
       .then((pins) =>
         isMarkedNotStorable(searchConfig) ? markNotStorable(pins) : pins,
       )
       .catch((error: unknown) => throwCallerError(error, headers));
+  }
+
+  private areaOf(
+    query: Parameters<typeof resolveArea>[0],
+    searchConfig: SearchConfigCache,
+    { outlines }: { outlines: boolean },
+  ) {
+    return resolveArea(
+      query,
+      this.regionService,
+      this.regionReach,
+      async () => searchConfig,
+      { unlocated: DEFAULT_UNLOCATED, outlines },
+    );
   }
 
   /** The list that `search` saved for the same request. */
@@ -1622,7 +1637,6 @@ export class V2SearchService {
           // A browse has nothing to trim, so it stays off.
           ...(!ranked.trim() && { query: '', relevance_cutoff: 'off' }),
         } as SearchResourcesQueryDto,
-        rankingVersion: 'v2' as const,
         ...(list && { list }),
         groupBy: group_by,
         ...(followers_per_service !== undefined && {
@@ -1717,19 +1731,12 @@ export class V2SearchService {
 
     const orgWords = retrievalOptions.nameWords ?? [];
 
-    const { area, resolved } = await resolveArea(
-      searchQuery,
-      this.regionService,
-      this.regionReach,
-      async () => searchConfig,
-      {
-        rankingVersion: 'v2',
-        regionDistance: envFlag(
-          this.configService.get<string>('V2_REGION_DISTANCE'),
-          true,
-        ),
-      },
-    );
+    const { area, resolved } = await this.areaOf(searchQuery, searchConfig, {
+      outlines: envFlag(
+        this.configService.get<string>('V2_REGION_DISTANCE'),
+        true,
+      ),
+    });
 
     const inState = (pins: CrisisPins) =>
       !area && !searchQuery.coords ? this.withTenantState(pins, headers) : pins;

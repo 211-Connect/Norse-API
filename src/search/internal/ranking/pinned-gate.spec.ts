@@ -73,22 +73,11 @@ describe('selectGatedPinnedIds', () => {
 });
 
 describe('pinnedGateUsesQuery', () => {
-  it('is true only for v2, ranked, non-blank query', () => {
-    expect(
-      pinnedGateUsesQuery({ v2: true, rank: true, queryStr: 'food' }),
-    ).toBe(true);
-    expect(
-      pinnedGateUsesQuery({ v2: false, rank: true, queryStr: 'food' }),
-    ).toBe(false);
-    expect(pinnedGateUsesQuery({ v2: true, rank: true, queryStr: '' })).toBe(
-      false,
-    );
-    expect(pinnedGateUsesQuery({ v2: true, rank: true, queryStr: '  ' })).toBe(
-      false,
-    );
-    expect(
-      pinnedGateUsesQuery({ v2: true, rank: false, queryStr: 'food' }),
-    ).toBe(false);
+  it('is true only for a ranked, non-blank query', () => {
+    expect(pinnedGateUsesQuery({ rank: true, queryStr: 'food' })).toBe(true);
+    expect(pinnedGateUsesQuery({ rank: true, queryStr: '' })).toBe(false);
+    expect(pinnedGateUsesQuery({ rank: true, queryStr: '  ' })).toBe(false);
+    expect(pinnedGateUsesQuery({ rank: false, queryStr: 'food' })).toBe(false);
   });
 });
 
