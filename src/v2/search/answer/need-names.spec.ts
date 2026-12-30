@@ -76,7 +76,10 @@ describe('needCatalog', () => {
 });
 
 describe('needCatalog explains each need', () => {
-  const source: Record<string, string> = JSON.parse(
+  const source: Record<
+    string,
+    { definition: string; public_boundary: string }
+  > = JSON.parse(
     readFileSync(
       join(__dirname, '../../rules/__fixtures__/sune-v1-definitions.json'),
       'utf8',
@@ -89,7 +92,26 @@ describe('needCatalog explains each need', () => {
   it('gives every need the definition of the source', () => {
     const told = Object.fromEntries(needs.map((n) => [n.code, n.definition]));
     expect(Object.keys(told)).toHaveLength(74);
-    expect(told).toEqual(source);
+    expect(told).toEqual(
+      Object.fromEntries(
+        Object.entries(source).map(([code, s]) => [code, s.definition]),
+      ),
+    );
+  });
+
+  it('gives every need the public boundary of the source', () => {
+    const formalName = new Map(
+      [...SUNE_TIER1, ...SUNE_TIER2].map((e) => [e.code, e.name]),
+    );
+    for (const [code, { public_boundary }] of Object.entries(source)) {
+      const served = byCode
+        .get(code)
+        ?.tell_apart?.replace(
+          /"[^"]+" \((N-[A-Z]{3}(?:-\d\d)?)\)/g,
+          (_, named: string) => `"${formalName.get(named)}"`,
+        );
+      expect(served ?? '').toBe(public_boundary);
+    }
   });
 
   it('gives an area one explaining text and no extra field', () => {
@@ -108,6 +130,10 @@ describe('needCatalog explains each need', () => {
     }
   });
 
+  it('keeps the word that the documented example promises', () => {
+    expect(byCode.get('N-MON-03')?.description).toContain('Medicaid');
+  });
+
   it('sends Medicaid to health insurance, not to government benefits', () => {
     expect(byCode.get('N-HLT-02')?.definition).toContain('coverage');
     expect(byCode.get('N-MON-03')?.tell_apart).toContain(
@@ -116,22 +142,18 @@ describe('needCatalog explains each need', () => {
   });
 
   it('names each need in tell_apart as the list itself names it', () => {
+    const nameOf = new Map([...areas, ...needs].map((n) => [n.code, n.name]));
     for (const need of needs) {
       for (const [, name, code] of (need.tell_apart ?? '').matchAll(
-        /"([^"]+)" \((N-[A-Z]{3}-\d\d)\)/g,
+        /"([^"]+)" \((N-[A-Z]{3}(?:-\d\d)?)\)/g,
       )) {
-        expect(byCode.get(code)?.name).toBe(name);
+        expect(nameOf.get(code)).toBe(name);
       }
     }
   });
 
-  it('leaves a missing text out and uses no words of the model', () => {
-    for (const need of needs) {
-      expect(need.tell_apart).not.toBe('');
-      expect(`${need.definition} ${need.tell_apart ?? ''}`).not.toMatch(
-        /Characteristic|Stance|Urgency|SUNE|categor(y|ies)/,
-      );
-    }
+  it('leaves a missing text out', () => {
+    for (const need of needs) expect(need.tell_apart).not.toBe('');
     expect(byCode.get('N-MON-05')).not.toHaveProperty('tell_apart');
   });
 

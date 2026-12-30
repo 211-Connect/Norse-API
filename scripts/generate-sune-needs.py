@@ -84,7 +84,7 @@ def main():
     labels = {name: f'"{display}" ({c})' for c, name, display, *_ in t1}
     labels.update({r["name"]: f'"{r["display"]}" ({c})' for c, r in t2})
     tell = {c: name_needs(r["public_boundary"], labels) for c, r in t2}
-    source = {c: r["state"] for c, r in t2}
+    source = {c: {"definition": r["state"], "public_boundary": r["public_boundary"]} for c, r in t2}
     with open(a.fixture, "w") as fh:
         json.dump(source, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
