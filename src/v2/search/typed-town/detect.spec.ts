@@ -3,6 +3,7 @@ import {
   Candidate,
   confirmedPlaces,
   foldName,
+  isStreet,
   NameEvidence,
   nameEvidence,
   possiblePlaces,
@@ -13,6 +14,7 @@ import {
   toCandidate,
   townSlices,
   TownResolution,
+  wordsFromHouseNumber,
   withoutTownText,
 } from './detect';
 
@@ -553,5 +555,64 @@ describe('withoutTownText lead words', () => {
     expect(
       withoutTownText('in need of food in tacoma wa', 'tacoma', 'WA', isLead),
     ).toBe('in need of food');
+  });
+});
+
+describe('wordsFromHouseNumber', () => {
+  it.each([
+    ['food 400 Broad St Seattle WA', 'seattle', ['400', 'broad', 'st']],
+    ['400 Broad St, Seattle, WA', 'seattle', ['400', 'broad', 'st']],
+    ['200 S 3rd St Yakima', 'yakima', ['200', 's', '3rd', 'st']],
+    ['12 Yakima Ave Yakima', 'yakima', ['12', 'yakima', 'ave']],
+    [
+      '3 kids need food 400 Broad St Port Angeles',
+      'port angeles',
+      ['400', 'broad', 'st'],
+    ],
+  ])('%s', (text, town, expected) => {
+    expect(wordsFromHouseNumber(queryWords(text), town)).toEqual(expected);
+  });
+
+  it.each([
+    ['food in Seattle', 'seattle'],
+    ['food 98109 Seattle', 'seattle'],
+    ['Seattle food 400 Broad St', 'seattle'],
+    ['food 98109', '98109'],
+  ])('%s has none', (text, town) => {
+    expect(wordsFromHouseNumber(queryWords(text), town)).toEqual([]);
+  });
+});
+
+describe('isStreet', () => {
+  const counts = new Map([
+    ['broad', { address: 2601, text: 3695 }],
+    ['st', { address: 30806, text: 19501 }],
+    ['ave', { address: 18717, text: 685 }],
+    ['drive', { address: 42543, text: 3414 }],
+    ['food', { address: 5, text: 71941 }],
+    ['kids', { address: 5, text: 4807 }],
+    ['housing', { address: 21, text: 46852 }],
+    ['bedroom', { address: 0, text: 2553 }],
+    ['place', { address: 5376, text: 14172 }],
+    ['ruths', { address: 0, text: 0 }],
+  ]);
+
+  it.each([['400 broad st'], ['12 ruths ave'], ['9 drive']])(
+    '%s is a street',
+    (text) => {
+      expect(isStreet(text.split(' '), counts)).toBe(true);
+    },
+  );
+
+  it.each([
+    ['8 housing'],
+    ['3 kids'],
+    ['2 bedroom place'],
+    ['2 food drive'],
+    ['400 broad'],
+    ['12 ruths'],
+    ['7 unread'],
+  ])('%s is no street', (text) => {
+    expect(isStreet(text.split(' '), counts)).toBe(false);
   });
 });
