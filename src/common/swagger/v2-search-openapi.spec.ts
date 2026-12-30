@@ -9,6 +9,26 @@ import {
 } from './v2-search-openapi';
 
 describe('v2 search OpenAPI', () => {
+  it('names what a gateway client needs on the need list and can get from the pins', async () => {
+    const doc = await createV2SearchOpenApi();
+    const needs = doc.paths['/v2/needs'].get;
+    expect(needs.parameters).toContainEqual(
+      expect.objectContaining({
+        in: 'header',
+        name: 'x-tenant-id',
+        required: true,
+      }),
+    );
+    expect(JSON.stringify(needs.responses['400'])).toContain(
+      'tenant_target_required',
+    );
+    const pins = JSON.stringify(
+      doc.paths['/v2/search/pins'].get.responses['503'],
+    );
+    expect(pins).toContain('need list');
+    expect(pins).toContain('permissions_unavailable');
+  });
+
   it('holds the v2 search routes, their parameters and their errors', async () => {
     const doc = await createV2SearchOpenApi();
     expect(Object.keys(doc.paths).sort()).toEqual([
@@ -109,6 +129,37 @@ describe('v2 search OpenAPI', () => {
       (p: any) => p.name,
     );
     expect(names).not.toContain('questions');
+  });
+
+  it('names the servers, the API key and the gateway errors in the committed file', () => {
+    const doc = JSON.parse(readFileSync(V2_SEARCH_OPENAPI_PATH, 'utf8'));
+    expect(doc.servers.map((server: { url: string }) => server.url)).toEqual([
+      'https://services.c211.io/norse-api',
+      'https://dev-services.c211.io/norse-api',
+    ]);
+    expect(doc.components.securitySchemes['X-API-Key']).toEqual(
+      expect.objectContaining({
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-API-Key',
+      }),
+    );
+    const operations = Object.entries(doc.paths).flatMap(([path, item]) =>
+      Object.entries(item as Record<string, any>).map(
+        ([method, operation]) => ({ route: `${method} ${path}`, operation }),
+      ),
+    );
+    expect(operations.length).toBeGreaterThan(0);
+    for (const { route, operation } of operations) {
+      expect({ route, security: operation.security }).toEqual({
+        route,
+        security: [{ 'X-API-Key': [] }],
+      });
+      expect({ route, statuses: Object.keys(operation.responses) }).toEqual({
+        route,
+        statuses: expect.arrayContaining(['401', '403', '429', '503']),
+      });
+    }
   });
 
   it('matches the committed file docs/openapi/v2-search.openapi.json', async () => {

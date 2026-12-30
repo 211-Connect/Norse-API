@@ -1819,11 +1819,20 @@
               }
             }
           },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
           },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
           "503": {
-            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.",
+            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question. The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1835,6 +1844,11 @@
         },
         "tags": [
           "Search v2"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       },
       "post": {
@@ -3640,11 +3654,20 @@
               }
             }
           },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
           },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
           "503": {
-            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.",
+            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question. The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3656,6 +3679,11 @@
         },
         "tags": [
           "Search v2"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       }
     },
@@ -4128,12 +4156,36 @@
               }
             }
           },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
+          },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
+          "503": {
+            "description": "A search with a text could not read the need list. Send the same request again. The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorDto"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Search v2"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       }
     },
@@ -4151,6 +4203,15 @@
               "default": "en"
             },
             "description": "Required. Exactly one supported language code, for example `en` or `es`."
+          },
+          {
+            "name": "x-tenant-id",
+            "in": "header",
+            "description": "Tenant UUID. The permission of the key is checked against this tenant.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4179,11 +4240,28 @@
             }
           },
           "400": {
-            "description": "Missing or unsupported `locale`."
+            "description": "Missing or unsupported `locale`, or no `x-tenant-id` header (`message` `tenant_target_required`) or one that is not a UUID (`tenant_target_invalid`)."
+          },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
+          "503": {
+            "description": "The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key."
           }
         },
         "tags": [
           "v2-search"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       }
     }
@@ -4195,8 +4273,25 @@
     "contact": {}
   },
   "tags": [],
-  "servers": [],
+  "servers": [
+    {
+      "url": "https://services.c211.io/norse-api",
+      "description": "Production"
+    },
+    {
+      "url": "https://dev-services.c211.io/norse-api",
+      "description": "Development"
+    }
+  ],
   "components": {
+    "securitySchemes": {
+      "X-API-Key": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "The API key of the caller. Send it on every request to the gateway. The gateway checks it and does not pass it on."
+      }
+    },
     "schemas": {
       "V2FacetNameDto": {
         "type": "object",
