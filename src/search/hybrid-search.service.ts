@@ -56,7 +56,19 @@ import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from 'src/v2/search/v2-answer-cache';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import { tier1Of } from 'src/v2/rules/sune';
 import { isUnder, type JudgeTops } from 'src/v2/rules/weak-match';
-import { Fusion, planUnder, TEXT_ONLY } from './internal/ranking/fusion-plan';
+import {
+  Fusion,
+  FusionPlan,
+  planUnder,
+  TEXT_ONLY,
+} from './internal/ranking/fusion-plan';
+import {
+  fuse,
+  RRF_K,
+  serviceVoteOf,
+  Vote,
+  weigh,
+} from './internal/ranking/votes';
 import {
   ELIGIBILITY_SOURCE_FIELDS,
   EligibilityFields,
@@ -129,7 +141,6 @@ import {
   publicGroupKey,
   SERVICE_KEY_SOURCE,
   serviceKeyOf,
-  toServiceItemWeights,
   toServiceList,
 } from './internal/ranking/service-dedupe';
 import {
@@ -196,10 +207,7 @@ import {
 import { describeQueryForLog } from './internal/query-log';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
 import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
-import {
-  reciprocalRankFusion,
-  reciprocalRankFusionScored,
-} from './internal/ranking/rank-fusion';
+import {} from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
   foldPinsByService,
@@ -394,6 +402,31 @@ export function serviceKeepsNameLift(
   return needTagMultiplier({ sune_need_weights: needWeights }, liftNeeds) > 0;
 }
 
+/** The guessed needs that a named service must serve; a picked need asks for nothing more. */
+const clearNeedsOf = (needs: NeedScore[]): NeedScore[] =>
+  nameLiftNeedsOf(
+    needs.some((n) => n.picked)
+      ? []
+      : needs.filter((n) => n.tier === 'tier1' || n.tier === 'tier2'),
+  );
+
+/** The services that the text names, without those that serve another need. */
+function nameLiftOf(
+  words: string[] | undefined,
+  names: NameHits,
+  clearNeeds: NeedScore[],
+): string[] {
+  const needWeightsById = new Map(
+    names.hits.map((h) => [h.id, h.need_weights]),
+  );
+  return liftMatchingNeed(
+    words?.length ? serviceLift(words, names) : [],
+    clearNeeds.length > 0
+      ? (id) => serviceKeepsNameLift(needWeightsById.get(id), clearNeeds)
+      : undefined,
+  );
+}
+
 export const needBoostGateOf = (tier: NeedScore['tier']): number =>
   tier === 'tier1' ? CUTOFFS.needs.tier1Use : CUTOFFS.needs.use;
 const boostFactor = (n: NeedScore): number =>
@@ -525,14 +558,120 @@ const keysOf = (
   facts: ReadonlyMap<string, DocumentFacts> = new Map(),
 ): Map<string, string> => new Map([...facts].map(([id, { key }]) => [id, key]));
 
-const namesOf = (lists: RankedList[], ids: string[]): string[] => [
-  ...new Set(
-    ids.flatMap(
-      (id) =>
-        lists.find(({ rows }) => rows?.has(id))?.rows!.get(id)?.service ?? [],
+type JudgeLists = Partial<
+  Record<'browse' | 'keyword' | 'vector' | 'taxonomy' | 'need', RankedList>
+>;
+
+const rankedListsOf = (lists: JudgeLists): RankedList[] =>
+  [
+    lists.browse,
+    lists.keyword,
+    lists.vector,
+    lists.taxonomy,
+    lists.need,
+  ].filter((list) => list !== undefined);
+
+const serviceKeysOf = (lists: JudgeLists): Map<string, string> =>
+  new Map(rankedListsOf(lists).flatMap(({ keys }) => [...(keys ?? [])]));
+
+const namesOf = (lists: JudgeLists, ids: string[]): string[] => {
+  const ranked = rankedListsOf(lists);
+  return [
+    ...new Set(
+      ids.flatMap(
+        (id) =>
+          ranked.find(({ rows }) => rows?.has(id))?.rows!.get(id)?.service ??
+          [],
+      ),
     ),
-  ),
-];
+  ];
+};
+
+/** What the judges said about one scope. */
+type Judged = {
+  lists: JudgeLists;
+  /** Absent when the keyword or the vector judge did not fully answer. */
+  judges: JudgeTops | undefined;
+  names: NameHits;
+  judgeLost: boolean;
+  kindMiles: Promise<number[] | undefined> | undefined;
+};
+
+type JudgeArgs = {
+  index: string;
+  preference: string;
+  documentFacts: DocumentFactsReads;
+  filters: QueryDslQueryContainer[];
+  queryStr: string;
+  queryVector: number[] | undefined;
+  predicted: PredictedTaxonomy[];
+  wordRarity: WordRarity;
+  needs: NeedScore[];
+  nameWords?: string[];
+  nameWordsWithPlace?: string[];
+  eligibility?: { values: string[]; unavailable?: boolean };
+  earlyLists?: EarlyLists;
+  coords: number[] | undefined;
+  nearYou: boolean;
+  dedupe?: boolean;
+  listSize?: number;
+  outlines?: ReachGeometry[];
+  browse?: { query: QueryDslQueryContainer; sort: Sort };
+  cacheNeedList?: boolean;
+  strongAreas?: string[][];
+};
+
+type FusedOrderArgs = JudgeArgs & {
+  bestFirst?: boolean;
+  list?: ResultList;
+  distance?: number;
+  outlineBandMiles?: number;
+  sortByOutline?: boolean;
+  wantsMeters: boolean;
+  strictDistance: boolean;
+  fusion?: Fusion;
+  memberStrong?: boolean;
+  batch?: BatchSeat;
+  page?: PageFilters;
+};
+
+/** The filters of the page, and if they keep fewer services than the judges saw. */
+type PageFilters = { filters: QueryDslQueryContainer[]; narrows: boolean };
+
+type TabMembers = { ids: string[]; failed?: true };
+
+const pageFiltersOf = (
+  page: PageFilters | undefined,
+  tab: TabMembers | undefined,
+): QueryDslQueryContainer[] | undefined =>
+  page && (page.narrows || tab)
+    ? [...page.filters, ...(tab ? [{ ids: { values: tab.ids } }] : [])]
+    : undefined;
+
+type JoinInput = {
+  votes: Vote[];
+  /** Empty when the text names no service. */
+  nameVote: Vote;
+  needIds: string[] | undefined;
+  kindMiles: Judged['kindMiles'];
+};
+
+type JoinedOrder = {
+  ids?: string[];
+  /** The order without the lift of named services, for the name claim. */
+  claimIds?: string[];
+  dedupe?: RankedDedupe;
+  meters?: ReadonlyMap<string, number>;
+  scores?: ReadonlyMap<string, number>;
+  listCut?: ListCut;
+};
+
+type FusedOrder = JoinedOrder & {
+  judges?: JudgeTops;
+  names: NameHits;
+  tab?: TabMembers;
+  failed?: true;
+};
 
 type CutInput = {
   closeness: ListScores;
@@ -783,13 +922,11 @@ export interface EarlyLists {
 const EMBEDDING_LOCAL_MODEL = 'BAAI/bge-m3';
 const EMBEDDING_TIMEOUT_MS = 10_000;
 
-/**
- * Reciprocal rank fusion (ISS-2766). `RRF_K` is the usual damping constant.
- * `RRF_LIST_SIZE` is the depth of each ranked list and of the fused order.
- * 100 is also the Elasticsearch `pinned` query limit on ids.
- */
-const RRF_K = 60;
 const MATCHING_IDS_CHUNK = 5000;
+/**
+ * The depth of each ranked list and of the fused order. 100 is also the
+ * Elasticsearch `pinned` query limit on ids.
+ */
 const RRF_LIST_SIZE = 100;
 const CRISIS_CANDIDATE_FACTOR = 3;
 
@@ -2498,7 +2635,7 @@ export class HybridSearchService {
     let narrowsByFacet = false;
     let listCut: ListCut | undefined;
     let listedCopies: [string, string[]][] = [];
-    const strongOut: { ids?: string[]; failed?: true } = {};
+    let tab: TabMembers | undefined;
     if (fuseEligible) {
       const fusedOrder = await withSpan('hybrid.fused_order', () =>
         this.fetchFusedOrder({
@@ -2533,18 +2670,14 @@ export class HybridSearchService {
           strictDistance,
           fusion: options.fusion,
           ...(options.memberStrong && {
-            strongOut,
+            memberStrong: true,
             cacheNeedList: true,
             strongAreas: options.memberNeeds,
           }),
           batch: options.batch,
-          narrowFilters: () => {
-            const strong = strongOut.ids
-              ? [{ ids: { values: strongOut.ids } }]
-              : [];
-            return panelNarrows || pageNarrows || strong.length > 0
-              ? [...shownFilters(), ...strong]
-              : undefined;
+          page: {
+            filters: shownFilters(),
+            narrows: panelNarrows || pageNarrows,
           },
           ...(!queryStr.trim() && {
             browse: {
@@ -2566,7 +2699,7 @@ export class HybridSearchService {
         }),
       );
       options.batch?.batch.copies.skip(options.batch.party);
-      listCut = fusedOrder.listCut;
+      ({ listCut, tab } = fusedOrder);
       if (listCut) cutoff = this.listCutoff(listCut);
       fusedIds = fusedOrder.ids;
       const tenantId = options.headers['x-tenant-id'];
@@ -2583,8 +2716,8 @@ export class HybridSearchService {
       if (list && dedupeInfo) {
         listedCopies = [...dedupeInfo.copiesByKey];
       }
-      if (strongOut.ids) keepOnly(strongOut.ids);
-      narrowsByFacet = pageNarrows || strongOut.ids !== undefined;
+      if (tab) keepOnly(tab.ids);
+      narrowsByFacet = pageNarrows || tab !== undefined;
       if (
         fusedIds !== undefined &&
         (panelNarrows || narrowsByFacet || dedupeInfo !== undefined)
@@ -2683,16 +2816,12 @@ export class HybridSearchService {
       } catch (error) {
         this.logger.warn(`RRF need list failed: ${(error as Error).message}`);
       }
-      if (!needList || needList.partial || !needList.strong) {
-        strongOut.failed = true;
-        noteDegraded();
-      }
-      strongOut.ids = strongIdsOf(needList);
-      keepOnly(strongOut.ids);
+      tab = this.tabMembersOf(needList);
+      keepOnly(tab.ids);
     }
 
     const { ids: gateIds, outlineMeters } = await gatePromise;
-    const tabMembers = strongOut.ids && new Set(strongOut.ids);
+    const tabMembers = tab && new Set(tab.ids);
     const inTab = (ids: string[]) =>
       tabMembers ? ids.filter((id) => tabMembers.has(id)) : ids;
     const keyOf = (id: string) =>
@@ -2842,7 +2971,7 @@ export class HybridSearchService {
       ...(crisisIds.length > 0 && { crisisPinned: crisisIds }),
       ...(crisisMoreIds.length > 0 && { crisisMoreIds }),
       ...(crisisRead === null && { crisisPinsFailed: true as const }),
-      ...(strongOut.failed && { needListFailed: true as const }),
+      ...(tab?.failed && { needListFailed: true as const }),
     };
     if (list && fusedIds !== undefined && !allCopies) {
       const listScope: ListScope = {
@@ -3979,378 +4108,268 @@ export class HybridSearchService {
    * `_msearch`. Never rejects: when every list failed (or the fusion is
    * empty) the search keeps today's summed ranking.
    */
-  private async fetchFusedOrder(args: {
-    index: string;
-    preference: string;
-    documentFacts: DocumentFactsReads;
-    filters: QueryDslQueryContainer[];
-    queryStr: string;
-    queryVector: number[] | undefined;
-    predicted: PredictedTaxonomy[];
-    wordRarity: WordRarity;
-    needs: NeedScore[];
-    nameWords?: string[];
-    nameWordsWithPlace?: string[];
-    eligibility?: { values: string[]; unavailable?: boolean };
-    earlyLists?: EarlyLists;
-    coords: number[] | undefined;
-    nearYou: boolean;
-    dedupe?: boolean;
-    bestFirst?: boolean;
-    list?: ResultList;
-    listSize?: number;
-    distance?: number;
-    outlines?: ReachGeometry[];
-    outlineBandMiles?: number;
-    sortByOutline?: boolean;
-    wantsMeters: boolean;
-    strictDistance: boolean;
-    fusion?: Fusion;
-    browse?: { query: QueryDslQueryContainer; sort: Sort };
-    strongOut?: { ids?: string[]; failed?: true };
-    cacheNeedList?: boolean;
-    strongAreas?: string[][];
-    batch?: BatchSeat;
-    narrowFilters?: () => QueryDslQueryContainer[] | undefined;
-  }): Promise<{
-    ids?: string[];
-    claimIds?: string[];
-    judges?: JudgeTops;
-    names: NameHits;
-    dedupe?: RankedDedupe;
-    meters?: ReadonlyMap<string, number>;
-    scores?: ReadonlyMap<string, number>;
-    failed?: true;
-    listCut?: ListCut;
-  }> {
+  /**
+   * Asks each judge once, side by side. A judge that fails has no list, and the
+   * others still count. Services for another group lose weight in the topic and
+   * need lists.
+   */
+  private async askJudges(args: JudgeArgs): Promise<Judged> {
     const { filters, needs, earlyLists, queryVector } = args;
-    let names: NameHits = { state: 'failed', hits: [] };
+    const keyword = earlyLists
+      ? earlyLists.keyword
+      : this.fetchKeywordList(args);
+    const vector = earlyLists
+      ? earlyLists.vector
+      : queryVector
+        ? this.fetchVectorList({ ...args, queryVector })
+        : undefined;
+    const taxonomy = earlyLists
+      ? earlyLists.taxonomy
+      : queryVector
+        ? this.fetchTaxonomyList({ ...args, queryVector })
+        : undefined;
+    const need =
+      needs.length > 0 ? this.fetchNeedList(args, filters, needs) : undefined;
+    const kindMiles = this.fusionHybridEnabled
+      ? this.fetchKindMiles(args)
+      : undefined;
+    const browse = args.browse
+      ? this.runRankedList(
+          args,
+          'hybrid_rrf_browse',
+          args.browse.query,
+          false,
+          undefined,
+          args.browse.sort,
+        )
+      : undefined;
 
+    const [keywordRes, vectorRes, taxonomyRes, needRes, browseRes] =
+      await Promise.allSettled([keyword, vector, taxonomy, need, browse]);
+    const listOf = (
+      name: string,
+      res: PromiseSettledResult<RankedList | undefined>,
+    ) => {
+      if (res.status === 'fulfilled') return res.value;
+      noteDegraded();
+      this.logger.warn(
+        `RRF ${name} list failed: ${(res.reason as Error)?.message}`,
+      );
+      return undefined;
+    };
+    const keywordList = listOf('keyword', keywordRes);
+    const vectorList = listOf('vector', vectorRes);
+    const taxonomyList = listOf('taxonomy', taxonomyRes);
+    const needList = listOf('need', needRes);
+    const browseList = listOf('browse', browseRes);
+    // `undefined` from the vector promise: no embedding, so no vector list.
+    if (
+      !args.browse &&
+      vectorRes.status === 'fulfilled' &&
+      vectorList === undefined
+    ) {
+      this.logger.warn('RRF vector list skipped: no query vector');
+    }
+    const eligibilityById = await this.eligibilityWeightsFor(
+      args,
+      [...(taxonomyList?.ids ?? []), ...(needList?.ids ?? [])],
+      args.listSize
+        ? new Map([...(taxonomyList?.facts ?? []), ...(needList?.facts ?? [])])
+        : undefined,
+    );
+    // Judges only when the keyword and the vector list both fully succeeded. No
+    // lexical clause sends no keyword list: that is a success with top 0.
+    const bothTextJudges =
+      keywordRes.status === 'fulfilled' &&
+      !keywordList?.partial &&
+      vectorList !== undefined &&
+      !vectorList.partial;
+
+    return {
+      lists: {
+        browse: browseList,
+        keyword: keywordList,
+        vector: vectorList,
+        taxonomy: this.withEligibilityWeights(taxonomyList, eligibilityById),
+        need: this.withEligibilityWeights(needList, eligibilityById),
+      },
+      judges: bothTextJudges
+        ? { keyword_top: keywordList?.top ?? 0, vector_top: vectorList.top }
+        : undefined,
+      names:
+        keywordRes.status === 'rejected'
+          ? { state: 'failed', hits: [] }
+          : (keywordList?.names ?? { state: 'skipped', hits: [] }),
+      judgeLost: [keywordRes, vectorRes, taxonomyRes, needRes].some(
+        (res) => res.status === 'rejected' || res.value?.partial,
+      ),
+      kindMiles,
+    };
+  }
+
+  /** The services of an open need tab. A lost need list gives none, and says so. */
+  private tabMembersOf(needList: RankedList | undefined): TabMembers {
+    const lost = !needList || needList.partial || !needList.strong;
+    if (lost) noteDegraded();
+    return { ids: strongIdsOf(needList), ...(lost && { failed: true }) };
+  }
+
+  /** Asks the judges, weighs their votes and joins them in one order. */
+  private async fetchFusedOrder(args: FusedOrderArgs): Promise<FusedOrder> {
+    let tab: TabMembers | undefined;
     try {
-      const keyword = earlyLists
-        ? earlyLists.keyword
-        : this.fetchKeywordList(args);
-      const vector = earlyLists
-        ? earlyLists.vector
-        : queryVector
-          ? this.fetchVectorList({ ...args, queryVector })
-          : undefined;
-      const taxonomy = earlyLists
-        ? earlyLists.taxonomy
-        : queryVector
-          ? this.fetchTaxonomyList({ ...args, queryVector })
-          : undefined;
-      const need =
-        needs.length > 0 ? this.fetchNeedList(args, filters, needs) : undefined;
-      const kindMiles = this.fusionHybridEnabled
-        ? this.fetchKindMiles(args)
-        : undefined;
-
-      const base = args.browse
-        ? this.runRankedList(
-            args,
-            'hybrid_rrf_browse',
-            args.browse.query,
-            false,
-            undefined,
-            args.browse.sort,
-          )
-        : undefined;
-
-      const [keywordRes, vectorRes, taxonomyRes, needRes, baseRes] =
-        await Promise.allSettled([keyword, vector, taxonomy, need, base]);
-      const failed = (name: string, res: PromiseRejectedResult) => {
-        noteDegraded();
-        this.logger.warn(
-          `RRF ${name} list failed: ${(res.reason as Error)?.message}`,
-        );
-      };
-      if (keywordRes.status === 'rejected') failed('keyword', keywordRes);
-      if (vectorRes.status === 'rejected') failed('vector', vectorRes);
-      if (taxonomyRes.status === 'rejected') failed('taxonomy', taxonomyRes);
-      if (needRes.status === 'rejected') failed('need', needRes);
-      if (baseRes.status === 'rejected') failed('browse', baseRes);
-      // `undefined` from the vector promise: no embedding, so no vector list.
-      const vectorList =
-        vectorRes.status === 'fulfilled' ? vectorRes.value : undefined;
-      if (
-        !args.browse &&
-        vectorRes.status === 'fulfilled' &&
-        vectorList === undefined
-      ) {
-        this.logger.warn('RRF vector list skipped: no query vector');
-      }
-      const valueOf = (res: PromiseSettledResult<RankedList | undefined>) =>
-        res.status === 'fulfilled' ? res.value : undefined;
-      const keywordList = valueOf(keywordRes);
-      if (keywordRes.status === 'fulfilled') {
-        names = keywordList?.names ?? { state: 'skipped', hits: [] };
-      }
-      const rawTaxonomyList = valueOf(taxonomyRes);
-      const rawNeedList = valueOf(needRes);
-      const eligibilityById = await this.eligibilityWeightsFor(
-        args,
-        [...(rawTaxonomyList?.ids ?? []), ...(rawNeedList?.ids ?? [])],
-        args.listSize
-          ? new Map([
-              ...(rawTaxonomyList?.facts ?? []),
-              ...(rawNeedList?.facts ?? []),
-            ])
-          : undefined,
-      );
-      const taxonomyList = this.withEligibilityWeights(
-        rawTaxonomyList,
-        eligibilityById,
-      );
-      const needList = this.withEligibilityWeights(
-        rawNeedList,
-        eligibilityById,
-      );
-      if (args.strongOut) {
-        args.strongOut.ids = strongIdsOf(rawNeedList);
-        if (!rawNeedList || rawNeedList.partial || !rawNeedList.strong) {
-          args.strongOut.failed = true;
-          noteDegraded();
-        }
-      }
-
-      // Judges only when the keyword and the vector list both fully succeeded. No
-      // lexical clause sends no keyword list: that is a success with top 0.
-      const judges: JudgeTops | undefined =
-        keywordRes.status === 'fulfilled' &&
-        !keywordList?.partial &&
-        vectorList !== undefined &&
-        !vectorList.partial
-          ? {
-              keyword_top: keywordList?.top ?? 0,
-              vector_top: vectorList.top,
-            }
-          : undefined;
+      const judged = await this.askJudges(args);
+      const { lists, judges, names } = judged;
+      tab = args.memberStrong ? this.tabMembersOf(lists.need) : undefined;
 
       const plan = planUnder(args.fusion ?? TEXT_ONLY, judges);
-      const { textWeight } = plan;
-      const nameLiftWeight =
-        plan.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
-
-      // Order: browse, keyword, vector, taxonomy, need. The weights follow the lists.
-      const lists: string[][] = [];
-      const weights: number[] = [];
-      const itemWeights: (ReadonlyMap<string, number> | undefined)[] = [];
-      const tieScores: (ReadonlyMap<string, number> | undefined)[] = [];
-      const rankedLists: RankedList[] = [];
-      for (const [list, weight] of [
-        [valueOf(baseRes), 1],
-        [keywordList, textWeight],
-        [vectorList, textWeight],
-        [taxonomyList, textWeight],
-        [needList, plan.needWeight ?? needListWeightOf(needs)],
-      ] as const) {
-        if (list === undefined) continue;
-        lists.push(list.ids);
-        weights.push(weight);
-        itemWeights.push(list.itemWeights);
-        tieScores.push(
-          plan.tieAwareNeeds && list === needList ? list.scores : undefined,
-        );
-        rankedLists.push(list);
-      }
-      if (lists.length === 0) {
+      const votes = weigh(lists, plan, needListWeightOf(args.needs));
+      if (votes.length === 0) {
         this.logger.warn('RRF every list failed, using summed ranking');
-        return { names, failed: true as const };
+        return { names, tab, failed: true };
       }
-      const rawLift = args.nameWords?.length
-        ? serviceLift(args.nameWords, names)
-        : [];
-      const clearNeeds = nameLiftNeedsOf(
-        needs.some((n) => n.picked)
-          ? []
-          : needs.filter((n) => n.tier === 'tier1' || n.tier === 'tier2'),
-      );
-      const needWeightsById = new Map(
-        names.hits.map((h) => [h.id, h.need_weights]),
-      );
-      const nameLift = liftMatchingNeed(
-        rawLift,
-        clearNeeds.length > 0
-          ? (id) => serviceKeepsNameLift(needWeightsById.get(id), clearNeeds)
-          : undefined,
-      );
-      if (args.dedupe) {
-        const judgeFailed = [keywordRes, vectorRes, taxonomyRes, needRes].some(
-          (res) => res.status === 'rejected' || res.value?.partial,
-        );
-        const cuts = args.list && plan.cut !== 'never';
-        if (cuts && (judgeFailed || !vectorList)) noteDegraded();
-        const closeness = cuts && !judgeFailed ? vectorList : undefined;
-        const fused = await this.fuseByService({
-          cutsBy: closeness && {
-            closeness,
-            taxonomy: taxonomyList,
-            keyword: keywordList,
-            need: needList,
-            held:
-              clearNeeds.length > 0
-                ? []
-                : this.namedOrgRows(args, names, rankedLists),
-          },
-          args,
-          nameLift,
-          filters,
-          lists,
-          weights,
-          nameLiftWeight,
-          itemWeights,
-          tieScores,
-          rankedLists,
-          distance: args.distance,
-          outlines: args.outlines,
-          outlineBandMiles: args.outlineBandMiles ?? 0,
-          needIds: needList?.ids,
-          kindMiles: await kindMiles,
-        });
-        return { ...fused, judges, names };
-      }
-      const lift = nameLift;
-      const liftedLists = lift.length > 0 ? [...lists, lift] : lists;
-      const liftedWeights =
-        lift.length > 0 ? [...weights, nameLiftWeight] : weights;
-      const liftedItemWeights =
-        lift.length > 0 ? [...itemWeights, undefined] : itemWeights;
-      const liftedTieScores =
-        lift.length > 0 ? [...tieScores, undefined] : tieScores;
-      const fuseKeptScored = (
-        ls: string[][],
-        ws: number[],
-        iw: typeof itemWeights,
-        ts: typeof tieScores,
-      ) =>
-        reciprocalRankFusionScored(ls, RRF_K, ws, iw, ts).slice(
-          0,
-          RRF_LIST_SIZE,
-        );
-      const fuseKept = (
-        ls: string[][],
-        ws: number[],
-        iw: typeof itemWeights,
-        ts: typeof tieScores,
-      ) => fuseKeptScored(ls, ws, iw, ts).map((e) => e.id);
-      const keptScored = fuseKeptScored(
-        liftedLists,
-        liftedWeights,
-        liftedItemWeights,
-        liftedTieScores,
-      );
-      const kept = keptScored.map((e) => e.id);
-      if (kept.length === 0) return { judges, names };
-
-      let ordered = kept;
-      if (args.sortByOutline && args.outlines) {
-        try {
-          const miles = await this.fetchOutlineMiles(
-            args,
-            filters,
-            kept,
-            args.outlines,
-          );
-          ordered = orderByRegionDistance({ order: kept, miles });
-        } catch (error) {
-          noteDegraded();
-          this.logger.warn(
-            `RRF outline distance failed, using relevance fusion: ${(error as Error).message}`,
-          );
-        }
-      }
-      let meters: ReadonlyMap<string, number> | undefined;
-      let claimOrder =
-        lift.length > 0
-          ? fuseKept(lists, weights, itemWeights, tieScores)
-          : undefined;
-      if ((args.nearYou || args.wantsMeters) && args.coords?.length === 2) {
-        const proximity = await this.runProximityList(
-          args,
-          filters,
-          kept,
-          args.coords,
-          args.strictDistance,
-        ).catch((error: Error) => {
-          noteDegraded();
-          this.logger.warn(
-            `RRF proximity list failed, using relevance fusion: ${error.message}`,
-          );
-          return undefined;
-        });
-        if (proximity !== undefined) {
-          meters = new Map(proximity.map((p) => [p.id, p.meters]));
-        }
-        if (args.nearYou && proximity !== undefined && proximity.length > 0) {
-          if (this.fusionHybridEnabled) {
-            const milesById = new Map<string, number>(
-              proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
-            );
-            const nearKind = await kindMiles;
-            const needKeys = new Set(needList?.ids ?? []);
-            const nearer = (scored: { id: string; score: number }[]) =>
-              orderByDistanceScore({
-                order: scored.map((e) => e.id),
-                relevance: new Map<string, number>(
-                  scored.map((e) => [e.id, e.score]),
-                ),
-                miles: milesById,
-                kindMiles: nearKind,
-                needKeys,
-              });
-            ordered = nearer(keptScored);
-            claimOrder =
-              claimOrder &&
-              nearer(fuseKeptScored(lists, weights, itemWeights, tieScores));
-          } else {
-            const proximityIds = proximity.map((p) => p.id);
-            const nearer = (
-              ls: string[][],
-              ws: number[],
-              iw: typeof itemWeights,
-              ts: typeof tieScores,
-              pool: string[],
-            ) => {
-              const inPool = new Set(pool);
-              return reciprocalRankFusionScored(
-                [...ls, proximityIds],
-                RRF_K,
-                [...ws, RRF_PROXIMITY_RELEVANCE_WEIGHT],
-                [...iw, undefined],
-                [...ts, undefined],
-              )
-                .map((e) => e.id)
-                .filter((id) => inPool.has(id));
-            };
-            ordered = nearer(
-              liftedLists,
-              liftedWeights,
-              liftedItemWeights,
-              liftedTieScores,
-              kept,
-            );
-            claimOrder =
-              claimOrder &&
-              nearer(lists, weights, itemWeights, tieScores, claimOrder);
-          }
-        }
-      }
-      return {
-        ids: ordered,
-        claimIds: claimOrder,
-        judges,
-        names,
-        ...(args.wantsMeters && meters && { meters }),
-        scores: new Map(keptScored.map((e) => [e.id, e.score])),
+      const clearNeeds = clearNeedsOf(args.needs);
+      const nameVote: Vote = {
+        ids: nameLiftOf(args.nameWords, names, clearNeeds),
+        weight:
+          plan.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * plan.textWeight,
       };
+      const join = {
+        votes,
+        nameVote,
+        needIds: lists.need?.ids,
+        kindMiles: judged.kindMiles,
+      };
+      const order = args.dedupe
+        ? await this.joinByService(args, {
+            ...join,
+            keys: serviceKeysOf(lists),
+            namesOf: (ids) => namesOf(lists, ids),
+            cutsBy: this.cutInputOf(args, judged, plan, clearNeeds),
+            narrow: pageFiltersOf(args.page, tab),
+          })
+        : await this.joinByDocument(args, join);
+      return { ...order, judges, names, tab };
     } catch (error) {
       noteDegraded();
       this.logger.warn(
         `RRF lists failed, using summed ranking: ${(error as Error).message}`,
       );
-      return { names: { state: 'failed', hits: [] }, failed: true as const };
+      return { names: { state: 'failed', hits: [] }, tab, failed: true };
     }
+  }
+
+  /** What the cut reads; nothing when the plan keeps every service or a judge is lost. */
+  private cutInputOf(
+    args: FusedOrderArgs,
+    { lists, names, judgeLost }: Judged,
+    plan: FusionPlan,
+    clearNeeds: NeedScore[],
+  ): CutInput | undefined {
+    if (!args.list || plan.cut === 'never') return undefined;
+    if (judgeLost || !lists.vector) {
+      noteDegraded();
+      return undefined;
+    }
+    return {
+      closeness: lists.vector,
+      taxonomy: lists.taxonomy,
+      keyword: lists.keyword,
+      need: lists.need,
+      held: clearNeeds.length > 0 ? [] : this.namedOrgRows(args, names, lists),
+    };
+  }
+
+  /** One order of documents, near ones first when the search has a point. */
+  private async joinByDocument(
+    args: FusedOrderArgs,
+    { votes, nameVote, needIds, kindMiles }: JoinInput,
+  ): Promise<JoinedOrder> {
+    const { filters } = args;
+    const lifts = nameVote.ids.length > 0;
+    const liftedVotes = lifts ? [...votes, nameVote] : votes;
+    const topOf = (input: Vote[]) => fuse(input).slice(0, RRF_LIST_SIZE);
+    const keptScored = topOf(liftedVotes);
+    const kept = keptScored.map((e) => e.id);
+    if (kept.length === 0) return {};
+
+    let ordered = kept;
+    if (args.sortByOutline && args.outlines) {
+      try {
+        const miles = await this.fetchOutlineMiles(
+          args,
+          filters,
+          kept,
+          args.outlines,
+        );
+        ordered = orderByRegionDistance({ order: kept, miles });
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(
+          `RRF outline distance failed, using relevance fusion: ${(error as Error).message}`,
+        );
+      }
+    }
+    let meters: ReadonlyMap<string, number> | undefined;
+    let claimOrder = lifts ? topOf(votes).map((e) => e.id) : undefined;
+    if ((args.nearYou || args.wantsMeters) && args.coords?.length === 2) {
+      const proximity = await this.runProximityList(
+        args,
+        filters,
+        kept,
+        args.coords,
+        args.strictDistance,
+      ).catch((error: Error) => {
+        noteDegraded();
+        this.logger.warn(
+          `RRF proximity list failed, using relevance fusion: ${error.message}`,
+        );
+        return undefined;
+      });
+      if (proximity !== undefined) {
+        meters = new Map(proximity.map((p) => [p.id, p.meters]));
+      }
+      if (args.nearYou && proximity !== undefined && proximity.length > 0) {
+        if (this.fusionHybridEnabled) {
+          const milesById = new Map<string, number>(
+            proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
+          );
+          const nearKind = await kindMiles;
+          const needKeys = new Set(needIds ?? []);
+          const nearer = (scored: { id: string; score: number }[]) =>
+            orderByDistanceScore({
+              order: scored.map((e) => e.id),
+              relevance: new Map<string, number>(
+                scored.map((e) => [e.id, e.score]),
+              ),
+              miles: milesById,
+              kindMiles: nearKind,
+              needKeys,
+            });
+          ordered = nearer(keptScored);
+          claimOrder = claimOrder && nearer(topOf(votes));
+        } else {
+          const nearVote: Vote = {
+            ids: proximity.map((p) => p.id),
+            weight: RRF_PROXIMITY_RELEVANCE_WEIGHT,
+          };
+          const nearer = (input: Vote[], pool: string[]) => {
+            const inPool = new Set(pool);
+            return fuse([...input, nearVote])
+              .map((e) => e.id)
+              .filter((id) => inPool.has(id));
+          };
+          ordered = nearer(liftedVotes, kept);
+          claimOrder = claimOrder && nearer(votes, claimOrder);
+        }
+      }
+    }
+    return {
+      ids: ordered,
+      claimIds: claimOrder,
+      ...(args.wantsMeters && meters && { meters }),
+      scores: new Map(keptScored.map((e) => [e.id, e.score])),
+    };
   }
 
   /** The hits of an organization that the search text names. */
@@ -4361,7 +4380,7 @@ export class HybridSearchService {
       wordRarity: WordRarity;
     },
     names: NameHits,
-    lists: RankedList[],
+    lists: JudgeLists,
   ): string[] {
     const words = args.nameWords ?? [];
     if (words.length === 0) return [];
@@ -4375,7 +4394,7 @@ export class HybridSearchService {
     const claimed = new Set(claim.org_ids);
     const typed = claim.named?.typed ?? [];
     if (claimed.size === 0) return [];
-    return lists.flatMap(({ rows }) =>
+    return rankedListsOf(lists).flatMap(({ rows }) =>
       [...(rows ?? [])]
         .filter(
           ([, { org = '', orgId = '' }]) =>
@@ -4426,94 +4445,31 @@ export class HybridSearchService {
     return decided;
   }
 
-  private async fuseByService(input: {
-    cutsBy?: CutInput;
-    nameLift: string[];
-    nameLiftWeight: number;
-    args: {
-      index: string;
-      preference: string;
-      documentFacts: DocumentFactsReads;
-      list?: ResultList;
-      coords: number[] | undefined;
-      nearYou: boolean;
-      strictDistance: boolean;
-      bestFirst?: boolean;
-      sortByOutline?: boolean;
-      wantsMeters: boolean;
-      batch?: BatchSeat;
-      narrowFilters?: () => QueryDslQueryContainer[] | undefined;
-    };
-    filters: QueryDslQueryContainer[];
-    lists: string[][];
-    weights: number[];
-    itemWeights: (ReadonlyMap<string, number> | undefined)[];
-    tieScores: (ReadonlyMap<string, number> | undefined)[];
-    rankedLists: RankedList[];
-    distance: number | undefined;
-    outlines?: ReachGeometry[];
-    outlineBandMiles?: number;
-    needIds?: string[];
-    kindMiles?: number[];
-  }): Promise<{
-    ids?: string[];
-    dedupe?: RankedDedupe;
-    scores?: ReadonlyMap<string, number>;
-    meters?: ReadonlyMap<string, number>;
-    listCut?: ListCut;
-  }> {
-    const {
-      cutsBy,
-      args,
-      filters,
-      lists,
-      weights,
-      itemWeights,
-      tieScores,
-      rankedLists,
-      distance,
-      nameLift,
-      nameLiftWeight,
-      outlines,
-      outlineBandMiles,
-      needIds,
-      kindMiles,
-    } = input;
+  /** One order of services, cut to the asked list, with the copies of each service. */
+  private async joinByService(
+    args: FusedOrderArgs,
+    input: JoinInput & {
+      keys: ReadonlyMap<string, string>;
+      namesOf: (ids: string[]) => string[];
+      cutsBy: CutInput | undefined;
+      narrow: QueryDslQueryContainer[] | undefined;
+    },
+  ): Promise<JoinedOrder> {
+    const { votes, nameVote, cutsBy, keys, needIds } = input;
+    const { filters, distance, outlines, outlineBandMiles } = args;
+    const kindMiles = await input.kindMiles;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
-    const listedOrder = reciprocalRankFusion(
-      lists,
-      RRF_K,
-      weights,
-      itemWeights,
-    );
+    const listedOrder = fuse(
+      votes.map((vote) => ({ ...vote, tieScores: undefined })),
+    ).map((e) => e.id);
     const docRank = new Map(listedOrder.map((id, i) => [id, i]));
-    const keys = new Map<string, string>();
-    for (const list of rankedLists) {
-      for (const [id, key] of list.keys ?? []) keys.set(id, key);
-    }
     const keyOf = (id: string) => keys.get(id) ?? id;
-    const liftActive = nameLift.length > 0;
-    const serviceLists = [
-      ...lists.map((ids) => toServiceList(ids, keys)),
-      ...(liftActive ? [toServiceList(nameLift, keys)] : []),
-    ];
-    const fuseWeights = liftActive ? [...weights, nameLiftWeight] : weights;
-    const serviceItemWeights = [
-      ...lists.map((ids, i) => toServiceItemWeights(ids, keys, itemWeights[i])),
-      ...(liftActive ? [undefined] : []),
-    ];
-    const serviceTieScores = [
-      ...lists.map((ids, i) => toServiceItemWeights(ids, keys, tieScores[i])),
-      ...(liftActive ? [undefined] : []),
-    ];
-    const scored = reciprocalRankFusionScored(
-      serviceLists,
-      RRF_K,
-      fuseWeights,
-      serviceItemWeights,
-      serviceTieScores,
-    );
+    const serviceVotes = [
+      ...votes,
+      ...(nameVote.ids.length > 0 ? [nameVote] : []),
+    ].map((vote) => serviceVoteOf(vote, keys));
+    const scored = fuse(serviceVotes);
     const order = scored.map((e) => e.id);
     const listCut = await this.cutToList(args, order, cutsBy, keys);
     const keptKeys = listCut
@@ -4536,12 +4492,12 @@ export class HybridSearchService {
     try {
       const seenDocIds = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
       copies = await this.fetchServiceCopies(
-        args,
+        { ...args, narrow: input.narrow },
         filters,
         seenDocIds,
         coords,
         outlines,
-        args.list && namesOf(rankedLists, seenDocIds),
+        args.list && input.namesOf(seenDocIds),
       );
       if (keptKeys.some((key) => !copies!.has(key))) {
         throw new Error('a kept service has no copy');
@@ -4625,13 +4581,10 @@ export class HybridSearchService {
           noteDegraded();
         }
         if (proximity.length > 0) {
-          const nearer = reciprocalRankFusionScored(
-            [...serviceLists, proximity],
-            RRF_K,
-            [...fuseWeights, RRF_PROXIMITY_RELEVANCE_WEIGHT],
-            [...serviceItemWeights, undefined],
-            [...serviceTieScores, undefined],
-          ).map((e) => e.id);
+          const nearer = fuse([
+            ...serviceVotes,
+            { ids: proximity, weight: RRF_PROXIMITY_RELEVANCE_WEIGHT },
+          ]).map((e) => e.id);
           arrange = (part) => {
             const members = new Set(part);
             return nearer.filter((key) => members.has(key));
@@ -5344,7 +5297,7 @@ export class HybridSearchService {
       preference: string;
       documentFacts: DocumentFactsReads;
       batch?: BatchSeat;
-      narrowFilters?: () => QueryDslQueryContainer[] | undefined;
+      narrow?: QueryDslQueryContainer[];
     },
     filters: QueryDslQueryContainer[],
     seenDocIds: string[],
@@ -5361,7 +5314,7 @@ export class HybridSearchService {
       names,
       coords,
       outlines,
-      narrow: args.batch && args.narrowFilters?.(),
+      narrow: args.batch && args.narrow,
     };
     const hits =
       (await args.batch?.batch.joinCopies(args.batch.party, request))?.hits ??
