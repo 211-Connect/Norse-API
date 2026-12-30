@@ -1273,9 +1273,7 @@ describe('HybridSearchService', () => {
     const excludes = capturedMainRequest._source.excludes;
     expect(excludes).toEqual(
       expect.arrayContaining([
-        'sune_needs',
-        'sune_need_weights',
-        'sune_scorecard_version',
+        'sune_*',
         'taxonomies.use_references',
         'taxonomies.see_also_references',
       ]),
