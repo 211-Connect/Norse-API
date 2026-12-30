@@ -31,6 +31,7 @@ export class CmsRedisService implements OnModuleInit, OnModuleDestroy {
 
   private async initializeClient(): Promise<void> {
     const redisUrl = this.configService.get<string>('CMS_REDIS_URL');
+    let hasBeenReady = false;
     this.client = createClient({
       url: redisUrl,
       database: 2,
@@ -39,6 +40,9 @@ export class CmsRedisService implements OnModuleInit, OnModuleDestroy {
         connectTimeout: 10_000,
         keepAliveInitialDelay: 0,
         reconnectStrategy: (retries) => {
+          if (!hasBeenReady && retries > 10) {
+            return new Error('Redis (DB 2) not reachable at start');
+          }
           const delay = Math.min(Math.max(100, retries * 100), 5000);
           this.logger.warn(
             `Redis (DB 2): Reconnecting in ${delay}ms (attempt ${retries + 1})`,
@@ -58,6 +62,7 @@ export class CmsRedisService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.client.on('ready', () => {
+      hasBeenReady = true;
       this.logger.log('Redis (DB 2): Connection ready');
     });
 

@@ -73,3 +73,22 @@ describe('CmsRedisService during a long Redis outage', () => {
     await expect(service.onModuleDestroy()).resolves.toBeUndefined();
   }, 10_000);
 });
+
+describe('CmsRedisService when Redis is away at start', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('fails the start and does not hang', async () => {
+    const redis = new RedisStandIn();
+    await redis.start();
+    await redis.stop();
+    const config = { get: () => `redis://127.0.0.1:${redis.port}` };
+    const service = new CmsRedisService(config as unknown as ConfigService);
+
+    await expect(service.onModuleInit()).rejects.toThrow();
+  }, 15_000);
+});
