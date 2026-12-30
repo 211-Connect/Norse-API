@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { reduceLanguageTag } from '../../../common/locales';
 import { isFullV2Locale } from '../../../v2/rules/localize';
 import { afterResponse } from '../../../common/http/after-response';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
@@ -200,18 +201,11 @@ function eventQuestionOf(
  * The event's `locale`: the language whose index the search read, from the
  * `accept-language` the search got (v2 puts its `locale` URL parameter there).
  *
- * Follows `languageIndexSuffix` (src/common/locales.ts), which picks the index;
- * change both together. Only the first language counts, the region is dropped
- * and a script is kept, so reports group `es-MX` with `es-US` but keep the two
- * Chinese scripts apart:
- *
- *   `es-MX,es;q=0.9` → `es`    `zh-Hant-TW` → `zh-hant`    none → `en`
+ * The region is dropped and a script is kept, so reports group `es-MX` with
+ * `es-US` but keep the two Chinese scripts apart.
  */
 function searchLocale(acceptLanguage: string | undefined): string {
-  const first = (acceptLanguage ?? '').split(',')[0].split(';')[0].trim();
-  const [base, second] = first.toLowerCase().split(/[-_]/);
-  if (!base) return 'en';
-  return second?.length === 4 ? `${base}-${second}` : base;
+  return reduceLanguageTag(acceptLanguage ?? '') || 'en';
 }
 
 /**
