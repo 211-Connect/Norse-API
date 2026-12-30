@@ -19,6 +19,9 @@ RUN apt-get update \
   && chown -R node:node /opt/norse
 COPY --from=builder --chown=node:node /opt/norse/build/node_modules ./node_modules
 COPY --from=builder --chown=node:node /opt/norse/build/dist ./dist
+# The analytics writer migrates its database when it starts (src/analytics/v2/writer/migrate.ts).
+COPY --from=ghcr.io/amacneil/dbmate:2.39.0@sha256:cf738768465232029c7f74bf0512f8e7d3a50e074ee59dcdc36843b5916b46a4 /usr/local/bin/dbmate /usr/local/bin/dbmate
+COPY --chown=node:node analytics-db/migrations ./analytics-db/migrations
 USER node
 ARG NODE_ENV=production
 ENV NODE_ENV=$NODE_ENV

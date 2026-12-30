@@ -8,6 +8,7 @@ import { Pool } from 'pg';
 import { createClient } from 'redis';
 import { log } from './log';
 import * as metrics from './metrics';
+import { migrate } from './migrate';
 import { errorMessage, retryDelayMs, Writer } from './writer';
 
 /** Same name as ANALYTICS_EVENTS_QUEUE in the API's queue service; not imported from there, so the writer does not load Nest. */
@@ -27,6 +28,8 @@ async function main(): Promise<void> {
   const redisUrl = required('ANALYTICS_REDIS_URL');
   const databaseUrl = required('ANALYTICS_WRITER_DATABASE_URL');
   const port = Number(process.env.ANALYTICS_WRITER_PORT || DEFAULT_PORT);
+
+  await migrate();
 
   // One connection: one job at a time. Timeouts turn a hang into an error, and the job is
   // tried again. One try takes at most about 80 s (README, Deployment).
