@@ -176,6 +176,14 @@ describe('MlBrokerHttpService', () => {
   it.each([
     ['an unrelated object', { unexpected: true }],
     ['null', null],
+  ])('throws malformed on %s', async (_label, body) => {
+    fetchMock.mockResolvedValue(jsonResponse(body));
+    expect((await failure(build(fullConfig))).kind).toBe<MlBrokerErrorKind>(
+      'malformed',
+    );
+  });
+
+  describe.each([
     ['needs.scores not an array', wireBody({ needs: { scores: {} } })],
     [
       'a score entry with a numeric code',
@@ -207,11 +215,24 @@ describe('MlBrokerHttpService', () => {
       wireBody({ urgency: { level: 'U-1', score: '1' } }),
     ],
     ['no urgency', wireBody({ urgency: undefined })],
-  ])('throws malformed on %s', async (_label, body) => {
-    fetchMock.mockResolvedValue(jsonResponse(body));
-    expect((await failure(build(fullConfig))).kind).toBe<MlBrokerErrorKind>(
-      'malformed',
-    );
+  ])('%s', (_label, bad) => {
+    it('marks only needs as error when the emergency block is ok', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(bad));
+      await expect(build(fullConfig).classifySearch(request)).resolves.toEqual({
+        ...bad,
+        needs: { status: 'error', scores: [] },
+        urgency: null,
+      });
+    });
+
+    it('throws malformed without an ok emergency block', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ ...bad, emergency: undefined }),
+      );
+      expect((await failure(build(fullConfig))).kind).toBe<MlBrokerErrorKind>(
+        'malformed',
+      );
+    });
   });
 
   describe('needs.status (ml-broker PR #24)', () => {
@@ -264,11 +285,12 @@ describe('MlBrokerHttpService', () => {
         'needs ok with urgency null',
         wireBody({ needs: { status: 'ok', scores: [] }, urgency: null }),
       ],
-    ])('throws malformed on %s', async (_label, body) => {
+    ])('marks needs as error on %s', async (_label, body) => {
       fetchMock.mockResolvedValue(jsonResponse(body));
-      expect((await failure(build(fullConfig))).kind).toBe<MlBrokerErrorKind>(
-        'malformed',
-      );
+      const result = await build(fullConfig).classifySearch(request);
+      expect(result.needs).toEqual({ status: 'error', scores: [] });
+      expect(result.urgency).toBeNull();
+      expect(result.emergency).toEqual(body.emergency);
     });
   });
 
