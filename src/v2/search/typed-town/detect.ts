@@ -1,5 +1,5 @@
-import type { RegionSummaryDto } from 'src/region/internal';
 import { wordsOf } from 'src/search/internal/text-matching/words';
+import type { RegionSummaryDto } from 'src/region/internal';
 
 export interface Candidate {
   region: RegionSummaryDto;
