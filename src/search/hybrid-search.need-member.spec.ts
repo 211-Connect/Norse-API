@@ -1,4 +1,4 @@
-import { needMemberFilter } from './hybrid-search.service';
+import { needMemberFilter } from './internal/search-scope';
 
 describe('needMemberFilter', () => {
   it('holds the sent codes of one area, each once', () => {
