@@ -26,13 +26,22 @@ const URGENCY_DROP: UrgencyState = {
   state: 'drop',
 };
 
+/**
+ * The first rule that matches decides, so the order is part of the safety
+ * behaviour (ADR 0037). Two signals can be true at once; `bands.spec.ts` holds
+ * the result of each pair.
+ */
 export function emergencyBand(e: EmergencySignal | null): EmergencyBand {
   if (e === null || e === undefined) return 'none';
   const score = finiteScore(e.score);
   if (e.status === 'error' || score === undefined) return 'unknown';
   const { popup, soft } = CUTOFFS.emergency;
+  // Danger words count even in a calm or shelter search, so this comes first.
+  // They give at least the soft card; only the score can give the popup.
   if (e.floor_hit) return score >= popup ? 'popup' : 'soft';
+  // Words such as 'volunteer', 'training' or 'movie': never the popup.
   if (e.calm_context) return score >= soft ? 'soft' : 'none';
+  // A domestic-violence shelter search gets the soft card even at a low score.
   if (e.dv_shelter && score < popup) return 'soft';
   if (score >= popup) return 'popup';
   if (score >= soft) return 'soft';
