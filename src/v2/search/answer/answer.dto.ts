@@ -163,6 +163,14 @@ export class V2ResultDto {
   crisis_pin?: true;
 }
 
+export class V2CrisisMoreResultDto extends V2ResultDto {
+  @ApiProperty({
+    description:
+      'True when `results` holds this service too, on this page or a later one. False: `total_items` does not count it.',
+  })
+  in_results: boolean;
+}
+
 export class V2AnswerNoticeDto {
   @ApiProperty({ example: 'partial_results' }) code: string;
   @ApiProperty() text: string;
@@ -356,11 +364,11 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiProperty({ type: [V2ResultDto] }) results: V2ResultDto[];
 
   @ApiPropertyOptional({
-    type: [V2ResultDto],
+    type: [V2CrisisMoreResultDto],
     description:
-      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `results` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned. A service can stand in `results` too: `in_results` says so. The services of the whole answer are `total_items` plus the lines with `in_results: false`. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
   })
-  crisis_more?: V2ResultDto[];
+  crisis_more?: V2CrisisMoreResultDto[];
 
   @ApiProperty({
     type: [V2AnswerQuestionDto],
