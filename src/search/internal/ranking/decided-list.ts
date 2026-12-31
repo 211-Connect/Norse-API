@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import type { RelevanceCutoffDto } from '../../dto/search-response.dto';
 import type { DedupeInfo } from '../../hybrid-search.service';
 import type { NameClaim } from '../name-match/name-match';
@@ -33,6 +34,16 @@ export interface DecidedList {
   /** The page order when the list is not grouped by service. */
   locations?: readonly string[];
   facts: ListFacts;
+}
+
+/**
+ * No card of the page is in the index any more: a full publish gives every
+ * document a new id. The list must be decided again.
+ */
+export class ListGoneError extends ServiceUnavailableException {
+  constructor() {
+    super('The services of this list were just updated. Try again.');
+  }
 }
 
 const unique = (ids: Iterable<string>): string[] => [...new Set(ids)];

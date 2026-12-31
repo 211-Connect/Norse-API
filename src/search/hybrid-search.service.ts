@@ -125,6 +125,7 @@ import {
   foldInfoOf,
   groupIdOfDocs,
   keptLocationsOf,
+  ListGoneError,
   type ListFacts,
   pageOf,
 } from './internal/ranking/decided-list';
@@ -717,6 +718,8 @@ export type HybridSearchOptions = {
   listNeeds?: Pick<HybridSearchOptions, 'needScores' | 'selectedNeeds'>;
   /** v2 only. A list decided before: show its cards and decide nothing. */
   decided?: DecidedList;
+  /** v2 only. A saved list was gone from the index: read no saved need list either. */
+  decidesAgain?: boolean;
   /** v2 pins only. True for a search that shows no results. */
   showsNothing?: (judges: Judges | undefined, crisisPinned: boolean) => boolean;
   /** v2 pins only. The crisis services that a search with no results shows instead. */
@@ -1016,9 +1019,9 @@ const MIN_CUT_REDUCTION = 0.9;
  * far longer than that, and the extra window is all downside: the readers
  * reindex blue/green, and a reindex inside the TTL changes scores and can
  * delete documents, leaving `relevance_cutoff.kept` reporting a number the main
- * query no longer returns. Document `_id`s are stable (`{tenant}:{sal}:{lang}`)
- * so the ids filter still resolves — it just resolves to a stale decision, and
- * silently.
+ * query no longer returns. A full publish also gives every document a new
+ * `_id`, so the ids filter then finds nothing; an incremental one keeps them
+ * (`{tenant}:{sal}:{lang}`).
  */
 const CUTOFF_PROBE_TTL_MS = 5 * 60 * 1000;
 
@@ -1383,6 +1386,15 @@ export class HybridSearchService {
           )
         : undefined,
     ]);
+
+    if (
+      listPage &&
+      listPage.ids.length > 0 &&
+      data.hits.hits.length === 0 &&
+      !isPartialElasticsearchResult(data)
+    ) {
+      throw new ListGoneError();
+    }
 
     const needsSent = (options.selectedNeeds ?? []).length > 0;
     const crisisPinIds = new Set(crisisPinned ?? []);
@@ -2857,7 +2869,7 @@ export class HybridSearchService {
           crisisRequested: crisisPins !== undefined && crisisPins.count > 0,
           ...(options.memberStrong && {
             strongOut,
-            cacheNeedList: true,
+            cacheNeedList: !options.decidesAgain,
             strongAreas: options.memberNeeds,
           }),
           batch: options.batch,
@@ -3010,7 +3022,7 @@ export class HybridSearchService {
             index,
             preference,
             documentFacts,
-            cacheNeedList: true,
+            cacheNeedList: !options.decidesAgain,
             strongAreas: options.memberNeeds,
           },
           baseFilters,
