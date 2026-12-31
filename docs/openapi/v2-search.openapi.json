@@ -4140,8 +4140,8 @@
     "/v2/needs": {
       "get": {
         "operationId": "DocumentedV2NeedsController_list",
-        "summary": "The need areas and their needs, named in one language (draft)",
-        "description": "The 16 need areas, each with its needs. Names in `need_names` of a search answer come from the same list.",
+        "summary": "The need areas and their needs, explained (draft)",
+        "description": "A need is one thing a person lacks, with a fixed code. This list has 16 areas, each with its needs. To pick a need, read `definition`, then `tell_apart`, and compare the other needs that `tell_apart` names by code. Example: a person asks for Medicaid. The short description of `N-MON-03` (Government Benefits) names Medicaid, but its `tell_apart` says that health coverage is `N-HLT-02` (Getting Health Insurance). Send `N-HLT-02`. Names in `need_names` of a search answer come from the same list. The `description`, `definition` and `tell_apart` texts are English only.",
         "parameters": [
           {
             "name": "locale",
@@ -4164,12 +4164,29 @@
                 "example": {
                   "needs": [
                     {
-                      "code": "N-HOU",
-                      "name": "Housing",
+                      "code": "N-MON",
+                      "name": "Money & Benefits",
+                      "description": "Enough money for living costs when the need is not tied to one specific thing, including income that is lost or missing, and the public benefits the person is entitled to.",
                       "needs": [
                         {
-                          "code": "N-HOU-02",
-                          "name": "Keeping My Home"
+                          "code": "N-MON-03",
+                          "name": "Government Benefits",
+                          "description": "You want help from a government program, like Medicaid or SSI. Or you were turned down.",
+                          "definition": "Is, or may be, eligible for a public benefit they are not receiving, or is losing one they have: not enrolled, denied, cut off or under appeal.",
+                          "tell_apart": "Food benefits are \"Food Stamps and WIC\" (N-FOD-02). Health coverage is \"Getting Health Insurance\" (N-HLT-02)."
+                        }
+                      ]
+                    },
+                    {
+                      "code": "N-HLT",
+                      "name": "Health Care",
+                      "description": "Medical, dental, vision, hearing and reproductive care, the medicine and supplies it requires, and care at the end of life.",
+                      "needs": [
+                        {
+                          "code": "N-HLT-02",
+                          "name": "Getting Health Insurance",
+                          "description": "You don't have health insurance. Or you need help to sign up for it or use it.",
+                          "definition": "Has no health coverage, or coverage they cannot use or understand."
                         }
                       ]
                     }
@@ -5509,6 +5526,14 @@
           "description": {
             "type": "string",
             "description": "The spoken description. Absent when there is none in the language of the request (English only today)."
+          },
+          "definition": {
+            "type": "string",
+            "description": "What the person lacks, in the words that the training of the model followed. English only."
+          },
+          "tell_apart": {
+            "type": "string",
+            "description": "When to pick this need and when to pick another one, or both. Absent when the need list has no such text. English only."
           }
         },
         "required": [

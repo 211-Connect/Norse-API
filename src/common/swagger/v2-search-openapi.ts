@@ -9,6 +9,7 @@ import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { apiVersioningOptions } from 'src/common/versioning/api-version';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { UsageMetricsService } from 'src/metrics/usage-metrics.service';
+import { needCatalog } from 'src/v2/search/answer/need-names';
 import { V2NeedsController } from 'src/v2/search/v2-needs.controller';
 import { V2SearchController } from 'src/v2/search/v2-search.controller';
 import { V2SearchService } from 'src/v2/search/v2-search.service';
@@ -144,15 +145,13 @@ const ANSWER_EXAMPLES: Record<string, { file: string; summary: string }> = {
   },
 };
 
-const NEEDS_EXAMPLE = {
-  needs: [
-    {
-      code: 'N-HOU',
-      name: 'Housing',
-      needs: [{ code: 'N-HOU-02', name: 'Keeping My Home' }],
-    },
-  ],
-};
+/** The worked example of the docs: where "Medicaid" belongs. */
+const needsExample = (codes: readonly string[]) => ({
+  needs: needCatalog('en').needs.flatMap((area) => {
+    const needs = area.needs.filter((need) => codes.includes(need.code));
+    return needs.length ? [{ ...area, needs }] : [];
+  }),
+});
 
 /**
  * The answer examples are the saved answers the contract test feeds through
@@ -177,7 +176,7 @@ function addExamples(document: OpenAPIObject): OpenAPIObject {
     ];
   ok('/v2/search', 'get').examples = examples;
   ok('/v2/search', 'post').examples = examples;
-  ok('/v2/needs', 'get').example = NEEDS_EXAMPLE;
+  ok('/v2/needs', 'get').example = needsExample(['N-MON-03', 'N-HLT-02']);
   return document;
 }
 

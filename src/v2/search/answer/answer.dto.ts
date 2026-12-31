@@ -400,7 +400,7 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   debug?: V2DebugDto;
 }
 
-export class V2NeedDto {
+class V2NeedNameDto {
   @ApiProperty({ example: 'N-HOU-02' }) code: string;
   @ApiProperty({ example: 'Keeping My Home' }) name: string;
   @ApiPropertyOptional({
@@ -410,7 +410,20 @@ export class V2NeedDto {
   description?: string;
 }
 
-export class V2NeedAreaDto extends V2NeedDto {
+export class V2NeedDto extends V2NeedNameDto {
+  @ApiPropertyOptional({
+    description:
+      'What the person lacks, in the words that the training of the model followed. English only.',
+  })
+  definition?: string;
+  @ApiPropertyOptional({
+    description:
+      'When to pick this need and when to pick another one, or both. Absent when the need list has no such text. English only.',
+  })
+  tell_apart?: string;
+}
+
+export class V2NeedAreaDto extends V2NeedNameDto {
   @ApiProperty({ type: [V2NeedDto] }) needs: V2NeedDto[];
 }
 
