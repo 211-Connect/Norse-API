@@ -121,10 +121,17 @@ describe('v2 search OpenAPI', () => {
     expect(option.value.nullable).toBe(true);
   });
 
-  it('types a place as a region type, or empty for sent coords', async () => {
+  it('types a place as a region type, an address, or empty for sent coords', async () => {
     const doc = await createV2SearchOpenApi();
     const place = (doc.components.schemas.V2PlaceDto as any).properties;
-    expect(place.type.enum).toEqual(['place', 'county', 'zip', 'state', '']);
+    expect(place.type.enum).toEqual([
+      'place',
+      'county',
+      'zip',
+      'state',
+      'address',
+      '',
+    ]);
     const names = doc.paths['/v2/search'].get.parameters.map(
       (p: any) => p.name,
     );
