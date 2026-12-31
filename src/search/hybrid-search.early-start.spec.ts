@@ -6,7 +6,9 @@ import {
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
-import { HybridSearchService, needMemberFilter } from './hybrid-search.service';
+import { v1Of } from './testing/v1-of';
+import { HybridSearchService } from './hybrid-search.service';
+import { needMemberFilter } from './internal/search-scope';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -264,7 +266,6 @@ describe('HybridSearchService — early retrieval start', () => {
     ({
       headers,
       query: { ...baseQuery },
-      rankingVersion: 'v2',
       ...extra,
     }) as any;
   const tick = () => new Promise((r) => setImmediate(r));
@@ -359,12 +360,13 @@ describe('HybridSearchService — early retrieval start', () => {
     };
     const probeKeys = (stored: Map<string, unknown>) =>
       [...stored.keys()].filter((k) => !k.startsWith('hybrid_alias_exists'));
-    const search = (rankingVersion = 'v2') =>
+    const search = (
+      searchOf = (o: any): Promise<unknown> => service.searchHybrid(o),
+    ) =>
       runTrackingDegraded(() =>
-        service.searchHybrid(
+        searchOf(
           options({
             query: { ...baseQuery, relevance_cutoff: 'on' },
-            rankingVersion,
           }),
         ),
       );
@@ -404,8 +406,9 @@ describe('HybridSearchService — early retrieval start', () => {
     it('still caches a complete cutoff probe', async () => {
       const stored = coalescingCache();
       const probe = stubProbe(false);
-      await search('v1');
-      await expect(search('v1')).resolves.toMatchObject({ degraded: false });
+      const v1 = (o: any) => v1Of(service).search(o);
+      await search(v1);
+      await expect(search(v1)).resolves.toMatchObject({ degraded: false });
       expect(probe).toHaveBeenCalledTimes(1);
       expect(probeKeys(stored)).toHaveLength(1);
     });
@@ -670,9 +673,7 @@ describe('HybridSearchService — early retrieval start', () => {
   });
 
   it('v1: no early requests and the same single request as before', async () => {
-    const res = await service.searchHybrid(
-      options({ rankingVersion: undefined }),
-    );
+    const res = await v1Of(service).search(options());
     expect(requests.filter(isList)).toHaveLength(0);
     expect(requests.filter(isStats)).toHaveLength(0);
     expect((res.search.hits.total as { value: number }).value).toBe(1234);
@@ -702,44 +703,36 @@ describe('HybridSearchService — early retrieval start', () => {
       global.fetch = realFetch;
     });
 
+    const cut = (o: any) => ({
+      ...o,
+      query: { ...o.query, relevance_cutoff: 'on' },
+    });
+
+    it.each<[string, (o: any) => Promise<unknown>]>([
+      ['search', (o) => v1Of(service).search(o)],
+      ['search with the cutoff on', (o) => v1Of(service).search(cut(o))],
+      ['pins that read scores', (o) => v1Of(service).buildPinsRequest(cut(o))],
+    ])('v1 %s asks the remote only', async (_name, call) => {
+      await call(options());
+      expect(urls).toEqual([REMOTE]);
+    });
+
     it.each<[string, (o: any) => Promise<unknown>]>([
       ['search', (o) => service.searchHybrid(o)],
-      [
-        'search with the cutoff on',
-        (o) =>
-          service.searchHybrid({
-            ...o,
-            query: { ...o.query, relevance_cutoff: 'on' },
-          }),
-      ],
+      ['search with the cutoff on', (o) => service.searchHybrid(cut(o))],
       [
         'search with the early handle',
         (o) =>
           service.searchHybrid({ ...o, early: service.startEarlyRetrieval(o) }),
       ],
-      [
-        'pins that read scores',
-        (o) =>
-          service.buildPinsRequest({
-            ...o,
-            query: { ...o.query, relevance_cutoff: 'on' },
-          }),
-      ],
-    ])('%s: v1 asks the remote only, v2 asks both', async (_name, call) => {
-      await call(options({ rankingVersion: undefined }));
-      expect(urls).toEqual([REMOTE]);
-
-      urls = [];
-      await call(options({ rankingVersion: 'v1' }));
-      expect(urls).toEqual([REMOTE]);
-
-      urls = [];
+      ['pins with text', (o) => service.buildPinsRequest(o)],
+    ])('v2 %s asks both', async (_name, call) => {
       await call(options());
       expect(urls.sort()).toEqual([LOCAL, REMOTE].sort());
     });
 
     it('v1 pins without the cutoff and the v1 count ask neither', async () => {
-      await service.buildPinsRequest(options({ rankingVersion: undefined }));
+      await v1Of(service).buildPinsRequest(options());
       await service.getDocumentsCount(headers, 'food shelf', ['BH-1800']);
       expect(urls).toEqual([]);
     });

@@ -101,7 +101,6 @@ describe('HybridSearchService, complete lists with no text', () => {
     const res = await service.searchHybrid({
       headers,
       query: { query: '', page, limit, sort: 'organization' } as any,
-      rankingVersion: 'v2',
     });
     return {
       total: (res.search.hits.total as { value: number }).value,
@@ -154,7 +153,6 @@ describe('HybridSearchService, complete lists with no text', () => {
     const coords = ['-122.3', '47.6'];
     const sortOf = async (
       over: Record<string, unknown>,
-      rankingVersion: 'v1' | 'v2' = 'v2',
       selectedNeeds?: string[],
       regionIds?: string[],
     ) => {
@@ -167,7 +165,6 @@ describe('HybridSearchService, complete lists with no text', () => {
           sort: 'relevance',
           ...over,
         } as any,
-        rankingVersion,
         selectedNeeds,
         area: regionIds && ({ regionIds } as any),
       });
@@ -211,7 +208,7 @@ describe('HybridSearchService, complete lists with no text', () => {
       '%s in a region with a point: region alone stays A-Z',
       async (_label, over, expected) => {
         expect(
-          await sortOf({ ...over, coords }, 'v2', undefined, ['state:WA']),
+          await sortOf({ ...over, coords }, undefined, ['state:WA']),
         ).toEqual(expected);
       },
     );
@@ -229,14 +226,7 @@ describe('HybridSearchService, complete lists with no text', () => {
     });
 
     it('keeps relevance for picked needs, which order by their lists', async () => {
-      expect(await sortOf({}, 'v2', ['N-HOU'])).toEqual([
-        '_score',
-        'service_at_location_id',
-      ]);
-    });
-
-    it('leaves the v1 order as it was', async () => {
-      expect(await sortOf({ coords }, 'v1')).toEqual([
+      expect(await sortOf({}, ['N-HOU'])).toEqual([
         '_score',
         'service_at_location_id',
       ]);

@@ -7,6 +7,7 @@ import {
   buildMatchedNeedsField,
   MATCHED_NEEDS_SCRIPT,
 } from './hybrid-search.service';
+import { v1Of } from './testing/v1-of';
 import { SearchUtilsService } from './search-utils.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -189,13 +190,13 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     expect(needsClause(c)).toBe(false);
   });
 
-  it('the request is identical to v1 when no v2 option is set', async () => {
+  it('empty needs and codes leave the request as it is without them', async () => {
     await run();
     const a = mainRequest();
     requests = [];
     await run({ selectedNeeds: [], countCodes: [] });
     expect(mainRequest()).toEqual(a);
-    expect(requests).toHaveLength(1);
+    expect(countRequest()).toBeUndefined();
   });
 
   it('counts: terms aggregation limited to the codes, same filters, no needs clause', async () => {
@@ -269,7 +270,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
 
   it('urgent count: asked with codes, one request counts U-1 or U-2 tags next to the codes', async () => {
     const res: any = await run({ countCodes: ['N-FOD'], countUrgent: true });
-    expect(requests.filter((r) => r.size === 0)).toHaveLength(1);
+    expect(requests.filter((r) => r.aggs?.urgent_tagged)).toHaveLength(1);
     const f = countRequest().aggs.urgent_tagged.filter.bool;
     expect(f.should.map((c: any) => c.rank_feature.field)).toEqual([
       'sune_urgency_weights.U-1',
@@ -382,7 +383,10 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
 
     it('returns the sort values and no tag fields', async () => {
       mainHits = [hit('a', { matched_needs: ['A'] }, [5])];
-      const res: any = await run({ selectedNeeds: ['A'] });
+      const res: any = await run({
+        query: { ...baseQuery, sort: 'name' },
+        selectedNeeds: ['A'],
+      });
       const h = res.search.hits.hits[0];
       expect(h.sort).toEqual([5]);
       expect(h.fields).toBeUndefined();
@@ -394,9 +398,9 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       );
     });
 
-    it('matched_needs is absent when no needs were sent (v1 shape)', async () => {
+    it('matched_needs is absent when no needs were sent', async () => {
       mainHits = [hit('a', undefined, [5])];
-      const res: any = await run();
+      const res: any = await run({ query: { ...baseQuery, sort: 'name' } });
       const h = res.search.hits.hits[0];
       expect('matched_needs' in h).toBe(false);
       expect(h.sort).toEqual([5]);
@@ -427,7 +431,6 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     const embed = jest.spyOn(service, 'embedQuery');
     await run({
       query: { ...baseQuery, query: '', taxonomy: ['BD-1800'] },
-      rankingVersion: 'v2',
       selectedNeeds: ['N-FOD-01'],
       countCodes: ['N-FOD-01'],
     });
@@ -442,7 +445,6 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
   it('v2 several codes: one nested clause, the code clauses are OR-ed, boundary is "." or "-" (never BD-18000)', async () => {
     await run({
       query: { ...baseQuery, query: '', taxonomy: ['BD-1800', 'LR-8000.0500'] },
-      rankingVersion: 'v2',
     });
     const scope = filtersOf(mainRequest()).find(
       (f: any) => f.nested?.query?.bool?.should,
@@ -463,10 +465,11 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
     expect(prefixes.some((p: string) => 'BD-18000'.startsWith(p))).toBe(false);
   });
 
-  it('v1 hybrid (no rankingVersion) keeps the exact terms scope', async () => {
-    await run({
+  it('v1 keeps the exact terms scope', async () => {
+    await v1Of(service).search({
+      headers,
       query: { ...baseQuery, query: '', taxonomy: ['BD-1800.2000'] },
-    });
+    } as any);
     const exact = {
       nested: {
         path: 'taxonomies',
@@ -474,7 +477,6 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       },
     };
     expect(filtersOf(mainRequest())).toContainEqual(exact);
-    expect(filtersOf(countRequest() ?? mainRequest())).toContainEqual(exact);
   });
 
   describe('unreadable hits.total (audit C3)', () => {
@@ -492,7 +494,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       'v2 with an unreadable total (%s): totalCounted false, total 0, one warn with the type only',
       async (bad) => {
         mainTotal = bad;
-        const res = await run({ rankingVersion: 'v2' });
+        const res = await run({});
         expect(res.totalCounted).toBe(false);
         expect(res.search.hits.total).toEqual({ value: 0, relation: 'eq' });
         expect(totalWarns()).toHaveLength(1);
@@ -504,7 +506,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
 
     it('v1 with an unreadable total: same total 0, no totalCounted key, no warn', async () => {
       mainTotal = 'secret text';
-      const res = await run();
+      const res = await v1Of(service).search({ headers, query: baseQuery });
       expect('totalCounted' in res).toBe(false);
       expect(res.search.hits.total).toEqual({ value: 0, relation: 'eq' });
       expect(totalWarns()).toHaveLength(0);
@@ -514,7 +516,7 @@ describe('HybridSearchService - need blocks and counts (ISS-2499)', () => {
       'v2 with a readable total (%j): value 7, no totalCounted key, no warn',
       async (good) => {
         mainTotal = good;
-        const res = await run({ rankingVersion: 'v2' });
+        const res = await run({});
         expect('totalCounted' in res).toBe(false);
         expect(res.search.hits.total).toEqual({ value: 7, relation: 'eq' });
         expect(totalWarns()).toHaveLength(0);

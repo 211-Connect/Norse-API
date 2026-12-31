@@ -513,7 +513,6 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
     ({
       headers,
       query: { ...baseQuery, ...queryOverrides },
-      rankingVersion: 'v2',
       groupBy: 'service',
       ...extra,
     }) as any;
@@ -911,12 +910,14 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
           needScores: [
             { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
           ],
-          fusionPlanFor: () => ({
-            textWeight: 1,
-            needWeight: 1,
-            tieAwareNeeds: true,
-            cut: 'always',
-          }),
+          fusion: {
+            plan: {
+              textWeight: 1,
+              needWeight: 1,
+              tieAwareNeeds: true,
+              cut: 'always',
+            },
+          },
         },
       );
       const order = mainIds();
@@ -1518,8 +1519,8 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
 
     it('sends no pins and makes no pin read when fusion does not run', async () => {
       const response = await run(
-        { coords: COORDS },
-        { withPins: true, rankingVersion: 'v1' },
+        { query: '', coords: COORDS },
+        { withPins: true },
       );
 
       expect(response.pins).toBeUndefined();
