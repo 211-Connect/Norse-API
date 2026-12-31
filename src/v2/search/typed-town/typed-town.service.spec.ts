@@ -138,9 +138,7 @@ describe('TypedTownService', () => {
           { key: 'NM ', doc_count: 5 },
         ]),
       );
-      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
-        'AZ',
-      ]);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual(['AZ']);
     });
 
     it('drops a state key that is empty after the trim', async () => {
@@ -151,9 +149,7 @@ describe('TypedTownService', () => {
           { key: 'AZ ', doc_count: 900 },
         ]),
       );
-      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
-        'AZ',
-      ]);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual(['AZ']);
     });
 
     it('answers from the cache for an hour', async () => {
@@ -489,6 +485,105 @@ describe('TypedTownService', () => {
         { matched_text: 'spokane', state: 'WA', sure: true },
       ]);
       expect(namedIn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('begin: the street before the town', () => {
+    const countsResponse = (counts: Record<string, [number, number]>) => ({
+      aggregations: {
+        words: {
+          buckets: Object.fromEntries(
+            Object.entries(counts).flatMap(([word, [address, text]]) => [
+              [`address:${word}`, { doc_count: address }],
+              [`text:${word}`, { doc_count: text }],
+            ]),
+          ),
+        },
+      },
+    });
+    const outcomeOf = async (
+      text: string,
+      counts: () => Promise<unknown>,
+      memory?: Map<string, unknown>,
+    ) => {
+      const built = build(memory);
+      built.search.mockImplementation(({ query }: { query?: object }) =>
+        query
+          ? Promise.resolve(
+              statesResponse(
+                10,
+                [{ key: 'WA', doc_count: 10 }],
+                [{ key: 'Spokane', doc_count: 9 }],
+              ),
+            )
+          : counts(),
+      );
+      built.namedIn.mockResolvedValue([SPOKANE]);
+      const { result, degraded } = await runTrackingDegraded(
+        () =>
+          built.service.begin(text, TENANT, 'en', signalsOf({ spokane: 10 }))
+            .outcome,
+      );
+      return { result, degraded, search: built.search };
+    };
+    const BROAD_ST = () =>
+      Promise.resolve(
+        countsResponse({ broad: [2601, 3695], st: [30806, 19501] }),
+      );
+
+    it('goes with the applied town, from one count that is kept', async () => {
+      const memory = new Map<string, unknown>();
+      const text = 'food 400 Broad St, Spokane WA';
+      const first = await outcomeOf(text, BROAD_ST, memory);
+      expect(first.result).toMatchObject({
+        kind: 'apply',
+        matched_text: 'spokane',
+        street: true,
+      });
+      expect(first.search).toHaveBeenCalledTimes(2);
+      const again = await outcomeOf(text, BROAD_ST, memory);
+      expect(again.result).toEqual(first.result);
+      expect(again.search).toHaveBeenCalledTimes(1);
+      expect([...memory.keys()].join()).not.toContain('broad');
+    });
+
+    it('reads the street past the word that leads to the town', async () => {
+      const { result } = await outcomeOf(
+        'food near 400 Broad St in Spokane',
+        BROAD_ST,
+      );
+      expect(result).toMatchObject({ street: true });
+    });
+
+    it('is absent when the words are no street', async () => {
+      const { result } = await outcomeOf('section 8 housing spokane', () =>
+        Promise.resolve(countsResponse({ housing: [21, 46852] })),
+      );
+      expect(result).toMatchObject({ kind: 'apply' });
+      expect(result).not.toHaveProperty('street');
+    });
+
+    it('needs no count without a number before the town', async () => {
+      const { result, search } = await outcomeOf(
+        'food in spokane 2 kids',
+        BROAD_ST,
+      );
+      expect(result).toMatchObject({ kind: 'apply' });
+      expect(search).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['fails', () => Promise.reject(new Error('down'))],
+      ['is partial', async () => ({ ...(await BROAD_ST()), timed_out: true })],
+    ])('keeps the town when the count %s', async (_name, counts) => {
+      const { result, degraded } = await outcomeOf(
+        'food 400 Broad St Spokane',
+        counts,
+      );
+      expect(result).toMatchObject({ kind: 'apply', matched_text: 'spokane' });
+      expect(result).not.toHaveProperty('street');
+      expect(result).not.toHaveProperty('failed');
+      expect(degraded).toBe(true);
     });
   });
 });
