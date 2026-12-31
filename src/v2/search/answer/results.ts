@@ -1,8 +1,9 @@
 import {
+  V2CrisisMoreHitDto,
   V2SearchHitDto,
   V2SearchSourceDto,
 } from '../dto/v2-search-response.dto';
-import { V2ResultDto } from './answer.dto';
+import { V2CrisisMoreResultDto, V2ResultDto } from './answer.dto';
 
 type Loose = Record<string, unknown> | null | undefined;
 
@@ -134,3 +135,10 @@ export function toResult(hit: V2SearchHitDto): V2ResultDto {
     ...(hit.crisis_pin && { crisis_pin: true as const }),
   };
 }
+
+export const toCrisisMoreResult = (
+  hit: V2CrisisMoreHitDto,
+): V2CrisisMoreResultDto => ({
+  ...toResult(hit),
+  in_results: hit.in_results,
+});

@@ -58,6 +58,7 @@ const build = () => {
     ),
     {} as never,
     {} as never,
+    {} as never,
   );
   const run = jest
     .spyOn(service as unknown as { run: () => Promise<unknown> }, 'run')

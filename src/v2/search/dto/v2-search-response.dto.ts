@@ -288,6 +288,13 @@ export class V2SearchHitDto {
   group_total?: number;
 }
 
+export class V2CrisisMoreHitDto extends V2SearchHitDto {
+  @ApiProperty({
+    description: 'True when the results of this search hold this service too.',
+  })
+  in_results: boolean;
+}
+
 export class V2HitsTotalDto {
   @ApiProperty({ example: 29127 })
   value: number;
@@ -862,11 +869,11 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiProperty() rules_version: string;
 
   @ApiPropertyOptional({
-    type: [V2SearchHitDto],
+    type: [V2CrisisMoreHitDto],
     description:
-      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in the results at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned. `in_results` says whether the results hold the service too, on this page or a later one. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
   })
-  crisis_more?: V2SearchHitDto[];
+  crisis_more?: V2CrisisMoreHitDto[];
 
   @ApiPropertyOptional({
     type: V2LocationUsedDto,
