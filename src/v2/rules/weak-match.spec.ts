@@ -1,6 +1,6 @@
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 import { CUTOFFS } from './config';
-import { isWeakMatch } from './weak-match';
+import { isWeakMatch, wordsBeatMeaning } from './weak-match';
 import { RulesRequest, RulesSignals } from './types';
 
 type Input = Parameters<typeof isWeakMatch>[0];
@@ -15,6 +15,38 @@ const weak = (over: Partial<Input> = {}): boolean =>
     has_content_word_raw: true,
     ...over,
   });
+
+describe('wordsBeatMeaning', () => {
+  const found = { keyword_top: 1, vector_top: 0.549 };
+  const input = (over: Partial<Input> = {}): Input => ({
+    req: req(),
+    signals: sig({ 'N-TRN-03': 0.12 }),
+    ai: 'on',
+    judges: found,
+    has_content_word_raw: true,
+    ...over,
+  });
+
+  it('the words are found and neither the need nor the meaning is sure', () => {
+    expect(wordsBeatMeaning(input())).toBe(true);
+    expect(isWeakMatch(input())).toBe(false);
+  });
+
+  it.each<[string, Partial<Input>]>([
+    ['the words are not found', { judges: { ...found, keyword_top: 0.99 } }],
+    ['no content word', { has_content_word_raw: false }],
+    ['the meaning is sure', { judges: { ...found, vector_top: 0.55 } }],
+    ['a need is sure', { signals: sig({ 'N-FOD': 0.9 }) }],
+    [
+      'the need model failed',
+      { signals: { ...sig({}), needs: { status: 'error' } } },
+    ],
+    ['AI is off', { ai: 'off' }],
+    ['the judges are not known', { judges: null }],
+  ])('false when %s', (_, over) => {
+    expect(wordsBeatMeaning(input(over))).toBe(false);
+  });
+});
 
 describe('isWeakMatch (signal D, Lucas 2026-11-18)', () => {
   it('cutoffs: keyword 1, need 0.9, vector 0.55', () => {

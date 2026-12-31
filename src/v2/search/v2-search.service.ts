@@ -240,7 +240,7 @@ const needFilterOf = (
   );
   return {
     selectedNeeds: tab?.picks ?? picked,
-    fusionPlanFor: () => fusionPlanOf(false, true),
+    fusionPlanFor: () => fusionPlanOf('trusted', sentNeeds),
     ...(tab && {
       listNeeds: { needScores, selectedNeeds: picked },
       needScores: tab.scores,
@@ -528,13 +528,18 @@ const NO_TOWN_SIGNALS: EarlyTownSignals = { wordDocs: null };
 type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
 const WEAK_TEXT_WEIGHT = 0.25;
+const UNSURE_MEANING_WEIGHT = 0.25;
 
 const PICKED_NEED_WEIGHT = 2;
 const PICKED_NAME_LIFT_WEIGHT = 1;
 
-function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
-  if (weakWithPicks) return { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
-  if (picked) {
+type TextMatch = 'weak' | 'wordsOnly' | 'trusted';
+
+function fusionPlanOf(match: TextMatch, callerNeeds: string[]): FusionPlan {
+  if (match === 'weak' && callerNeeds.length > 0) {
+    return { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
+  }
+  if (callerNeeds.some((code) => code !== 'N-X')) {
     return {
       textWeight: 1,
       needWeight: PICKED_NEED_WEIGHT,
@@ -543,7 +548,11 @@ function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
       cut: 'always',
     };
   }
-  return { textWeight: 1, cut: 'always' };
+  return {
+    textWeight: 1,
+    ...(match === 'wordsOnly' && { meaningWeight: UNSURE_MEANING_WEIGHT }),
+    cut: 'always',
+  };
 }
 
 /** The texts of a result page's top hits. */
@@ -963,7 +972,7 @@ export class V2SearchService {
   }
 
   /** Weak match (ISS-2796): the text found nothing the judges trust. */
-  private weakTestOf(
+  private textMatchOf(
     decided: Pick<
       Awaited<ReturnType<typeof this.classifyAndDecide>>,
       'rulesRequest' | 'signals' | 'aiClassification'
@@ -975,14 +984,18 @@ export class V2SearchService {
     return (
       judges: HybridSearchResult['judges'],
       crisisPinned: boolean,
-    ): boolean =>
-      rules.isWeakMatch({
+    ): TextMatch => {
+      if (crisisPinned && callerNeeds.length === 0) return 'trusted';
+      const input = {
         req: decided.rulesRequest,
         signals: decided.signals,
         ai: decided.aiClassification,
         judges: judges ?? null,
         has_content_word_raw: contentWords(searched, lang).length > 0,
-      }) && !(crisisPinned && callerNeeds.length === 0);
+      };
+      if (rules.isWeakMatch(input)) return 'weak';
+      return rules.wordsBeatMeaning(input) ? 'wordsOnly' : 'trusted';
+    };
   }
 
   /**
@@ -1008,7 +1021,7 @@ export class V2SearchService {
   > {
     const { decided, searched, dto, headers, lang } = args;
     const callerNeeds = dto.needs ?? [];
-    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
+    const textMatch = this.textMatchOf(decided, searched, callerNeeds, lang);
     const pins = crisisPinsFor(
       decided.decision,
       decided.rulesRequest,
@@ -1025,12 +1038,9 @@ export class V2SearchService {
         crisisPinsWhenEmpty: await inState(pinsWhenEmpty),
       }),
       fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(
-          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          callerNeeds.some((code) => code !== 'N-X'),
-        ),
+        fusionPlanOf(textMatch(judges, crisisPinned), callerNeeds),
       showsNothing: (judges, crisisPinned) =>
-        callerNeeds.length === 0 && isWeak(judges, crisisPinned),
+        callerNeeds.length === 0 && textMatch(judges, crisisPinned) === 'weak',
     };
   }
 
@@ -1834,7 +1844,7 @@ export class V2SearchService {
           : 'skipped',
     );
 
-    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
+    const textMatch = this.textMatchOf(decided, searched, callerNeeds, lang);
 
     const hybridCall: HybridCall = {
       ...retrievalOptions,
@@ -1853,10 +1863,7 @@ export class V2SearchService {
       nullCountsWithoutNeedTags: true,
       ...(lists.decidesAgain && { decidesAgain: true }),
       fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(
-          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          selectedNeeds.length > 0,
-        ),
+        fusionPlanOf(textMatch(judges, crisisPinned), callerNeeds),
     };
     // The weak-match count call starts from this call minus the text-only
     // parts and every boost (ISS-2867).
@@ -1946,7 +1953,7 @@ export class V2SearchService {
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
     const weak = savedMain
       ? savedMain.weak
-      : isWeak(judges, (crisisPinned ?? []).length > 0);
+      : textMatch(judges, (crisisPinned ?? []).length > 0) === 'weak';
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<

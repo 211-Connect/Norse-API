@@ -534,6 +534,8 @@ export type Judges = { keyword_top: number; vector_top: number };
 
 export type FusionPlan = {
   textWeight: number;
+  /** The fusion weight of the vector and taxonomy lists; default: textWeight. */
+  meaningWeight?: number;
   /** The need list's fusion weight; default: the pick-aware weight of the need scores. */
   needWeight?: number;
   /** The name-lift list's fusion weight; default: RRF_SERVICE_NAME_LIST_WEIGHT x textWeight. */
@@ -4608,6 +4610,7 @@ export class HybridSearchService {
         args.crisisRequested,
       );
       const textWeight = plan?.textWeight ?? 1;
+      const meaningWeight = plan?.meaningWeight ?? textWeight;
       const nameLiftWeight =
         plan?.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
 
@@ -4620,8 +4623,8 @@ export class HybridSearchService {
       for (const [list, weight] of [
         [valueOf(baseRes), 1],
         [keywordList, textWeight],
-        [vectorList, textWeight],
-        [taxonomyList, textWeight],
+        [vectorList, meaningWeight],
+        [taxonomyList, meaningWeight],
         [needList, plan?.needWeight ?? needListWeightOf(needs)],
       ] as const) {
         if (list === undefined) continue;

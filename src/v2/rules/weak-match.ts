@@ -4,6 +4,14 @@ import { scoreOf } from './scores';
 import { NX } from './sune';
 import { AiClassificationSetting, RulesRequest, RulesSignals } from './types';
 
+interface MatchInput {
+  req: RulesRequest;
+  signals: RulesSignals;
+  ai: AiClassificationSetting;
+  judges: { keyword_top: number; vector_top: number } | null;
+  has_content_word_raw: boolean;
+}
+
 /**
  * Weak match (ISS-2796, signal D; Lucas 2026-11-18): the text found nothing
  * the three judges trust. All rules must hold:
@@ -17,14 +25,25 @@ import { AiClassificationSetting, RulesRequest, RulesSignals } from './types';
  * 7. The judges are known. Without them (the search did not take the fused
  *    path) the query is never weak.
  */
-export function isWeakMatch(input: {
-  req: RulesRequest;
-  signals: RulesSignals;
-  ai: AiClassificationSetting;
-  judges: { keyword_top: number; vector_top: number } | null;
-  has_content_word_raw: boolean;
-}): boolean {
-  const { req, signals, ai, judges, has_content_word_raw } = input;
+export function isWeakMatch(input: MatchInput): boolean {
+  return isMeaningUnsure(input) && !areWordsFound(input);
+}
+
+/**
+ * Rule 4 fails and all the others hold: services hold the typed words, but
+ * neither the need model nor the closeness in meaning can be trusted.
+ */
+export function wordsBeatMeaning(input: MatchInput): boolean {
+  return isMeaningUnsure(input) && areWordsFound(input);
+}
+
+function areWordsFound({ judges, has_content_word_raw }: MatchInput): boolean {
+  const keyword = has_content_word_raw ? (judges?.keyword_top ?? 0) : 0;
+  return keyword >= CUTOFFS.weakMatch.keywordBelow;
+}
+
+function isMeaningUnsure(input: MatchInput): boolean {
+  const { req, signals, ai, judges } = input;
   const cut = CUTOFFS.weakMatch;
   if (!req.has_text || ai !== 'on') return false;
   if (signals.needs.status !== 'ok') return false;
@@ -41,9 +60,6 @@ export function isWeakMatch(input: {
     return false;
   }
   if (!judges) return false;
-
-  const keyword = has_content_word_raw ? judges.keyword_top : 0;
-  if (!(keyword < cut.keywordBelow)) return false;
 
   const scores = signals.needs.scores ?? {};
   let need = 0;
