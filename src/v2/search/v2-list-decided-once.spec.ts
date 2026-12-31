@@ -1,3 +1,4 @@
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { ServiceUnavailableException } from '@nestjs/common';
@@ -253,6 +254,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
           Promise.resolve({ states: [], cityDocs: new Map() }),
         begin: spokaneTown,
       } as unknown as TypedTownService,
+      { namesOfCodes: () => Promise.resolve([]) } as unknown as TaxonomyService,
     );
   };
 

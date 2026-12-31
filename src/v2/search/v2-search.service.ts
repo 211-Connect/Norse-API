@@ -45,6 +45,7 @@ import {
   RulesSignals,
   Hotline,
 } from '../rules/types';
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import {
   V2RelevanceCutoffValue,
@@ -893,6 +894,7 @@ export class V2SearchService {
     private readonly answerCache: V2AnswerCache,
     private readonly metrics: MetricsService,
     private readonly typedTown: TypedTownService,
+    private readonly taxonomy: TaxonomyService,
   ) {}
 
   /** The town the query names (`none` for `town=off` or no text; the words of a street stay known, so they never rank). */
@@ -1475,11 +1477,17 @@ export class V2SearchService {
       ? { ...read, emergency: withoutPlaceGuess(read.emergency) }
       : read;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
+    const checked = {
+      ...classifiedSignals,
+      emergency: hasText
+        ? classifiedSignals.emergency
+        : await this.topicEmergency(dto.taxonomy, headers, aiClassification),
+    };
     const signals = limitedLocale
-      ? floorOnlyEmergency(classifiedSignals)
+      ? floorOnlyEmergency(checked)
       : {
-          ...classifiedSignals,
-          emergency: moreUrgent(typedEmergency, classifiedSignals.emergency),
+          ...checked,
+          emergency: moreUrgent(typedEmergency, checked.emergency),
         };
     const scores = classified?.scores ?? {};
 
@@ -1531,6 +1539,33 @@ export class V2SearchService {
       tenantContext,
       eligibility,
     };
+  }
+
+  private async topicEmergency(
+    codes: string[] | undefined,
+    headers: HeadersDto,
+    aiClassification: AiClassificationSetting,
+  ): Promise<EmergencySignal | null> {
+    if (!codes?.length) return null;
+    return readBesideList('questions', async () => {
+      try {
+        const names = await this.taxonomy.namesOfCodes(headers, codes);
+        if (names.length === 0) return null;
+        const {
+          signals: { emergency },
+        } = await this.classifier.classify(
+          cutWholeCharacters(names.join(', '), CLASSIFY_MAX_TEXT_LENGTH),
+          headers['x-tenant-id'],
+          aiClassification,
+        );
+        if (emergency?.status === 'error') noteDegraded();
+        return emergency && { ...emergency, floor_hit: false };
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(`Topic name read failed: ${String(error)}`);
+        return { status: 'error' };
+      }
+    });
   }
 
   /** The Regions the request sent, for `location.selected`. Read per request: the cached answer is shared. */

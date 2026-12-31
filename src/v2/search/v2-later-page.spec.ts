@@ -1,3 +1,4 @@
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { ServiceUnavailableException } from '@nestjs/common';
@@ -205,6 +206,7 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
         tenantPlaces: () =>
           Promise.resolve({ states: [], cityDocs: new Map() }),
       } as unknown as TypedTownService,
+      { namesOfCodes: () => Promise.resolve([]) } as unknown as TaxonomyService,
     );
   };
 
