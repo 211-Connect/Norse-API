@@ -2407,6 +2407,42 @@ describe('V2SearchService.pins', () => {
       );
     });
 
+    it.each([
+      ['relevance_cutoff=off', { relevance_cutoff: 'off' }, undefined],
+      ['cutoff_window=off', {}, 'off'],
+    ])(
+      '%s: the pins keep the crisis pins and the weak rule of the page',
+      async (_name, params, cutoffWindow) => {
+        const { service, searchHybrid, searchPins } = build({
+          cutoffWindow,
+          classify: jest.fn().mockResolvedValue(
+            okResult(
+              {},
+              {
+                signals: {
+                  needs: { status: 'ok', scores: {} },
+                  emergency: { status: 'ok', score: 0.9, floor_hit: false },
+                },
+              },
+            ),
+          ),
+        });
+        const query = dto({
+          query: 'i want to hurt myself',
+          ...params,
+        } as never);
+        await service.search({ headers, query });
+        await service.pins({ headers, query });
+        const page = searchHybrid.mock.calls[0][0];
+        const pins = searchPins.mock.calls[0][0];
+        expect(page.crisisPins).toBeDefined();
+        expect(pins.crisisPins).toEqual(page.crisisPins);
+        expect(pins.crisisPinsWhenEmpty).toBeDefined();
+        expect(pins.showsNothing).toBeDefined();
+        expect(pins).not.toHaveProperty('list');
+      },
+    );
+
     it('needs=N-X is no pick, on the page and on the pins', async () => {
       const { page, pins } = await calls({ needs: ['N-X'] });
       const strong = { keyword_top: 100, vector_top: 0.8 };
