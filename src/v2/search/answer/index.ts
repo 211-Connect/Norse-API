@@ -19,6 +19,38 @@ export type InternalAnswer = V2SearchResponseDto & {
   named_organization?: NoticeSource['named_organization'];
 };
 
+type BuiltHere =
+  | 'relevance_cutoff'
+  | 'location'
+  | 'total_items'
+  | 'results'
+  | 'crisis_more'
+  | 'questions'
+  | 'phone_line'
+  | 'notices'
+  | 'need_names'
+  | 'debug';
+
+const COPIED = {
+  facets: true,
+  grouped_by: true,
+  corrected_query: true,
+  pins: true,
+  need_tabs: true,
+  intent: true,
+  model_version: true,
+  rules_version: true,
+} satisfies Record<Exclude<keyof V2SearchAnswerDto, BuiltHere>, true>;
+
+type CopiedField = keyof typeof COPIED;
+
+const copiedFieldsOf = (answer: InternalAnswer) =>
+  Object.fromEntries(
+    Object.keys(COPIED)
+      .filter((field) => field in answer)
+      .map((field) => [field, answer[field as CopiedField]]),
+  ) as Pick<V2SearchAnswerDto, CopiedField>;
+
 const totalOf = (answer: V2SearchResponseDto): number => {
   const total = answer.search.hits.total;
   return typeof total === 'number' ? total : (total?.value ?? 0);
@@ -26,6 +58,7 @@ const totalOf = (answer: V2SearchResponseDto): number => {
 
 /**
  * The one place that turns the internal answer into the switch-day answer.
+ * An internal field stays internal until it is published here.
  * Runs after the answer cache read, so the cache keeps one full answer and a
  * request never sees another request's `debug` or notices.
  */
@@ -38,39 +71,11 @@ export function toSwitchDayAnswer(
     oldNames?: OldRequestName[];
   },
 ): V2SearchAnswerDto {
-  const {
-    search: _search,
-    partial: _partial,
-    optional_questions_off: _questionsOff,
-    relevance_cutoff,
-    list,
-    clarification,
-    crisis_more,
-    weak_match: _weak,
-    nearby: _nearby,
-    need_tabs_failed: _tabsFailed,
-    location_used: _locationUsed,
-    named_organization: _namedOrganization,
-    location_note: _locationNote,
-    resolved_location: _resolved,
-    ...rest
-  } = answer;
-  void [
-    _search,
-    _partial,
-    _questionsOff,
-    _weak,
-    _nearby,
-    _tabsFailed,
-    _locationUsed,
-    _namedOrganization,
-    _locationNote,
-    _resolved,
-  ];
+  const { list, clarification, crisis_more, relevance_cutoff } = answer;
   const { questions, phone_line } = clarification;
   const notices = noticesOf(answer, options.oldNames);
   const body: V2SearchAnswerDto = {
-    ...rest,
+    ...copiedFieldsOf(answer),
     ...(list && {
       relevance_cutoff: list === 'all' ? ('loose' as const) : ('on' as const),
     }),

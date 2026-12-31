@@ -131,6 +131,8 @@ export interface Question {
   reason: QuestionReason;
   step: number;
   stem: string;
+  /** The person's own word inside the stem (`spread`); internal. */
+  word?: string;
   options: QuestionOption[];
   multi_select: boolean;
   allow_other: boolean;

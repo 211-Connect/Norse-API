@@ -2,7 +2,13 @@ import { isFullLanguage, matchLocale } from '../../common/locales';
 import { LOCALE_TABLES } from './locales';
 import { STEMS } from './config';
 import { needText } from './need-text';
-import { Clarification, Question, QuestionOption, RulesSignals } from './types';
+import {
+  Clarification,
+  Question,
+  QuestionKind,
+  QuestionOption,
+  RulesSignals,
+} from './types';
 
 /** Languages with the full v2 features (Lucas 2026-11-20). Every other locale gets the danger question only. */
 export const isFullV2Locale = (lang: string | undefined): boolean =>
@@ -32,6 +38,20 @@ export const needName = (code: string, lang: string | undefined): string =>
   text(matchLocale(lang, (t) => LOCALE_TABLES[t])?.needs, code) ??
   needText(code).display;
 
+const STEM_OF_KIND: Record<QuestionKind, keyof typeof STEMS> = {
+  emergency: 'urgencyAsk',
+  urgency_ask: 'urgencyAsk',
+  urgency_confirm: 'urgencyConfirm',
+  start: 'start',
+  spread: 'spread',
+  no_match: 'noMatch',
+  area: 'area',
+  broaden: 'broaden',
+};
+
+const stemKeyOf = (q: Question): keyof typeof STEMS =>
+  q.reason === 'broaden_areas' ? 'broadenAreas' : STEM_OF_KIND[q.kind];
+
 /**
  * Translates question stems, answer labels, urgency labels and need display
  * names into `lang` (lowercase code). A missing key keeps the English text.
@@ -45,17 +65,6 @@ export function localizeClarification(
   const table = matchLocale(lang, (t) => LOCALE_TABLES[t]);
   if (!table) return clarification;
 
-  const stemKeyOf = (q: Question): string | null => {
-    if (q.kind === 'area') return 'area';
-    if (q.kind === 'broaden')
-      return q.reason === 'broaden_areas' ? 'broadenAreas' : 'broaden';
-    if (q.kind === 'spread') return 'spread';
-    for (const [k, en] of Object.entries(STEMS)) {
-      if (en === q.stem) return k;
-    }
-    return null;
-  };
-
   const option = (o: QuestionOption): QuestionOption => {
     let label: string | undefined;
     if (o.parameter === 'needs' || o.parameter === 'not_needed') {
@@ -67,22 +76,10 @@ export function localizeClarification(
   };
 
   const question = (q: Question): Question => {
-    const key = stemKeyOf(q);
-    let stem = text(table.stems, key);
-    if (stem && (key === 'area' || key === 'broaden')) {
-      const area = needName(q.about as string, lang);
-      stem = stem.replace('{area}', () => area);
-    }
-    if (stem && key === 'spread') {
-      // The English stem already holds the caller's word; cut it out by the template's text.
-      const [head, tail] = STEMS.spread.split('{word}');
-      const word =
-        q.stem.startsWith(head) && q.stem.endsWith(tail)
-          ? q.stem.slice(head.length, q.stem.length - tail.length)
-          : null;
-      if (word === null) stem = undefined;
-      else stem = stem.replace('{word}', () => word);
-    }
+    const template = text(table.stems, stemKeyOf(q));
+    const stem = template
+      ?.replace('{area}', () => needName(q.about as string, lang))
+      .replace('{word}', () => q.word ?? '');
     return {
       ...q,
       stem: stem ?? q.stem,
@@ -92,9 +89,7 @@ export function localizeClarification(
 
   const noticeText = text(table.stems, 'notice');
   const notice =
-    clarification.notice &&
-    clarification.notice.text === STEMS.notice &&
-    noticeText
+    clarification.notice && noticeText
       ? { ...clarification.notice, text: noticeText }
       : clarification.notice;
   const phoneLineText = text(table.stems, 'phoneLine');

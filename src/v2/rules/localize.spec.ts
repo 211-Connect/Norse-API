@@ -78,7 +78,8 @@ describe('localizeClarification', () => {
           kind: 'spread',
           about: null,
           reason: 'several_areas',
-          stem: STEMS.spread.replace('{word}', () => 'co$&mida'),
+          word: 'co$&mida',
+          stem: "Do you mean another 'co$&mida'?",
         },
       ],
     };
@@ -206,11 +207,11 @@ describe('localizeClarification', () => {
     }
   });
 
-  it('a stem with no key (unknown text) stays as it is', () => {
+  it('a reworded English stem keeps its translation', () => {
     const c = hand();
-    c.questions[1].stem = 'Something new';
+    c.questions[1].stem = 'When do you need this?';
     expect(find(localizeClarification(c, 'es'), 'urgency').stem).toBe(
-      'Something new',
+      LOCALE_TABLES.es.stems.urgencyAsk,
     );
   });
 

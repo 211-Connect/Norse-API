@@ -1,12 +1,10 @@
 import { ConfigService } from '@nestjs/config';
-import { Cache } from 'cache-manager';
 
 import type { AnalyticsRequestContext } from './analytics/v2/context/analytics-context';
 
 declare global {
   namespace Express {
     interface Request {
-      cacheService: Cache;
       configService: ConfigService;
       user: User;
       tenantId: string;
