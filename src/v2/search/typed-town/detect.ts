@@ -1,4 +1,11 @@
 import type { RegionSummaryDto } from 'src/region/internal';
+import { withinOneEdit } from 'src/search/internal/text-matching/word-match';
+import {
+  isKeySlip,
+  SPELL_MIN_FREQ,
+  SPELL_MIN_WORD,
+  SPELL_TENANT_RATIO,
+} from 'src/search/internal/text-matching/word-rarity';
 
 export interface Candidate {
   region: RegionSummaryDto;
@@ -345,4 +352,43 @@ export function confirmedPlaces(
   return possible.length === 1
     ? names.filter((name) => name.matched_text === possible[0].matched_text)
     : [];
+}
+
+export interface Misspelling {
+  typed: string;
+  town: string;
+}
+
+/**
+ * The one town the words misspell: a key slip away from a city that enough of
+ * the tenant's documents are in, and typed in far fewer documents than that, so
+ * a real word is not read as a town. A city name in few documents is no town
+ * to offer and hides none. None when the words are near two towns.
+ */
+export function misspelledTown(
+  words: readonly string[],
+  cityDocs: ReadonlyMap<string, number>,
+  wordDocs: Readonly<Record<string, number>> | null,
+): Misspelling | undefined {
+  if (!wordDocs) return undefined;
+  const towns = new Map(
+    [...cityDocs].filter(([, docs]) => docs >= SPELL_MIN_FREQ),
+  );
+  const found = new Map<string, Misspelling>();
+  for (const typed of townSlices(words).names) {
+    if (typed.length < SPELL_MIN_WORD || towns.has(typed)) continue;
+    const typedDocs = Math.min(
+      ...typed.split(' ').map((word) => wordDocs[word] ?? Infinity),
+    );
+    for (const [town, docs] of towns) {
+      if (
+        docs >= SPELL_TENANT_RATIO * typedDocs &&
+        withinOneEdit(typed, town) &&
+        isKeySlip(typed, town)
+      ) {
+        found.set(town, { typed, town });
+      }
+    }
+  }
+  return found.size === 1 ? [...found.values()][0] : undefined;
 }

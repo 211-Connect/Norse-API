@@ -10,6 +10,7 @@ import { resolveHybridIndex } from 'src/search/internal/hybrid-index';
 import {
   foldName,
   confirmedPlaces,
+  misspelledTown,
   nameEvidence,
   PlaceName,
   possiblePlaces,
@@ -143,6 +144,36 @@ export class TypedTownService {
     );
   }
 
+  private async candidatesFor(slices: NameSlices, states: string[]) {
+    return (await this.namedIn(slices, states)).map(({ region, names }) =>
+      toCandidate(region, names),
+    );
+  }
+
+  /** The places of a town the words misspell, as an offer: the area is not changed. */
+  private async offerMisspelled(
+    words: string[],
+    { states, cityDocs }: TenantPlaces,
+    wordDocs: Readonly<Record<string, number>> | null,
+  ): Promise<TownResolution> {
+    const misspelling = misspelledTown(words, cityDocs, wordDocs);
+    if (!misspelling) return { kind: 'none' };
+    const { typed, town } = misspelling;
+    const townWords = queryWords(town);
+    const found = resolveTown(
+      townWords,
+      await this.candidatesFor(townSlices(townWords), states),
+      () => ({ kind: 'town', cityDocs: cityDocs.get(town) ?? 0 }),
+    );
+    if (found.kind === 'none') return found;
+    const places = found.kind === 'apply' ? [found] : found.options;
+    return {
+      kind: 'offer',
+      reason: 'weak_match',
+      options: places.map(({ region }) => ({ region, matched_text: typed })),
+    };
+  }
+
   /**
    * Starts the lookup of the town the text names, once. `quick` comes from
    * names alone, `places` and `outcome` add the early retrieval counts. A
@@ -165,10 +196,9 @@ export class TypedTownService {
     }
     const named = this.tenantPlaces(tenantId, lang).then(
       async ({ states, cityDocs }) => ({
+        states,
         cityDocs,
-        candidates: (await this.namedIn(townSlices(words), states)).map(
-          ({ region, names }) => toCandidate(region, names),
-        ),
+        candidates: await this.candidatesFor(townSlices(words), states),
       }),
     );
     named.catch(() => undefined);
@@ -180,7 +210,7 @@ export class TypedTownService {
       const { wordDocs } = await signals;
       const evidenceOf = (slice: string) =>
         nameEvidence(slice, cityDocs, wordDocs);
-      return { candidates, evidenceOf };
+      return { candidates, evidenceOf, wordDocs };
     });
     const places = counted
       .then(async ({ candidates, evidenceOf }) =>
@@ -189,8 +219,11 @@ export class TypedTownService {
       .catch(() => []);
     const outcome = (async (): Promise<TownResolution & { failed?: true }> => {
       try {
-        const { candidates, evidenceOf } = await counted;
-        return resolveTown(words, candidates, evidenceOf);
+        const { candidates, evidenceOf, wordDocs } = await counted;
+        const resolution = resolveTown(words, candidates, evidenceOf);
+        return resolution.kind === 'none'
+          ? await this.offerMisspelled(words, await named, wordDocs)
+          : resolution;
       } catch (error) {
         this.logger.warn(
           `Typed town lookup failed: ${(error as Error)?.name ?? 'error'}`,

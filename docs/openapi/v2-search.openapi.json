@@ -4531,7 +4531,7 @@
         "type": "object",
         "properties": {
           "typed": {
-            "description": "Places named in the query. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).",
+            "description": "Places named in the query, or the town a misspelled word most likely means (`used` is false). When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2PlaceDto"

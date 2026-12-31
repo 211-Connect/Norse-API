@@ -48,7 +48,7 @@ A client with a body limit (Twilio: 64 kB) sends a smaller `limit`.
 
 `{ "typed": [place], "selected": [place] }`. Each list is `[]` when empty. A place is `{ name, id, type, lat, lng, used }`.
 
-- `typed`: places named in the query. `selected`: the `region` ids the client sent, in order, or the point it sent. A sent point has `name`, `id` and `type` `""`. A point sent beside `region` only sets the origin of `sort=distance` and is not listed.
+- `typed`: places named in the query, or the town a misspelled word most likely means (`used` is false). `selected`: the `region` ids the client sent, in order, or the point it sent. A sent point has `name`, `id` and `type` `""`. A point sent beside `region` only sets the origin of `sort=distance` and is not listed.
 - `name` always holds the state, once: `Seattle, WA`. `type` is `place`, `county`, `zip` or `state`.
 - A typed place with `used: true`: the search ran there. `selected` was not used and is the fallback: send it again with `town=off`.
 - A selected place with `used: true`: a typed place is only a suggestion.
