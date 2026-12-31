@@ -10,6 +10,7 @@ import { isNorseJob } from './norse-job';
 import {
   FILTER_MAX_LENGTH,
   FILTERS_MAX,
+  QUERY_LABEL_MAX_LENGTH,
 } from '../../contract/analytics-event.constants';
 import type {
   SearchEventHit,
@@ -133,6 +134,7 @@ export class SearchEventService {
         typeof query.query === 'string' && query.query.trim()
           ? query.query
           : null,
+      queryLabel: categoryLabel(query),
       filters: facetFilters(query.filters),
       sort: query.sort,
       limitedLocale: null,
@@ -228,6 +230,23 @@ export function facetFilters(filters: V1SearchFilters): string[] {
   return [...entries].sort().slice(0, FILTERS_MAX);
 }
 
+/**
+ * The name shown for the code of a taxonomy search; null on any other search,
+ * whose words are in `query`. Anyone can type it into a URL, so it is cut to
+ * QUERY_LABEL_MAX_LENGTH and loses NUL characters, which Postgres refuses.
+ */
+function categoryLabel(query: V1SearchEventQuery): string | null {
+  if (query.query_type !== 'taxonomy') return null;
+  const label = (query.query_label ?? '').replace(/\u0000/g, '').trim();
+  return (
+    label
+      .slice(0, QUERY_LABEL_MAX_LENGTH)
+      // Half of an emoji the cut went through.
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trim() || null
+  );
+}
+
 /** serviceAtLocationId of the hits that carry one, in order. */
 function resultIds(hits: SearchEventHit[]): string[] {
   return hits
@@ -262,6 +281,7 @@ function commonSearchFields(request: SearchEventRequest) {
     limit: request.limit ?? 25,
     locale: searchLocale(request.acceptLanguage),
     place: request.place,
+    queryLabel: null,
     filters: null,
     sort: null,
     cacheHits: null,

@@ -192,6 +192,16 @@ export class SearchResourcesQueryDto {
   query_type: SearchQueryType = 'text';
 
   @ApiPropertyOptional({
+    description:
+      'Name shown to the visitor for the taxonomy codes in `query`, e.g. `Food Pantries`. Recorded for analytics only: it never changes the results.',
+    example: 'Food Pantries',
+  })
+  @IsOptional()
+  // Never a 400: callers sent it before it was read, and a search must not fail for it.
+  @Transform(({ value }) => (typeof value === 'string' ? value : undefined))
+  query_label?: string;
+
+  @ApiPropertyOptional({
     minimum: 1,
     default: 1,
     description:

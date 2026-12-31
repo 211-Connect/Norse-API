@@ -63,6 +63,8 @@ describe('writer rows', () => {
     expect(row.request_id).toBe(v2.requestId);
     expect(row.sort).toBeNull();
     expect(searchRow({ ...v2, sort: 'name' }).sort).toBe('name');
+    expect(row.query_label).toBeNull();
+    expect(searchRow({ ...v2, queryLabel: 'Food' }).query_label).toBe('Food');
     expect(row.results_from_search_id).toBeNull();
   });
 

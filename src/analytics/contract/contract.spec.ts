@@ -315,6 +315,19 @@ describe('analytics event contract (class-validator)', () => {
       },
     );
 
+    it('an empty or too long queryLabel', () => {
+      const valid = (queryLabel: unknown) =>
+        isValid(API, { ...v2(), queryLabel }) &&
+        isValid(CACHE, { ...cache(), queryLabel });
+      expect(valid('Food Pantries')).toBe(true);
+      expect(valid('a'.repeat(200))).toBe(true);
+      expect(valid(null)).toBe(true);
+      expect(isValid(API, { ...v2(), queryLabel: '' })).toBe(false);
+      expect(isValid(API, { ...v2(), queryLabel: 'a'.repeat(201) })).toBe(
+        false,
+      );
+    });
+
     it('a malformed zip, county FIPS or state', () => {
       for (const place of [
         { zip: '9890A' },

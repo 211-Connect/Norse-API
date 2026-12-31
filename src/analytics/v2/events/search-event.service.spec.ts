@@ -225,6 +225,7 @@ describe('SearchEventService', () => {
         engine: 'classic',
         queryType: 'text',
         query: 'food pantry',
+        queryLabel: null,
         locale: 'es',
         limitedLocale: null,
         request: null,
@@ -267,6 +268,28 @@ describe('SearchEventService', () => {
       expect(taxonomy.query).toBeNull();
       expect(hybrid.engine).toBe('hybrid');
     });
+
+    it.each([
+      ['taxonomy', ' Food Pantries ', 'Food Pantries'],
+      ['taxonomy', 'Food\u0000 Pantries', 'Food Pantries'],
+      ['taxonomy', 'a'.repeat(300), 'a'.repeat(200)],
+      ['taxonomy', `${'a'.repeat(199)}🍎`, 'a'.repeat(199)],
+      ['taxonomy', '  ', null],
+      ['taxonomy', undefined, null],
+      ['text', 'Food Pantries', null],
+      ['hybrid', 'Food Pantries', null],
+    ] as const)(
+      'queryLabel of a %s search with label %p',
+      async (query_type, query_label, expected) => {
+        const event = await logged((req) =>
+          service.recordV1(
+            req,
+            v1({ query: 'BD-1800', query_type, query_label }),
+          ),
+        );
+        expect(event).toMatchObject({ query: 'BD-1800', queryLabel: expected });
+      },
+    );
 
     it('a partner call without context: surface api, no session, still valid', async () => {
       const event = await logged((req) =>
@@ -482,6 +505,7 @@ describe('SearchEventService', () => {
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
         questions: ['urgency::3', 'narrow:N-FOD:2'],
+        queryLabel: null,
         sort: null,
         resultCount: 2,
         weakMatch: false,

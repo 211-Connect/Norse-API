@@ -26,6 +26,7 @@ import {
   HOST_MAX_LENGTH,
   ID_MAX_LENGTH,
   NORSE_SURFACES,
+  QUERY_LABEL_MAX_LENGTH,
   REFINEMENT_TYPES,
   SEARCH_SORTS,
   SearchSort,
@@ -217,6 +218,18 @@ export abstract class SearchResultsEventDto extends SearchEventDto {
   @IsString()
   @MaxLength(MAX_QUERY_LENGTH)
   query?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: QUERY_LABEL_MAX_LENGTH,
+    description:
+      'v1 taxonomy searches: the name the visitor saw for the code in `query` (`query_label` of GET /search), e.g. Food Pantries. For display only: it depends on the language and the page. null on every other search.',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, QUERY_LABEL_MAX_LENGTH)
+  queryLabel?: string | null;
 
   @ApiProperty({
     minLength: 1,
