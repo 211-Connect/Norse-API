@@ -6,7 +6,9 @@ import {
   toPinsRequest,
   toResponsePins,
 } from './internal/search-pins';
+import { buildFacetRequest } from './internal/facet-request';
 import { noTextOrder } from './internal/list-order';
+import { ordersByFusion, sortPlanOf } from './internal/ranking/sort-plan';
 import { searchPastWindow } from './internal/search-past-window';
 import { withSpan } from 'src/common/tracing/with-span';
 import { EmbeddingSide, raceEmbeddings } from './internal/embedding-race';
@@ -456,13 +458,6 @@ export function buildMatchedNeedsField(codes: string[]) {
 export function needMemberFilter(picks: string[]): QueryDslQueryContainer {
   return { terms: { sune_needs: [...new Set(picks)] } };
 }
-
-const ordersByFusion = (
-  sort: SearchResourcesQueryDto['sort'],
-  coords: number[] | undefined,
-): boolean =>
-  (sort ?? 'relevance') === 'relevance' ||
-  (sort === 'distance' && coords?.length !== 2);
 
 export type HybridSearchResult = SearchResponse & {
   /** Present only when counts were asked for and the count succeeded. */
@@ -2678,32 +2673,14 @@ export class HybridSearchService {
       await runCutoffProbe(probeNeeds);
     }
 
-    // v2 sort=distance with a search point: nearest first. A service with no
-    // map point (virtual, hotline) is not hidden (Lucas 2026-11-23, David on
-    // PR #364, ADR 0039 Decision 83). Its sort value is Infinity, so it ranks
-    // at the fixed distance after every service with a point; the summed path
-    // gives the same service `virtualDistanceWeight()`. Nothing is filtered, so
-    // the counts and the page total agree.
-    const distanceWithPoint =
-      v2 && sort === 'distance' && coords !== undefined && coords.length === 2;
-    // The kept set is ordered by the fused ranking when the sort is relevance,
-    // or distance without a point (it falls back to relevance).
-    const orderedByFusion = ordersByFusion(sort, coords);
-    // Near-you list: sort relevance with a point and no area (plan rule 2).
-    const presentOutlines = options.area?.outlines?.filter(
-      (outline): outline is ReachGeometry => outline !== null,
-    );
-    const outlines = presentOutlines?.length ? presentOutlines : undefined;
-    const nearYou =
-      (sort ?? 'relevance') === 'relevance' &&
-      coords !== undefined &&
-      coords.length === 2 &&
-      !options.area?.regionIds.length;
-    const bestFirst = orderedByFusion && !(sort === 'distance' && outlines);
-    const nearestStrict = distanceWithPoint === true;
-    const wantsMeters =
-      (nearYou || distanceWithPoint === true) &&
-      !options.area?.regionIds.length;
+    const {
+      orderedByFusion,
+      outlines,
+      nearYou,
+      bestFirst,
+      strictDistance,
+      wantsMeters,
+    } = sortPlanOf({ v2, sort, coords, area: options.area });
 
     // v2 pinned gate: starts here, after the cut's ids filter, and runs in
     // parallel with the need-boost top score and the fused order.
@@ -2852,7 +2829,7 @@ export class HybridSearchService {
               (coords === undefined || coords.length !== 2),
           }),
           wantsMeters,
-          strictDistance: nearestStrict,
+          strictDistance,
           fusionPlanFor: options.fusionPlanFor,
           crisisRequested: crisisPins !== undefined && crisisPins.count > 0,
           ...(options.memberStrong && {
@@ -3324,38 +3301,16 @@ export class HybridSearchService {
           v2,
         });
 
-    const facetRequest: SearchRequest | undefined =
-      facetAggs && Object.keys(facetAggs).length > 0
-        ? {
-            index,
-            preference,
-            size: 0,
-            track_total_hits: false,
-            query: {
-              bool: {
-                filter: [
-                  ...scopeFilters,
-                  ...(pageIds && queryStr.trim()
-                    ? [
-                        {
-                          ids: {
-                            values: [
-                              ...new Set([
-                                ...pageIds,
-                                ...pageFollowerIds,
-                                ...gatedPinnedIds,
-                              ]),
-                            ],
-                          },
-                        },
-                      ]
-                    : []),
-                ],
-              },
-            },
-            aggs: facetAggs,
-          }
-        : undefined;
+    const facetRequest = buildFacetRequest({
+      index,
+      preference,
+      filters: scopeFilters,
+      ids:
+        pageIds && queryStr.trim()
+          ? [...pageIds, ...pageFollowerIds, ...gatedPinnedIds]
+          : undefined,
+      aggs: facetAggs,
+    });
 
     const pinsRequest = responsePins
       ? toPinsRequest(
