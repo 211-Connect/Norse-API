@@ -10,11 +10,11 @@ Metrics are documented separately in [metrics.md](metrics.md). Tracing setup liv
 
 ## Signals at a glance
 
-| Signal  | Path                         | Destination                                                     |
-| ------- | ---------------------------- | --------------------------------------------------------------- |
-| Traces  | OTLP/HTTP (`/v1/traces`)     | `kube-prometheus-stack-alloy-otlp.monitoring.svc:4318` → Tempo |
-| Logs    | stdout (JSON, one per line)  | Alloy DaemonSet → Loki                                          |
-| Metrics | `GET /metrics` (Prometheus)  | ServiceMonitor scrape → Prometheus                              |
+| Signal  | Path                        | Destination                                                    |
+| ------- | --------------------------- | -------------------------------------------------------------- |
+| Traces  | OTLP/HTTP (`/v1/traces`)    | `kube-prometheus-stack-alloy-otlp.monitoring.svc:4318` → Tempo |
+| Logs    | stdout (JSON, one per line) | Alloy DaemonSet → Loki                                         |
+| Metrics | `GET /metrics` (Prometheus) | ServiceMonitor scrape → Prometheus                             |
 
 Logs are **never** exported over OTLP and metrics are **never** pushed: the collector
 reads stdout, Prometheus scrapes the endpoint. See [metrics.md](metrics.md) for the
@@ -47,12 +47,12 @@ One cluster, two namespaces: `service.name` is `norse-api` in **both**, and only
 `deployment.environment.name` distinguishes them. Never name the service
 `norse-api-dev`.
 
-| Attribute                      | Value                                                             |
-| ------------------------------ | ----------------------------------------------------------------- |
-| `service.name`                 | `norse-api` (constant; `OTEL_SERVICE_NAME` does not override it)   |
-| `service.version`              | `APP_VERSION` env, else `package.json` version                     |
-| `deployment.environment.name`  | `DEPLOYMENT_ENVIRONMENT` env; `unknown` when unset (startup warning) |
-| `service.instance.id`          | `HOSTNAME` (pod name), else a random UUID                          |
+| Attribute                     | Value                                                                |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `service.name`                | `norse-api` (constant; `OTEL_SERVICE_NAME` does not override it)     |
+| `service.version`             | `APP_VERSION` env, else `package.json` version                       |
+| `deployment.environment.name` | `DEPLOYMENT_ENVIRONMENT` env; `unknown` when unset (startup warning) |
+| `service.instance.id`         | `HOSTNAME` (pod name), else a random UUID                            |
 
 `defaultResource()` is merged in, so `OTEL_RESOURCE_ATTRIBUTES` and the SDK's detected
 host attributes (e.g. `host.name`, `process.pid`) are still present.
@@ -66,11 +66,11 @@ deployment (the chart renders `env` from values, so an empty `env: []` means `un
 
 The environment is expressed per signal, never in the service name:
 
-| Signal  | Field                                      | Values                    |
-| ------- | ------------------------------------------ | ------------------------- |
-| Traces  | resource `deployment.environment.name`     | `production`, `dev`       |
+| Signal  | Field                                                          | Values                       |
+| ------- | -------------------------------------------------------------- | ---------------------------- |
+| Traces  | resource `deployment.environment.name`                         | `production`, `dev`          |
 | Logs    | Loki detects `service_name` from the pod label and `namespace` | `norse-api`, `norse-api-dev` |
-| Metrics | Prometheus label `env` (set by the ServiceMonitor) | `production`, `dev` |
+| Metrics | Prometheus label `env` (set by the ServiceMonitor)             | `production`, `dev`          |
 
 Pods must carry the label `app.kubernetes.io/name: norse-api`. The ServiceMonitor
 selects on it (see [metrics.md](metrics.md)), so a pod without the label is never
@@ -88,13 +88,13 @@ scope itself does not disappear.
 
 NestJS logs through `nestjs-pino`. Each line is one JSON object on stdout:
 
-| Field                                   | Meaning                                                        |
-| --------------------------------------- | -------------------------------------------------------------- |
-| `level`                                 | String label (`error`, `warn`, `info`, `debug`, `trace`)       |
-| `time`                                  | ISO 8601 timestamp                                             |
-| `msg`                                   | Message (`messageKey: 'msg'`)                                  |
-| `trace_id`, `span_id`, `trace_flags`    | Present only when a valid span is active; snake_case for the collector and Grafana trace↔log links |
-| `req.method`, `req.url`, `req.id`, `req.tenant_id` | Request serializer: `req.url` is the **path only**; `req.id` is the request ID (`x-request-id`) |
+| Field                                              | Meaning                                                                                            |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `level`                                            | String label (`error`, `warn`, `info`, `debug`, `trace`)                                           |
+| `time`                                             | ISO 8601 timestamp                                                                                 |
+| `msg`                                              | Message (`messageKey: 'msg'`)                                                                      |
+| `trace_id`, `span_id`, `trace_flags`               | Present only when a valid span is active; snake_case for the collector and Grafana trace↔log links |
+| `req.method`, `req.url`, `req.id`, `req.tenant_id` | Request serializer: `req.url` is the **path only**; `req.id` is the request ID (`x-request-id`)    |
 
 `LOG_LEVEL` (`error|warn|log|debug|verbose`, default `warn`) maps to pino levels
 (`log` → `info`, `verbose` → `trace`). Per-request access logging is off
@@ -124,20 +124,20 @@ search apart: they all post to the same `_search` path.
 `/v2/search` adds one span per pipeline step
 ([src/common/tracing/with-span.ts](../src/common/tracing/with-span.ts)):
 
-| Span | Step |
-| ---- | ---- |
-| `v2.search` | The whole pipeline. Attributes: `v2.has_text`, `v2.ai_classification`, `v2.boost_needs`, `v2.selected_needs`, `v2.count_codes` |
-| `v2.tenant_config` | Tenant search settings read |
-| `v2.classify` | ml-broker classify call and its mapping. `v2.classify.failed` is true when the call gave error signals. `v2.classify.cache_hit` is true when ml-broker was not called |
-| `v2.rules.decide`, `v2.rules.finalize` | Rules engine |
-| `v2.retrieval` | `HybridSearchService.searchHybrid` |
-| `hybrid.prepare` | Everything before the final request. Attributes: `hybrid.fused`, `hybrid.cutoff`, `hybrid.need_counts` |
-| `hybrid.embed` | Query embedding: cache read, API call on a miss. Attribute: `hybrid.embed_cache_hit` (true when the API was not called), `hybrid.embed_winner` (`local`, `remote`, or `none` when both failed; absent on v1, on a cache hit, or when `EMBEDDING_LOCAL_BASE_URL` is empty) |
-| `hybrid.word_rarity` | Word rarity: cache read, probe, cache write |
-| `hybrid.cutoff_probe` | Relevance cutoff probe; its Elasticsearch calls are `elasticsearch hybrid_cutoff_head`, `_count`, `_kept`, `_widened` |
-| `hybrid.fused_order` | Rank fusion lists that wait for the taxonomy lookup |
-| `hybrid.early_start` | Retrieval stage that starts before classify ends (the part that does not need classify) |
-| `v2.retrieval.weak_counts` | Second retrieval after a weak match: the count requests |
+| Span                                   | Step                                                                                                                                                                                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `v2.search`                            | The whole pipeline. Attributes: `v2.has_text`, `v2.ai_classification`, `v2.boost_needs`, `v2.selected_needs`, `v2.count_codes`                                                                                                                                            |
+| `v2.tenant_config`                     | Tenant search settings read                                                                                                                                                                                                                                               |
+| `v2.classify`                          | ml-broker classify call and its mapping. `v2.classify.failed` is true when the call gave error signals. `v2.classify.cache_hit` is true when ml-broker was not called                                                                                                     |
+| `v2.rules.decide`, `v2.rules.finalize` | Rules engine                                                                                                                                                                                                                                                              |
+| `v2.retrieval`                         | `HybridSearchService.searchHybrid`                                                                                                                                                                                                                                        |
+| `hybrid.prepare`                       | Everything before the final request. Attributes: `hybrid.fused`, `hybrid.cutoff`, `hybrid.need_counts`                                                                                                                                                                    |
+| `hybrid.embed`                         | Query embedding: cache read, API call on a miss. Attribute: `hybrid.embed_cache_hit` (true when the API was not called), `hybrid.embed_winner` (`local`, `remote`, or `none` when both failed; absent on v1, on a cache hit, or when `EMBEDDING_LOCAL_BASE_URL` is empty) |
+| `hybrid.word_rarity`                   | Word rarity: cache read, probe, cache write                                                                                                                                                                                                                               |
+| `hybrid.cutoff_probe`                  | Relevance cutoff probe; its Elasticsearch calls are `elasticsearch hybrid_cutoff_head`, `_count`, `_kept`, `_widened`                                                                                                                                                     |
+| `hybrid.fused_order`                   | Rank fusion lists that wait for the taxonomy lookup                                                                                                                                                                                                                       |
+| `hybrid.early_start`                   | Retrieval stage that starts before classify ends (the part that does not need classify)                                                                                                                                                                                   |
+| `v2.retrieval.weak_counts`             | Second retrieval after a weak match: the count requests                                                                                                                                                                                                                   |
 
 Downstream spans carry `downstream.outcome` (`ok`, `error`, `timeout`),
 `downstream.took_ms` (Elasticsearch's own `took`, so span time minus `took` is network
@@ -150,7 +150,7 @@ TraceQL examples: `{ name = "v2.search" && duration > 800ms }`,
 
 Privacy: a span attribute set by Norse-API code must be on the allowlist in
 [src/tracing-sanitizing-exporter.ts](../src/tracing-sanitizing-exporter.ts), or the
-exporter drops it. Only names, counts, flags and durations go on a span; never search
+exporter drops it. `src/tracing-span-attributes.spec.ts` fails for a name the list misses. Only names, counts, flags and durations go on a span; never search
 text, coordinates or keys. A failed span from `withSpan` records the error name, not its message. Auto-instrumented
 spans can still carry an error message (Redis, HTTP, Elasticsearch); code must not call
 `recordException` or `setStatus` with text from a Mongo error.
