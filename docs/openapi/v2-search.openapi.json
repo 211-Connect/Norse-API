@@ -328,6 +328,16 @@
             }
           },
           {
+            "name": "address_distance",
+            "required": false,
+            "in": "query",
+            "description": "Miles around a street address typed in the query, when the search uses it (`location.typed` with type `address`). `0`: no limit. Absent: 10. `distance` belongs to the place the request sends and is not used for a typed address.",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          {
             "name": "autocorrect",
             "required": false,
             "in": "query",
@@ -2177,6 +2187,16 @@
             }
           },
           {
+            "name": "address_distance",
+            "required": false,
+            "in": "query",
+            "description": "Miles around a street address typed in the query, when the search uses it (`location.typed` with type `address`). `0`: no limit. Absent: 10. `distance` belongs to the place the request sends and is not used for a typed address.",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          {
             "name": "autocorrect",
             "required": false,
             "in": "query",
@@ -4014,6 +4034,16 @@
             }
           },
           {
+            "name": "address_distance",
+            "required": false,
+            "in": "query",
+            "description": "Miles around a street address typed in the query, when the search uses it (`location.typed` with type `address`). `0`: no limit. Absent: 10. `distance` belongs to the place the request sends and is not used for a typed address.",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          {
             "name": "autocorrect",
             "required": false,
             "in": "query",
@@ -4588,7 +4618,7 @@
           "id": {
             "type": "string",
             "example": "place:5363000",
-            "description": "Region id. Empty string for sent `coords`."
+            "description": "Region id. Empty string for sent `coords` and for a typed street address."
           },
           "type": {
             "type": "string",
@@ -4597,6 +4627,7 @@
               "county",
               "zip",
               "state",
+              "address",
               ""
             ]
           },
@@ -4626,7 +4657,7 @@
         "type": "object",
         "properties": {
           "typed": {
-            "description": "Places named in the query, or the town a misspelled word most likely means (`used` is false). When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).",
+            "description": "Places named in the query, or the town a misspelled word most likely means (`used` is false). A street address or a street name is a place of type `address`: when it is used, the search runs around its point (`address_distance`). An address that is not sure is listed with `used: false` beside the town the search uses; pick it by sending its `lat` and `lng`. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2PlaceDto"

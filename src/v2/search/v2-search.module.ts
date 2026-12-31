@@ -3,6 +3,7 @@ import { CmsConfigModule } from 'src/cms-config/cms-config.module';
 import { RequestCacheModule } from 'src/common/services/cache/request-cache.module';
 import { MlBrokerModule } from 'src/ml-broker/ml-broker.module';
 import { SharedElasticsearchModule } from 'src/common/providers/elasticsearch.module';
+import { GeocodingModule } from 'src/geocoding/geocoding.module';
 import { RegionServiceModule } from 'src/region/internal';
 import { SearchModule } from '../../search/search.module';
 import { AnalyticsEventsModule } from '../../analytics/v2/events/analytics-events.module';
@@ -22,6 +23,7 @@ import { V2SearchService } from './v2-search.service';
     MlBrokerModule,
     CmsConfigModule,
     RegionServiceModule,
+    GeocodingModule,
     RequestCacheModule,
     SharedElasticsearchModule,
   ],

@@ -80,6 +80,44 @@ describe('toLocation', () => {
     expect(out.selected).toEqual([]);
   });
 
+  const ADDRESS = {
+    id: '',
+    type: 'address' as const,
+    name: '402 South 4th Avenue, Yakima',
+    state: 'WA',
+    centroid: { lat: 46.59, lng: -120.51 },
+  };
+
+  it('a typed address is a place of type address with its point', () => {
+    const answer: Answer = {
+      location_used: { source: 'query', region: ADDRESS, matched_text: 'x' },
+    };
+    expect(toLocation(answer, sent(SPOKANE)).typed).toEqual([
+      {
+        name: '402 South 4th Avenue, Yakima, WA',
+        id: '',
+        type: 'address',
+        lat: 46.59,
+        lng: -120.51,
+        used: true,
+      },
+    ]);
+  });
+
+  it('an address that is not sure stands beside the used town', () => {
+    const out = toLocation(
+      {
+        ...typedClear,
+        location_note: offered('weak_match', ADDRESS as never).location_note,
+      },
+      {},
+    );
+    expect(namesAndUse(out.typed)).toEqual([
+      ['Seattle, WA', true],
+      ['402 South 4th Avenue, Yakima, WA', false],
+    ]);
+  });
+
   it('two typed places are both offered', () => {
     const out = toLocation(offered('several_places', SEATTLE, TACOMA), {});
     expect(namesAndUse(out.typed)).toEqual([

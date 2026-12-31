@@ -1,7 +1,7 @@
-import type { RegionSummaryDto } from 'src/region/internal';
 import type { V2RegionDto, V2RegionType } from '../dto/v2-search-response.dto';
+import type { TypedPlace } from './detect';
 
-export function toV2Region(region: RegionSummaryDto): V2RegionDto {
+export function toV2Region(region: TypedPlace): V2RegionDto {
   const { id, name, state, centroid } = region;
   return {
     id,

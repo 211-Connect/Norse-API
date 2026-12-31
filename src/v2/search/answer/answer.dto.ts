@@ -283,7 +283,14 @@ export class V2AnswerQuestionDto extends OmitType(V2QuestionDto, [
   level: QuestionLevel;
 }
 
-export const V2_PLACE_TYPES = ['place', 'county', 'zip', 'state', ''] as const;
+export const V2_PLACE_TYPES = [
+  'place',
+  'county',
+  'zip',
+  'state',
+  'address',
+  '',
+] as const;
 
 export class V2PlaceDto {
   @ApiProperty({
@@ -295,7 +302,8 @@ export class V2PlaceDto {
 
   @ApiProperty({
     example: 'place:5363000',
-    description: 'Region id. Empty string for sent `coords`.',
+    description:
+      'Region id. Empty string for sent `coords` and for a typed street address.',
   })
   id: string;
 
@@ -313,7 +321,7 @@ export class V2AnswerLocationDto {
   @ApiProperty({
     type: [V2PlaceDto],
     description:
-      'Places named in the query, or the town a misspelled word most likely means (`used` is false). When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).',
+      'Places named in the query, or the town a misspelled word most likely means (`used` is false). A street address or a street name is a place of type `address`: when it is used, the search runs around its point (`address_distance`). An address that is not sure is listed with `used: false` beside the town the search uses; pick it by sending its `lat` and `lng`. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).',
   })
   typed: V2PlaceDto[];
 

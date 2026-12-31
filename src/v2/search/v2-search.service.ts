@@ -52,12 +52,19 @@ import {
 } from './dto/v2-search-query.dto';
 import {
   V2NeedTabDto,
+  V2LocationNoteDto,
   V2SearchHitDto,
   V2SearchResponseDto,
   V2SearchPinsResponseDto,
 } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
-import type { AppliedTown, PlaceName } from './typed-town/detect';
+import { DEFAULT_ADDRESS_DISTANCE_MI } from './typed-town/address-place';
+import type {
+  AppliedTown,
+  PlaceName,
+  TownMatch,
+  TypedPlace,
+} from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
@@ -100,7 +107,6 @@ import {
   withoutTownText,
   placeLeadOf,
   queryWords as allWords,
-  wordsFromHouseNumber,
 } from './typed-town/detect';
 import { TownRun, TypedTownService } from './typed-town/typed-town.service';
 import { classifyOutcomeOf } from './classify-outcome';
@@ -636,15 +642,43 @@ const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
   sure: true,
 });
 
-const addressOf = (town: AppliedTown, text: string): PlaceName => ({
-  ...placeNameOf(town),
-  ...(town.street && {
-    matched_text: [
-      ...wordsFromHouseNumber(allWords(text), town.matched_text),
-      town.matched_text,
-    ].join(' '),
-  }),
+const addressOf = (resolution: TownOutcome, text: string): PlaceName[] => {
+  const { address } = resolution;
+  if (!address) return [];
+  return [
+    {
+      matched_text: allWords(text).slice(address.from, address.to).join(' '),
+      ...(resolution.kind === 'apply' && { state: resolution.region.state }),
+      sure: true,
+    },
+  ];
+};
+
+const addressWordsOnly = ({ address }: TownOutcome): TownOutcome => ({
+  kind: 'none',
+  ...(address && { address }),
 });
+
+const placeWordsOf = (
+  resolution: TownOutcome | undefined,
+  text: string,
+): PlaceName[] => {
+  if (!resolution) return [];
+  return [
+    ...(resolution.kind === 'apply' ? [placeNameOf(resolution)] : []),
+    ...addressOf(resolution, text),
+  ];
+};
+
+const isAddress = ({ region }: { region: TypedPlace }): boolean =>
+  region.type === 'address';
+
+const holdsAddress = (resolution: TownOutcome | undefined): boolean => {
+  if (!resolution || resolution.kind === 'none') return false;
+  return resolution.kind === 'apply'
+    ? isAddress(resolution) || (resolution.offers ?? []).some(isAddress)
+    : resolution.options.some(isAddress);
+};
 
 /** A saved list keeps the town it was decided in: it is not looked up again. */
 function townRunOfSavedList(town: AppliedTown): TownRun {
@@ -709,11 +743,11 @@ function withoutPlaceGuess(
 
 function offerInstead(resolution: TownOutcome): TownOutcome {
   if (resolution.kind !== 'apply') return resolution;
-  const { region, matched_text } = resolution;
+  const { region, matched_text, offers = [] } = resolution;
   return {
     kind: 'offer',
     reason: 'weak_match',
-    options: [{ region, matched_text }],
+    options: [...offers, { region, matched_text }],
   };
 }
 
@@ -727,12 +761,21 @@ function safeForEmergency(
   return emergency ? offerInstead(resolution) : resolution;
 }
 
-/** The query the search runs: a typed town replaces `region`. */
+/** The query the search runs: a typed town replaces `region`, a typed address is the point. */
 function withTown(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
 ): V2SearchQueryDto {
   if (resolution?.kind !== 'apply') return dto;
+  const { centroid } = resolution.region;
+  if (isAddress(resolution) && centroid) {
+    return {
+      ...dto,
+      region: undefined,
+      coords: [centroid.lng, centroid.lat],
+      distance: dto.address_distance ?? DEFAULT_ADDRESS_DISTANCE_MI,
+    };
+  }
   return {
     ...dto,
     coords: undefined,
@@ -752,10 +795,11 @@ function isPlaceOnly(
   band: EmergencyBand | undefined,
   lang: string,
 ): boolean {
-  if (resolution?.kind !== 'apply') return false;
+  const places = placeWordsOf(resolution, text);
+  if (places.length === 0) return false;
   if (band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return wordsBesidePlace(text, [addressOf(resolution, text)], lang).every(
+  return wordsBesidePlace(text, places, lang).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
@@ -764,12 +808,9 @@ function rankingText(
   resolution: TownOutcome | undefined,
   lang: string,
 ): string {
-  if (resolution?.kind !== 'apply') return text;
-  const rest = withoutPlaces(
-    text,
-    [placeNameOf(resolution), addressOf(resolution, text)],
-    lang,
-  );
+  const places = placeWordsOf(resolution, text);
+  if (places.length === 0) return text;
+  const rest = withoutPlaces(text, places, lang);
   return hasContentWord(rest, lang) ? rest : text;
 }
 
@@ -783,37 +824,44 @@ function modelInputText(
   return allWords(rest).length > 0 ? rest : text;
 }
 
+const locationNote = (
+  reason: V2LocationNoteDto['reason'],
+  options: readonly TownMatch[],
+): V2LocationNoteDto => ({
+  type: 'offer',
+  reason,
+  options: options.map((option) => ({
+    ...option,
+    region: toV2Region(option.region),
+  })),
+});
+
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
 ): Pick<V2SearchResponseDto, 'location_used' | 'location_note'> {
   if (!resolution) return {};
   if (resolution.kind === 'apply') {
+    const { region, matched_text, offers } = resolution;
     return {
       location_used: {
         source: 'query',
-        region: toV2Region(resolution.region),
-        matched_text: resolution.matched_text,
+        region: toV2Region(region),
+        matched_text,
       },
+      ...(offers && { location_note: locationNote('weak_match', offers) }),
     };
   }
   const location_used: V2SearchResponseDto['location_used'] = {
     source: dto.region?.length || dto.coords ? 'request' : 'none',
     ...(resolution.failed && { town_lookup_failed: true as const }),
   };
-  return resolution.kind === 'offer'
-    ? {
-        location_used,
-        location_note: {
-          type: 'offer',
-          reason: resolution.reason,
-          options: resolution.options.map((option) => ({
-            ...option,
-            region: toV2Region(option.region),
-          })),
-        },
-      }
-    : { location_used };
+  return {
+    location_used,
+    ...(resolution.kind === 'offer' && {
+      location_note: locationNote(resolution.reason, resolution.options),
+    }),
+  };
 }
 
 export interface SelectedRegions {
@@ -838,7 +886,7 @@ export class V2SearchService {
     private readonly typedTown: TypedTownService,
   ) {}
 
-  /** The town the query names (`none` for `town=off` or no text). */
+  /** The town the query names (`none` for `town=off` or no text; the words of a street stay known, so they never rank). */
   private townOf(
     dto: V2SearchQueryDto,
     headers: HeadersDto,
@@ -854,8 +902,11 @@ export class V2SearchService {
       headers['x-tenant-id'],
       headers['accept-language'] || 'en',
       signals,
+      { region: dto.region, coords: dto.coords },
     );
-    return dto.town === 'off' ? { ...run, outcome: none } : run;
+    return dto.town === 'off'
+      ? { ...run, outcome: run.outcome.then(addressWordsOnly) }
+      : run;
   }
 
   /** The town a saved list was decided in, else a new lookup. */
@@ -1231,6 +1282,7 @@ export class V2SearchService {
       urgency,
       clarify,
       town,
+      address_distance,
       group_by,
       followers_per_service,
       autocorrect,
@@ -1620,6 +1672,7 @@ export class V2SearchService {
         urgency,
         clarify,
         town,
+        address_distance,
         group_by,
         followers_per_service,
         autocorrect,
@@ -1726,13 +1779,10 @@ export class V2SearchService {
 
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';
-    const restart = townApplied || corrected;
+    const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
+    const restart = townApplied || corrected || ranked !== searched;
     const retrievalOptions = restart
-      ? retrievalOptionsFor(
-          searchQuery,
-          placeOnly ? '' : rankingText(searched, resolution, lang),
-          searched,
-        )
+      ? retrievalOptionsFor(searchQuery, ranked, searched)
       : requestOptions;
     const early = restart ? undefined : earlyStart;
 
@@ -1979,7 +2029,10 @@ export class V2SearchService {
     const tabRun = tabRunPending ? await tabRunPending : undefined;
     if (dto.need_tab !== undefined && tabRun?.failed) noteDegraded();
     if (!crisisPins) {
-      const town = resolution?.kind === 'apply' ? resolution : undefined;
+      const town =
+        resolution?.kind === 'apply' && !holdsAddress(resolution)
+          ? resolution
+          : undefined;
       const keep = (tab: string, list: DecidedList) =>
         lists.keep(tab, { list, weak, town });
       if (firstDecided) keep(ALL_RESULTS_TAB, firstDecided);
@@ -2141,6 +2194,8 @@ export class V2SearchService {
       pinsFailed === true ||
       tabRun?.failed === true ||
       resolution?.failed === true;
-    return decision.cacheable && !degraded ? result : markNotStorable(result);
+    return decision.cacheable && !degraded && !holdsAddress(resolution)
+      ? result
+      : markNotStorable(result);
   }
 }

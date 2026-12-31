@@ -27,7 +27,7 @@ import type { QuestionKind } from '../../rules/types';
 // checked against real answers. They feed the standalone v2 OpenAPI document
 // (`npm run openapi:v2-search`) only.
 
-export const V2_REGION_TYPES = ['place', 'county', 'zip'] as const;
+export const V2_REGION_TYPES = ['place', 'county', 'zip', 'address'] as const;
 export type V2RegionType = (typeof V2_REGION_TYPES)[number];
 
 export class V2RegionDto {
