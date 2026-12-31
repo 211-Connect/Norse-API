@@ -1,60 +1,74 @@
 import { BadRequestException } from '@nestjs/common';
 import { ParameterBadRequestException } from './errors/api-error';
 
+type LanguageSupport = 'full' | 'search' | 'cms';
+
 /**
- * Languages that have a `hybrid_search_resources_{lang}` Elasticsearch index.
- * One list: `languageIndexSuffix` (index naming) and `parseExactLanguage`
- * (the /v2/search header check) both read it.
- *
- * The 34 codes below match the production index list. They come from the Norse
- * CMS locale list that `PLATFORM_LOCALES` (src/metrics/usage-metrics.service.ts)
- * reduces, with `zh` split back into `zh-hans` and `zh-hant` (index names
- * `zh_hans`, `zh_hant`).
- *
- * `fi`, `km`, `lo`, `mww` and `or` are CMS locales without a prod index. They
- * return to this list when their `hybrid_search_resources_{lang}` index exists.
- *
- * Codes are lowercase. A script subtag joins with `-` here and with `_` in the
- * index name.
+ * The one list of languages, from the Norse CMS locale list. Codes are
+ * lowercase. A script subtag joins with `-` here and with `_` in the index name.
  */
-export const SUPPORTED_LANGUAGES: readonly string[] = [
-  'am',
-  'ar',
-  'de',
-  'en',
-  'es',
-  'fa',
-  'ff',
-  'fil',
-  'fj',
-  'fr',
-  'gu',
-  'haw',
-  'hi',
-  'hr',
-  'ht',
-  'ja',
-  'ko',
-  'ne',
-  'om',
-  'pl',
-  'prs',
-  'ps',
-  'pt',
-  'ru',
-  'rw',
-  'sm',
-  'so',
-  'sw',
-  'tl',
-  'uk',
-  'vi',
-  'yue',
-  'zh-hans',
-  'zh-hant',
-];
+const LANGUAGES: Readonly<Record<string, LanguageSupport>> = {
+  am: 'search',
+  ar: 'search',
+  de: 'search',
+  en: 'full',
+  es: 'full',
+  fa: 'search',
+  ff: 'search',
+  fi: 'cms',
+  fil: 'search',
+  fj: 'search',
+  fr: 'search',
+  gu: 'search',
+  haw: 'search',
+  hi: 'search',
+  hr: 'search',
+  ht: 'search',
+  ja: 'search',
+  km: 'cms',
+  ko: 'search',
+  lo: 'cms',
+  mww: 'cms',
+  ne: 'search',
+  om: 'search',
+  or: 'cms',
+  pl: 'search',
+  prs: 'search',
+  ps: 'search',
+  pt: 'search',
+  ru: 'search',
+  rw: 'search',
+  sm: 'search',
+  so: 'search',
+  sw: 'search',
+  tl: 'search',
+  uk: 'search',
+  vi: 'search',
+  yue: 'search',
+  'zh-hans': 'search',
+  'zh-hant': 'search',
+};
+
+export const PLATFORM_LANGUAGES: readonly string[] = Object.keys(LANGUAGES);
+
+export const SUPPORTED_LANGUAGES: readonly string[] = PLATFORM_LANGUAGES.filter(
+  (code) => LANGUAGES[code] !== 'cms',
+);
 
 const SUPPORTED_SET: ReadonlySet<string> = new Set(SUPPORTED_LANGUAGES);
+
+export const isFullLanguage = (code: string): boolean =>
+  LANGUAGES[code] === 'full';
+
+export function reduceLanguageTag(header: string): string {
+  const [base, second] = header
+    .split(',')[0]
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+    .split(/[-_]/);
+  return second?.length === 4 ? `${base}-${second}` : base;
+}
 
 /**
  * The one locale-matching rule (David, PR #364): try the full tag, then the
@@ -76,19 +90,12 @@ export const isSupportedLanguage = (code: string): boolean =>
   SUPPORTED_SET.has(code);
 
 /**
- * Index suffix for an `accept-language` value, lenient (v1): first entry of a
- * list, region dropped, a 4-letter script kept (`zh-Hans` becomes `zh_hans`).
- * It never checks the list; an unknown code names an index that does not exist.
- * A value that is not a code at all (`*`, `_all`, empty) is a 400, never an
- * index pattern.
+ * Index suffix for an `accept-language` value, lenient (v1). It never checks the
+ * list; an unknown code names an index that does not exist. A value that is not
+ * a code at all (`*`, `_all`, empty) is a 400, never an index pattern.
  */
 export function languageIndexSuffix(lang: string): string {
-  const preferred = lang.split(',')[0].trim().toLowerCase();
-  const parts = preferred.split('-');
-  const base = parts[0];
-
-  const suffix =
-    parts.length > 1 && parts[1].length === 4 ? `${base}_${parts[1]}` : base;
+  const suffix = reduceLanguageTag(lang).replace('-', '_');
 
   // The suffix becomes part of an index name, where `*`, `?`, `,` and `_all`
   // are patterns: `accept-language: *` would search every language index.

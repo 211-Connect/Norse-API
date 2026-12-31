@@ -4,6 +4,10 @@ import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { EventEmitter } from 'events';
 import { Logger } from '@nestjs/common';
 import type { Request } from 'express';
+import {
+  languageIndexSuffix,
+  SUPPORTED_LANGUAGES,
+} from '../../../common/locales';
 
 import type { AnalyticsRequestContext } from '../context/analytics-context';
 import type {
@@ -326,6 +330,19 @@ describe('SearchEventService', () => {
 
       expect(event.locale).toBe(locale);
     });
+
+    it.each(SUPPORTED_LANGUAGES.flatMap((c) => [c, c.replace('-', '_')]))(
+      'locale: %p names the language of the index the search reads',
+      async (header) => {
+        const event = await logged((req) =>
+          service.recordV1(req, { ...v1(), acceptLanguage: header }),
+        );
+
+        expect(event.locale.replace('-', '_')).toBe(
+          languageIndexSuffix(header),
+        );
+      },
+    );
   });
 
   describe('facetFilters (v1 filters)', () => {
