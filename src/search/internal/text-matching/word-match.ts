@@ -122,6 +122,39 @@ export function withinEdits(a: string, b: string, max: number): boolean {
   return prev[b.length] <= max;
 }
 
+/** Shortest query word that is checked for a typo. */
+export const TYPO_MIN_LENGTH = 5;
+/** From this length a query word may have two typos. */
+const TWO_TYPO_MIN_LENGTH = 8;
+
+/*
+ * Three tests for "is this the query word?". They accept different words, so
+ * pick by what the caller needs; `word-match.spec.ts` shows where they differ.
+ */
+
+/** Equal, a plural 's' apart, or (5+ letters) the start of the word. */
+export const matchesPluralOrPrefix = (query: string, word: string): boolean =>
+  word === query ||
+  word === query + 's' ||
+  query === word + 's' ||
+  (query.length >= 5 && word.startsWith(query));
+
+/** Equal, or (4+ letters) the same stem and at most 3 letters longer or shorter. */
+export const matchesStem = (query: string, word: string): boolean =>
+  word === query ||
+  (query.length >= 4 &&
+    Math.abs(word.length - query.length) <= 3 &&
+    word.startsWith(query.slice(0, Math.max(4, query.length - 2))));
+
+/** Equal, or a typo: one edit from 5 letters, two from 8. No stem or plural rule. */
+export const matchesTypo = (query: string, word: string): boolean => {
+  if (query === word) return true;
+  if (query.length < TYPO_MIN_LENGTH) return false;
+  return query.length < TWO_TYPO_MIN_LENGTH
+    ? withinOneEdit(query, word)
+    : withinEdits(query, word, 2);
+};
+
 /** The stem rule, or (5+ letters) a one-edit typo of a word of 4+ letters. */
 export function holdsWord(t: string, words: Set<string>): boolean {
   const stem = t.slice(0, Math.max(4, t.length - 2));

@@ -1,5 +1,8 @@
 import {
   holdsAllWords,
+  matchesPluralOrPrefix,
+  matchesStem,
+  matchesTypo,
   queryTokens,
   withinEdits,
   withinOneEdit,
@@ -28,6 +31,24 @@ describe('queryTokens, withinOneEdit', () => {
     expect(withinOneEdit('fuod', 'food')).toBe(true);
     expect(withinOneEdit('fodo', 'food')).toBe(true);
     expect(withinOneEdit('fxxd', 'food')).toBe(false);
+  });
+});
+
+describe('the three word tests, side by side', () => {
+  it.each([
+    // query, word, plural or prefix, stem, typo
+    ['food', 'food', true, true, true],
+    ['food', 'foods', true, true, false],
+    ['foods', 'food', true, true, true],
+    ['house', 'housing', false, true, false],
+    ['shalter', 'shelter', false, false, true],
+    ['neighborhod', 'neighbourhood', false, false, true],
+    ['community', 'communitywide', true, false, false],
+    ['cat', 'cot', false, false, false],
+  ])('%s / %s', (query, word, pluralOrPrefix, stem, typo) => {
+    expect(matchesPluralOrPrefix(query, word)).toBe(pluralOrPrefix);
+    expect(matchesStem(query, word)).toBe(stem);
+    expect(matchesTypo(query, word)).toBe(typo);
   });
 });
 

@@ -5,8 +5,11 @@ import { queryWords } from '../text-matching/query-words';
 import {
   holdsAllWords,
   holdsWord,
+  matchesPluralOrPrefix,
+  matchesStem,
+  matchesTypo,
   queryTokens,
-  withinEdits,
+  TYPO_MIN_LENGTH,
   withinOneEdit,
 } from '../text-matching/word-match';
 
@@ -34,15 +37,12 @@ const NAME = {
   // A taxonomy term is the query phrase when the query covers this much of it
   // (offline 2026-11-24: 0.5 to 0.75 lose no held name, 0.4 loses 'red cross').
   topicTermMin: 0.6,
-  // Shortest word that is checked for a typo.
-  typoMinLength: 5,
 };
 
 const LIFT = {
   tokensMin: 2,
   orgWayMax: 10,
   max: 10,
-  twoTypoLength: 8,
 };
 
 /** What the keyword list returns per hit for the name match. */
@@ -157,7 +157,7 @@ function fixTypos(
 ): string[] {
   const known = queryWords(names.join(' '));
   return words.map((w) =>
-    w.length >= NAME.typoMinLength &&
+    w.length >= TYPO_MIN_LENGTH &&
     unknownWords.includes(w) &&
     !known.includes(w)
       ? (known.find((k) => k.length >= 4 && withinOneEdit(w, k)) ?? w)
@@ -190,12 +190,6 @@ export function nameHead(name: string): string[] {
   return head.filter((w, i) => head.indexOf(w) === i);
 }
 
-const headWordHit = (w: string, t: string): boolean =>
-  w === t ||
-  w === t + 's' ||
-  t === w + 's' ||
-  (t.length >= 5 && w.startsWith(t));
-
 /** Lowercased all-caps tokens of 3+ letters ('DSHS'); none when the whole name is caps. */
 export function capsTokens(name: string): string[] {
   if (name.toUpperCase() === name) return [];
@@ -207,7 +201,9 @@ function nameFits(qt: string[], name: string, prefix: boolean): boolean {
   if (!holdsAllWords(qt, name)) return false;
   const head = nameHead(name);
   if (head.length === 0) return false;
-  const covered = head.filter((w) => qt.some((t) => headWordHit(w, t)));
+  const covered = head.filter((w) =>
+    qt.some((t) => matchesPluralOrPrefix(t, w)),
+  );
   if (covered.length / head.length < NAME.headCoverMin) return false;
   return !prefix || covered.includes(head[0]);
 }
@@ -264,12 +260,6 @@ export function genericName(words: string[], hits: NameHit[]): boolean {
   );
 }
 
-const topicWordHit = (t: string, w: string): boolean =>
-  w === t ||
-  (t.length >= 4 &&
-    Math.abs(w.length - t.length) <= 3 &&
-    w.startsWith(t.slice(0, Math.max(4, t.length - 2))));
-
 /**
  * Is the query a topic the directory itself has a term for ('food bank',
  * 'housing authority')? A term holds every query word, and the query words
@@ -282,8 +272,8 @@ export function topicPhrase(words: string[], terms: string[]): boolean {
   return terms.some((term) =>
     term.split(/[/*]/).some((part) => {
       const tw = queryWords(part).filter((w) => !NAME_FUNCTION.has(w));
-      if (!qt.every((t) => tw.some((w) => topicWordHit(t, w)))) return false;
-      const covered = tw.filter((w) => qt.some((t) => topicWordHit(t, w)));
+      if (!qt.every((t) => tw.some((w) => matchesStem(t, w)))) return false;
+      const covered = tw.filter((w) => qt.some((t) => matchesStem(t, w)));
       return covered.length / tw.length >= NAME.topicTermMin;
     }),
   );
@@ -459,17 +449,9 @@ const stem = (w: string): string => {
 
 const stems = (text: string): string[] => queryWords(text).map(stem);
 
-const sameWord = (query: string, word: string): boolean => {
-  if (query === word) return true;
-  if (query.length < NAME.typoMinLength) return false;
-  return query.length < LIFT.twoTypoLength
-    ? withinOneEdit(query, word)
-    : withinEdits(query, word, 2);
-};
-
 const holdsEvery = (query: string[], text: string): boolean => {
   const words = stems(text);
-  return query.every((q) => words.some((w) => sameWord(q, w)));
+  return query.every((q) => words.some((w) => matchesTypo(q, w)));
 };
 
 const liftServiceName = (name: string): string =>
@@ -485,7 +467,7 @@ function orgWordFits(query: string[], hits: NameHit[]): NameHit[] {
     const org = [h.org_name, ...h.alternate_names].join(' ');
     return (
       stems(org).some(
-        (w) => !categories.has(w) && asked.some((q) => sameWord(q, w)),
+        (w) => !categories.has(w) && asked.some((q) => matchesTypo(q, w)),
       ) &&
       holdsEvery(query, `${org} ${liftServiceName(h.service_name)} ${h.text}`)
     );
