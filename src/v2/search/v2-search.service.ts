@@ -107,7 +107,10 @@ import { classifyOutcomeOf } from './classify-outcome';
 import { EligibilitySignal } from './eligibility-signal';
 import { SavedList, V2AnswerCache } from './v2-answer-cache';
 import { RequestLists } from './request-lists';
-import type { DecidedList } from '../../search/internal/ranking/decided-list';
+import {
+  ListGoneError,
+  type DecidedList,
+} from '../../search/internal/ranking/decided-list';
 import {
   isMarkedNotStorable,
   markNotStorable,
@@ -1083,6 +1086,9 @@ export class V2SearchService {
     let failed = false;
     const decided: [string, DecidedList][] = [];
     runs.forEach((run, i) => {
+      if (run.status === 'rejected' && run.reason instanceof ListGoneError) {
+        throw run.reason;
+      }
       if (
         run.status === 'rejected' ||
         isPartial(run.value) ||
@@ -1533,10 +1539,25 @@ export class V2SearchService {
   ): Promise<V2SearchResponseDto> {
     const request = cacheRequestOf(args, cutoffWindow);
     const key = answerCacheKey(request);
-    const lists = new RequestLists(this.answerCache, request);
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
+    const lists = new RequestLists(this.answerCache, request);
+    const show = (from: RequestLists) =>
+      this.runOnLists(args, span, from, { key, configFailed });
+    return show(lists).catch((error: unknown) => {
+      if (!(error instanceof ListGoneError)) throw error;
+      span.setAttribute('v2.list_gone', true);
+      return show(lists.decidedAgain());
+    });
+  }
+
+  private async runOnLists(
+    args: Parameters<V2SearchService['search']>[0],
+    span: Span,
+    lists: RequestLists,
+    { key, configFailed }: { key: string; configFailed: boolean },
+  ): Promise<V2SearchResponseDto> {
     const savedList = isTextList(args.query)
       ? await lists.read(ALL_RESULTS_TAB)
       : undefined;
@@ -1780,6 +1801,7 @@ export class V2SearchService {
       ...(countUrgent && { countUrgent }),
       ...eligibilityOf(eligibility),
       nullCountsWithoutNeedTags: true,
+      ...(lists.decidesAgain && { decidesAgain: true }),
       fusionPlanFor: (judges, crisisPinned) =>
         fusionPlanOf(
           isWeak(judges, crisisPinned) && callerNeeds.length > 0,

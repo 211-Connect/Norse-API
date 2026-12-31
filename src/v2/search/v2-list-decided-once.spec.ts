@@ -92,6 +92,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
   let docs = DOCS;
   let redisDown = false;
   let cardsCutShort = false;
+  let cardsGone = false;
   let townLookup: 'ok' | 'failed' | 'unsure' = 'ok';
   const requests: unknown[] = [];
   const searchPins = jest.fn();
@@ -142,6 +143,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
     docs = DOCS;
     redisDown = false;
     cardsCutShort = false;
+    cardsGone = false;
     townLookup = 'ok';
     requests.length = 0;
     embeddingDown = false;
@@ -189,6 +191,9 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
             search: async (request: any) => {
               requests.push(request);
               const answer = await index.search(request);
+              if (cardsGone && request.track_total_hits === true) {
+                return { ...answer, hits: { ...answer.hits, hits: [] } };
+              }
               if (cardsCutShort && request.track_total_hits === true) {
                 return { ...answer, timed_out: true };
               }
@@ -396,6 +401,62 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       );
     },
   );
+
+  describe('a publish gives every document a new id while a list is saved', () => {
+    const publish = () => {
+      docs = docs.map((doc) => ({ ...doc, id: `new-${doc.id}` }));
+    };
+
+    it.each<[string, number, Record<string, unknown>]>([
+      ['page 1 with another limit', 1, { limit: 24 }],
+      ['page 2', 2, {}],
+      ['page 2 not grouped by service', 2, { group_by: 'location' }],
+      ['page 1 with need tabs', 1, { ...needs, tabs: 'need', limit: 24 }],
+      ['page 2 of a need tab', 2, { ...needs, need_tab: 'N-FOD' }],
+    ])('%s shows its cards', async (_name, page, over) => {
+      await searchPage(1, { ...over, limit: 25 });
+      publish();
+      const answer = await searchPage(page, over);
+      expect(answer.search.hits.total.value).toBeGreaterThan(0);
+      expect(servicesOf(answer).length).toBeGreaterThan(0);
+      expect(answer).not.toHaveProperty('partial');
+
+      stored.clear();
+      const fresh = await searchPage(page, over);
+      expect(withoutTime(answer)).toEqual(withoutTime(fresh));
+    });
+
+    it('the new list replaces the saved one', async () => {
+      await searchPage(1);
+      publish();
+      await searchPage(2);
+      await searchPage(3);
+      expect(judged()).toEqual([]);
+      expect(listWrites).toHaveLength(2);
+    });
+
+    it('only a saved tab is of the old index: the answer has no failed tab', async () => {
+      const over = { ...needs, tabs: 'need' };
+      await searchPage(1, over);
+      const [mainList] = savedLists();
+      publish();
+      stored.delete(mainList);
+      const answer = await searchPage(2, over);
+      expect(answer).not.toHaveProperty('need_tabs_failed');
+      const tab = answer.need_tabs.find((t: any) => t.key === 'N-FOD');
+      expect(tab.ids.length).toBeGreaterThan(0);
+    });
+
+    it('the cards are gone again after the second decision: 503, nothing saved', async () => {
+      await searchPage(1);
+      stored.clear();
+      cardsGone = true;
+      await expect(searchPage(1)).rejects.toThrow(ServiceUnavailableException);
+      expect(
+        [...stored.keys()].filter((key) => /^(answer|list-order):/.test(key)),
+      ).toEqual([]);
+    });
+  });
 
   it('a judge fails on page 1: nothing saved', async () => {
     down.add('hybrid_rrf_vector');

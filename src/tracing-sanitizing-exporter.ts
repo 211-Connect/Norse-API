@@ -71,6 +71,7 @@ const ALLOWED_ATTRIBUTES = [
   'v2.answer_cache_hit',
   'v2.saved_list_hit',
   'v2.list_complete',
+  'v2.list_gone',
   'v2.typed_town',
   'v2.crisis_pins',
   'v2.eligibility.status',
