@@ -3,7 +3,12 @@ import { dirname, join, relative } from 'path';
 import * as ts from 'typescript';
 
 /** Test-only code that `nest build` must not ship. */
-const TEST_ONLY = ['src/live/', 'src/common/testing/'];
+const TEST_ONLY = [
+  'src/live/',
+  'src/common/testing/',
+  'src/analytics/contract/testing/',
+  'src/analytics/v2/writer/testing/',
+];
 const ROOT = join(__dirname, '../../..');
 
 function productionFiles(): string[] {
@@ -29,7 +34,7 @@ describe('production build', () => {
 
   it('has no production file importing test-only code', () => {
     const importers = files.filter((file) =>
-      /from '[^']*(\/live\/|common\/testing)/.test(
+      /from '[^']*(\/live\/|common\/testing|contract\/testing|writer\/testing)/.test(
         readFileSync(join(ROOT, file), 'utf8'),
       ),
     );

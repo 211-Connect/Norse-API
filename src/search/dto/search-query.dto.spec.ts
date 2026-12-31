@@ -197,3 +197,43 @@ describe('SearchResourcesQueryDto default sort (v1)', () => {
     expect(errors.find((e) => e.property === 'sort')).toBeDefined();
   });
 });
+
+describe.each([
+  ['SearchResourcesQueryDto', SearchResourcesQueryDto],
+  ['SearchQueryApiDto', SearchQueryApiDto],
+])('%s region', (_name, dtoClass: new () => object) => {
+  const regionError = (region: string) =>
+    validateSync(plainToInstance(dtoClass, { query: 'food', region })).find(
+      (error) => error.property === 'region',
+    );
+
+  it('accepts a GNIS community beside the other Region ids', () => {
+    expect(
+      regionError('place:gnis:01522828,place:5363000,county:53047'),
+    ).toBeUndefined();
+  });
+
+  it('rejects a malformed GNIS id', () => {
+    expect(regionError('place:gnis:1522828')?.constraints).toHaveProperty(
+      'matches',
+    );
+  });
+});
+
+describe('SearchResourcesQueryDto query_label', () => {
+  it.each([
+    ['Food Pantries', 'Food Pantries'],
+    [['a', 'b'], undefined],
+    [{ a: 'b' }, undefined],
+    [undefined, undefined],
+    ['a'.repeat(5000), 'a'.repeat(5000)],
+  ])('never fails the search: %p', (query_label, expected) => {
+    const dto = plainToInstance(SearchResourcesQueryDto, {
+      query: 'BD-1800',
+      query_type: 'taxonomy',
+      query_label,
+    });
+    expect(validateSync(dto, { whitelist: true })).toEqual([]);
+    expect(dto.query_label).toBe(expected);
+  });
+});

@@ -14,11 +14,13 @@ const V4_UUID = '9b2f6c1e-3a4d-4e5f-8a6b-7c8d9e0f1a2b';
 const NORSE_HEADERS: Record<string, string> = {
   'x-session-id': '9c1e4b7a2f3d4e8b9a1c6d5e0f7a2b3c',
   'x-surface': 'widget',
+  'x-widget-id': 'yakima%20caf%C3%A9',
   'x-website-id': WEBSITE_ID,
   'x-utm-source': 'caf%C3%A9',
   'x-referrer-host': 'www.google.com',
   'x-bot-verdict': 'allow',
   'x-user-coords': '-120.5059,46.6021',
+  'x-entry': 'topic_card',
   'x-search-id': SEARCH_ID,
   'x-rank': '3',
   'x-parent-request-id': PARENT_ID,
@@ -49,12 +51,14 @@ describe('readAnalyticsContext', () => {
       consumerId: 'norse-web',
       trusted: true,
       surface: 'widget',
+      widgetId: 'yakima café',
       sessionId: '9c1e4b7a2f3d4e8b9a1c6d5e0f7a2b3c',
       websiteId: WEBSITE_ID,
       utmSource: 'café',
       referrerHost: 'www.google.com',
       botVerdict: 'allow',
       userCoords: [-120.51, 46.6],
+      entry: 'topic_card',
       searchId: SEARCH_ID,
       rank: 3,
       parentRequestId: PARENT_ID,
@@ -71,12 +75,14 @@ describe('readAnalyticsContext', () => {
       consumerId: 'org-care-coord-app',
       trusted: false,
       surface: 'api',
+      widgetId: null,
       sessionId: null,
       websiteId: null,
       utmSource: null,
       referrerHost: null,
       botVerdict: null,
       userCoords: null,
+      entry: null,
     });
   });
 
@@ -130,12 +136,14 @@ describe('readAnalyticsContext', () => {
       consumerId: 'norse-web',
       trusted: true,
       surface: 'website',
+      widgetId: null,
       sessionId: null,
       websiteId: null,
       utmSource: null,
       referrerHost: null,
       botVerdict: null,
       userCoords: null,
+      entry: null,
       searchId: null,
       rank: null,
       parentRequestId: null,
@@ -148,6 +156,9 @@ describe('readAnalyticsContext', () => {
       ['x-surface', 'api'],
       ['x-surface', 'app'],
       ['x-session-id', 'x'.repeat(129)],
+      ['x-widget-id', '%E0%A4%A'],
+      ['x-widget-id', 'x'.repeat(129)],
+      ['x-widget-id', 'a%00b'],
       ['x-website-id', 'not-a-uuid'],
       ['x-utm-source', '%E0%A4%A'],
       ['x-utm-source', encodeURIComponent('x'.repeat(101))],
@@ -173,6 +184,8 @@ describe('readAnalyticsContext', () => {
       ['x-rank', '3abc'],
       ['x-rank', '2147483648'],
       ['x-refinement-type', 'sort'],
+      ['x-entry', 'search'],
+      ['x-entry', 'Search_Card'],
     ];
     it.each(cases)('%s: %s', (name, value) => {
       const { context, invalid } = read({
@@ -187,6 +200,16 @@ describe('readAnalyticsContext', () => {
         expect(values).not.toContain(value);
       }
     });
+  });
+
+  it('reads every entry point', () => {
+    for (const entry of ['search_card', 'topic_card', 'deep_link']) {
+      const { context } = read({
+        'x-connect211-consumer': 'norse-web',
+        'x-entry': entry,
+      });
+      expect(context.entry).toBe(entry);
+    }
   });
 
   it('decodes utm_source the way Norse encodes it', () => {

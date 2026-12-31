@@ -2,7 +2,6 @@ import { matchLocale } from '../../common/locales';
 import { LOCALE_TABLES } from './locales';
 import { STEMS } from './config';
 import { needText } from './need-text';
-import { tier1Of } from './sune';
 import { Clarification, Question, QuestionOption, RulesSignals } from './types';
 
 /** Languages with the full v2 features (Lucas 2026-11-20). Every other locale gets the danger question only. */
@@ -26,16 +25,15 @@ export function floorOnlyEmergency(signals: RulesSignals): RulesSignals {
   return { ...signals, emergency: { status: 'ok', score: 0 } };
 }
 
-const EMERGENCY_KEY: Record<string, string> = {
-  'U-0': 'yes',
-  'U-1': 'safeToday',
-  'U-2': 'safeSoon',
-};
-
 const text = (
   group: Partial<Record<string, { text: string }>> | undefined,
   key: string | null | undefined,
 ): string | undefined => (key ? group?.[key]?.text : undefined);
+
+/** The name of a need in `lang`; the English name when that language has none. */
+export const needName = (code: string, lang: string | undefined): string =>
+  text(matchLocale(lang, (t) => LOCALE_TABLES[t])?.needs, code) ??
+  needText(code).display;
 
 /**
  * Translates question stems, answer labels, urgency labels and need display
@@ -51,26 +49,22 @@ export function localizeClarification(
   if (!table) return clarification;
 
   const stemKeyOf = (q: Question): string | null => {
-    if (q.id.startsWith('area:')) return 'area';
-    if (q.id.startsWith('broaden:'))
+    if (q.kind === 'area') return 'area';
+    if (q.kind === 'broaden')
       return q.reason === 'broaden_areas' ? 'broadenAreas' : 'broaden';
-    if (q.id === 'spread') return 'spread';
+    if (q.kind === 'spread') return 'spread';
     for (const [k, en] of Object.entries(STEMS)) {
       if (en === q.stem) return k;
     }
     return null;
   };
 
-  const option = (q: Question, o: QuestionOption): QuestionOption => {
+  const option = (o: QuestionOption): QuestionOption => {
     let label: string | undefined;
     if (o.parameter === 'needs' || o.parameter === 'not_needed') {
       label = text(table.needs, o.value);
-    } else if (o.parameter === 'urgency' && o.value) {
-      const emergencyKey = EMERGENCY_KEY[o.value];
-      label =
-        q.type === 'emergency'
-          ? text(table.emergency, emergencyKey)
-          : text(table.urgency, o.value);
+    } else if (o.parameter === 'urgency') {
+      label = text(table.urgency, o.value);
     }
     return label ? { ...o, label } : o;
   };
@@ -79,11 +73,7 @@ export function localizeClarification(
     const key = stemKeyOf(q);
     let stem = text(table.stems, key);
     if (stem && (key === 'area' || key === 'broaden')) {
-      const t1 =
-        key === 'area'
-          ? q.id.slice('area:'.length)
-          : tier1Of(q.id.slice('broaden:'.length));
-      const area = text(table.needs, t1) ?? needText(t1).display;
+      const area = needName(q.about as string, lang);
       stem = stem.replace('{area}', () => area);
     }
     if (stem && key === 'spread') {
@@ -99,7 +89,7 @@ export function localizeClarification(
     return {
       ...q,
       stem: stem ?? q.stem,
-      options: q.options.map((o) => option(q, o)),
+      options: q.options.map((o) => option(o)),
     };
   };
 

@@ -49,6 +49,7 @@ export type DownstreamOutcome = 'ok' | 'timeout' | 'error';
 export type CacheName =
   | 'request-redis' // RequestCacheService (Redis)
   | 'v2-answer'
+  | 'v2-list-order'
   | 'analytics-lru' // AnalyticsCacheService L1, in-process LRU
   | 'analytics-redis' // AnalyticsCacheService L2, app Redis
   | 'tenant-config-lru' // TenantConfigService in-process LRUs
@@ -152,7 +153,7 @@ export class MetricsService {
 
     this.analyticsEventsCounter = this.createOrGetCounter({
       name: 'norse_analytics_events_total',
-      help: 'Analytics V2 events queued on analytics-events, or dropped (Redis not configured, down or failing)',
+      help: 'Analytics V2 events queued on analytics-events or dropped (Redis not configured, down or failing)',
       labelNames: ['outcome'],
       registers: [register],
     });

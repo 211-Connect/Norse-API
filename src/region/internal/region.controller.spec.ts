@@ -10,6 +10,7 @@ import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { buildSwaggerConfig } from 'src/common/swagger/swagger-config';
+import { encodePlaceCursor } from './place.query';
 import { RegionInternalModule } from './region.module';
 import { apiVersioningOptions } from 'src/common/versioning/api-version';
 import Ajv from 'ajv';
@@ -282,6 +283,85 @@ describe('RegionController (internal/regions)', () => {
       await get('/internal/regions/places/Bad_slug').expect(400);
     });
 
+    describe('GNIS community', () => {
+      const community = {
+        id: 'place:gnis:01504949',
+        name: 'Ford',
+        state: 'WA',
+        slug: 'ford-wa',
+        place_type: 'community',
+        centroid: [-117.83, 47.89],
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [-117.9, 47.8],
+              [-117.7, 47.8],
+              [-117.7, 48],
+              [-117.9, 47.8],
+            ],
+          ],
+        },
+      };
+
+      it('returns a detail without fips or lsad that matches the contract', async () => {
+        search.mockResolvedValueOnce({
+          hits: { hits: [{ _source: community }] },
+        });
+        const response = await get('/internal/regions/places/ford-wa').expect(
+          200,
+        );
+        expect(response.body).toEqual({
+          id: 'place:gnis:01504949',
+          type: 'place',
+          name: 'Ford',
+          state: 'WA',
+          slug: 'ford-wa',
+          place_type: 'community',
+          centroid: { lng: -117.83, lat: 47.89 },
+          bbox: [-117.9, 47.8, -117.7, 48],
+          geometry: community.geometry,
+        });
+
+        const document = await createInternalRegionsOpenApi();
+        const detail = new Ajv({ strict: false }).compile({
+          components: document.components,
+          $ref: '#/components/schemas/PlaceDetailDto',
+        });
+        expect(detail(response.body)).toBe(true);
+      });
+
+      it('pages past a page that ends on one', async () => {
+        search.mockResolvedValueOnce({
+          hits: { hits: [{ _source: community }, { _source: place }] },
+        });
+        const first = await get(
+          '/internal/regions/places?state=WA&limit=1',
+        ).expect(200);
+        expect(first.body.items[0].id).toBe(community.id);
+
+        await get(
+          `/internal/regions/places?state=WA&limit=1&cursor=${first.body.next_cursor}`,
+        ).expect(200);
+        expect(lastRequest().sort).toEqual([{ slug: 'asc' }, { id: 'asc' }]);
+        expect(lastRequest().search_after).toEqual([
+          'ford-wa',
+          'place:gnis:01504949',
+        ]);
+      });
+
+      it.each(['place:gnis:1504949', 'place:gnis:', 'place:abc'])(
+        'rejects a cursor with the malformed id %s',
+        async (id) => {
+          const cursor = encodePlaceCursor('WA', 'ford-wa', id);
+          await get(
+            `/internal/regions/places?state=WA&cursor=${cursor}`,
+          ).expect(400);
+          expect(search).not.toHaveBeenCalled();
+        },
+      );
+    });
+
     it('requires the internal key and excludes Places from existing typeahead', async () => {
       await request(app.getHttpServer())
         .get('/internal/regions/places')
@@ -295,7 +375,13 @@ describe('RegionController (internal/regions)', () => {
   });
 
   describe('GET /internal/regions/:id', () => {
-    it.each(['state:MO', 'county:29095', 'zip:64130', 'county%3A29095'])(
+    it.each([
+      'state:MO',
+      'county:29095',
+      'zip:64130',
+      'county%3A29095',
+      'place:gnis:01522828',
+    ])(
       'accepts well-formed id %s and 404s when ES has no such Region',
       async (id) => {
         await get(`/internal/regions/${id}`).expect(404);

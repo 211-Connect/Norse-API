@@ -42,7 +42,7 @@ describe('PrintableDirectoryPublicController', () => {
 
     const result = await controller.preview(
       'shelter-guide',
-      { locale: 'en' },
+      { locale: 'en', view: 'list' },
       request,
       headers,
     );
@@ -52,6 +52,7 @@ describe('PrintableDirectoryPublicController', () => {
       'tenant-1',
       'en',
       headers,
+      'list',
     );
     expect(result).toEqual({ directoryId: 'directory-1' });
   });

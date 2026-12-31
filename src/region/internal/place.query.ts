@@ -5,7 +5,7 @@ import {
   PlaceListQueryDto,
   PlaceSummaryDto,
 } from './dto/place.dto';
-import { REGIONS_INDEX } from './region.constants';
+import { PLACE_ID_PATTERN, REGIONS_INDEX } from './region.constants';
 
 export interface PlaceSource {
   id: string;
@@ -13,8 +13,9 @@ export interface PlaceSource {
   state: string;
   slug: string;
   place_type: string;
-  fips: string;
-  lsad: string;
+  /** Census Places only; a GNIS community has neither. */
+  fips?: string;
+  lsad?: string;
   centroid: [number, number];
   geometry: Record<string, unknown>;
 }
@@ -80,7 +81,7 @@ function decodeCursor(
       typeof value.slug === 'string' &&
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.slug) &&
       typeof value.id === 'string' &&
-      /^place:[0-9]{7}$/.test(value.id)
+      PLACE_ID_PATTERN.test(value.id)
     )
       return [value.slug, value.id];
   } catch {
@@ -104,8 +105,8 @@ export function placeDetail(source: PlaceSource): PlaceDetailDto {
   return {
     ...placeSummary(source),
     type: 'place',
-    fips: source.fips,
-    lsad: source.lsad,
+    ...(source.fips ? { fips: source.fips } : {}),
+    ...(source.lsad ? { lsad: source.lsad } : {}),
     centroid: { lat, lng },
     bbox: geometryBounds(source.geometry),
     geometry: source.geometry,

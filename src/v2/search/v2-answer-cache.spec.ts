@@ -65,7 +65,7 @@ describe('V2AnswerCache', () => {
     await cache.write('k', {
       ...answer,
       clarification: {
-        questions: [{ id: 'spread', stem: 'Which kind of private words?' }],
+        questions: [{ kind: 'spread', stem: 'Which kind of private words?' }],
       },
     } as unknown as V2SearchResponseDto);
     expect(setMany).not.toHaveBeenCalled();

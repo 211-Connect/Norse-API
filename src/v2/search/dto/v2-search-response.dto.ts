@@ -1,3 +1,7 @@
+import {
+  RESULT_LISTS,
+  type ResultList,
+} from '../../../search/internal/relevance-cutoff/fused-cut';
 import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   DocumentFacets,
@@ -9,7 +13,14 @@ import {
 } from '../../../search/dto/search-response.dto';
 import { ShardsInfo } from '../../../search/types';
 import { LatLngDto } from 'src/region/internal';
-import { CONTRACT_TYPES, Placement, PLACEMENTS } from '../../rules/contract';
+import {
+  CONTRACT_TYPES,
+  ContractType,
+  Placement,
+  PLACEMENTS,
+  QUESTION_KINDS,
+} from '../../rules/contract';
+import type { QuestionKind } from '../../rules/types';
 
 // The v1 response DTOs describe the v1 document and feed the frontend SDK, so
 // they stay as they are. The classes below describe what /v2/search returns,
@@ -342,6 +353,27 @@ export class V2FacetDto {
   values: V2FacetValueDto[];
 }
 
+export class V2ErrorItemDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'limit',
+    description:
+      'The request parameter at fault. null when no single parameter is at fault.',
+  })
+  parameter: string | null;
+
+  @ApiProperty({
+    example: 'invalid_value',
+    description:
+      'Stable machine code: `invalid_value`, `unknown_parameter`, `missing`, `repeated`, `unsupported_value`, `too_long`; with no parameter, the HTTP status name in lower case (`not_found`, `internal_server_error`).',
+  })
+  code: string;
+
+  @ApiProperty({ example: 'limit must not be less than 25' })
+  message: string;
+}
+
 /** Error body of the global exception filter, as the 400 answers show it. */
 export class V2ErrorDto {
   @ApiProperty({ example: 400 })
@@ -353,6 +385,13 @@ export class V2ErrorDto {
       'One message, or a list when several validators failed (for example `limit must not be less than 25`).',
   })
   message: string | string[];
+
+  @ApiProperty({
+    type: [V2ErrorItemDto],
+    description:
+      'One item per problem, each naming its parameter. `status` and `message` stay as they were.',
+  })
+  errors: V2ErrorItemDto[];
 
   @ApiProperty({ example: '/v2/search?query=food' })
   path: string;
@@ -476,13 +515,13 @@ export class V2QuestionOptionDto {
 
   @ApiPropertyOptional({
     description:
-      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; on `urgency_ask` the search does not use the guess until the person picks an option.',
+      'Broaden and urgency questions only. Broaden: true when the option is a need the search already uses; show it ticked; it counts as picked when the person applies the question, and unticking it sends the need in not_needed. Urgency: true on the urgency level the model guessed; when `intent.urgency.state` is `ask`, the search does not use the guess until the person picks an option.',
   })
   preselected?: boolean;
 
   @ApiPropertyOptional({
     description:
-      'Area questions only: true when the model is not confident of this option. Show it behind "Show more"; a picked option always shows. Never set while a danger signal is on. Absent for every other option.',
+      'Questions about one need area only (`narrow` with `about`): true when the model is not confident of this option. Show it behind "Show more"; a picked option always shows. Never set while a danger signal is on. Absent for every other option.',
   })
   secondary?: boolean;
 
@@ -503,27 +542,15 @@ export class V2HotlineDto {
 }
 
 export class V2QuestionDto {
-  @ApiProperty({
-    description:
-      'Names the question. The same kind of question has the same id in every search, so an id remembered for one query must not hide a question of another query. Read `placement` and `type` for the display.',
-  })
-  id: string;
-  @ApiProperty({
-    enum: CONTRACT_TYPES,
-    description: 'What it asks about: `emergency`, `urgency` or `need`.',
-  })
-  type: string;
-  @ApiProperty({
-    enum: PLACEMENTS,
-    description:
-      'Where it shows: popup over everything; the find page before results; the refine card beside results.',
-  })
-  placement: Placement;
+  @ApiProperty({ enum: QUESTION_KINDS }) kind: QuestionKind;
+  @ApiProperty() about: string;
+  @ApiProperty({ enum: CONTRACT_TYPES }) type: ContractType;
+  @ApiProperty({ enum: PLACEMENTS }) placement: Placement;
   @ApiProperty() stem: string;
   @ApiProperty({
     type: [V2QuestionOptionDto],
     description:
-      'Emergency question: "Yes" adds `urgency=U-0`; the two "No, I am safe" answers add `urgency=U-1` (help today) or `urgency=U-2` (help within a week); empty for a caller `urgency=U-0`.',
+      'Emergency question: how soon the person needs help. "I\'m in danger right now" adds `urgency=U-0`; the other four answers add `urgency=U-1` (today) to `U-4` (planning ahead) and remove the question; empty for a caller `urgency=U-0`.',
   })
   options: V2QuestionOptionDto[];
   @ApiProperty() multi_select: boolean;
@@ -536,7 +563,7 @@ export class V2QuestionDto {
   @ApiPropertyOptional({
     type: [V2HotlineDto],
     description:
-      'Emergency question only: the numbers to show, in display order (tenant numbers, else 988 and 911). A safe urgency answer (U-1 to U-4) removes the question and its numbers. One tap calls a number.',
+      'Emergency question only: the numbers to show, in display order (tenant numbers, else 988 and 911). A safe urgency answer (U-1 to U-4) removes the question and its numbers. One tap calls a number. A question with `hotlines` is a safety question and is always `questions[0]`: test for `hotlines`, not for the word `emergency`.',
   })
   hotlines?: V2HotlineDto[];
 }
@@ -551,11 +578,7 @@ export class V2NoticeDto {
 export class V2ClarificationDto {
   @ApiProperty() rules_version: string;
 
-  @ApiProperty({
-    type: [V2QuestionDto],
-    description:
-      'Ranked. At most 2 with placement `before_results` (one time question and one need question) per answer; questions with placement `with_results` have no cap. The API keeps no count across answers: a client sets its own limit on the questions one person gets.',
-  })
+  @ApiProperty({ type: [V2QuestionDto] })
   questions: V2QuestionDto[];
 
   @ApiPropertyOptional({
@@ -666,6 +689,57 @@ export class V2PinDto {
   needs: string[];
 }
 
+export class V2SearchPinDto {
+  @ApiProperty({ description: 'Document id, the same `_id` as a hit.' })
+  id: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    required: false,
+    description:
+      'The service this location belongs to. Pins that share it are copies of one service.',
+  })
+  service_id?: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The location id a result page and a pin click use.',
+  })
+  service_at_location_id: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  name: string | null;
+
+  @ApiProperty({ type: PhysicalAddressDto, nullable: true })
+  physical_address: PhysicalAddressDto | null;
+
+  @ApiProperty({ description: 'Latitude.' })
+  lat: number;
+
+  @ApiProperty({ description: 'Longitude.' })
+  lng: number;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Pins and hits with the same `group_key` are locations of one service. Present on a folded search.',
+  })
+  group_key?: string;
+}
+
+export class V2SearchPinsResponseDto {
+  @ApiProperty({ description: 'Located documents matching the search.' })
+  total: number;
+
+  @ApiProperty({ description: 'Whether matches past the pin limit were cut.' })
+  truncated: boolean;
+
+  @ApiProperty({ type: [V2SearchPinDto] })
+  pins: V2SearchPinDto[];
+}
+
 export class V2NeedTabDto {
   @ApiProperty({
     description:
@@ -691,7 +765,7 @@ export class V2NeedTabDto {
   @ApiProperty({
     type: [String],
     description:
-      'The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `search.hits.hits`.',
+      'The `_id`s of the requested page of this tab, in order, followers after their leader. Each card is once in `results`, where its `id` is the same value.',
   })
   ids: string[];
 
@@ -700,6 +774,13 @@ export class V2NeedTabDto {
       'The tab to open: the one whose services serve every picked need (`all_needs`, or the one area tab when only one area is picked), else `all_results`. `all_results` also opens while a likely need area is neither picked nor denied (`not_needed`, `passed_needs`, or a kind inside it).',
   })
   default: boolean;
+
+  @ApiProperty({
+    type: [V2FacetDto],
+    description:
+      'The filter counts of this tab, in the shape of the top-level `facets`: show these while the tab is open. The `all_results` entry repeats the top-level `facets`. With `list` they count services.',
+  })
+  facets: V2FacetDto[];
 }
 
 export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
@@ -723,13 +804,20 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiProperty({
     enum: ['service', 'location'],
     description:
-      'The unit of `search.hits`, `facets` and the need counts in `clarification`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
+      'The unit of `search.hits`, `facets` and the need counts in `questions`; `facets` and the need counts always count the unit, never the follower hits. `search.hits.total` counts the hits the pages show: with `service` that is the leaders and followers (only leaders when `followers_per_service=0`). When the answer is marked partial because followers could not be read, `hits.total` can be larger than the hits the pages show. `service`: one hit per service (request `group_by=service` and service grouping on). `location`: one hit per service location. A weak match returns `location`: it has no hits and its need counts count locations.',
   })
   grouped_by: 'service' | 'location';
 
+  @ApiPropertyOptional({
+    enum: RESULT_LISTS,
+    description:
+      'The list this answer holds, when relevance decided it (request `relevance_cutoff`). With it, the total, `limit` and `facets` count services: a page holds `limit` services, each with its follower hits, and the last page is the total divided by `limit`, rounded up. Absent: relevance did not make this answer `best` or `all`. That is a tenant without the setting, no query text, no results, picked needs with a text that found no good match, or marks that could not be read in time. A client can still offer both lists: `relevance_cutoff` is valid on every request, and the two can then hold the same services.',
+  })
+  list?: ResultList;
+
   @ApiProperty({
     description:
-      'True when the text found no good match (ISS-2796). Without `needs` there are no results, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
+      'True when the text found no good match (ISS-2796). Without `needs` there are no results, except crisis services beside an emergency question, and `clarification` asks what the person needs; with `needs` the results are the services that carry those needs, ranked without the text.',
   })
   weak_match: boolean;
   @ApiProperty({
@@ -754,7 +842,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2NeedTabDto],
     description:
-      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `search.hits.hits` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, `need_tabs_failed` is set, and the answer is not cached.",
+      "Only with `tabs=need` and picked needs. `all_results` first, then `all_needs` (two or more picked areas), then one tab per picked area with at least one service. `results` holds every card of every tab page once: filter it by a tab's `ids`. A tab that could not be read is left out, the answer carries a `need_tabs_failed` notice (switch-day answer) and is not cached.",
   })
   need_tabs?: V2NeedTabDto[];
   @ApiPropertyOptional({
@@ -776,7 +864,7 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiPropertyOptional({
     type: [V2SearchHitDto],
     description:
-      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `search.hits` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in the results at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
   })
   crisis_more?: V2SearchHitDto[];
 

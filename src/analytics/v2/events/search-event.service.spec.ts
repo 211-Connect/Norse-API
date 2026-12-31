@@ -1,3 +1,5 @@
+import { contractErrors } from '../../contract/contract-errors';
+import { SearchFromApiEventDto } from '../../contract/dto/search-event.dto';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { EventEmitter } from 'events';
 import { Logger } from '@nestjs/common';
@@ -9,7 +11,7 @@ import type {
   V2SearchEventQuery,
   V2SearchEventResponse,
 } from './search-event.types';
-import { SearchEventService } from './search-event.service';
+import { facetFilters, SearchEventService } from './search-event.service';
 import { SearchPlaceService } from './search-place.service';
 
 const REQUEST_ID = '01934d8e-1f2a-7b3c-8d4e-5f6a7b8c9d0e';
@@ -35,12 +37,14 @@ const NORSE_CONTEXT: AnalyticsRequestContext = {
   consumerId: 'norse-web',
   trusted: true,
   surface: 'website',
+  widgetId: null,
   sessionId: '9c1e4b7a2f3d4e8b9a1c6d5e0f7a2b3c',
   websiteId: 'de2efdc0-4651-4e1a-bcc5-32da87b5d7f1',
   utmSource: 'newsletter',
   referrerHost: 'www.google.com',
   botVerdict: 'allow',
   userCoords: [-122.33, 47.61],
+  entry: null,
   searchId: null,
   rank: null,
   parentRequestId: '01934d8e-0000-7000-8000-000000000001',
@@ -54,6 +58,8 @@ const V1_QUERY: V1SearchEventQuery = {
   page: 1,
   limit: 25,
   distance: 0,
+  filters: {},
+  sort: 'relevance',
 };
 
 /** A v2 request with the DTO defaults. */
@@ -100,13 +106,14 @@ function loggedEvents(debug: jest.SpyInstance): Record<string, any>[] {
     .map((message) => JSON.parse(message.slice('[analytics-event] '.length)));
 }
 
-const queued = (queue: { enqueue: jest.Mock }) =>
-  queue.enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
+const queued = (enqueue: jest.Mock) =>
+  enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
 
 describe('SearchEventService', () => {
   let places: { place: jest.Mock; userPlace: jest.Mock };
   let service: SearchEventService;
-  let queue: { enqueue: jest.Mock };
+  let queue: AnalyticsEventQueue;
+  let enqueue: jest.Mock;
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
@@ -115,10 +122,11 @@ describe('SearchEventService', () => {
       place: jest.fn().mockResolvedValue(null),
       userPlace: jest.fn().mockResolvedValue(null),
     };
-    queue = { enqueue: jest.fn() };
+    enqueue = jest.fn();
+    queue = { enqueue } as unknown as AnalyticsEventQueue;
     service = new SearchEventService(
       places as unknown as SearchPlaceService,
-      queue as unknown as AnalyticsEventQueue,
+      queue,
     );
     debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
@@ -153,6 +161,8 @@ describe('SearchEventService', () => {
     await flush();
     const events = loggedEvents(debug);
     expect(events).toHaveLength(1);
+    // Nothing checks the contract at runtime: this test does.
+    expect(contractErrors(SearchFromApiEventDto, events[0])).toEqual([]);
     return events[0];
   }
 
@@ -177,6 +187,11 @@ describe('SearchEventService', () => {
               limit: 25,
               coords: [-120.5059, 46.6021],
               distance: 10,
+              filters: {
+                languages: ['Spanish', 'English'],
+                service_type: 'Food',
+              },
+              sort: 'distance',
             },
             response,
             startedAt: Date.now() - 50,
@@ -206,6 +221,7 @@ describe('SearchEventService', () => {
         engine: 'classic',
         queryType: 'text',
         query: 'food pantry',
+        queryLabel: null,
         locale: 'es',
         limitedLocale: null,
         request: null,
@@ -217,6 +233,12 @@ describe('SearchEventService', () => {
         resultCount: 3,
         weakMatch: null,
         results: ['sal-1', 'sal-2'],
+        filters: [
+          'languages:English',
+          'languages:Spanish',
+          'service_type:Food',
+        ],
+        sort: 'distance',
         place: PLACE,
         userPlace: USER_PLACE,
       });
@@ -242,6 +264,28 @@ describe('SearchEventService', () => {
       expect(taxonomy.query).toBeNull();
       expect(hybrid.engine).toBe('hybrid');
     });
+
+    it.each([
+      ['taxonomy', ' Food Pantries ', 'Food Pantries'],
+      ['taxonomy', 'Food\u0000 Pantries', 'Food Pantries'],
+      ['taxonomy', 'a'.repeat(300), 'a'.repeat(200)],
+      ['taxonomy', `${'a'.repeat(199)}🍎`, 'a'.repeat(199)],
+      ['taxonomy', '  ', null],
+      ['taxonomy', undefined, null],
+      ['text', 'Food Pantries', null],
+      ['hybrid', 'Food Pantries', null],
+    ] as const)(
+      'queryLabel of a %s search with label %p',
+      async (query_type, query_label, expected) => {
+        const event = await logged((req) =>
+          service.recordV1(
+            req,
+            v1({ query: 'BD-1800', query_type, query_label }),
+          ),
+        );
+        expect(event).toMatchObject({ query: 'BD-1800', queryLabel: expected });
+      },
+    );
 
     it('a partner call without context: surface api, no session, still valid', async () => {
       const event = await logged((req) =>
@@ -284,6 +328,62 @@ describe('SearchEventService', () => {
     });
   });
 
+  describe('facetFilters (v1 filters)', () => {
+    it('no filters (the DTO default {}): an empty list', () => {
+      expect(facetFilters({})).toEqual([]);
+    });
+
+    it('one entry per value, trimmed, sorted, without repeats', () => {
+      expect(
+        facetFilters({
+          ' languages ': [' Spanish', 'English', 'Spanish'],
+          age_group: 'Seniors',
+        }),
+      ).toEqual([
+        'age_group:Seniors',
+        'languages:English',
+        'languages:Spanish',
+      ]);
+    });
+
+    it('skips empty keys and values', () => {
+      expect(facetFilters({ d: ['', '  ', 'ok'], ' ': 'x' })).toEqual(['d:ok']);
+    });
+
+    it('cuts a long entry and keeps at most 50, so the event never fails on them', () => {
+      const many = Object.fromEntries(
+        Array.from({ length: 60 }, (_, i) => [
+          `k${String(i).padStart(2, '0')}`,
+          'v',
+        ]),
+      );
+      const result = facetFilters({ ...many, a: 'x'.repeat(500) });
+
+      expect(result).toHaveLength(50);
+      expect(result[0]).toHaveLength(200);
+      expect(result[1]).toBe('k00:v');
+      // Sorted first, then cut to 50: the last one kept is k48.
+      expect(result[result.length - 1]).toBe('k48:v');
+    });
+
+    it('two long values with the same first 200 characters are one entry', () => {
+      const long = 'x'.repeat(300);
+      expect(facetFilters({ a: [`${long}1`, `${long}2`] })).toEqual([
+        `a:${'x'.repeat(198)}`,
+      ]);
+    });
+
+    it('a value with a colon stays whole after the key (split on the first colon)', () => {
+      expect(facetFilters({ region: 'state:WA' })).toEqual(['region:state:WA']);
+    });
+
+    it('keys like __proto__ are plain keys', () => {
+      expect(
+        facetFilters(JSON.parse('{"__proto__":"x","constructor":"y"}')),
+      ).toEqual(['__proto__:x', 'constructor:y']);
+    });
+  });
+
   describe('v2 event', () => {
     const response: V2SearchEventResponse = {
       search: { hits: { hits: [hit('sal-7'), hit('sal-8')] } },
@@ -303,7 +403,12 @@ describe('SearchEventService', () => {
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
       },
-      clarification: { questions: [{ type: 'urgency' }, { type: 'need' }] },
+      clarification: {
+        questions: [
+          { kind: 'urgency_ask', about: '', placement: 'with_results' },
+          { kind: 'area', about: 'N-FOD', placement: 'before_results' },
+        ],
+      },
     };
 
     it('records the urgency the engine used: crisis=yes is U-0, not_needed joins passedNeeds', async () => {
@@ -312,8 +417,7 @@ describe('SearchEventService', () => {
           acceptLanguage: 'en',
           query: {
             ...V2_QUERY,
-            not_needed: ['N-FOD'],
-            passed_needs: ['N-MON-01'],
+            not_needed: ['N-FOD', 'N-MON-01'],
             crisis: 'yes',
           },
           response,
@@ -330,7 +434,6 @@ describe('SearchEventService', () => {
     it.each([
       [{ crisis: 'yes', urgency: 'U-2' }, 'U-0'],
       [{ crisis: 'no', urgency: 'U-2' }, 'U-2'],
-      [{ crisis: 'declined', urgency: 'U-2' }, 'U-2'],
       [{ crisis: 'unanswered' }, null],
     ] as const)('crisis %j records urgency %s', async (answer, urgency) => {
       const event = await logged((req) =>
@@ -351,7 +454,7 @@ describe('SearchEventService', () => {
           query: {
             ...V2_QUERY,
             needs: ['N-HOU-05'],
-            passed_needs: ['N-MON-01'],
+            not_needed: ['N-MON-01'],
             urgency: 'U-1',
           },
           response,
@@ -384,7 +487,9 @@ describe('SearchEventService', () => {
           { code: 'N-MON-01', state: 'ask', source: 'inferred' },
         ],
         urgency: { value: 'U-2', source: 'inferred', state: 'ask' },
-        questions: ['urgency', 'need'],
+        questions: ['urgency::3', 'narrow:N-FOD:2'],
+        queryLabel: null,
+        sort: null,
         resultCount: 2,
         weakMatch: false,
         results: ['sal-7', 'sal-8'],
@@ -424,14 +529,14 @@ describe('SearchEventService', () => {
     service.recordV1(req, v1());
     await flush();
     expect(loggedEvents(debug)).toHaveLength(0);
-    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
 
     finish();
     await flush();
 
     const events = loggedEvents(debug);
     expect(events).toHaveLength(1);
-    expect(queued(queue)).toEqual(events);
+    expect(queued(enqueue)).toEqual(events);
     expect(events[0]).toMatchObject({
       event: 'search',
       eventId: REQUEST_ID,
@@ -452,19 +557,17 @@ describe('SearchEventService', () => {
     expect(loggedEvents(debug)).toHaveLength(1);
   });
 
-  it('warns with the failing fields when the event breaks the contract', async () => {
-    const { req, finish } = pendingRequest();
-    (req as { tenantId: string }).tenantId = 'not-a-uuid';
-
-    service.recordV1(req, v1());
-    finish();
-    await flush();
-
-    expect(loggedEvents(debug)).toHaveLength(1);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('search breaks the contract: tenantId'),
-    );
-    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  it('names the widget only on the widget surface', async () => {
+    const widget = { ...NORSE_CONTEXT, widgetId: 'yakima café' };
+    const record = (req: Request) => service.recordV1(req, v1());
+    expect(
+      await logged(record, { ...widget, surface: 'widget' }),
+    ).toMatchObject({ surface: 'widget', widgetId: 'yakima café' });
+    debug.mockClear();
+    expect(await logged(record, widget)).toMatchObject({
+      surface: 'website',
+      widgetId: null,
+    });
   });
 
   it('without x-user-coords no userPlace is looked up', async () => {

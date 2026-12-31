@@ -22,6 +22,24 @@ import { TenantScopeGuard } from '../../../auth/gateway/tenant-scope.guard';
 import { configureHttp } from '../../../common/http/configure-http';
 import { TenantMiddleware } from '../../../common/middleware/TenantMiddleware';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
+import { SearchPlaceService } from '../events/search-place.service';
+import { GeocodingModule } from '../../../geocoding/geocoding.module';
+import { GeocodingService } from '../../../geocoding/geocoding.service';
+import { RegionService, RegionServiceModule } from '../../../region/internal';
+
+/** Stands in for GeocodingModule (OpenCage, Redis cache, regions): place is stubbed below. */
+@Module({
+  providers: [{ provide: GeocodingService, useValue: {} }],
+  exports: [GeocodingService],
+})
+class StubGeocodingModule {}
+
+/** Stands in for RegionServiceModule (Elasticsearch): place is stubbed below. */
+@Module({
+  providers: [{ provide: RegionService, useValue: {} }],
+  exports: [RegionService],
+})
+class StubRegionServiceModule {}
 import { AnalyticsIngestController } from './analytics-ingest.controller';
 import { AnalyticsIngestModule } from './analytics-ingest.module';
 import { INGEST_BATCH_MAX } from './dto/ingest-events.dto';
@@ -65,6 +83,12 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
     })
       .overrideProvider(AnalyticsEventQueue)
       .useValue({ enqueue: () => undefined })
+      .overrideModule(GeocodingModule)
+      .useModule(StubGeocodingModule)
+      .overrideModule(RegionServiceModule)
+      .useModule(StubRegionServiceModule)
+      .overrideProvider(SearchPlaceService)
+      .useValue({ place: async () => null, userPlace: async () => null })
       .compile();
     app = moduleRef.createNestApplication({ logger: false });
     // As in main.ts.
@@ -79,8 +103,17 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
     await app.init();
   }
 
-  const post = (body: object, headers: Record<string, string>) =>
-    request(app.getHttpServer()).post(PATH).set(headers).send(body);
+  /** Posts, then lets the events recorded after the response settle. */
+  const post = async (body: object, headers: Record<string, string>) => {
+    const res = await request(app.getHttpServer())
+      .post(PATH)
+      .set(headers)
+      .send(body);
+    await settle();
+    return res;
+  };
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
   const fromNorse = {
     'x-connect211-consumer': 'norse-web',
@@ -111,11 +144,24 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
   describe('gateway', () => {
     beforeEach(() => start());
 
-    it('accepts and logs a valid batch from norse-web with 202 and no body', async () => {
+    it('accepts and logs a valid batch from norse-web with 202 and nothing rejected', async () => {
       const res = await post({ events: [cacheHit(), cacheHit()] }, fromNorse);
       expect(res.status).toBe(202);
-      expect(res.text).toBe('');
+      expect(res.body).toEqual({ rejected: [] });
       expect(logged()).toHaveLength(2);
+    });
+
+    it('records the good events of a batch with 202, listing the ones left out', async () => {
+      const res = await post(
+        { events: [cacheHit(), cacheHit({ page: '1' })] },
+        fromNorse,
+      );
+      expect(res.status).toBe(202);
+      expect(res.body.rejected.length).toBeGreaterThan(0);
+      for (const problem of res.body.rejected) {
+        expect(problem).toMatch(/^events\[1\]\.page: /);
+      }
+      expect(logged()).toHaveLength(1);
     });
 
     it('accepts a gateway-authenticated request from norse-web', async () => {
@@ -144,13 +190,46 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
       expect(logged()).toHaveLength(0);
     });
 
+    it('accepts userCoordinates and records the event (ISS-3169)', async () => {
+      const res = await post(
+        { events: [cacheHit({ userCoordinates: [-122.27, 37.8] })] },
+        fromNorse,
+      );
+      expect(res.status).toBe(202);
+      expect(logged()).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        'userCoordinates that are not a [lng, lat] pair',
+        { userCoordinates: [1] },
+        'events[0].userCoordinates',
+      ],
+      [
+        'a resolved userPlace (only Norse-API resolves it)',
+        { userPlace: { zip: '94612' } },
+        'events[0].userPlace',
+      ],
+    ])('rejects %s with 400', async (_name, overrides, field) => {
+      const res = await post({ events: [cacheHit(overrides)] }, fromNorse);
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(field);
+      expect(logged()).toHaveLength(0);
+    });
+
     it('rejects a bad nested object with 400, naming the field', async () => {
       const res = await post(
-        { events: [cacheHit({ userPlace: { zip: '9890A' } })] },
+        {
+          events: [
+            cacheHit({
+              needs: [{ code: 'N-FOD', state: 'asked', source: 'nonsense' }],
+            }),
+          ],
+        },
         fromNorse,
       );
       expect(res.status).toBe(400);
-      expect(JSON.stringify(res.body)).toContain('events[0].userPlace.zip');
+      expect(JSON.stringify(res.body)).toContain('events[0].needs.0.source');
       expect(logged()).toHaveLength(0);
     });
 
@@ -160,6 +239,8 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
         .set(fromNorse)
         .send({ events: [cacheHit()] });
       expect(res.status).toBe(202);
+      await settle();
+      expect(logged()).toHaveLength(1);
     });
 
     it.each([
@@ -207,7 +288,8 @@ describe('POST /analytics/v2/events (ISS-2926)', () => {
         },
       ],
       ['an event that is not an object', { events: ['search'] }],
-      ['an unknown field', { events: [cacheHit({ results: ['sal-1'] })] }],
+      ['an unknown field', { events: [cacheHit({ latencyMs: 12 })] }],
+      ['a resolved place', { events: [cacheHit({ place: { zip: '98901' } })] }],
     ])('rejects %s with 400', async (_name, body) => {
       const res = await post(body, fromNorse);
       expect(res.status).toBe(400);

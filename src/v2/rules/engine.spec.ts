@@ -25,6 +25,8 @@ const mk = (
   uncertainty = 0.5,
 ) => ({
   id,
+  kind: 'start' as const,
+  about: null,
   type:
     parameter === 'needs'
       ? ('find_need' as const)

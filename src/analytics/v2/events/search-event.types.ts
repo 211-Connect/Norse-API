@@ -17,13 +17,24 @@ import type {
 
 export type V1SearchEventQuery = Pick<
   SearchResourcesQueryDto,
-  'query' | 'query_type' | 'page' | 'limit' | 'coords' | 'distance' | 'region'
+  | 'query'
+  | 'query_type'
+  | 'query_label'
+  | 'page'
+  | 'limit'
+  | 'coords'
+  | 'distance'
+  | 'region'
+  | 'filters'
+  | 'sort'
 >;
+
+/** The v1 result-panel filters as the request DTO types them: `{}` when the request has none. */
+export type V1SearchFilters = SearchResourcesQueryDto['filters'];
 
 export type V2SearchEventQuery = Pick<
   V2SearchQueryDto,
   | 'needs'
-  | 'passed_needs'
   | 'not_needed'
   | 'urgency'
   | 'crisis'
@@ -53,7 +64,9 @@ export type V2SearchEventResponse = V1SearchEventResponse &
         'value' | 'state' | 'source' | 'confidence'
       >[];
     };
-    clarification: { questions: Pick<V2QuestionDto, 'type'>[] };
+    clarification: {
+      questions: Pick<V2QuestionDto, 'kind' | 'about' | 'placement'>[];
+    };
   };
 
 /** The location parameters `GET /search` and `GET /v2/search` share. */
@@ -64,11 +77,12 @@ export interface SearchPlaceInput {
   region?: string | readonly string[] | null;
 }
 
-/** Zip, city, county and state of a point: `userPlace`, and part of `place`. */
+/** Zip, city, county, county FIPS and state of a point: `userPlace`, and part of `place`. */
 export interface GeocodedPlace {
   zip: string | null;
   city: string | null;
   county: string | null;
+  countyFips: string | null;
   state: string | null;
 }
 

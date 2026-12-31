@@ -241,6 +241,22 @@ export class GeocodeResponseDto {
   county?: string;
 
   @ApiProperty({
+    description:
+      'Two-digit FIPS code of the US state (OpenCage only), e.g. `53`. Missing outside the US.',
+    example: '53',
+    required: false,
+  })
+  state_fips?: string;
+
+  @ApiProperty({
+    description:
+      'Five-digit FIPS code of the county (OpenCage only), e.g. `53033`. Missing outside the US, and where OpenCage has none, e.g. San Francisco.',
+    example: '53033',
+    required: false,
+  })
+  county_fips?: string;
+
+  @ApiProperty({
     description: 'Country name',
     example: 'United States',
     required: false,

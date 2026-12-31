@@ -527,6 +527,24 @@ describe('FavoriteListService', () => {
       });
     });
 
+    it('should pass the view on to the resource lookup', async () => {
+      findOneExec.mockResolvedValue(
+        mockDoc('list-1', { favorites: ['resource-1'] }),
+      );
+      mockResourceService.findManyByIds.mockResolvedValue({
+        data: {},
+        errors: [],
+        meta: { requested: 1, successful: 0, failed: 1 },
+      });
+
+      await service.findOne('list-1', headers, 'list');
+
+      expect(mockResourceService.findManyByIds).toHaveBeenCalledWith(
+        ['resource-1'],
+        { headers, view: 'list' },
+      );
+    });
+
     it('should preserve the requested resource order', async () => {
       const list = mockDoc('list-1', {
         favorites: ['resource-2', 'resource-1'],

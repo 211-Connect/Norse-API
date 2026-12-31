@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { errors } from '@elastic/elasticsearch';
+import { REGION_ID_PATTERN } from './region.constants';
 import { RegionService } from './region.service';
 import {
   EXACT_STATE_BOOST,
@@ -479,12 +480,15 @@ describe('RegionService', () => {
     it.each([
       ['timed out', { timed_out: true }],
       ['a failed shard', { _shards: { total: 2, successful: 1, failed: 1 } }],
-    ])('throws on a partial reply (%s), so no partial answer is cached', async (_, partial) => {
-      search.mockResolvedValue({ ...hits(), ...partial });
-      await expect(
-        service.namedIn({ names: ['spokane'], zips: [] }, ['WA']),
-      ).rejects.toThrow('Region named in: partial reply');
-    });
+    ])(
+      'throws on a partial reply (%s), so no partial answer is cached',
+      async (_, partial) => {
+        search.mockResolvedValue({ ...hits(), ...partial });
+        await expect(
+          service.namedIn({ names: ['spokane'], zips: [] }, ['WA']),
+        ).rejects.toThrow('Region named in: partial reply');
+      },
+    );
   });
 });
 
@@ -542,6 +546,21 @@ describe('RegionService area search', () => {
     });
   });
 
+  describe('findSummaries', () => {
+    it('leaves out unknown ids', async () => {
+      mget.mockResolvedValue(found(KING));
+
+      const byId = await service.findSummaries([KING.id, 'zip:00000']);
+
+      expect([...byId.keys()]).toEqual([KING.id]);
+    });
+
+    it('makes no call for no ids', async () => {
+      await expect(service.findSummaries([])).resolves.toEqual(new Map());
+      expect(mget).not.toHaveBeenCalled();
+    });
+  });
+
   describe('regionOf', () => {
     it('names a state by its code', async () => {
       mget.mockResolvedValue(found({ id: 'state:WA', type: 'state' } as any));
@@ -582,6 +601,23 @@ describe('RegionService area search', () => {
       expect((await service.regionOf(hit('place', 'Seattle')))?.id).toBe(
         'place:5363000',
       );
+    });
+
+    it('takes a GNIS community, with an id the search accepts back', async () => {
+      search.mockResolvedValue(
+        containing({
+          ...SEATTLE,
+          id: 'place:gnis:01522828',
+          name: 'Mazama',
+          place_type: 'community',
+          aliases: [],
+        }),
+      );
+
+      const region = await service.regionOf(hit('place', 'Mazama'));
+
+      expect(region?.id).toBe('place:gnis:01522828');
+      expect(region?.id).toMatch(REGION_ID_PATTERN);
     });
 
     it('matches a Census alias, ignoring case and accents', async () => {

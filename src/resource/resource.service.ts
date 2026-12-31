@@ -7,9 +7,10 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { Resource } from 'src/common/schemas/resource.schema';
-import { Model, FilterQuery, Types } from 'mongoose';
+import { Model, FilterQuery, PipelineStage, Types } from 'mongoose';
 import { Redirect } from 'src/common/schemas/redirect.schema';
 import { EXCLUDE_WRITER_SYNC_STAGE } from 'src/common/schemas/writer-sync';
+import { ResourceView } from './dto/resource-view.query.dto';
 import {
   TransformedResource,
   ResourceBatchResponse,
@@ -17,6 +18,9 @@ import {
 } from './types/resource-response.types';
 
 type LookupPath = 'primary' | 'fallback' | 'fallback_no_tenant';
+
+/** The `list` view (`ResourceViewQueryDto`), cut in the database so the outline never leaves it. */
+const LIST_VIEW_STAGE: PipelineStage.Unset = { $unset: 'serviceArea' };
 
 const OBJECT_ID_PATTERN = /^[0-9a-f]{24}$/i;
 
@@ -143,10 +147,12 @@ export class ResourceService {
    *   1. primary: tenant-scoped lookup by serviceAtLocationId.
    *   2. fallback: tenant-scoped lookup by mongo _id.
    *   3. fallback_no_tenant: cross-tenant lookup by serviceAtLocationId.
+   *
+   * `view: 'list'` leaves out the service area outline.
    */
   async findManyByIds(
     ids: string[],
-    options: { headers: HeadersDto },
+    options: { headers: HeadersDto; view?: ResourceView },
   ): Promise<ResourceBatchResponse> {
     const tenantId = options.headers['x-tenant-id'];
     const uniqueIds = [...new Set(ids)];
@@ -160,6 +166,7 @@ export class ResourceService {
     const primaryResults = await this.aggregateResources(
       { tenant_id: tenantId, serviceAtLocationId: { $in: uniqueIds } },
       locale,
+      options.view,
     );
 
     this.collectTransformedResources(
@@ -176,6 +183,7 @@ export class ResourceService {
       const fallbackResults = await this.aggregateResources(
         { tenant_id: tenantId, _id: mongoIdMatch(missingIdsAfterPrimary) },
         locale,
+        options.view,
       );
 
       for (const resource of fallbackResults) {
@@ -204,6 +212,7 @@ export class ResourceService {
       const fallbackNoTenantResults = await this.aggregateResources(
         { serviceAtLocationId: { $in: missingIdsAfterFallback } },
         locale,
+        options.view,
       );
 
       for (const resource of fallbackNoTenantResults) {
@@ -364,10 +373,12 @@ export class ResourceService {
   private async aggregateResources(
     matchQuery: FilterQuery<Resource>,
     locale: string,
+    view: ResourceView = 'full',
   ): Promise<AggregatedResource[]> {
     return this.resourceModel
       .aggregate([
         { $match: matchQuery },
+        ...(view === 'list' ? [LIST_VIEW_STAGE] : []),
         this.buildTranslationFilterStage(locale),
         EXCLUDE_WRITER_SYNC_STAGE,
       ])

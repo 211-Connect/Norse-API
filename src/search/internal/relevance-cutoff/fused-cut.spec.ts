@@ -1,309 +1,157 @@
 import {
-  cutFused,
-  floorByTopScore,
-  keptCutShare,
+  ALWAYS_KEPT,
+  bestPerService,
+  cutTo,
   ListScores,
+  lowestShareKept,
   scoredHits,
+  serviceScores,
 } from './fused-cut';
 
-const idsOf = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
-const list = (
-  entries: Record<string, number>,
+const listOf = (
+  scores: Record<string, number>,
   complete = true,
-  floor = 0,
 ): ListScores => ({
-  scores: new Map(Object.entries(entries)),
+  scores: new Map(Object.entries(scores)),
   complete,
-  floor,
+  floor: Math.min(...Object.values(scores), 1),
 });
-
-describe('cutFused', () => {
-  it('keeps the first 20 ids even when they score zero', () => {
-    const ids = idsOf(40);
-    const keyword = list({ s30: 10 });
-    const { kept } = cutFused({ ids, keyword, vectorWeight: 100 });
-    expect(kept.slice(0, 20)).toEqual(ids.slice(0, 20));
-  });
-
-  it('cuts a weak tail below the threshold', () => {
-    const ids = idsOf(60);
-    const scores: Record<string, number> = {};
-    ids.forEach((id, i) => {
-      scores[id] = i < 30 ? 10 : 1;
-    });
-    const { kept, cutoff } = cutFused({
-      ids,
-      keyword: list(scores),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids.slice(0, 30));
-    expect(cutoff).toEqual({
-      applied: true,
-      reason: null,
-      kept: 30,
-      matched_before_cutoff: 60,
-      cutoff_score: 2,
-      candidates_examined: 60,
-    });
-  });
-
-  it('imputes the floor for a missing id when the list is not complete', () => {
-    const ids = idsOf(30);
-    const scores: Record<string, number> = {};
-    ids.slice(0, 25).forEach((id) => {
-      scores[id] = 10;
-    });
-    const { kept } = cutFused({
-      ids,
-      keyword: list(scores, false, 9),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids);
-  });
-
-  it('imputes zero for a missing id when the list is complete', () => {
-    const ids = idsOf(30);
-    const scores: Record<string, number> = {};
-    ids.slice(0, 25).forEach((id) => {
-      scores[id] = 10;
-    });
-    const { kept, cutoff } = cutFused({
-      ids,
-      keyword: list(scores, true, 9),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids.slice(0, 25));
-    expect(cutoff.applied).toBe(true);
-  });
-
-  it('works with the keyword list missing', () => {
-    const ids = idsOf(40);
-    const scores: Record<string, number> = {};
-    ids.forEach((id, i) => {
-      scores[id] = i < 25 ? 0.5 : 0.01;
-    });
-    const { kept } = cutFused({
-      ids,
-      vector: list(scores),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids.slice(0, 25));
-  });
-
-  it('works with the vector list missing', () => {
-    const ids = idsOf(40);
-    const scores: Record<string, number> = {};
-    ids.forEach((id, i) => {
-      scores[id] = i < 25 ? 10 : 0.1;
-    });
-    const { kept } = cutFused({
-      ids,
-      keyword: list(scores),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids.slice(0, 25));
-  });
-
-  it('cuts nothing when both lists are missing', () => {
-    const ids = idsOf(40);
-    const { kept, cutoff } = cutFused({ ids, vectorWeight: 100 });
-    expect(kept).toEqual(ids);
-    expect(cutoff).toEqual({
-      applied: false,
-      reason: 'no_elbow',
-      kept: 40,
-      matched_before_cutoff: 40,
-      cutoff_score: null,
-      candidates_examined: 40,
-    });
-  });
-
-  it('reports below_min_keep for 20 ids or fewer', () => {
-    const ids = idsOf(20);
-    const { kept, cutoff } = cutFused({
-      ids,
-      keyword: list({ s0: 5 }),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids);
-    expect(cutoff).toEqual({
-      applied: false,
-      reason: 'below_min_keep',
-      kept: 20,
-      matched_before_cutoff: 20,
-      cutoff_score: null,
-      candidates_examined: 20,
-    });
-  });
-
-  it('keeps ids that tie with the threshold', () => {
-    const ids = idsOf(30);
-    const scores: Record<string, number> = {};
-    ids.forEach((id, i) => {
-      scores[id] = i < 20 ? 10 : i < 25 ? 2 : 1;
-    });
-    const { kept, cutoff } = cutFused({
-      ids,
-      keyword: list(scores),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids.slice(0, 25));
-    expect(cutoff.cutoff_score).toBe(2);
-  });
-
-  it('keeps the fused order and does not re-sort by score', () => {
-    const ids = idsOf(30);
-    const scores: Record<string, number> = {};
-    ids.forEach((id, i) => {
-      scores[id] = i + 1;
-    });
-    const { kept } = cutFused({
-      ids,
-      keyword: list(scores),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids);
-  });
-
-  it('adds the vector score at the vector weight', () => {
-    const ids = idsOf(30);
-    const keyword: Record<string, number> = {};
-    const vector: Record<string, number> = {};
-    ids.forEach((id, i) => {
-      keyword[id] = 1;
-      vector[id] = i < 25 ? 1 : 0;
-    });
-    const { kept } = cutFused({
-      ids,
-      keyword: list(keyword),
-      vector: list(vector),
-      vectorWeight: 100,
-    });
-    expect(kept).toEqual(ids.slice(0, 25));
-  });
-});
-
-describe('cutFused fraction and floor', () => {
-  const scores = (ids: string[], strong: number) =>
-    Object.fromEntries(ids.map((id, i) => [id, i < strong ? 10 : 4]));
-
-  it('a higher fraction cuts what the default fraction keeps', () => {
-    const ids = idsOf(60);
-    const keyword = list(scores(ids, 30));
-    expect(cutFused({ ids, keyword, vectorWeight: 100 }).kept).toHaveLength(60);
-    const strict = cutFused({ ids, keyword, vectorWeight: 100, fraction: 0.5 });
-    expect(strict.kept).toEqual(ids.slice(0, 30));
-    expect(strict.cutoff.cutoff_score).toBe(5);
-  });
-
-  it('a smaller floor cuts where a larger floor still keeps the weak rows', () => {
-    const ids = idsOf(40);
-    const keyword = list(scores(ids, 15));
-    const base = { ids, keyword, vectorWeight: 100, fraction: 0.5 };
-    expect(cutFused({ ...base, floor: 20 }).kept).toHaveLength(40);
-    expect(cutFused({ ...base, floor: 10 }).kept).toEqual(ids.slice(0, 15));
-  });
-
-  it('with 10 ids or fewer and floor 10 nothing is cut', () => {
-    const ids = idsOf(10);
-    const { cutoff } = cutFused({
-      ids,
-      keyword: list({ s0: 10 }),
-      vectorWeight: 100,
-      floor: 10,
-    });
-    expect(cutoff.reason).toBe('below_min_keep');
-  });
-});
+const noMarks = { need: new Set(''), topic: new Set(''), word: new Set('') };
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
+const none: ReadonlySet<string> = new Set();
 
 describe('scoredHits', () => {
+  const hit = (_id: string, _score?: number | null) => ({ _id, _score });
+
   it('drops hits with a missing or non-finite score and takes the floor from the rest', () => {
-    const scores = scoredHits(
-      [
-        { _id: 'a', _score: 5 },
-        { _id: 'b', _score: null },
-        { _id: 'c', _score: Number.NaN },
-        { _id: 'd', _score: 2 },
-        { _score: 1 },
-      ],
+    const list = scoredHits(
+      [hit('a', 5), hit('b', null), hit('c', NaN), hit('d', 2)],
       100,
     );
-    expect([...scores.scores.keys()]).toEqual(['a', 'd']);
-    expect(scores.floor).toBe(2);
-    expect(scores.complete).toBe(true);
+    expect([...list.scores]).toEqual([
+      ['a', 5],
+      ['d', 2],
+    ]);
+    expect(list.floor).toBe(2);
   });
 
-  it('marks a timed-out or partial list as not complete', () => {
-    const scores = scoredHits([{ _id: 'a', _score: 5 }], 100, true);
-    expect(scores.complete).toBe(false);
-  });
-
-  it('marks a list that filled its size as not complete', () => {
-    const hits = Array.from({ length: 3 }, (_, i) => ({
-      _id: `h${i}`,
-      _score: 3 - i,
-    }));
-    expect(scoredHits(hits, 3).complete).toBe(false);
+  it.each([
+    ['a short list', 1, 2, false, true],
+    ['a list that filled its size', 2, 2, false, false],
+    ['a partial list', 1, 2, true, false],
+    ['an empty list', 0, 2, false, true],
+  ])('%s', (_name, hits, size, partial, complete) => {
+    const rows = ids(hits).map((id) => hit(id, 1));
+    expect(scoredHits(rows, size, partial).complete).toBe(complete);
   });
 });
 
-describe('keptCutShare', () => {
-  const ids = idsOf(60);
-  const shares = new Map(ids.map((id, i) => [id, 1 - i / 100]));
-  it('is the lowest relevance share among the rows the cut keeps', () => {
-    const scores: Record<string, number> = {};
-    ids.forEach((id, i) => {
-      scores[id] = i < 30 ? 10 : 1;
-    });
-    expect(
-      keptCutShare({ ids, shares, keyword: list(scores), vectorWeight: 100 }),
-    ).toBeCloseTo(0.71);
-  });
-  it('is 0 when the cut removes nothing', () => {
-    expect(keptCutShare({ ids: idsOf(10), shares, vectorWeight: 100 })).toBe(0);
+describe('bestPerService', () => {
+  it('gives a service the score of its best location', () => {
+    const keys = new Map([
+      ['a1', 'A'],
+      ['a2', 'A'],
+      ['b1', 'B'],
+    ]);
+    const list = bestPerService(listOf({ a1: 1, a2: 3, b1: 2 }), keys);
+    expect([...list.scores]).toEqual([
+      ['A', 3],
+      ['B', 2],
+    ]);
   });
 });
 
-describe('floorByTopScore', () => {
-  const ids = (n: number, prefix: string) =>
-    Array.from({ length: n }, (_, i) => `${prefix}${i}`);
-
-  it('keeps the 3 strong hits and drops 97 weak ones', () => {
-    const strong = ids(3, 's');
-    const weak = ids(97, 'w');
-    const scores = new Map<string, number>([
-      ...strong.map((id) => [id, 0.04] as const),
-      ...weak.map((id) => [id, 0.01] as const),
-    ]);
-    const kept = floorByTopScore({
-      ids: [...weak, ...strong],
-      scores,
-      fraction: 0.4,
+describe('serviceScores', () => {
+  it('adds the marks to the share of the best closeness', () => {
+    const scores = serviceScores({
+      keys: ['a', 'b', 'c'],
+      closeness: listOf({ a: 0.8, b: 0.6, c: 0.4 }),
+      marked: {
+        need: new Set(['b']),
+        topic: new Set(['b', 'c']),
+        word: new Set(['c']),
+      },
     });
-    expect(kept).toEqual(strong);
+    expect(scores.get('a')).toBeCloseTo(1);
+    expect(scores.get('b')).toBeCloseTo(0.75 + 0.15 + 0.1);
+    expect(scores.get('c')).toBeCloseTo(0.5 + 0.1 + 0.03);
   });
 
-  it('keeps the input order of the kept ids', () => {
-    const scores = new Map([
-      ['a', 0.01],
-      ['b', 0.05],
-      ['c', 0.03],
-    ]);
-    expect(
-      floorByTopScore({ ids: ['a', 'b', 'c'], scores, fraction: 0.4 }),
-    ).toEqual(['b', 'c']);
+  it.each([
+    ['a complete list gives an absent service 0', true, 0],
+    ['a full list gives an absent service its lowest closeness', false, 0.5],
+  ])('%s', (_name, complete, expected) => {
+    const scores = serviceScores({
+      keys: ['absent'],
+      closeness: listOf({ a: 0.8, b: 0.4 }, complete),
+      marked: noMarks,
+    });
+    expect(scores.get('absent')).toBeCloseTo(expected);
   });
 
-  it('keeps everything when no score is known', () => {
-    expect(
-      floorByTopScore({ ids: ['a', 'b'], scores: new Map(), fraction: 0.4 }),
-    ).toEqual(['a', 'b']);
+  it('an empty list gives every service only its marks', () => {
+    const scores = serviceScores({
+      keys: ['a', 'b'],
+      closeness: scoredHits([], 100),
+      marked: { ...noMarks, need: new Set(['a']) },
+    });
+    expect([...scores.values()]).toEqual([0.15, 0]);
   });
+});
 
-  it('drops an id with no score once a top score exists', () => {
-    const scores = new Map([['a', 0.05]]);
-    expect(floorByTopScore({ ids: ['a', 'b'], scores, fraction: 0.4 })).toEqual(
-      ['a'],
+describe('cutTo', () => {
+  const order = ids(700);
+  const scoresOf = (score: (i: number) => number) =>
+    new Map(order.map((id, i) => [id, score(i)]));
+  const shareFalling = scoresOf((i) => 1 - i / 1000);
+
+  it.each([
+    ['best', 41],
+    ['all', 121],
+    ['uncut', 100],
+  ] as const)('%s follows its row of the table', (row, kept) => {
+    expect(cutTo(row, { order, scores: shareFalling, held: none })).toEqual(
+      order.slice(0, kept),
     );
+  });
+
+  it.each([
+    ['best', 500],
+    ['all', 700],
+    ['uncut', 100],
+  ] as const)('%s stops at its size when everything matches', (row, kept) => {
+    const scores = scoresOf(() => 1);
+    expect(cutTo(row, { order, scores, held: none })).toHaveLength(kept);
+  });
+
+  it('keeps the first services when no score reaches the line', () => {
+    const scores = scoresOf(() => 0);
+    expect(cutTo('best', { order, scores, held: none })).toEqual(
+      order.slice(0, ALWAYS_KEPT),
+    );
+  });
+
+  it('keeps a held service in its place', () => {
+    const scores = scoresOf(() => 0);
+    const kept = cutTo('best', { order, scores, held: new Set(['s300']) });
+    expect(kept).toEqual([...order.slice(0, ALWAYS_KEPT), 's300']);
+  });
+});
+
+describe('lowestShareKept', () => {
+  const relevance = new Map([
+    ['a', 4],
+    ['b', 3],
+    ['c', 1],
+  ]);
+
+  it('is the lowest share of the best relevance among the kept', () => {
+    expect(
+      lowestShareKept(['a', 'b', 'c'], relevance, new Set(['a', 'b'])),
+    ).toBe(0.75);
+  });
+
+  it('is 0 when nothing is cut', () => {
+    expect(lowestShareKept(['a'], relevance, new Set(['a']))).toBe(0);
   });
 });

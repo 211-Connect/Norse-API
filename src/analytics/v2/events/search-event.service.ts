@@ -1,12 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request } from 'express';
 
-import { SearchFromApiEventDto } from '../../contract/dto/search-event.dto';
 import { isFullV2Locale } from '../../../v2/rules/localize';
 import { afterResponse } from '../../../common/http/after-response';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { logAnalyticsEvent } from './analytics-event-log';
 import { isNorseJob } from './norse-job';
+import {
+  FILTER_MAX_LENGTH,
+  FILTERS_MAX,
+  QUERY_LABEL_MAX_LENGTH,
+} from '../../contract/analytics-event.constants';
 import type {
   SearchEventHit,
   SearchEventRequest,
@@ -15,8 +19,10 @@ import type {
   V1SearchEventResponse,
   V2SearchEventQuery,
   V2SearchEventResponse,
+  V1SearchFilters,
 } from './search-event.types';
 import { SearchPlaceService } from './search-place.service';
+import { questionMeaningOf } from '../../../v2/search/answer/questions';
 import { marksOf } from '../../../v2/search/needs-marks';
 
 export interface RecordSearchArgs<Q, R> {
@@ -95,7 +101,7 @@ export class SearchEventService {
             userCoords ? this.places.userPlace(userCoords) : null,
           ]);
           const event = build({ ...base, place, userPlace });
-          logAnalyticsEvent(this.logger, SearchFromApiEventDto, event);
+          logAnalyticsEvent(this.logger, event);
           this.queue.enqueue(event);
         } catch (error) {
           this.failed(error);
@@ -127,6 +133,9 @@ export class SearchEventService {
         typeof query.query === 'string' && query.query.trim()
           ? query.query
           : null,
+      queryLabel: categoryLabel(query),
+      filters: facetFilters(query.filters),
+      sort: query.sort,
       limitedLocale: null,
       request: null,
       needs: [],
@@ -173,12 +182,20 @@ export class SearchEventService {
       urgency: urgency
         ? { value: urgency.value, source: urgency.source, state: urgency.state }
         : null,
-      questions: response.clarification.questions.map(({ type }) => type),
+      questions: response.clarification.questions.map(eventQuestionOf),
       resultCount: hits.length,
       weakMatch: response.weak_match,
       results: resultIds(hits),
     };
   }
+}
+
+/** `kind:about:level`, always three parts: `narrow:N-FOD:2`, `urgency::3`. */
+function eventQuestionOf(
+  question: V2SearchEventResponse['clarification']['questions'][number],
+): string {
+  const { kind, about, level } = questionMeaningOf(question);
+  return [kind, about ?? '', level].join(':');
 }
 
 /**
@@ -197,6 +214,43 @@ function searchLocale(acceptLanguage: string | undefined): string {
   const [base, second] = first.toLowerCase().split(/[-_]/);
   if (!base) return 'en';
   return second?.length === 4 ? `${base}-${second}` : base;
+}
+
+/**
+ * The v1 result-panel filters (`filters[key]=value`, `key` a facet name such
+ * as `languages`: the search adds the `facets.` field prefix itself) as
+ * `key:value` (split on the first `:`), one entry per value, trimmed, sorted
+ * and without repeats, so the same filters always give the same list. An empty
+ * key or value is skipped; an entry is cut to FILTER_MAX_LENGTH and the list to
+ * FILTERS_MAX, so a long caller value never fails the event.
+ */
+export function facetFilters(filters: V1SearchFilters): string[] {
+  const entries = new Set<string>();
+  for (const [key, value] of Object.entries(filters)) {
+    const values = Array.isArray(value) ? value : [value];
+    for (const v of values) {
+      if (!key.trim() || !v.trim()) continue;
+      entries.add(`${key.trim()}:${v.trim()}`.slice(0, FILTER_MAX_LENGTH));
+    }
+  }
+  return [...entries].sort().slice(0, FILTERS_MAX);
+}
+
+/**
+ * The name shown for the code of a taxonomy search; null on any other search,
+ * whose words are in `query`. Anyone can type it into a URL, so it is cut to
+ * QUERY_LABEL_MAX_LENGTH and loses NUL characters, which Postgres refuses.
+ */
+function categoryLabel(query: V1SearchEventQuery): string | null {
+  if (query.query_type !== 'taxonomy') return null;
+  const label = (query.query_label ?? '').replace(/\u0000/g, '').trim();
+  return (
+    label
+      .slice(0, QUERY_LABEL_MAX_LENGTH)
+      // Half of an emoji the cut went through.
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trim() || null
+  );
 }
 
 /** serviceAtLocationId of the hits that carry one, in order. */
@@ -222,7 +276,7 @@ function commonSearchFields(request: SearchEventRequest) {
     requestId: request.requestId,
     parentRequestId: context?.parentRequestId ?? null,
     refinementType: context?.refinementType ?? null,
-    widgetId: null,
+    widgetId: context?.surface === 'widget' ? context.widgetId : null,
     websiteId: context?.websiteId ?? null,
     utmSource: context?.utmSource ?? null,
     referrerHost: context?.referrerHost ?? null,
@@ -233,7 +287,9 @@ function commonSearchFields(request: SearchEventRequest) {
     limit: request.limit ?? 25,
     locale: searchLocale(request.acceptLanguage),
     place: request.place,
+    queryLabel: null,
     filters: null,
+    sort: null,
     cacheHits: null,
     latencyMs: Math.max(0, Math.round(request.latencyMs)),
   };

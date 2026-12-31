@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -104,6 +105,10 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
         });
       }
       requests.push(req);
+      // v2 reaches the probe only when every judge fails.
+      if (req.stored_fields === '_none_') {
+        return Promise.reject(new Error('judges down'));
+      }
 
       // 1. head — the top CUTOFF_TOP_DOCS_FLOOR + 1 scores and the matched
       //    total. Keyed on _source === false with no min_score: the count and
@@ -188,7 +193,7 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             // No per-tenant hybrid alias: searches read the shared name.
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
@@ -234,9 +239,7 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
     const stage = (service as any).runClassifyIndependentStage.bind(service);
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
-      .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
-      );
+      .mockImplementation((o: any, r: any) => stage(o, r));
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
@@ -250,7 +253,7 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
   } as any;
 
   const isProbe = (r: any) => r._source === false || r.min_score != null;
-  const mainRequest = () => requests.find((r) => !isProbe(r));
+  const mainRequest = () => requests.find((r) => !isProbe(r) && r.size !== 0);
   const headRequest = () => requests.find((r) => r._source === false);
   const survivorRequest = () =>
     requests.find((r) => r.min_score != null && Array.isArray(r._source));
@@ -844,7 +847,6 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
         headers,
         query: { ...baseQuery, relevance_cutoff: 'on', filters },
         rankingVersion: 'v2',
-        fusedCutoff: false,
       } as any);
     };
 

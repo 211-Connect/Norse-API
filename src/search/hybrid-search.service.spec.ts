@@ -233,6 +233,7 @@ describe('HybridSearchService', () => {
     const batch = service.createTabBatch(2);
     const request = {
       preference: 'p',
+      documentFacts: {} as never,
       filters: [],
       ids: ['a'],
       coords: undefined,

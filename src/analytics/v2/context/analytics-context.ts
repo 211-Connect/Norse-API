@@ -10,6 +10,8 @@ import {
   NORSE_SURFACES,
   REFINEMENT_TYPES,
   RefinementType,
+  RESOURCE_ENTRIES,
+  ResourceEntry,
   UTM_SOURCE_MAX_LENGTH,
 } from '../../contract/analytics-event.constants';
 
@@ -29,11 +31,13 @@ export const NORSE_WEB_CONSUMER = 'norse-web';
 export const NORSE_CONTEXT_HEADERS = {
   sessionId: 'x-session-id',
   surface: 'x-surface',
+  widgetId: 'x-widget-id',
   websiteId: 'x-website-id',
   utmSource: 'x-utm-source',
   referrerHost: 'x-referrer-host',
   botVerdict: 'x-bot-verdict',
   userCoords: 'x-user-coords',
+  entry: 'x-entry',
 } as const;
 
 /** Sent by Norse (from the nav-from cookie) or by a partner app; read from any caller. */
@@ -66,6 +70,8 @@ export interface AnalyticsRequestContext {
   trusted: boolean;
   /** website or widget from Norse (website when missing or unknown); api for any other caller. */
   surface: AnalyticsSurface;
+  /** The tenant's widget the visitor came from. Decoded from its percent-encoding. */
+  widgetId: string | null;
   sessionId: string | null;
   websiteId: string | null;
   /** Decoded from its percent-encoding. */
@@ -77,6 +83,8 @@ export interface AnalyticsRequestContext {
    * 1 km): only for the userPlace lookup, never stored as such.
    */
   userCoords: [number, number] | null;
+  /** How the visitor reached the listing, on GET /resource/:id; null for other callers. */
+  entry: ResourceEntry | null;
   searchId: string | null;
   rank: number | null;
   parentRequestId: string | null;
@@ -131,17 +139,25 @@ export function readAnalyticsContext(
       ? (fromNorse(NORSE_CONTEXT_HEADERS.surface, parseOneOf(NORSE_SURFACES)) ??
         'website')
       : 'api',
+    widgetId: fromNorse(
+      NORSE_CONTEXT_HEADERS.widgetId,
+      parseEncodedText(ID_MAX_LENGTH),
+    ),
     sessionId: fromNorse(NORSE_CONTEXT_HEADERS.sessionId, parseOpaqueId),
     websiteId: fromNorse(NORSE_CONTEXT_HEADERS.websiteId, (raw) =>
       isUUID(raw) ? raw.toLowerCase() : null,
     ),
-    utmSource: fromNorse(NORSE_CONTEXT_HEADERS.utmSource, parseUtmSource),
+    utmSource: fromNorse(
+      NORSE_CONTEXT_HEADERS.utmSource,
+      parseEncodedText(UTM_SOURCE_MAX_LENGTH),
+    ),
     referrerHost: fromNorse(NORSE_CONTEXT_HEADERS.referrerHost, parseHostname),
     botVerdict: fromNorse(
       NORSE_CONTEXT_HEADERS.botVerdict,
       parseOneOf(BOT_VERDICTS),
     ),
     userCoords: fromNorse(NORSE_CONTEXT_HEADERS.userCoords, parseUserCoords),
+    entry: fromNorse(NORSE_CONTEXT_HEADERS.entry, parseOneOf(RESOURCE_ENTRIES)),
     searchId: read(NAVIGATION_HEADERS.searchId, parseUuidV7),
     rank: read(NAVIGATION_HEADERS.rank, parseRank),
     parentRequestId: read(NAVIGATION_HEADERS.parentRequestId, parseUuidV7),
@@ -200,19 +216,19 @@ function parseRank(raw: string): number | null {
   return value >= 1 && value <= RANK_MAX ? value : null;
 }
 
-/** Norse always percent-encodes it; a value that fails to decode is null. */
-function parseUtmSource(raw: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw).trim();
-  } catch {
-    return null;
-  }
-  return decoded &&
-    decoded.length <= UTM_SOURCE_MAX_LENGTH &&
-    !NUL.test(decoded)
-    ? decoded
-    : null;
+/** Free text Norse always percent-encodes; a value that fails to decode is null. */
+function parseEncodedText(maxLength: number) {
+  return (raw: string): string | null => {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(raw).trim();
+    } catch {
+      return null;
+    }
+    return decoded && decoded.length <= maxLength && !NUL.test(decoded)
+      ? decoded
+      : null;
+  };
 }
 
 function parseHostname(raw: string): string | null {

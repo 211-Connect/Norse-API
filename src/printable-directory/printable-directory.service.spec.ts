@@ -13,6 +13,7 @@ import { ResourceService } from 'src/resource/resource.service';
 import { FavoriteListService } from 'src/favorite-list/favorite-list.service';
 import { ConfigService } from '@nestjs/config';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
+import { TenantSearchService } from 'src/v2/search/tenant-search.service';
 import { V2SearchService } from 'src/v2/search/v2-search.service';
 import { PrintableDirectoryService } from './printable-directory.service';
 
@@ -69,6 +70,7 @@ describe('PrintableDirectoryService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PrintableDirectoryService,
+        TenantSearchService,
         {
           provide: getModelToken(PrintableDirectory.name),
           useValue: mockPrintableDirectoryModel,
@@ -678,6 +680,7 @@ describe('PrintableDirectoryService', () => {
       'en',
       { 'x-tenant-id': scope.tenantId, 'accept-language': 'en' },
       scope,
+      'list',
     );
 
     expect(result.sections[0].resources.map((item) => item.id)).toEqual([
@@ -685,6 +688,12 @@ describe('PrintableDirectoryService', () => {
       'resource-2',
     ]);
     expect(result.sections[0].maxResources).toBe(2);
+    // Every source loads its resources in the asked view.
+    expect(
+      mockResourceService.findManyByIds.mock.calls.map(
+        ([, options]) => options.view,
+      ),
+    ).toEqual(['list', 'list']);
   });
 
   it.each([

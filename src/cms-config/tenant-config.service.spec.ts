@@ -101,10 +101,10 @@ describe('TenantConfigService cache metrics', () => {
 
     await expect(
       runTrackingDegraded(() => service.getFacets('tenant-1')),
-    ).resolves.toEqual({ result: [], degraded: true });
+    ).resolves.toEqual({ result: [], degraded: true, listComplete: false });
     await expect(
       runTrackingDegraded(() => service.getFacets('tenant-2')),
-    ).resolves.toEqual({ result: [], degraded: false });
+    ).resolves.toEqual({ result: [], degraded: false, listComplete: true });
   });
 
   it('getFacets: a missing key stays normal for a tenant last read with no facets', async () => {
@@ -118,7 +118,7 @@ describe('TenantConfigService cache metrics', () => {
 
     await expect(
       runTrackingDegraded(() => service.getFacets('tenant-1')),
-    ).resolves.toEqual({ result: [], degraded: false });
+    ).resolves.toEqual({ result: [], degraded: false, listComplete: true });
   });
 
   it('getTenantLocales: redis throw records get-error then miss and returns []', async () => {

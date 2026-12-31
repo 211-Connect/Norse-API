@@ -66,6 +66,7 @@ export class PrintableDirectoryPublicController {
       request.tenantId,
       query.locale,
       headers,
+      query.view,
     );
   }
 }

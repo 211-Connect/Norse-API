@@ -3,6 +3,7 @@ import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from '../v2/search/v2-answer-cache';
 import {
   NEED_LIST_TTL_MS,
   hasLabelWeight,
+  hasLabelWeightInEachArea,
   HybridSearchService,
   needListCacheKey,
   packNeedList,
@@ -10,7 +11,9 @@ import {
   unpackNeedList,
 } from './hybrid-search.service';
 
-const list = () => ({
+type NeedList = Required<Omit<Parameters<typeof packNeedList>[0], 'names'>>;
+
+const list = (): NeedList => ({
   ids: ['a', 'b'],
   top: 3.5,
   scores: new Map([
@@ -29,6 +32,9 @@ const list = () => ({
     ['b', 'k2'],
   ]),
   strong: ['a'],
+  labelled: ['a', 'b'],
+  rows: new Map([['a', { service: 's', org: 'o', orgId: '1' }]]),
+  facts: new Map([['a', { docId: 'a', key: 'k1', elig_status: 'open' }]]),
 });
 
 describe('need list cache', () => {
@@ -189,5 +195,70 @@ describe('hasLabelWeight', () => {
       hasLabelWeight({ sune_need_weights: { 'N-FOD-01': 0.95 } }, housing),
     ).toBe(false);
     expect(hasLabelWeight(undefined, housing)).toBe(false);
+  });
+});
+
+describe('hasLabelWeightInEachArea', () => {
+  const terms = [
+    { code: 'N-FOD-01', tier: 'tier2' as const, score: 1, picked: true },
+    { code: 'N-HOU-02', tier: 'tier2' as const, score: 1, picked: true },
+  ];
+  const areas = [['N-FOD-01'], ['N-HOU-02']];
+  it('is true when every area has a tag at label weight', () => {
+    expect(
+      hasLabelWeightInEachArea(
+        { sune_need_weights: { 'N-FOD-01': 0.95, 'N-HOU-02': 0.9 } },
+        terms,
+        areas,
+      ),
+    ).toBe(true);
+  });
+  it('is false when one area has only a weak tag or none', () => {
+    expect(
+      hasLabelWeightInEachArea(
+        { sune_need_weights: { 'N-FOD-01': 0.95, 'N-HOU-02': 0.5 } },
+        terms,
+        areas,
+      ),
+    ).toBe(false);
+    expect(
+      hasLabelWeightInEachArea(
+        { sune_need_weights: { 'N-FOD-01': 0.95 } },
+        terms,
+        areas,
+      ),
+    ).toBe(false);
+  });
+  it('skips an area that has no term', () => {
+    expect(
+      hasLabelWeightInEachArea(
+        { sune_need_weights: { 'N-FOD-01': 0.95 } },
+        terms,
+        [['N-FOD-01'], ['N-LEG-01']],
+      ),
+    ).toBe(true);
+  });
+  it('with no areas it is the any-area rule', () => {
+    expect(
+      hasLabelWeightInEachArea(
+        { sune_need_weights: { 'N-FOD-01': 0.95 } },
+        terms,
+        [],
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('needListCacheKey areas', () => {
+  const terms = [
+    { code: 'N-FOD-01', tier: 'tier2' as const, score: 1, picked: true },
+  ];
+  it('differs when the areas that must each hold a label tag differ', () => {
+    const one = needListCacheKey('i', {}, false, terms, [['N-FOD-01']]);
+    const two = needListCacheKey('i', {}, false, terms, [
+      ['N-FOD-01'],
+      ['N-HOU-02'],
+    ]);
+    expect(one).not.toBe(two);
   });
 });

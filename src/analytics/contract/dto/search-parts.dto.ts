@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayMaxSize,
   IsAlpha,
   IsArray,
   IsBoolean,
@@ -17,6 +18,7 @@ import { V2_URGENCY_CODES } from '../../../v2/search/dto/v2-search-query.dto';
 import type { UrgencyCode } from '../../../v2/rules/types';
 import {
   NEED_CODE_MAX_LENGTH,
+  NEEDS_MAX,
   NEED_SOURCES,
   NEED_STATES,
   URGENCY_SOURCES,
@@ -79,12 +81,14 @@ export class UrgencyStateDto {
 export class SearchRequestDto {
   @ApiProperty({ type: [String], description: NEED_CODE_DESCRIPTION })
   @IsArray()
+  @ArrayMaxSize(NEEDS_MAX)
   @IsString({ each: true })
   @Length(1, NEED_CODE_MAX_LENGTH, { each: true })
   needs: string[];
 
   @ApiProperty({ type: [String], description: NEED_CODE_DESCRIPTION })
   @IsArray()
+  @ArrayMaxSize(NEEDS_MAX)
   @IsString({ each: true })
   @Length(1, NEED_CODE_MAX_LENGTH, { each: true })
   passedNeeds: string[];

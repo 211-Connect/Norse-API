@@ -85,3 +85,102 @@ describe('V2SearchQueryPipe (api-edge-small-fixes)', () => {
     await expect(run(`${BASE}&${param}`)).resolves.toBeDefined();
   });
 });
+
+describe('V2SearchQueryPipe errors[] (api-sw-errors)', () => {
+  const errorsOf = async (queryString: string) => {
+    try {
+      await run(queryString);
+    } catch (e) {
+      return (e as BadRequestException).getResponse() as {
+        errors: { parameter: string; code: string; message: string }[];
+        message: string[];
+      };
+    }
+    throw new Error('expected a 400');
+  };
+
+  it('an invalid value names its parameter and says invalid_value', async () => {
+    const body = await errorsOf(`${BASE}&limit=abc`);
+    expect(body.errors).toHaveLength(1);
+    expect(body.errors[0]).toMatchObject({
+      parameter: 'limit',
+      code: 'invalid_value',
+    });
+    expect(body.errors[0].message).toBe(body.message[0]);
+  });
+
+  it('an unknown parameter says unknown_parameter', async () => {
+    const body = await errorsOf(`${BASE}&bogus=1`);
+    expect(body.errors[0]).toMatchObject({
+      parameter: 'bogus',
+      code: 'unknown_parameter',
+    });
+  });
+
+  it('old message array is unchanged beside errors[]', async () => {
+    const body = await errorsOf(`${BASE}&sort=nearest`);
+    expect(body.message.join(' ')).toContain(
+      'relevance, distance, name, organization',
+    );
+    expect(body.errors[0].parameter).toBe('sort');
+  });
+
+  describe('lat and lng (api-sw-latlng)', () => {
+    const coordsOf = async (queryString: string) =>
+      ((await run(`${BASE}&${queryString}`)) as V2SearchQueryDto).coords;
+
+    it('lat and lng give the same coords as the old coords', async () => {
+      expect(await coordsOf('lat=41.8&lng=-88.1')).toEqual([-88.1, 41.8]);
+      expect(await coordsOf('coords=-88.1,41.8')).toEqual([-88.1, 41.8]);
+    });
+
+    it('coords and lat/lng with the same values are accepted', async () => {
+      expect(await coordsOf('coords=-88.1,41.8&lat=41.80&lng=-88.1')).toEqual([
+        -88.1, 41.8,
+      ]);
+    });
+
+    it('coords and lat/lng with different values give a 400 that names lat', async () => {
+      const msgs = await messages(`${BASE}&coords=-88.1,41.8&lat=40&lng=-88.1`);
+      expect(String(msgs)).toContain('coords and lat were both sent');
+    });
+
+    it.each(['lat=91&lng=0', 'lat=-91&lng=0', 'lat=0&lng=181', 'lat=41.8'])(
+      '%s is a 400',
+      async (qs) => {
+        await messages(`${BASE}&${qs}`);
+      },
+    );
+
+    it.each(['abc,def', '1,2,3', '-87.6', 'Infinity,0', '200,100', ',5'])(
+      'coords=%s is a 400',
+      async (coords) => {
+        await messages(`${BASE}&coords=${coords}`);
+      },
+    );
+  });
+});
+
+describe('the error names the parameter the caller sent', () => {
+  const namedBy = async (queryString: string): Promise<string[]> => {
+    try {
+      await run(queryString);
+    } catch (e) {
+      return (
+        (e as BadRequestException).getResponse() as {
+          errors: { parameter: string }[];
+        }
+      ).errors.map((error) => error.parameter);
+    }
+    throw new Error('expected a 400');
+  };
+
+  it.each([
+    ['passed_needs=n-fod-02', 'passed_needs'],
+    ['coords=abc,47.6', 'coords'],
+    ['lat=abc&lng=-122.3', 'lat'],
+    ['not_needed=n-fod-02', 'not_needed'],
+  ])('the error for %s names %s', async (sent, named) => {
+    expect(await namedBy(`${BASE}&${sent}`)).toContain(named);
+  });
+});

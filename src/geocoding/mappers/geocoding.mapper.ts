@@ -58,6 +58,7 @@ export function mapOpenCageResultToGeocodeResponse(
   result: any,
 ): GeocodeResponseDto {
   const components = result?.components ?? {};
+  const fips = result?.annotations?.FIPS ?? {};
   const bounds = result?.bounds;
 
   return {
@@ -70,6 +71,8 @@ export function mapOpenCageResultToGeocodeResponse(
       components.county || components.suburb || components.neighbourhood,
     region: components.state,
     county: components.county,
+    state_fips: fips.state,
+    county_fips: fips.county,
     state_code: components.state_code,
     country: components.country,
     place_type: components._type ? [components._type] : undefined,

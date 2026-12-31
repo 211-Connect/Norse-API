@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   Equals,
   IsArray,
   IsBoolean,
@@ -12,22 +13,30 @@ import {
   Length,
   Max,
   Min,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import {
+  FILTER_MAX_LENGTH,
+  FILTERS_MAX,
+  NEEDS_MAX,
   BOT_VERDICTS,
   BotVerdict,
   HOST_MAX_LENGTH,
   ID_MAX_LENGTH,
   NORSE_SURFACES,
+  QUERY_LABEL_MAX_LENGTH,
   REFINEMENT_TYPES,
+  SEARCH_SORTS,
+  SearchSort,
   RefinementType,
   SEARCH_API_VERSIONS,
   SEARCH_LIMIT_MAX,
   SearchApiVersion,
   UTM_SOURCE_MAX_LENGTH,
 } from '../analytics-event.constants';
+import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { AnalyticsEventPayloadDto } from './analytics-event-payload.dto';
 import {
   CacheHitsDto,
@@ -70,7 +79,7 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
     enum: REFINEMENT_TYPES,
     nullable: true,
     description:
-      "Why this search follows parentRequestId (x-refinement-type, from Norse's nav-from cookie). Closed: a new type is added here and in Norse together.",
+      "Why this search follows parentRequestId (x-refinement-type, from Norse's nav-from cookie). Closed: a new type is added to the database, then here, then in Norse.",
   })
   @IsOptional()
   @IsIn(REFINEMENT_TYPES)
@@ -156,22 +165,16 @@ export abstract class SearchEventDto extends AnalyticsEventPayloadDto {
 }
 
 /**
- * A search Norse-API answered (v1 and v2, every caller). Keeps the request and
- * what v2 returned, raw: statuses such as offered or confirmed are worked out in reports.
+ * What a search asked for and what it returned: the fields every search row
+ * carries, whether Norse-API answered it or Norse served it from its cache.
+ * Not validated on its own.
  */
-export class SearchFromApiEventDto extends SearchEventDto {
-  @ApiProperty({ enum: ['norse_api'] })
-  @Equals('norse_api')
-  servedFrom: 'norse_api';
-
+export abstract class SearchResultsEventDto extends SearchEventDto {
   @ApiProperty({
-    format: 'uuid',
-    description: 'Norse-API request id (x-request-id).',
+    enum: SEARCH_API_VERSIONS,
+    description:
+      'The API version that produced the results; on a Norse cache hit, that of the cached search (no call was made).',
   })
-  @IsUUID('7')
-  requestId: string;
-
-  @ApiProperty({ enum: SEARCH_API_VERSIONS })
   @IsIn(SEARCH_API_VERSIONS)
   apiVersion: SearchApiVersion;
 
@@ -207,12 +210,26 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @ApiPropertyOptional({
     type: String,
     nullable: true,
+    maxLength: MAX_QUERY_LENGTH,
     description:
-      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept.',
+      'The query text; null when the search had no text (v2 intent.query semantics) or the text was not kept. At most MAX_QUERY_LENGTH, as the search request itself.',
   })
   @IsOptional()
   @IsString()
+  @MaxLength(MAX_QUERY_LENGTH)
   query?: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: QUERY_LABEL_MAX_LENGTH,
+    description:
+      'v1 taxonomy searches: the name the visitor saw for the code in `query` (`query_label` of GET /search), e.g. Food Pantries. For display only: it depends on the language and the page. null on every other search.',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, QUERY_LABEL_MAX_LENGTH)
+  queryLabel?: string | null;
 
   @ApiProperty({
     minLength: 1,
@@ -249,6 +266,7 @@ export class SearchFromApiEventDto extends SearchEventDto {
     description: 'Needs v2 returned (use and ask only), in order; empty on v1.',
   })
   @IsArray()
+  @ArrayMaxSize(NEEDS_MAX)
   @ValidateNested({ each: true })
   @Type(() => NeedStateDto)
   needs: NeedStateDto[];
@@ -266,7 +284,7 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @ApiProperty({
     type: [String],
     description:
-      'Questions v2 returned, ranked, by their type as the response gives it (emergency, urgency, need; legacy confirm_urgency, find_need, narrow). Open strings. Empty on v1.',
+      'Questions v2 returned, ranked, each as `kind:about:level` (`narrow:N-FOD:2`; `about` is empty when the question is about no single area: `urgency::3`). Older events hold the question type alone (emergency, urgency, need, confirm_urgency, find_need, narrow). Open strings. Empty on v1.',
   })
   @IsArray()
   @IsString({ each: true })
@@ -283,11 +301,29 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @Type(() => SearchPlaceDto)
   place?: SearchPlaceDto | null;
 
-  @ApiPropertyOptional({ type: [String], nullable: true })
+  @ApiPropertyOptional({
+    type: [String],
+    nullable: true,
+    maxItems: FILTERS_MAX,
+    description:
+      'Result-panel filters (facets) as `key:value`, one entry per value, sorted. Empty when the search had none; null when not recorded (v2 for now).',
+  })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(FILTERS_MAX)
   @IsString({ each: true })
+  @MaxLength(FILTER_MAX_LENGTH, { each: true })
   filters?: string[] | null;
+
+  @ApiPropertyOptional({
+    enum: SEARCH_SORTS,
+    nullable: true,
+    description:
+      'v1: the order the search was asked for (`sort` of GET /search, relevance when the request had none), chosen by the visitor or the default. null when not recorded (v2).',
+  })
+  @IsOptional()
+  @IsIn(SEARCH_SORTS)
+  sort?: SearchSort | null;
 
   @ApiProperty({ minimum: 0, description: 'Results the search returned.' })
   @IsInt()
@@ -312,6 +348,23 @@ export class SearchFromApiEventDto extends SearchEventDto {
   @IsString({ each: true })
   @Length(1, ID_MAX_LENGTH, { each: true })
   results: string[];
+}
+
+/**
+ * A search Norse-API answered (v1 and v2, every caller). Keeps the request and
+ * what v2 returned, raw: statuses such as offered or confirmed are worked out in reports.
+ */
+export class SearchFromApiEventDto extends SearchResultsEventDto {
+  @ApiProperty({ enum: ['norse_api'] })
+  @Equals('norse_api')
+  servedFrom: 'norse_api';
+
+  @ApiProperty({
+    format: 'uuid',
+    description: 'Norse-API request id (x-request-id).',
+  })
+  @IsUUID('7')
+  requestId: string;
 
   @ApiPropertyOptional({
     type: CacheHitsDto,
@@ -331,11 +384,15 @@ export class SearchFromApiEventDto extends SearchEventDto {
 }
 
 /**
- * A search Norse answered from its Redis cache; no call reached Norse-API.
- * Query, locale, needs and results are not copied (they are rejected as unknown
- * fields): they come from the search resultsFromSearchId points to.
+ * A search Norse answered from its Redis cache, or by joining another
+ * visitor's identical search in flight; no call of its own reached Norse-API.
+ * Carries the same search fields as a norse_api row (Norse fills them at the
+ * cache hit, Norse-API resolves only `place` at ingest, see
+ * SearchCacheHitInputDto), so reports read one table without a join.
+ * `requestId`, `cacheHits` and `latencyMs` are about a Norse-API call and are
+ * rejected as unknown fields.
  */
-export class SearchFromCacheEventDto extends SearchEventDto {
+export class SearchFromCacheEventDto extends SearchResultsEventDto {
   // Adds to the parent's check: only Norse serves from its cache.
   @ApiProperty({ enum: NORSE_SURFACES })
   @IsIn(NORSE_SURFACES)

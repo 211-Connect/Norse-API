@@ -5,7 +5,6 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { randomUUID } from 'crypto';
@@ -38,19 +37,14 @@ import {
   PrintableDirectoryPreviewSectionResourceDto,
   PrintableDirectoryResponseDto,
 } from './dto';
-import { ClassConstructor, plainToInstance } from 'class-transformer';
+import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { HeadersDto } from 'src/common/dto/headers.dto';
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
-import { SearchResourcesQueryDto } from 'src/search/dto/search-query.dto';
-import { SearchService } from 'src/search/search.service';
-import { TenantConfigService } from 'src/cms-config/tenant-config.service';
-import { V2SearchQueryDto } from 'src/v2/search/dto/v2-search-query.dto';
-import { isV2SearchEnabled } from 'src/v2/search/v2-search-enabled.guard';
-import { V2SearchService } from 'src/v2/search/v2-search.service';
-import { QUERY_TOO_LONG_MESSAGE } from 'src/search/internal/query-log';
+import { TenantSearchService } from 'src/v2/search/tenant-search.service';
 import { FavoriteList } from 'src/common/schemas/favorite-list.schema';
 import { MAX_AREA_DISTANCE_MI } from 'src/search/internal/area/area-match';
+import { ResourceView } from 'src/resource/dto/resource-view.query.dto';
 import { ResourceService } from 'src/resource/resource.service';
 import { FavoriteListService } from 'src/favorite-list/favorite-list.service';
 import {
@@ -83,10 +77,7 @@ export class PrintableDirectoryService {
     private readonly favoriteListModel: Model<FavoriteList>,
     @InjectModel(PrintableDirectoryDelivery.name)
     private readonly deliveryModel: Model<PrintableDirectoryDeliveryDocument>,
-    private readonly searchService: SearchService,
-    private readonly v2SearchService: V2SearchService,
-    private readonly tenantConfigService: TenantConfigService,
-    private readonly configService: ConfigService,
+    private readonly tenantSearch: TenantSearchService,
     private readonly resourceService: ResourceService,
     private readonly favoriteListService: FavoriteListService,
   ) {}
@@ -317,6 +308,7 @@ export class PrintableDirectoryService {
     tenantId: string,
     locale: string,
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     if (!isValidObjectId(directoryId)) {
       throw new NotFoundException('Printable directory not found');
@@ -335,6 +327,7 @@ export class PrintableDirectoryService {
       headers,
       tenantId,
       directory.ownerUserId,
+      view,
     );
   }
 
@@ -578,6 +571,7 @@ export class PrintableDirectoryService {
     locale: string,
     headers: HeadersDto,
     scope: RequestScope,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     const directory = await this.getReadableDirectoryOrThrow(
       directoryId,
@@ -590,6 +584,7 @@ export class PrintableDirectoryService {
       headers,
       scope.tenantId,
       scope.userId,
+      view,
     );
   }
 
@@ -598,6 +593,7 @@ export class PrintableDirectoryService {
     tenantId: string,
     locale: string,
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     const directory = await this.findDirectoryByTenantAndSlugOrThrow(
       tenantId,
@@ -612,6 +608,7 @@ export class PrintableDirectoryService {
       headers,
       tenantId,
       directory.ownerUserId,
+      view,
     );
   }
 
@@ -621,6 +618,7 @@ export class PrintableDirectoryService {
     headers: HeadersDto,
     tenantId: string,
     favoritesOwnerUserId: string,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     const previewLocale = locale || headers['accept-language'] || 'en';
     const previewHeaders: HeadersDto = {
@@ -641,6 +639,7 @@ export class PrintableDirectoryService {
           previewLocale,
           previewHeaders,
           favoritesOwnerUserId,
+          view,
         ),
       );
 
@@ -662,6 +661,7 @@ export class PrintableDirectoryService {
     locale: string,
     headers: HeadersDto,
     favoritesOwnerUserId: string,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewSectionDto> {
     const orderedSources = [...section.sources].sort(
       (left, right) => left.order - right.order,
@@ -676,6 +676,7 @@ export class PrintableDirectoryService {
         source,
         headers,
         favoritesOwnerUserId,
+        view,
       );
       for (const resource of resources) {
         if (!seenIds.has(resource.id)) {
@@ -711,9 +712,14 @@ export class PrintableDirectoryService {
     source: PrintableDirectorySectionSource,
     headers: HeadersDto,
     favoritesOwnerUserId: string,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewSectionResourceDto[]> {
     if (source.type === 'resource_ids') {
-      return this.resolveResourcesByIds(source.resourceIds ?? [], headers);
+      return this.resolveResourcesByIds(
+        source.resourceIds ?? [],
+        headers,
+        view,
+      );
     }
 
     if (source.type === 'favorites_list') {
@@ -738,7 +744,11 @@ export class PrintableDirectoryService {
         );
       }
 
-      return this.resolveResourcesByIds(favoriteList.favorites ?? [], headers);
+      return this.resolveResourcesByIds(
+        favoriteList.favorites ?? [],
+        headers,
+        view,
+      );
     }
 
     if (!source.query) {
@@ -756,7 +766,7 @@ export class PrintableDirectoryService {
       )
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
-    return this.resolveResourcesByIds(orderedIds, headers);
+    return this.resolveResourcesByIds(orderedIds, headers, view);
   }
 
   private async searchSource(
@@ -764,50 +774,18 @@ export class PrintableDirectoryService {
     saved: NonNullable<PrintableDirectorySectionSource['query']>,
     headers: HeadersDto,
   ) {
-    const params = this.withDefaultQueryParams(saved.params, directory);
-    const body = saved.body
-      ? this.parseSearchBodyOrThrow(saved.body)
-      : undefined;
-
-    if (!(await this.usesV2Search(directory.tenantId))) {
-      const query = this.parseSearchQueryOrThrow(
-        SearchResourcesQueryDto,
-        params,
-      );
-      return this.searchService.searchResources({ headers, query, body });
-    }
-
-    const query = this.parseSearchQueryOrThrow(
-      V2SearchQueryDto,
-      this.toV2Params(params),
-    );
-    return this.v2SearchService.search({ headers, query, body });
-  }
-
-  private async usesV2Search(tenantId: string): Promise<boolean> {
-    return (
-      isV2SearchEnabled(this.configService) &&
-      (await this.tenantConfigService.isV2Tenant(tenantId))
-    );
-  }
-
-  private toV2Params(params: Record<string, unknown>): Record<string, unknown> {
-    const taxonomyScope =
-      params.query_type === 'taxonomy'
-        ? { query: '', taxonomy: params.query }
-        : {};
-
-    return {
-      ...params,
-      ...taxonomyScope,
-      clarify: 'never',
-      group_by: 'location',
-    };
+    return this.tenantSearch.search({
+      tenantId: directory.tenantId,
+      headers,
+      params: this.withDefaultQueryParams(saved.params, directory),
+      body: saved.body ? this.parseSearchBodyOrThrow(saved.body) : undefined,
+    });
   }
 
   private async resolveResourcesByIds(
     ids: string[],
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewSectionResourceDto[]> {
     if (ids.length === 0) {
       return [];
@@ -819,6 +797,7 @@ export class PrintableDirectoryService {
 
     const batchResponse = await this.resourceService.findManyByIds(ids, {
       headers,
+      view,
     });
 
     if (batchResponse.errors.length > 0) {
@@ -963,32 +942,6 @@ export class PrintableDirectoryService {
       params: { ...(query.params as Record<string, unknown>) },
       body: query.body ? { ...(query.body as Record<string, unknown>) } : null,
     };
-  }
-
-  private parseSearchQueryOrThrow<T extends object>(
-    dto: ClassConstructor<T>,
-    raw: unknown,
-  ): T {
-    const parsed = plainToInstance(dto, raw);
-    const errors = validateSync(parsed, {
-      whitelist: true,
-      forbidNonWhitelisted: false,
-    });
-
-    if (errors.length > 0) {
-      const tooLong = errors.some(
-        (error) =>
-          error.property === 'query' &&
-          error.constraints?.isQueryWithinMaxLength !== undefined,
-      );
-      throw new BadRequestException(
-        tooLong
-          ? QUERY_TOO_LONG_MESSAGE
-          : 'Invalid serialized search query params',
-      );
-    }
-
-    return parsed;
   }
 
   private parseSearchBodyOrThrow(raw: unknown): SearchResourcesBodyDto {

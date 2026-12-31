@@ -23,6 +23,7 @@ import {
   ReportPrintableDirectoryDeliveryResultDto,
   UpdatePrintableDirectoryDeliveryDto,
 } from './dto';
+import { ResourceView } from 'src/resource/dto/resource-view.query.dto';
 import {
   PrintableDirectoryService,
   PrintableDirectorySummary,
@@ -278,6 +279,7 @@ export class PrintableDirectoryDeliveryService {
     deliveryId: string,
     locale: string | undefined,
     headers: HeadersDto,
+    view?: ResourceView,
   ): Promise<PrintableDirectoryPreviewResponseDto> {
     this.assertDeliveryId(deliveryId);
     const delivery = await this.deliveryModel
@@ -293,6 +295,7 @@ export class PrintableDirectoryDeliveryService {
       tenantId,
       locale ?? delivery.print.locale,
       headers,
+      view,
     );
   }
 

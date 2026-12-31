@@ -44,7 +44,10 @@ export class RegionAttributionDto {
 }
 
 export class RegionDetailDto extends RegionSummaryDto {
-  @ApiProperty({ required: false, description: 'Counties only.' })
+  @ApiProperty({
+    required: false,
+    description: 'Counties and Census Places only.',
+  })
   fips?: string;
 
   @ApiProperty({ required: false, description: 'ZIPs only.' })

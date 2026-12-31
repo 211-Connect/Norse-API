@@ -10,6 +10,8 @@ export type CrisisPins = {
   more?: number;
   pool: CrisisPoolSettings;
   stateArea?: AreaFilter;
+  /** The list holds the crisis services and nothing else. */
+  only?: true;
 };
 
 const NOT_IN_DANGER = new Set<UrgencyCode>(['U-1', 'U-2', 'U-3', 'U-4']);
@@ -35,4 +37,13 @@ export function crisisPinsFor(
     more: CRISIS_MORE_COUNT,
     pool,
   };
+}
+
+/** The danger question stands beside a list with no results: the crisis services fill it. */
+export function crisisPinsForEmptyList(
+  decision: Pick<Decision, 'candidates'>,
+  pool: CrisisPoolSettings,
+): CrisisPins | undefined {
+  const asksDanger = decision.candidates.some((q) => q.type === 'emergency');
+  return asksDanger ? { count: CRISIS_PIN_COUNT, pool, only: true } : undefined;
 }

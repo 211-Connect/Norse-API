@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
@@ -58,7 +59,10 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     (r._source === false || Array.isArray(r._source?.includes)) &&
     r.size === 100;
   const isTaggedHead = (r: any) =>
-    r.size === 100 && Array.isArray(r._source) && r.min_score == null;
+    r.size === 100 &&
+    Array.isArray(r._source) &&
+    !r._source.includes('location.point') &&
+    r.min_score == null;
   const isNeedList = (r: any) =>
     isList(r) && r.query.bool?.should?.[0]?.rank_feature;
 
@@ -69,6 +73,9 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
         return Promise.resolve(taxonomyResponse);
       }
       requests.push(req);
+      if (req.stored_fields === '_none_') {
+        return Promise.reject(new Error('judges not under test'));
+      }
       if (isList(req)) {
         return Promise.resolve({
           hits: {
@@ -126,7 +133,7 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -169,9 +176,7 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     const stage = (service as any).runClassifyIndependentStage.bind(service);
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
-      .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
-      );
+      .mockImplementation((o: any, r: any) => stage(o, r));
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 

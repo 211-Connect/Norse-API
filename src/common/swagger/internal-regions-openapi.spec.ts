@@ -74,15 +74,18 @@ describe('internal Regions OpenAPI', () => {
         'type',
         'name',
         'state',
-        'fips',
         'slug',
-        'lsad',
         'place_type',
         'centroid',
         'bbox',
         'geometry',
       ]),
     );
+    // Absent for GNIS communities.
+    expect(schemas.PlaceDetailDto.properties).toHaveProperty('fips');
+    expect(schemas.PlaceDetailDto.properties).toHaveProperty('lsad');
+    expect(schemas.PlaceDetailDto.required).not.toContain('fips');
+    expect(schemas.PlaceDetailDto.required).not.toContain('lsad');
     expect(schemas.PlaceDetailDto.properties.bbox).toMatchObject({
       type: 'array',
       minItems: 4,

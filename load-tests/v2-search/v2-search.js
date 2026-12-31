@@ -421,7 +421,7 @@ function oneSearch(query, qgroup, variant, record, level) {
     reqError.add(!ok, tags);
     if (res.status === 200 && body) {
       classifyFailed.add(!!modelVersionNull, tags);
-      clarificationPresent.add(body.clarification !== null && body.clarification !== undefined, tags);
+      clarificationPresent.add(Array.isArray(body.questions), tags);
     }
     check(res, {
       "status 200": (r) => r.status === 200,

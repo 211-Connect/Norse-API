@@ -1,3 +1,4 @@
+import { withDocValueReads } from './testing/doc-value-reads';
 import {
   noteDegraded,
   runTrackingDegraded,
@@ -70,7 +71,7 @@ describe('HybridSearchService — early retrieval start', () => {
   });
   const isList = (r: any) =>
     (r._source === false || Array.isArray(r._source?.includes)) &&
-    r.size === 100;
+    (r.size === 100 || r.stored_fields === '_none_');
   const kindOf = (r: any) =>
     r.query.script_score
       ? r.query.script_score.query.bool.should
@@ -200,7 +201,7 @@ describe('HybridSearchService — early retrieval start', () => {
         {
           provide: ElasticsearchService,
           useValue: {
-            search: esSearch,
+            search: withDocValueReads(esSearch),
             count: jest.fn(),
             indices: { existsAlias: jest.fn().mockResolvedValue(false) },
           },
@@ -246,9 +247,7 @@ describe('HybridSearchService — early retrieval start', () => {
     const stage = (service as any).runClassifyIndependentStage.bind(service);
     jest
       .spyOn(service as any, 'runClassifyIndependentStage')
-      .mockImplementation((o: any, r: any) =>
-        stage({ ...o, fusedCutoff: false }, r),
-      );
+      .mockImplementation((o: any, r: any) => stage(o, r));
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
@@ -360,10 +359,13 @@ describe('HybridSearchService — early retrieval start', () => {
     };
     const probeKeys = (stored: Map<string, unknown>) =>
       [...stored.keys()].filter((k) => !k.startsWith('hybrid_alias_exists'));
-    const search = () =>
+    const search = (rankingVersion = 'v2') =>
       runTrackingDegraded(() =>
         service.searchHybrid(
-          options({ query: { ...baseQuery, relevance_cutoff: 'on' } }),
+          options({
+            query: { ...baseQuery, relevance_cutoff: 'on' },
+            rankingVersion,
+          }),
         ),
       );
     const stubProbe = (degraded: boolean) => {
@@ -385,6 +387,9 @@ describe('HybridSearchService — early retrieval start', () => {
     it('marks every request that shares a degraded cutoff probe, and stores none', async () => {
       const stored = coalescingCache();
       const probe = stubProbe(true);
+      jest
+        .spyOn(service as any, 'fetchRankedList')
+        .mockRejectedValue(new Error('es down'));
       const together = await Promise.all([search(), search()]);
       const later = await search();
       expect([...together, later].map((r) => r.degraded)).toEqual([
@@ -399,8 +404,8 @@ describe('HybridSearchService — early retrieval start', () => {
     it('still caches a complete cutoff probe', async () => {
       const stored = coalescingCache();
       const probe = stubProbe(false);
-      await search();
-      await expect(search()).resolves.toMatchObject({ degraded: false });
+      await search('v1');
+      await expect(search('v1')).resolves.toMatchObject({ degraded: false });
       expect(probe).toHaveBeenCalledTimes(1);
       expect(probeKeys(stored)).toHaveLength(1);
     });

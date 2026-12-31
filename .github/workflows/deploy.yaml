@@ -15,6 +15,7 @@ on:
       - main
     paths:
       - "src/**"
+      - "analytics-db/migrations/**"
       - "package.json"
       - "package-lock.json"
       - ".npmrc"

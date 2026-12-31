@@ -26,4 +26,5 @@ export {
 export { LatLngDto } from './dto';
 export type { RegionType } from './dto';
 export { STATE_NAMES } from './state-names';
+export { STATE_CODE_BY_FIPS } from './state-fips';
 export { RegionInternalModule, RegionServiceModule } from './region.module';

@@ -1,3 +1,5 @@
+import { contractErrors } from '../../contract/contract-errors';
+import { ResourceFetchEventDto } from '../../contract/dto/resource-fetch-event.dto';
 import { AnalyticsEventQueue } from '../queue/analytics-event-queue.service';
 import { EventEmitter } from 'events';
 import { Logger } from '@nestjs/common';
@@ -16,12 +18,14 @@ const NORSE_CONTEXT: AnalyticsRequestContext = {
   consumerId: 'norse-web',
   trusted: true,
   surface: 'website',
+  widgetId: null,
   sessionId: '9c1e4b7a2f3d4e8b9a1c6d5e0f7a2b3c',
   websiteId: 'de2efdc0-4651-4e1a-bcc5-32da87b5d7f1',
   utmSource: null,
   referrerHost: null,
   botVerdict: 'allow',
   userCoords: null,
+  entry: 'search_card',
   searchId: SEARCH_ID,
   rank: 3,
   parentRequestId: null,
@@ -37,6 +41,7 @@ const PARTNER_CONTEXT: AnalyticsRequestContext = {
   sessionId: null,
   websiteId: null,
   botVerdict: null,
+  entry: null,
 };
 
 /** A request whose response has not been sent yet; `finish()` sends it. */
@@ -65,20 +70,20 @@ function loggedEvents(debug: jest.SpyInstance): Record<string, any>[] {
     .map((message) => JSON.parse(message.slice('[analytics-event] '.length)));
 }
 
-const queued = (queue: { enqueue: jest.Mock }) =>
-  queue.enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
+const queued = (enqueue: jest.Mock) =>
+  enqueue.mock.calls.map(([event]) => JSON.parse(JSON.stringify(event)));
 
 describe('ResourceFetchEventService', () => {
   let service: ResourceFetchEventService;
-  let queue: { enqueue: jest.Mock };
+  let queue: AnalyticsEventQueue;
+  let enqueue: jest.Mock;
   let debug: jest.SpyInstance;
   let warn: jest.SpyInstance;
 
   beforeEach(() => {
-    queue = { enqueue: jest.fn() };
-    service = new ResourceFetchEventService(
-      queue as unknown as AnalyticsEventQueue,
-    );
+    enqueue = jest.fn();
+    queue = { enqueue } as unknown as AnalyticsEventQueue;
+    service = new ResourceFetchEventService(queue);
     debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
   });
@@ -98,6 +103,8 @@ describe('ResourceFetchEventService', () => {
     await flush();
     const events = loggedEvents(debug);
     expect(events).toHaveLength(1);
+    // Nothing checks the contract at runtime: this test does.
+    expect(contractErrors(ResourceFetchEventDto, events[0])).toEqual([]);
     return events[0];
   }
 
@@ -118,6 +125,7 @@ describe('ResourceFetchEventService', () => {
       searchId: SEARCH_ID,
       rank: 3,
       serviceAtLocationId: SAL_ID,
+      entry: 'search_card',
       outcome: 'found',
     });
   });
@@ -125,12 +133,28 @@ describe('ResourceFetchEventService', () => {
   it('a deep link has no searchId and no rank', async () => {
     const event = await logged({
       ...NORSE_CONTEXT,
+      entry: 'deep_link',
       searchId: null,
       rank: null,
     });
 
     expect(warn).not.toHaveBeenCalled();
-    expect(event).toMatchObject({ searchId: null, rank: null });
+    expect(event).toMatchObject({
+      entry: 'deep_link',
+      searchId: null,
+      rank: null,
+    });
+  });
+
+  it('a topic card keeps its search and rank', async () => {
+    const event = await logged({ ...NORSE_CONTEXT, entry: 'topic_card' });
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(event).toMatchObject({
+      entry: 'topic_card',
+      searchId: SEARCH_ID,
+      rank: 3,
+    });
   });
 
   it('drops a rank sent without a searchId', async () => {
@@ -154,6 +178,7 @@ describe('ResourceFetchEventService', () => {
       surface: 'api',
       consumerId: 'partner-app',
       sessionId: null,
+      entry: null,
       searchId: SEARCH_ID,
       rank: 3,
     });
@@ -167,6 +192,7 @@ describe('ResourceFetchEventService', () => {
       surface: 'api',
       consumerId: null,
       sessionId: null,
+      entry: null,
       searchId: null,
       rank: null,
     });
@@ -178,12 +204,12 @@ describe('ResourceFetchEventService', () => {
     service.record(req, SAL_ID, 'found');
     await flush();
     expect(loggedEvents(debug)).toHaveLength(0);
-    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
 
     finish();
     await flush();
     expect(loggedEvents(debug)).toHaveLength(1);
-    expect(queued(queue)).toEqual(loggedEvents(debug));
+    expect(queued(enqueue)).toEqual(loggedEvents(debug));
   });
 
   it("Norse's own jobs (norse-web without x-surface) give no event", async () => {
@@ -194,7 +220,7 @@ describe('ResourceFetchEventService', () => {
     await flush();
 
     expect(loggedEvents(debug)).toHaveLength(0);
-    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it('a legacy Mongo _id passes the contract', async () => {

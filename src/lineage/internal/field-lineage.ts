@@ -16,6 +16,57 @@ export interface LeafEntry {
   table: string | null;
   field: string;
   steps: StepKind[];
+  /** The leaf's place in a COALESCE it passes through unchanged (dagster ISS-3096). */
+  rank?: number;
+}
+
+/**
+ * A fallback column's sources in the writer's order (ISS-3096): when every source leaf passes
+ * unchanged through one COALESCE (its only non-copy step) and carries its place there, the
+ * writer publishes the first non-empty of them. Record Push places a new record's value in the
+ * first. Null for any other column, or for a trace written before leaves carried a rank.
+ */
+export function fallbackOrder(
+  leaves: readonly LeafEntry[],
+  isSourceTable: (table: string) => boolean,
+): string[] | null {
+  const rooted = leaves.filter(
+    (l) => l.table !== null && isSourceTable(l.table),
+  );
+  const ranked = rooted.every(
+    (l) =>
+      typeof l.rank === 'number' &&
+      l.steps.filter((k) => k !== 'copy').length === 1 &&
+      !l.steps.includes('id'),
+  );
+  if (!ranked) return null;
+  const order = [...rooted]
+    .sort((a, b) => (a.rank as number) - (b.rank as number))
+    .map((l) => `${l.table}.${l.field}`);
+  const distinct = [...new Set(order)];
+  const ranks = new Set(rooted.map((l) => l.rank));
+  // Two sources at one place would leave the order undecided.
+  return distinct.length >= 2 && ranks.size === distinct.length
+    ? distinct
+    : null;
+}
+
+/**
+ * An id or copy column's link fields as the producer stored them (dagster ISS-3107, ISS-3117),
+ * "TABLE.FIELD", kept
+ * only in the writer's source tables. Null when none are stored, so a trace from before links
+ * reads as "no links known", never as "no links".
+ */
+export function linkFields(
+  stored: unknown,
+  isSourceTable: (table: string) => boolean,
+): string[] | null {
+  if (!Array.isArray(stored)) return null;
+  const links = stored
+    .filter((l): l is string => typeof l === 'string' && l.includes('.'))
+    .map((l) => l.toUpperCase())
+    .filter((l) => isSourceTable(l.slice(0, l.lastIndexOf('.'))));
+  return links.length > 0 ? links : null;
 }
 
 /**
@@ -47,6 +98,15 @@ export interface FieldLineageColumn {
   verdict: Verdict;
   sources: string[];
   transformation: string | null;
+  /** A fallback's sources, first-read first; null when the column is not one (ISS-3096). */
+  fallback: string[] | null;
+  /**
+   * Source link fields, nearest first ("AIRTABLE_RESOURCE.PHONES"). For an id column, how its row
+   * came to belong to the record it names (dagster ISS-3107); for a copy column, the link field
+   * whose linked record the value was read from (ISS-3117). Null for a transformed or constant
+   * column, or for a trace written before the producer stored links.
+   */
+  links: string[] | null;
 }
 
 export interface FieldLineageBinding {
@@ -111,6 +171,8 @@ export function columnsOfEvent(
         verdict: 'untraceable',
         sources: [],
         transformation: (description as string) ?? null,
+        fallback: null,
+        links: null,
       };
     }
     const { verdict, sources } = columnVerdict(
@@ -127,6 +189,14 @@ export function columnsOfEvent(
           ? null
           : String(entry.transformationDescription ?? description ?? '') ||
             null,
+      fallback:
+        verdict === 'transformed'
+          ? fallbackOrder(entry.leaves as LeafEntry[], isSourceTable)
+          : null,
+      links:
+        verdict === 'id' || verdict === 'copy'
+          ? linkFields(entry.links, isSourceTable)
+          : null,
     };
   });
 }
