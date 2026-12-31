@@ -396,6 +396,7 @@ export function buildCandidates(
             importance: 'high',
             reason: 'several_areas',
             step: 2,
+            word,
             stem: STEMS.spread.replace('{word}', () => word),
             options: inPlay.map((c) => needOption(c, sc(c), tenant)),
             ...needsFlags,
@@ -454,11 +455,9 @@ export function buildCandidates(
   }
 
   // 7. clarify never
-  if (req.clarify === 'never') return out.filter((q) => q.id === 'emergency');
+  if (req.clarify === 'never') return out.filter((q) => q.kind === 'emergency');
   return out;
 }
-
-export const isBroadenId = (id: string): boolean => id.startsWith('broaden:');
 
 /**
  * Broaden questions under the tier rule (Lucas 2026-12-10): the person sees

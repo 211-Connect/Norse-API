@@ -1,14 +1,14 @@
 import { placementOf, toContractClarification } from './contract';
 import { decide, finalize, weakMatchDecision } from './engine';
 import { needText } from './need-text';
-import { isBroadenId, dangerOn, noMatchQuestion } from './questions';
+import { dangerOn, noMatchQuestion } from './questions';
 import { TIER1_CODES } from './sune';
 import { questionKey, req, sig } from '../../common/testing/v2-rules-helpers';
 
 const ids = (d: ReturnType<typeof decide>) =>
   d.candidates
     .map((q) => q.id)
-    .filter((id) => !isBroadenId(id) && !id.startsWith('urgency_'));
+    .filter((id) => !id.startsWith('broaden:') && !id.startsWith('urgency_'));
 const needQs = (d: ReturnType<typeof decide>) =>
   d.candidates.filter((q) => q.type !== 'confirm_urgency');
 const opts = (d: ReturnType<typeof decide>, id: string) =>
@@ -604,7 +604,7 @@ describe('area questions', () => {
       sig({ 'N-HOU-01': 0.5, 'N-HOU-03': 0.5, 'N-FOD-01': 0.4 }),
     );
     const all = d.candidates
-      .filter((q) => !isBroadenId(q.id))
+      .filter((q) => q.kind !== 'broaden')
       .flatMap((q) => q.options.map((o) => o.value));
     expect(all.filter((c) => c.startsWith('N-HOU'))).toEqual([]);
   });
@@ -973,7 +973,7 @@ describe('danger signal orders crisis areas first, injects nothing (Lucas 2026-1
       .questions.find((q) => q.id === id)
       ?.options.map((o) => o.value);
   const needQuestions = (d: ReturnType<typeof decide>) =>
-    d.candidates.filter((q) => q.type === 'find_need' && !isBroadenId(q.id));
+    d.candidates.filter((q) => q.type === 'find_need' && q.kind !== 'broaden');
 
   it('dangerOn: popup, soft and U-0 are on; none and unknown are off', () => {
     expect(dangerOn('popup', req())).toBe(true);
