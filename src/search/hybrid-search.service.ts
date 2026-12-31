@@ -1145,6 +1145,18 @@ type WordRarity = {
   corrections?: Record<string, string>;
 } | null;
 
+const eligibilityContentWordsClause = (
+  queryStr: string,
+  wordRarity: WordRarity,
+): QueryDslQueryContainer => ({
+  match: {
+    'service.eligibility': {
+      query: wordRarity ? Object.keys(wordRarity.words).join(' ') : queryStr,
+      minimum_should_match: '2<75%',
+    },
+  },
+});
+
 /** What one word contributes: its idf and its best split, if any. Cached per word. */
 type WordRarityEntry = {
   idf: number;
@@ -7015,9 +7027,7 @@ export class HybridSearchService {
 
     // organization.name is handled exclusively via the name tier below; see
     // GENERAL_RECALL_FIELDS for why it and organization.description are out.
-    const generalFields = v2
-      ? SearchUtilsService.V2_GENERAL_RECALL_FIELDS
-      : SearchUtilsService.GENERAL_RECALL_FIELDS;
+    const generalFields = SearchUtilsService.GENERAL_RECALL_FIELDS;
     // A null word rarity (v1, failed lookup, no caller input) keeps them.
     const typoClauses = wordRarity?.typoClauses !== false;
 
@@ -7061,7 +7071,16 @@ export class HybridSearchService {
         { includePhrase: isMultiToken },
       ),
       // General stemmed recall fallback on analyzed fields (low implicit boost)
-      recallClause,
+      v2
+        ? {
+            dis_max: {
+              queries: [
+                recallClause,
+                eligibilityContentWordsClause(queryStr, wordRarity),
+              ],
+            },
+          }
+        : recallClause,
       // SPLIT recall: lets "foodbank" score documents that say "food bank".
       // Membership is unchanged: the main query has minimum_should_match 0.
       // Plain BM25, no boost.
