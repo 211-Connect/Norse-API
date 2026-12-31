@@ -10,15 +10,25 @@ export interface TreeCode {
   group: string;
 }
 
-const codes: TreeCode[] = [
-  ...tree.codes,
-  ...tree.age_bands.map((band) => ({ ...band, parent: null })),
-] as TreeCode[];
+export interface AgeBand extends TreeCode {
+  min: number;
+  max: number | null;
+}
+
+const ageBands = tree.age_bands.map((band) => ({
+  ...band,
+  parent: null,
+})) as AgeBand[];
+
+const codes: TreeCode[] = [...tree.codes, ...ageBands] as TreeCode[];
 
 const byCode = new Map<string, TreeCode>(codes.map((c) => [c.code, c]));
 
 export const treeCodeOf = (code: string): TreeCode | undefined =>
   byCode.get(code);
+
+export const ageBandsNamedBy = (named: ReadonlySet<string>): AgeBand[] =>
+  ageBands.filter((band) => named.has(band.code));
 
 export const childrenOf = (code: string): TreeCode[] =>
   codes.filter((c) => c.parent === code);
