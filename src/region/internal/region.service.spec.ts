@@ -408,6 +408,45 @@ describe('RegionService', () => {
       );
     });
   });
+  describe('a Region that could not be read is not an unknown Region', () => {
+    const shardFailure = () =>
+      mget.mockResolvedValueOnce({
+        docs: [
+          {
+            _index: 'regions_v1',
+            _id: 'county:53033',
+            error: { type: 'no_shard_available_action_exception' },
+          },
+        ],
+      });
+
+    it.each([
+      ['assertExist', () => service.assertExist(['county:53033'])],
+      ['getSummaries', () => service.getSummaries(['county:53033'])],
+      ['findSummaries', () => service.findSummaries(['county:53033'])],
+    ])('%s answers 502, never 400', async (_name, read) => {
+      shardFailure();
+      await expect(read()).rejects.toBeInstanceOf(BadGatewayException);
+    });
+
+    it.each([
+      ['a failed shard', { _shards: { failed: 1 } }],
+      ['a timeout', { timed_out: true }],
+    ])('get answers 502, never 404, after %s', async (_name, partial) => {
+      search.mockResolvedValue({ ...hits(), ...partial });
+      await expect(service.get('county:53033')).rejects.toBeInstanceOf(
+        BadGatewayException,
+      );
+    });
+
+    it('get keeps a Region found in a partial reply', async () => {
+      search.mockResolvedValue({ ...hits(JACKSON), _shards: { failed: 1 } });
+      await expect(service.get('county:29095')).resolves.toMatchObject({
+        id: 'county:29095',
+      });
+    });
+  });
+
   describe('namedIn', () => {
     it('searches place, county and ZIP Regions of the states by name, alias and ZIP', async () => {
       search.mockResolvedValue(
