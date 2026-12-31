@@ -47,7 +47,7 @@ describe('toRulesSignals', () => {
     });
   });
 
-  it('urgency null (emergency_only) leaves no urgency key and empty need scores', () => {
+  it('urgency null leaves no urgency key and empty need scores', () => {
     const { signals, scores } = toRulesSignals(
       body({ urgency: null, needs: { scores: [] } }),
     );

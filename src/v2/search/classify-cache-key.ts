@@ -9,7 +9,7 @@ export const CLASSIFY_CACHE_KEY_VERSION = 'v4';
  * classify:v4:{tenant}:{ai on|off}:{model version}:{eligibility cutoffs}:{sha256 of normalized text}
  * - tenant: ml-broker gets tenant_id, and a key without it could hand one
  *   tenant's result to another (ADR 0039 Question 11).
- * - ai: the 'off' request may carry emergency_only, so it is a different request.
+ * - ai: 'on' and 'off' send the same request; their entries stay apart.
  * - No language: the ml-broker request has no language field, so the output
  *   cannot depend on it.
  * - model version: ml-broker reports model_version only in the response, so a

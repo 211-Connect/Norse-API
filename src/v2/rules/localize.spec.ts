@@ -101,7 +101,7 @@ describe('localizeClarification', () => {
     };
     expect(localizeClarification(c, 'es').notice).toEqual({
       kind: 'may_not_match',
-      text: LOCALE_TABLES.es.stems.notice.text,
+      text: LOCALE_TABLES.es.stems.notice,
     });
     expect(localizeClarification(c, 'ko').notice).toEqual(c.notice);
     expect(localizeClarification(c, 'zh-hant').notice).toEqual(c.notice);
@@ -167,7 +167,7 @@ describe('localizeClarification', () => {
   it('zh-hans: gets the Chinese table (full tag first)', () => {
     const out = localizeClarification(emergency(), 'zh-hans');
     expect(find(out, 'emergency').stem).toBe(
-      LOCALE_TABLES['zh-hans'].stems.urgencyAsk.text,
+      LOCALE_TABLES['zh-hans'].stems.urgencyAsk,
     );
     expect(find(out, 'emergency').stem).toBe('您多快需要帮助？');
     expect(localizeClarification(emergency(), 'ZH-Hans')).toEqual(out);
@@ -245,12 +245,11 @@ describe('localizeClarification', () => {
     );
   });
 
-  it('every non-English entry is marked needs_review', () => {
+  it('no non-English entry is empty', () => {
     for (const t of Object.values(LOCALE_TABLES)) {
       for (const group of Object.values(t)) {
-        for (const e of Object.values(group)) {
-          expect(e.status).toBe('needs_review');
-          expect(e.text.length).toBeGreaterThan(0);
+        for (const e of Object.values(group as Record<string, string>)) {
+          expect(e?.length).toBeGreaterThan(0);
         }
       }
     }
@@ -258,7 +257,7 @@ describe('localizeClarification', () => {
 
   it('the area stem placeholder is kept in every language', () => {
     for (const t of Object.values(LOCALE_TABLES)) {
-      if (t.stems.area) expect(t.stems.area.text).toContain('{area}');
+      if (t.stems.area) expect(t.stems.area).toContain('{area}');
     }
   });
 });
@@ -287,7 +286,7 @@ describe('phone line label', () => {
     const c = withPhone();
     const out = localizeClarification(c, 'es');
     expect(out.phone_line).toEqual({
-      label: LOCALE_TABLES.es.stems.phoneLine.text,
+      label: LOCALE_TABLES.es.stems.phoneLine,
       number: '211',
     });
     expect(out.phone_line.label).toBe('Llame al 211');
