@@ -4142,6 +4142,18 @@ describe('V2SearchService finished-answer cache', () => {
       },
     );
 
+  it('stores a corrected search without the typed or the corrected text', async () => {
+    const r = await searchTwice({ spelling: { hepatitus: 'hepatitis' } }, () =>
+      dto({ query: 'help with hepatitus', page: 1, limit: 25 }),
+    );
+    const stored = [...r.store.values()].join().toLowerCase();
+    expect(r.searchHybrid).toHaveBeenCalledTimes(1);
+    expect(stored).not.toContain('help with hepatitus');
+    expect(stored).not.toContain('help with hepatitis');
+    expect(r.second.corrected_query).toBe('help with hepatitis');
+    expect(r.second).toEqual(JSON.parse(JSON.stringify(r.first)));
+  });
+
   describe('never stores', () => {
     it.each<[string, ClassifyResult]>([
       ['the emergency popup', emergency(0.95)],

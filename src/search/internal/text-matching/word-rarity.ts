@@ -139,11 +139,36 @@ export function pickCorrection(args: {
     : null;
 }
 
+const SPELL_WORDS = /[\p{L}\p{M}]+/gu;
+
 export function applyCorrections(
   text: string,
   corrections: Record<string, string>,
 ): string {
-  return text.replace(/[\p{L}\p{M}]+/gu, (word) => {
+  return text.replace(SPELL_WORDS, (word) => {
     return corrections[word.toLowerCase()] ?? word;
   });
+}
+
+export type ChangedWord = [position: number, word: string];
+
+export function withChangedWords(
+  text: string,
+  changes: readonly ChangedWord[],
+): string {
+  const words = new Map(changes);
+  let position = 0;
+  return text.replace(SPELL_WORDS, (word) => words.get(position++) ?? word);
+}
+
+/** Undefined when single words cannot turn `text` into `corrected`. */
+export function changedWords(
+  text: string,
+  corrected: string,
+): ChangedWord[] | undefined {
+  const before = text.match(SPELL_WORDS) ?? [];
+  const changes = (corrected.match(SPELL_WORDS) ?? []).flatMap(
+    (word, i): ChangedWord[] => (word === before[i] ? [] : [[i, word]]),
+  );
+  return withChangedWords(text, changes) === corrected ? changes : undefined;
 }
