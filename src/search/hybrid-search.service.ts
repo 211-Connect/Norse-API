@@ -2638,6 +2638,7 @@ export class HybridSearchService {
             wordRarity,
             keyword,
             needs,
+            v2,
           }),
         );
 
@@ -3568,7 +3569,7 @@ export class HybridSearchService {
     const { filters, queryStr, wordRarity, keyword } = args;
     const lexical =
       keyword && queryStr.trim().length > 0
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+        ? this.buildLexicalShouldClauses(queryStr, wordRarity, true)
         : [];
     if (lexical.length === 0) return undefined;
     const names = (args.nameWords ?? []).length > 0;
@@ -4355,7 +4356,7 @@ export class HybridSearchService {
         needs.length > 0
           ? this.needRankFeatureClauses(needs, 1)
           : keyword && queryStr.trim().length > 0
-            ? this.buildLexicalShouldClauses(queryStr, args.wordRarity)
+            ? this.buildLexicalShouldClauses(queryStr, args.wordRarity, true)
             : [];
       const read = async (size: number) => {
         const response = await this.metrics.observeDownstream(
@@ -6317,7 +6318,7 @@ export class HybridSearchService {
       buckets[`c${i}`] = {
         multi_match: {
           query: w,
-          fields: SearchUtilsService.GENERAL_RECALL_FIELDS,
+          fields: SearchUtilsService.V2_GENERAL_RECALL_FIELDS,
         },
       };
     });
@@ -6986,6 +6987,7 @@ export class HybridSearchService {
   private buildLexicalShouldClauses(
     queryStr: string,
     wordRarity: WordRarity = null,
+    v2 = false,
   ): QueryDslQueryContainer[] {
     // Phrase clauses on org name are noisy for single-token queries: "health"
     // would match every "X Health Center" even when its services are unrelated.
@@ -6998,7 +7000,9 @@ export class HybridSearchService {
 
     // organization.name is handled exclusively via the name tier below; see
     // GENERAL_RECALL_FIELDS for why it and organization.description are out.
-    const generalFields = SearchUtilsService.GENERAL_RECALL_FIELDS;
+    const generalFields = v2
+      ? SearchUtilsService.V2_GENERAL_RECALL_FIELDS
+      : SearchUtilsService.GENERAL_RECALL_FIELDS;
     // A null word rarity (v1, failed lookup, no caller input) keeps them.
     const typoClauses = wordRarity?.typoClauses !== false;
 
@@ -7232,6 +7236,7 @@ export class HybridSearchService {
     keyword: boolean;
     /** Active needs; set only for v2 with the need boost active (option A). */
     needs?: NeedScore[];
+    v2: boolean;
   }): Promise<{ keptIds: string[] | null; cutoff: RelevanceCutoffDto }> {
     const {
       index,
@@ -7244,11 +7249,12 @@ export class HybridSearchService {
       wordRarity,
       keyword,
       needs,
+      v2,
     } = args;
 
     const should = [
       ...(queryStr && keyword
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+        ? this.buildLexicalShouldClauses(queryStr, wordRarity, v2)
         : []),
       ...this.buildTaxonomyBoostClauses(predicted, queryStr),
       ...(pinnedMode === 'ignore'
@@ -7677,7 +7683,7 @@ export class HybridSearchService {
         filter: filters,
         should: [
           ...(queryStr && keyword
-            ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+            ? this.buildLexicalShouldClauses(queryStr, wordRarity, true)
             : []),
           ...this.buildTaxonomyBoostClauses(predicted, queryStr),
         ],
@@ -8059,7 +8065,7 @@ export class HybridSearchService {
     // geo + taxonomy boosts still produce a valid ranked, counted, paginated set.
     const lexicalShould =
       queryStr && keyword
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+        ? this.buildLexicalShouldClauses(queryStr, wordRarity, v2)
         : [];
     const taxonomyShould = this.buildTaxonomyBoostClauses(predicted, queryStr);
     // When pinned_resources_mode is `boost`, pinned becomes a small additive
