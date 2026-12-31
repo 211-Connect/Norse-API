@@ -139,6 +139,7 @@ describe('SanitizingSpanExporter', () => {
       'hybrid.need_counts': true,
       // Bounded values only: a side name, a rule category, a U-code.
       'hybrid.embed_winner': 'local',
+      'hybrid.embed_fallback': 'busy',
       'v2.match': 'concentrated',
       'v2.match.name': 'veto_generic',
       'v2.urgency_boost': 'U-2',
