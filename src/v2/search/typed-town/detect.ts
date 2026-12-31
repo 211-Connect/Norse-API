@@ -8,29 +8,40 @@ import {
   SPELL_TENANT_RATIO,
 } from 'src/search/internal/text-matching/word-rarity';
 
+export type TypedPlace = Omit<RegionSummaryDto, 'type'> & {
+  type: RegionSummaryDto['type'] | 'address';
+};
+
 export interface Candidate {
   region: RegionSummaryDto;
   primary: string;
   names: string[];
 }
 
+export interface WordSpan {
+  from: number;
+  to: number;
+}
+
 export interface TownMatch {
-  region: RegionSummaryDto;
+  region: TypedPlace;
   matched_text: string;
 }
 
 export type TownResolution =
-  | { kind: 'none' }
+  | { kind: 'none'; address?: WordSpan }
   | {
       kind: 'apply';
-      region: RegionSummaryDto;
+      region: TypedPlace;
       matched_text: string;
-      street?: true;
+      offers?: TownMatch[];
+      address?: WordSpan;
     }
   | {
       kind: 'offer';
       reason: 'weak_match' | 'several_places';
       options: TownMatch[];
+      address?: WordSpan;
     };
 
 export type AppliedTown = Extract<TownResolution, { kind: 'apply' }>;
@@ -42,7 +53,6 @@ export interface TownSlices {
 
 const MAX_WORDS = 40;
 const MAX_SLICE_WORDS = 3;
-const HOUSE_NUMBER_AND_WORDS = /(?<= )\d+(?: (?!\d+(?: |$))\S+)+$/;
 const CENSUS_SUFFIXES = new Set(['city', 'town', 'cdp', 'village']);
 
 export const COMMON_CITY_SHARE_MAX = 0.05;
@@ -230,55 +240,22 @@ export interface WordUse {
   text: number;
 }
 
-export function wordsFromHouseNumber(
-  words: readonly string[],
-  matchedText: string,
-): string[] {
-  const text = ` ${words.join(' ')} `;
-  const townAt = text.lastIndexOf(` ${matchedText} `);
-  const before = text.slice(0, Math.max(0, townAt));
-  return HOUSE_NUMBER_AND_WORDS.exec(before)?.[0].split(' ') ?? [];
-}
-
 export function placeLeadOf(lang: string): (word: string) => boolean {
   const leads = wordsOf(lang.slice(0, 2), 'placeLead');
   return (word) => leads?.has(word) ?? false;
 }
 
-export function withoutTrailingLeads(
-  span: readonly string[],
-  lang: string,
-): string[] {
-  const isLead = placeLeadOf(lang);
-  let end = span.length;
-  while (end > 0 && isLead(span[end - 1])) end--;
-  return span.slice(0, end);
-}
-
-export function isStreet(
-  span: readonly string[],
-  uses: ReadonlyMap<string, WordUse>,
-): boolean {
-  const street = span.slice(1).map((word) => uses.get(word));
-  const last = street[street.length - 1];
-  return (
-    last !== undefined &&
-    shareBound(last.address, last.address + last.text, 'lower') >
-      STREET_WORD_SHARE_MIN &&
-    street.every((use) => use && shareKind(use.address, use.text) !== 'common')
-  );
-}
-
 interface Hit {
   start: number;
+  end: number;
   region: RegionSummaryDto;
   matched_text: string;
   sure: boolean;
   cityDocs: number;
 }
 
-/** The places the words name, one hit per Region, by start. */
-function placeHits(
+/** The places the words name, by start; a Region named twice has two hits. */
+export function placeHits(
   words: readonly string[],
   candidates: readonly Candidate[],
   evidenceOf: (slice: string) => NameEvidence,
@@ -309,13 +286,24 @@ function placeHits(
         sure = evidence.kind === 'town' && cityDocs >= 1;
       }
       for (const { region } of matches) {
-        hits.push({ start, region, matched_text: slice, sure, cityDocs });
+        hits.push({
+          start,
+          end: start + length,
+          region,
+          matched_text: slice,
+          sure,
+          cityDocs,
+        });
       }
     }
   }
 
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+function oncePerRegion(hits: readonly Hit[]): Hit[] {
   const byRegion = new Map<string, Hit>();
-  for (const hit of [...hits].sort((a, b) => a.start - b.start)) {
+  for (const hit of hits) {
     if (!byRegion.has(hit.region.id)) byRegion.set(hit.region.id, hit);
   }
   return [...byRegion.values()];
@@ -333,7 +321,7 @@ export function resolveTown(
   candidates: readonly Candidate[],
   evidenceOf: (slice: string) => NameEvidence,
 ): TownResolution {
-  const kept = placeHits(words, candidates, evidenceOf);
+  const kept = oncePerRegion(placeHits(words, candidates, evidenceOf));
   const toMatch = ({ region, matched_text }: Hit): TownMatch => ({
     region,
     matched_text,

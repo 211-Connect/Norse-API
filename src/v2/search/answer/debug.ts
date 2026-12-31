@@ -11,10 +11,12 @@ const placeDebug = ({
     radius_match: resolved_location.radius_match,
     unlocated: resolved_location.unlocated,
   }),
-  matched_text:
-    location_used?.source === 'query'
+  matched_text: [
+    ...(location_used?.source === 'query'
       ? [location_used.matched_text ?? '']
-      : (location_note?.options ?? []).map((o) => o.matched_text),
+      : []),
+    ...(location_note?.options ?? []).map((o) => o.matched_text),
+  ],
   ...(location_note && { offer_reason: location_note.reason }),
 });
 

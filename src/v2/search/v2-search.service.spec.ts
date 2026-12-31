@@ -4528,6 +4528,7 @@ describe('V2SearchService typed town (G6)', () => {
         headers['x-tenant-id'],
         'en',
         expect.any(Promise),
+        { region: ['place:5380010'], coords: [-120, 47] },
       );
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg.area.regionIds).toEqual(['place:5367000']);
@@ -4703,32 +4704,51 @@ describe('V2SearchService typed town (G6)', () => {
     );
 
     describe('a typed street address', () => {
-      const address = { ...apply, street: true };
-      const callsFor = async (text: string, town: object = address) => {
+      /** The five address words, wherever "400" stands in the text. */
+      const spanIn = (text: string, words: number) => {
+        const from = text.split(' ').indexOf('400');
+        return { from, to: from + words };
+      };
+      const townWith = (text: string, words = 4) => ({
+        ...apply,
+        address: spanIn(text, words),
+      });
+      const point = {
+        id: '',
+        type: 'address',
+        name: '400 Broad Street, Spokane',
+        state: 'WA',
+        centroid: { lat: 47.65, lng: -117.41 },
+      };
+      const callsFor = async (
+        text: string,
+        town: object = townWith(text),
+        extra: object = {},
+      ) => {
         const { service, searchHybrid, searchPins, classify } = build({
           typedTown: typed(town),
           getSummaries: jest.fn().mockResolvedValue([spokane]),
         });
-        const query = dto({ query: text });
-        await service.search({ headers, query });
+        const query = dto({ query: text, ...extra });
+        const answer = await service.search({ headers, query });
         await service.pins({ headers, query });
         const calls = [
           searchHybrid.mock.calls[0][0],
           searchPins.mock.calls[0][0],
         ];
-        return { calls, classify };
+        return { calls, classify, answer };
       };
 
       it.each([
-        ['food 400 Broad St Spokane WA', 'food'],
-        ['food 400 Broad St., Spokane, WA', 'food'],
-        ['400 Broad St Spokane food for 3 kids', 'food for 3 kids'],
-        ['food near 400 Broad St in Spokane', 'food'],
-        ['food 400 Westlake Ave Spokane', 'food'],
+        ['food 400 Broad St Spokane WA', 'food', 4],
+        ['food 400 Broad St., Spokane, WA', 'food', 4],
+        ['400 Broad St Spokane food for 3 kids', 'food for 3 kids', 4],
+        ['food near 400 Broad St in Spokane', 'food', 5],
+        ['food 400 Westlake Ave Spokane', 'food', 4],
       ])(
         'ranks %s as %s, on the list and on the pins',
-        async (text, ranked) => {
-          const { calls } = await callsFor(text);
+        async (text, ranked, words) => {
+          const { calls } = await callsFor(text, townWith(text, words));
           for (const { query } of calls) {
             expect(query.query).toBe(ranked);
             expect(query.region).toEqual(['place:5367000']);
@@ -4738,7 +4758,7 @@ describe('V2SearchService typed town (G6)', () => {
 
       it('leaves out a street whose spelling was corrected', async () => {
         const { service, searchHybrid } = build({
-          typedTown: typed(address),
+          typedTown: typed(townWith('food 400 Wetlake Ave Spokane')),
           getSummaries: jest.fn().mockResolvedValue([spokane]),
           spelling: { wetlake: 'westlake' },
         });
@@ -4760,6 +4780,86 @@ describe('V2SearchService typed town (G6)', () => {
           expect(query.query).toBe('');
           expect(query.region).toEqual(['place:5367000']);
         }
+      });
+
+      describe('the geocoder is sure', () => {
+        const text = 'food 400 Broad St Spokane';
+        const sure = {
+          kind: 'apply',
+          region: point,
+          matched_text: '400 broad st spokane',
+          address: spanIn(text, 4),
+        };
+
+        it('searches 10 miles around the point, not the chosen region', async () => {
+          const { calls } = await callsFor(text, sure, {
+            region: ['place:5363000'],
+            distance: 5,
+          });
+          for (const { query } of calls) {
+            expect(query.query).toBe('food');
+            expect(query.region).toBeUndefined();
+            expect(query.coords).toEqual([-117.41, 47.65]);
+            expect(query.distance).toBe(10);
+            expect(query).not.toHaveProperty('address_distance');
+          }
+        });
+
+        it.each([0, 25])('searches the sent address_distance %s', async (d) => {
+          const { calls } = await callsFor(text, sure, { address_distance: d });
+          for (const { query } of calls) expect(query.distance).toBe(d);
+        });
+
+        it('says the address, and nothing stores the answer', async () => {
+          const { answer } = await callsFor(text, sure);
+          expect(answer.location_used).toEqual({
+            source: 'query',
+            region: point,
+            matched_text: '400 broad st spokane',
+          });
+          expect(isMarkedNotStorable(answer)).toBe(true);
+        });
+
+        it('a danger sign offers the address and keeps the chosen place', async () => {
+          const { calls, answer } = await callsFor(text, sure, {
+            region: ['place:5363000'],
+            urgency: 'U-0',
+          });
+          expect(calls[0].query.region).toEqual(['place:5363000']);
+          expect(answer.location_note?.options[0].region).toEqual(point);
+        });
+      });
+
+      it.each([
+        ['food 400 Broad St Spokane', 'food'],
+        ['400 Broad St Spokane', ''],
+      ])(
+        'town=off: %s searches the sent point for "%s"',
+        async (text, ranked) => {
+          const { calls, answer } = await callsFor(text, townWith(text), {
+            town: 'off',
+            coords: [-117.41, 47.65],
+            distance: 25,
+          });
+          for (const { query } of calls) {
+            expect(query.query).toBe(ranked);
+            expect(query.coords).toEqual([-117.41, 47.65]);
+            expect(query.distance).toBe(25);
+          }
+          expect(answer.location_used).toEqual({ source: 'request' });
+        },
+      );
+
+      it('an address that is not sure stands beside the town', async () => {
+        const text = 'food 400 Broad St Spokane';
+        const { calls, answer } = await callsFor(text, {
+          ...townWith(text),
+          offers: [{ region: point, matched_text: '400 broad st spokane' }],
+        });
+        expect(calls[0].query.region).toEqual(['place:5367000']);
+        expect(answer.location_used?.region?.id).toBe('place:5367000');
+        expect(answer.location_note?.options[0].region).toEqual(point);
+        expect(isMarkedNotStorable(answer)).toBe(true);
       });
     });
 

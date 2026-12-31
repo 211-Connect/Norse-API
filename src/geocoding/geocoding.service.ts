@@ -10,6 +10,7 @@ import { Cache } from 'cache-manager';
 import {
   ForwardGeocodeQueryDto,
   ForwardGeocodeResponseDto,
+  GeocodingPlaceType,
   GeocodingProvider,
   ReverseGeocodeQueryDto,
   ReverseGeocodeResponseDto,
@@ -92,6 +93,20 @@ export class GeocodingService {
         'Failed to geocode address. Please try again later.',
       );
     }
+  }
+
+  async addressesOf(
+    address: string,
+    proximity: [number, number] | undefined,
+    locale: string,
+  ): Promise<ForwardGeocodeResponseDto[]> {
+    return this.getProvider().forwardGeocode({
+      address,
+      locale,
+      limit: 5,
+      types: [GeocodingPlaceType.ADDRESS],
+      ...(proximity && { proximity }),
+    });
   }
 
   /**

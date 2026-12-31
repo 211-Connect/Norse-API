@@ -340,6 +340,18 @@ export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   town?: (typeof V2_TOWN_VALUES)[number];
 
   @ApiPropertyOptional({
+    minimum: 0,
+    type: Number,
+    description:
+      'Miles around a street address typed in the query, when the search uses it (`location.typed` with type `address`). `0`: no limit. Absent: 10. `distance` belongs to the place the request sends and is not used for a typed address.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  address_distance?: number;
+
+  @ApiPropertyOptional({
     enum: V2_AUTOCORRECT_VALUES,
     default: 'auto',
     description:
