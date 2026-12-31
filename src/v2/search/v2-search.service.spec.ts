@@ -1979,6 +1979,34 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       expect(call.fusionPlanFor(undefined, false)).toEqual(pickedPlan);
     });
 
+    describe('no pick: the words are found, but the meaning is unsure', () => {
+      const unsureMeaning = { keyword_top: 53, vector_top: 0.5 };
+      const defaultPlan = { textWeight: 1, cut: 'always' };
+
+      it('the meaning lists weigh 0.25, the words keep their full vote', async () => {
+        const { call } = await run({ clarify: 'never' });
+        expect(call.fusionPlanFor(unsureMeaning, false)).toEqual({
+          textWeight: 1,
+          meaningWeight: 0.25,
+          cut: 'always',
+        });
+      });
+
+      it('a sure meaning, crisis pins or no judges keep the default plan', async () => {
+        const { call } = await run({ clarify: 'never' });
+        expect(call.fusionPlanFor(loudJudges, false)).toEqual(defaultPlan);
+        expect(call.fusionPlanFor(unsureMeaning, true)).toEqual(defaultPlan);
+        expect(call.fusionPlanFor(undefined, false)).toEqual(defaultPlan);
+      });
+
+      it('a pick keeps the picked plan', async () => {
+        const { call } = await run({ needs: ['N-FOD'] });
+        expect(call.fusionPlanFor(unsureMeaning, false)).toEqual(
+          call.fusionPlanFor(loudJudges, false),
+        );
+      });
+    });
+
     it('no pick: weak text keeps the default plan', async () => {
       const { call } = await run({ clarify: 'never' });
       expect(call.fusionPlanFor(quietJudges, false)).toEqual({
