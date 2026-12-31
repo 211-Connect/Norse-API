@@ -141,6 +141,28 @@ export class TaxonomyService {
     return response;
   }
 
+  async namesOfCodes(headers: HeadersDto, codes: string[]): Promise<string[]> {
+    const data = await this.metrics.observeDownstream(
+      'elasticsearch',
+      'taxonomy_names_by_codes',
+      () =>
+        this.elasticsearchService.search<TaxonomyDocument>({
+          index: getIndexName(headers, 'taxonomies_v2'),
+          size: codes.length,
+          _source: ['name'],
+          query: {
+            bool: {
+              should: codes.map((value) => ({
+                term: { 'code.raw': { value, case_insensitive: true } },
+              })),
+              minimum_should_match: 1,
+            },
+          },
+        }),
+    );
+    return data.hits.hits.flatMap((hit) => hit._source?.name ?? []);
+  }
+
   async getTaxonomyTermsForCodes(options: {
     headers: HeadersDto;
     query: TaxonomyTermsQueryDto;
