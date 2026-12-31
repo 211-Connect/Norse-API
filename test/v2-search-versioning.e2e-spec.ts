@@ -52,7 +52,7 @@ class V1SearchStubController {
 }
 
 const serviceAnswer = () => ({
-  route: 'v2',
+  model_version: 'v2',
   search: { hits: { total: 0, hits: [] } },
   clarification: { rules_version: 'r', questions: [] },
 });
@@ -169,7 +169,7 @@ describe('v2 search versioning (e2e)', () => {
     searchMock.mockReset();
     searchMock.mockResolvedValue(serviceAnswer());
     pinsMock.mockReset();
-    pinsMock.mockResolvedValue({ route: 'v2-pins' });
+    pinsMock.mockResolvedValue({ model_version: 'v2-pins' });
     tenantConfig.getSearchConfig.mockClear();
     tenantConfig.isV2Tenant.mockClear();
   });
@@ -185,7 +185,7 @@ describe('v2 search versioning (e2e)', () => {
     it('/v2/search without a header reaches the v2 route', async () => {
       const res = await get(`/v2/search?query=rent&${M}`);
       expect(res.status).toBe(200);
-      expect(res.body.route).toBe('v2');
+      expect(res.body.model_version).toBe('v2');
       expect(searchMock).toHaveBeenCalledTimes(1);
     });
 
@@ -207,14 +207,14 @@ describe('v2 search versioning (e2e)', () => {
     it('/v2/search with x-api-version: 1 ignores the header', async () => {
       const res = await get(`/v2/search?query=rent&${M}`, '1');
       expect(res.status).toBe(200);
-      expect(res.body.route).toBe('v2');
+      expect(res.body.model_version).toBe('v2');
     });
 
     it('POST /v2/search reaches the v2 route with the body', async () => {
       const geometry = { type: 'Point', coordinates: [1, 2] };
       const res = await post(`/v2/search?query=rent&${M}`).send({ geometry });
       expect(res.status).toBe(200);
-      expect(res.body.route).toBe('v2');
+      expect(res.body.model_version).toBe('v2');
       expect(searchMock).toHaveBeenCalledTimes(1);
       expect(searchMock.mock.calls[0][0].body).toEqual({ geometry });
     });
@@ -286,7 +286,7 @@ describe('v2 search versioning (e2e)', () => {
       searchMock.mockResolvedValue(markNotStorable(serviceAnswer()));
       const res = await get(`/v2/search?query=rent&${M}`);
       expect(res.headers['cache-control']).toBe(NO_STORE);
-      expect(res.body.route).toBe('v2');
+      expect(res.body.model_version).toBe('v2');
       expect(res.body.total_items).toBe(0);
       expect(res.body.results).toEqual([]);
       expect(res.body.questions).toEqual([]);
@@ -477,7 +477,7 @@ describe('v2 search versioning (e2e)', () => {
         async (_name, call) => {
           const res = await call();
           expect(res.status).toBe(200);
-          expect(res.body.route).toMatch(/^v2/);
+          expect(res.body.model_version).toMatch(/^v2/);
           expect(tenantConfig.getSearchConfig).not.toHaveBeenCalled();
           expect(tenantConfig.isV2Tenant).not.toHaveBeenCalled();
         },
