@@ -204,6 +204,8 @@ export const NEEDS_MAX = 50;
 export const FILTERS_MAX = 50;
 /** Longest `key:value` entry in `filters`: the producer cuts longer ones. */
 export const FILTER_MAX_LENGTH = 200;
+/** Longest `queryLabel`: the producer cuts longer ones. */
+export const QUERY_LABEL_MAX_LENGTH = 200;
 /** Norse cuts utm_source to 100 characters before encoding it. */
 export const UTM_SOURCE_MAX_LENGTH = 100;
 /** Longest DNS name. */

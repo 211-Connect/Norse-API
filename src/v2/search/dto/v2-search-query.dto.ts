@@ -149,6 +149,7 @@ export type V2RelevanceCutoffValue =
 @ValidatedByRoutePipe()
 export class V2SearchQueryDto extends OmitType(SearchResourcesQueryDto, [
   'query_type',
+  'query_label',
   'query',
   'coords',
   'relevance_cutoff',

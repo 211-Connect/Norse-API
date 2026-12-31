@@ -306,6 +306,16 @@ describe('AnalyticsIngestService', () => {
     expect(queued(queue)).toEqual([expect.objectContaining(fields)]);
   });
 
+  it('stores the category name of a cache hit', async () => {
+    const fields = {
+      queryType: 'taxonomy',
+      query: 'BD-1800',
+      queryLabel: 'Food Pantries',
+    };
+    await ingest(TENANT, 'norse-web', [cacheHit(fields)]);
+    expect(queued(queue)).toEqual([expect.objectContaining(fields)]);
+  });
+
   it('records a batch in one task after the response, in order', async () => {
     const later: (() => Promise<void>)[] = [];
     const ids = Array.from(
