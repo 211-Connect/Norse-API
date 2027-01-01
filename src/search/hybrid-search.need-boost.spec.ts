@@ -64,6 +64,8 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
       if (req.index === 'hybrid_taxonomies') {
         return Promise.resolve(taxonomyResponse);
       }
+      // Every judge fails, so the summed score with the need boost ranks.
+      if (req.size === 100) return Promise.reject(new Error('lists off'));
       requests.push(req);
 
       // cutoff probe: head (size 21), count, survivors
@@ -168,7 +170,7 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
   const isNeedHead = (r: any) => r._source === false && r.size === 1;
   const headCalls = () => requests.filter(isNeedHead);
   const mainRequest = () =>
-    requests.find((r) => r._source !== false && r.min_score == null);
+    requests.find((r) => r._source !== false && r.size === 25);
   const shouldOf = (req: any) => {
     const q = req.query;
     return (q.function_score ? q.function_score.query : q).bool.should;
@@ -343,21 +345,19 @@ describe('HybridSearchService — need boost (ISS-2745)', () => {
     expect(head.query).toEqual(main.query);
     expect(head.index).toBe(mainRequest().index);
     expect(head.preference).toBe(mainRequest().preference);
-    // cutoff ids and geo functions are in both
-    expect(JSON.stringify(head.query)).toContain('"ids"');
     expect(JSON.stringify(head.query)).toContain('gauss');
   });
 
-  it('8. pins request with rank false: no head call', async () => {
+  it('8. pins with no text: no head call', async () => {
     await service.buildPinsRequest({
       headers,
-      query: baseQuery,
+      query: { ...baseQuery, query: '' },
       needScores: tier2Fod,
     } as any);
 
     expect(headCalls()).toHaveLength(0);
   });
-  // A change to this gate changes v1 ranking for every caller: v1 uses the
+  // A change to this gate changes the ranking for every caller: it is the
   // shared CUTOFFS.needs.use (one owner, chosen in PR #283). Update this test
   // only on purpose.
   it('the Tier 2 need boost gate is 0.97 (a need at 0.97 boosts, at 0.969 does not)', async () => {

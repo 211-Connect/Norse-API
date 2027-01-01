@@ -6,6 +6,12 @@ export {
   wantsUrgencyCount,
 } from './engine';
 export { noMatchQuestion } from './questions';
-export { isWeakMatch, wordsBeatMeaning } from './weak-match';
+export {
+  isUnder,
+  isWeakMatch,
+  type JudgeTops,
+  weakLimitsOf,
+  wordsBeatMeaning,
+} from './weak-match';
 export { RULES_VERSION } from './config';
 export * from './types';

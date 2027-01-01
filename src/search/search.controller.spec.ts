@@ -12,7 +12,7 @@ import { SearchService } from './search.service';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
-import { HybridSearchService } from './hybrid-search.service';
+import { HybridSearchV1Service } from './hybrid-search-v1.service';
 import { AiSearchService } from './ai-search.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { Request } from 'express';
@@ -49,9 +49,9 @@ describe('SearchController', () => {
           },
         },
         {
-          provide: HybridSearchService,
+          provide: HybridSearchV1Service,
           useValue: {
-            searchHybrid: jest.fn(),
+            search: jest.fn(),
           },
         },
         {

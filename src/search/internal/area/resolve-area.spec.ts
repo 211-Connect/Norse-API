@@ -21,48 +21,44 @@ const query = (extra: Record<string, unknown> = {}) =>
 const run = (
   config: Record<string, unknown>,
   q: Record<string, unknown> = {},
-  opts?: { rankingVersion?: 'v1' | 'v2'; regionDistance?: boolean },
+  opts?: Parameters<typeof resolveArea>[4],
 ) =>
   resolveArea(query(q), regionService, regionReach, async () => config, opts);
 
 describe('resolveArea unlocated default', () => {
   it.each(['all', 'none'] as const)(
-    'tenant %s: v1 uses it, v2 uses virtual',
+    'tenant %s: used, unless the caller fixes the default',
     async (value) => {
       const cfg = { unlocated_in_area_search: value };
       expect((await run(cfg)).area?.unlocated).toBe(value);
       expect(
-        (await run(cfg, {}, { rankingVersion: 'v1' })).area?.unlocated,
-      ).toBe(value);
-      expect(
-        (await run(cfg, {}, { rankingVersion: 'v2' })).area?.unlocated,
+        (await run(cfg, {}, { unlocated: 'virtual' })).area?.unlocated,
       ).toBe('virtual');
     },
   );
 
-  it('legacy boolean true: v1 all, v2 virtual', async () => {
+  it('legacy boolean true: all, unless the caller fixes the default', async () => {
     const cfg = { include_unlocated_in_area_search: true };
     expect((await run(cfg)).area?.unlocated).toBe('all');
-    expect((await run(cfg, {}, { rankingVersion: 'v2' })).area?.unlocated).toBe(
+    expect((await run(cfg, {}, { unlocated: 'virtual' })).area?.unlocated).toBe(
       'virtual',
     );
   });
 
-  it('a caller unlocated wins in both versions', async () => {
+  it('an unlocated of the request wins over both defaults', async () => {
     const cfg = { unlocated_in_area_search: 'none' };
-    for (const rankingVersion of ['v1', 'v2'] as const) {
-      expect(
-        (await run(cfg, { unlocated: 'all' }, { rankingVersion })).area
-          ?.unlocated,
-      ).toBe('all');
+    for (const opts of [{}, { unlocated: 'virtual' as const }]) {
+      expect((await run(cfg, { unlocated: 'all' }, opts)).area?.unlocated).toBe(
+        'all',
+      );
     }
   });
 
-  it('resolved.unlocated echoes the v2 value', async () => {
+  it('resolved.unlocated echoes the fixed default', async () => {
     const out = await run(
       { unlocated_in_area_search: 'all' },
       {},
-      { rankingVersion: 'v2' },
+      { unlocated: 'virtual' },
     );
     expect(out.resolved?.unlocated).toBe('virtual');
   });
@@ -121,11 +117,11 @@ describe('resolveArea radius', () => {
 describe('resolveArea outlines', () => {
   beforeEach(() => outlineFor.mockClear());
 
-  it('v2 with the flag loads outlines in regionIds order, null for a failed one', async () => {
+  it('loads outlines when asked, in regionIds order, null for a failed one', async () => {
     const out = await run(
       {},
       { region: ['county:1', 'zip:bad'] },
-      { rankingVersion: 'v2', regionDistance: true },
+      { outlines: true },
     );
     expect(out.area?.outlines).toEqual([
       { ...regionOutline, id: 'county:1' },
@@ -134,13 +130,8 @@ describe('resolveArea outlines', () => {
     expect(outlineFor.mock.calls).toEqual([['county:1'], ['zip:bad']]);
   });
 
-  it('v1, v2 without the flag, and flag without v2 load none', async () => {
-    for (const opts of [
-      { rankingVersion: 'v1' as const, regionDistance: true },
-      { rankingVersion: 'v2' as const },
-      { rankingVersion: 'v2' as const, regionDistance: false },
-      { regionDistance: true },
-    ]) {
+  it('loads no outline unless asked', async () => {
+    for (const opts of [undefined, { outlines: false }]) {
       expect((await run({}, {}, opts)).area?.outlines).toBeUndefined();
     }
     expect(outlineFor).not.toHaveBeenCalled();
@@ -150,17 +141,10 @@ describe('resolveArea outlines', () => {
 describe('resolveArea cores (ISS-2954)', () => {
   beforeEach(() => coreFor.mockClear());
 
-  it('loads every Region core in regionIds order, v1 and v2, at any distance', async () => {
-    for (const [opts, distance] of [
-      [{ rankingVersion: 'v1' as const }, 0],
-      [{ rankingVersion: 'v2' as const }, 10],
-    ] as const) {
+  it('loads every Region core in regionIds order, at any distance', async () => {
+    for (const distance of [0, 10]) {
       coreFor.mockClear();
-      const out = await run(
-        {},
-        { region: ['county:1', 'zip:bad'], distance },
-        opts,
-      );
+      const out = await run({}, { region: ['county:1', 'zip:bad'], distance });
       expect(out.area?.cores).toEqual([
         { ...regionCore, id: 'county:1' },
         null,

@@ -215,15 +215,13 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     over: {
       needScores?: Needs;
       urgencyBoost?: Urgency;
-      rankingVersion?: 'v2';
       query?: any;
     } = {},
   ) => {
-    const { query = geoQuery, rankingVersion = 'v2', ...rest } = over;
+    const { query = geoQuery, ...rest } = over;
     return service.searchHybrid({
       headers,
       query,
-      rankingVersion,
       ...rest,
     } as any);
   };
@@ -364,18 +362,6 @@ describe('HybridSearchService - urgency boost (ISS-2867)', () => {
     expect(clauses).toHaveLength(1);
     expect(clauses[0].rank_feature.field).toBe('sune_urgency_weights.U-2');
     expect(clauses[0].rank_feature.boost).toBeCloseTo(0.095, 6);
-  });
-
-  it('g. v1 (no urgencyBoost): the requests are identical with the switch on or off', async () => {
-    urgencySwitch = undefined;
-    await build();
-    await run({ rankingVersion: undefined });
-    const off = JSON.stringify(requests);
-
-    urgencySwitch = 'true';
-    await build();
-    await run({ rankingVersion: undefined });
-    expect(JSON.stringify(requests)).toEqual(off);
   });
 
   describe('i need food now with U-1 lifts U-1 services', () => {

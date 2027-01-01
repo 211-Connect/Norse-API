@@ -7,6 +7,7 @@ import { GeocodingModule } from 'src/geocoding/geocoding.module';
 import { RegionServiceModule } from 'src/region/internal';
 import { SearchModule } from '../../search/search.module';
 import { AnalyticsEventsModule } from '../../analytics/v2/events/analytics-events.module';
+import { UnderstandingService } from './understanding/understanding.service';
 import { TypedTownService } from './typed-town/typed-town.service';
 import { TenantSearchService } from './tenant-search.service';
 import { SearchClassificationClient } from './search-classification.client';
@@ -35,6 +36,7 @@ import { V2SearchService } from './v2-search.service';
     V2AnswerCache,
     V2SearchEnabledGuard,
     TypedTownService,
+    UnderstandingService,
   ],
   exports: [V2SearchService, TenantSearchService],
 })

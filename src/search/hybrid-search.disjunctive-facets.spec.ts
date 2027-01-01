@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import { v1Of } from './testing/v1-of';
 import { SearchUtilsService } from './search-utils.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -128,8 +129,11 @@ describe('HybridSearchService, disjunctive facet counts', () => {
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   });
 
-  const run = (filters: Record<string, string | string[]>, v2 = true) =>
-    service.searchHybrid({
+  const run = (
+    filters: Record<string, string | string[]>,
+    searchOf = (options: any): Promise<any> => service.searchHybrid(options),
+  ) =>
+    searchOf({
       headers,
       query: {
         query: '',
@@ -139,7 +143,6 @@ describe('HybridSearchService, disjunctive facet counts', () => {
         distance: 0,
         taxonomy: [] as string[],
       } as any,
-      ...(v2 ? { rankingVersion: 'v2' } : {}),
     } as any);
 
   const mainOf = () => requests.find((r) => r.size === 25);
@@ -204,7 +207,9 @@ describe('HybridSearchService, disjunctive facet counts', () => {
   });
 
   it('leaves v1 with its own request', async () => {
-    await run({ languages: ['Spanish'] }, false);
+    await run({ languages: ['Spanish'] }, (options) =>
+      v1Of(service).search(options),
+    );
 
     expect(facetRequestOf()).toBeUndefined();
     expect(mainOf().aggs).toBeDefined();

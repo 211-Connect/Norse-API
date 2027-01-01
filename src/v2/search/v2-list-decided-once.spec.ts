@@ -10,12 +10,12 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { HybridSearchService } from 'src/search/hybrid-search.service';
-import { SearchService } from 'src/search/search.service';
 import { FakeDoc, FakeHybridIndex } from 'src/search/testing/fake-hybrid-index';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchClassificationClient } from './search-classification.client';
 import { TypedTownService } from './typed-town/typed-town.service';
 import { V2AnswerCache } from './v2-answer-cache';
+import { UnderstandingService } from './understanding/understanding.service';
 import { V2SearchService } from './v2-search.service';
 
 const headers = {
@@ -212,6 +212,7 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
       ],
     }).compile();
     const hybrid = module.get(HybridSearchService);
+    jest.spyOn(hybrid, 'searchPins').mockImplementation(searchPins);
     jest
       .spyOn(hybrid, 'embedQuery')
       .mockImplementation(() =>
@@ -229,8 +230,16 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
         .spyOn((hybrid as any).logger, level)
         .mockImplementation(() => undefined);
     }
+    const typedTown = {
+      tenantPlaces: () => Promise.resolve({ states: [], cityDocs: new Map() }),
+      begin: spokaneTown,
+    } as unknown as TypedTownService;
     return new V2SearchService(
-      { classify } as unknown as SearchClassificationClient,
+      new UnderstandingService(
+        { classify } as unknown as SearchClassificationClient,
+        hybrid,
+        typedTown,
+      ),
       hybrid,
       tenantConfig as unknown as TenantConfigService,
       {
@@ -241,18 +250,13 @@ describe('v2 search: a list is decided once and every page is a slice of it', ()
         core: () => Promise.resolve(undefined),
         reach: () => Promise.resolve(undefined),
       } as unknown as RegionReachService,
-      { searchPins } as unknown as SearchService,
       config as unknown as ConfigService,
       new V2AnswerCache(
         requestCache as unknown as RequestCacheService,
         metrics,
       ),
       metrics,
-      {
-        tenantPlaces: () =>
-          Promise.resolve({ states: [], cityDocs: new Map() }),
-        begin: spokaneTown,
-      } as unknown as TypedTownService,
+      typedTown,
     );
   };
 

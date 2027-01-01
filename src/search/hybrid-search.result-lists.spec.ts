@@ -148,7 +148,6 @@ describe('HybridSearchService - the lists Best and All', () => {
       relevance_cutoff: 'on',
       ...query,
     },
-    rankingVersion: 'v2',
     groupBy: 'service',
     needScores: [{ code: NEED, tier: 'tier2', score: 0.99 }],
     ...extra,
@@ -370,7 +369,7 @@ describe('HybridSearchService - the lists Best and All', () => {
         {},
         {
           list: 'all',
-          fusionPlanFor: () => ({ textWeight: 0.25, cut: 'never' }),
+          fusion: { plan: { textWeight: 0.25, cut: 'never' } },
         },
       ),
     );
@@ -444,7 +443,7 @@ describe('HybridSearchService - the lists Best and All', () => {
           options(
             { ...query, filters: { languages: ['Thai'] } },
             named({
-              fusionPlanFor: () => ({ textWeight: 0.25, cut: 'never' }),
+              fusion: { plan: { textWeight: 0.25, cut: 'never' } },
             }),
           ),
         ),
@@ -456,10 +455,7 @@ describe('HybridSearchService - the lists Best and All', () => {
 
     describe.each([
       ['with a cut', {}],
-      [
-        'with no cut',
-        { fusionPlanFor: () => ({ textWeight: 0.25, cut: 'never' }) },
-      ],
+      ['with no cut', { fusion: { plan: { textWeight: 0.25, cut: 'never' } } }],
     ])('%s, under a filter', (_name, plan) => {
       const thaiArmy = army.map((doc, i) => ({
         ...doc,
@@ -643,7 +639,9 @@ describe('HybridSearchService - the lists Best and All', () => {
 
   describe('crisis services only', () => {
     const crisisPins = { count: 3, pool: {}, only: true };
-    const weakText = { showsNothing: () => true };
+    const weakText = {
+      emptyUnder: { keyword_top: Infinity, vector_top: Infinity },
+    };
 
     beforeEach(async () => {
       await build([
@@ -723,11 +721,19 @@ describe('HybridSearchService - the lists Best and All', () => {
         {},
         {
           list: 'best',
-          showsNothing: () => false,
+          emptyUnder: { keyword_top: 0, vector_top: 0 },
           crisisPinsWhenEmpty: crisisPins,
         },
       );
       expect(pins).toEqual(plain);
+    });
+
+    it('the pins of a weak text keep the list when crisis services lead it', async () => {
+      const led = { list: 'best', crisisPins: { count: 3, pool: {} } } as const;
+      expect(await pinned({}, { ...led, ...weakText })).toEqual(
+        await pinned({}, led),
+      );
+      expect(await pinned({}, led)).not.toEqual([]);
     });
 
     it('the pins of a search with no results and no danger question stay empty', async () => {

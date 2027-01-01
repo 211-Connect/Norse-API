@@ -2,7 +2,6 @@ import {
   PINNED_GATE_FRACTION,
   demoteFarPins,
   foldPinsByService,
-  pinnedGateUsesQuery,
   selectGatedPinnedIds,
   v2PinnedState,
   v2RankingPinnedMode,
@@ -69,26 +68,6 @@ describe('selectGatedPinnedIds', () => {
     const hits = [{ id: 'a', score: 5 }];
     expect(selectGatedPinnedIds(hits, 10, 0.5)).toEqual(['a']);
     expect(selectGatedPinnedIds(hits, 10, 0.6)).toEqual([]);
-  });
-});
-
-describe('pinnedGateUsesQuery', () => {
-  it('is true only for v2, ranked, non-blank query', () => {
-    expect(
-      pinnedGateUsesQuery({ v2: true, rank: true, queryStr: 'food' }),
-    ).toBe(true);
-    expect(
-      pinnedGateUsesQuery({ v2: false, rank: true, queryStr: 'food' }),
-    ).toBe(false);
-    expect(pinnedGateUsesQuery({ v2: true, rank: true, queryStr: '' })).toBe(
-      false,
-    );
-    expect(pinnedGateUsesQuery({ v2: true, rank: true, queryStr: '  ' })).toBe(
-      false,
-    );
-    expect(
-      pinnedGateUsesQuery({ v2: true, rank: false, queryStr: 'food' }),
-    ).toBe(false);
   });
 });
 
