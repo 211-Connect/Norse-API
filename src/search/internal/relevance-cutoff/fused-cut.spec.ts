@@ -1,6 +1,6 @@
 import {
   KEPT_TOP_COUNT,
-  bestPerService,
+  highestPerService,
   cutTo,
   ListScores,
   lowestShareKept,
@@ -53,7 +53,7 @@ describe('bestPerService', () => {
       ['a2', 'A'],
       ['b1', 'B'],
     ]);
-    const list = bestPerService(listOf({ a1: 1, a2: 3, b1: 2 }), keys);
+    const list = highestPerService(listOf({ a1: 1, a2: 3, b1: 2 }), keys);
     expect([...list.scores]).toEqual([
       ['A', 3],
       ['B', 2],

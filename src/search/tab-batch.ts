@@ -7,7 +7,7 @@ import {
 import type { GateArgs, ListCut, PinnedGate } from './hybrid-search.service';
 import type { ReachGeometry } from './internal/area/area-match';
 
-export const MAIN_TAB = 0;
+export const MAIN_SEAT = 0;
 
 export class SharedRead<Request, Result> {
   private readonly requests = new Map<number, Request>();
@@ -19,39 +19,40 @@ export class SharedRead<Request, Result> {
     }
   >();
   private readonly settled = new Set<number>();
-  /** The tab that comes last starts the run; a loss in it counts for all of them. */
+  /** The seat that comes last starts the run; a loss in it counts for all of them. */
   private readonly inScopeOfAll = AsyncLocalStorage.snapshot();
 
   constructor(
-    private readonly tabCount: number,
+    private readonly seatCount: number,
     private readonly run: (
       requests: ReadonlyMap<number, Request>,
     ) => Promise<ReadonlyMap<number, Result | Promise<Result>>>,
   ) {}
 
-  join(tab: number, request: Request): Promise<Result> | undefined {
-    if (this.settled.has(tab)) return undefined;
-    this.settled.add(tab);
-    this.requests.set(tab, request);
+  join(seat: number, request: Request): Promise<Result> | undefined {
+    if (this.settled.has(seat)) return undefined;
+    this.settled.add(seat);
+    this.requests.set(seat, request);
     const result = new Promise<Result>((resolve, reject) =>
-      this.waiters.set(tab, { resolve, reject }),
+      this.waiters.set(seat, { resolve, reject }),
     );
     this.fire();
     return result;
   }
 
-  skip(tab: number): void {
-    if (this.settled.has(tab)) return;
-    this.settled.add(tab);
+  skip(seat: number): void {
+    if (this.settled.has(seat)) return;
+    this.settled.add(seat);
     this.fire();
   }
 
   private fire(): void {
-    if (this.settled.size < this.tabCount || this.waiters.size === 0) return;
+    if (this.settled.size < this.seatCount || this.waiters.size === 0) return;
     const waiters = [...this.waiters];
     this.waiters.clear();
     void this.inScopeOfAll(() => this.run(this.requests)).then(
-      (results) => waiters.forEach(([tab, w]) => w.resolve(results.get(tab)!)),
+      (results) =>
+        waiters.forEach(([seat, w]) => w.resolve(results.get(seat)!)),
       (error) => waiters.forEach(([, w]) => w.reject(error)),
     );
   }
@@ -70,7 +71,7 @@ export const extraFilters = (
   return filters.filter((_, i) => !inBase.includes(sent[i]));
 };
 
-export function widestTab<Request>(
+export function widestSeat<Request>(
   requests: ReadonlyMap<number, Request>,
   filtersOf: (request: Request) => readonly QueryDslQueryContainer[],
 ): [number, Request] {
@@ -88,20 +89,20 @@ export function splitByCanShare<Request>(
   shared: Map<number, QueryDslQueryContainer[]>;
   unshared: number[];
 } {
-  const [, base] = widestTab(requests, filtersOf);
+  const [, base] = widestSeat(requests, filtersOf);
   const shared = new Map<number, QueryDslQueryContainer[]>();
   const unshared: number[] = [];
-  for (const [tab, request] of requests) {
+  for (const [seat, request] of requests) {
     const extra = same(contextOf(base), contextOf(request))
       ? extraFilters(filtersOf(base), filtersOf(request))
       : null;
-    if (extra) shared.set(tab, extra);
-    else unshared.push(tab);
+    if (extra) shared.set(seat, extra);
+    else unshared.push(seat);
   }
   return { base, shared, unshared };
 }
 
-export type OtherLocationsRequest = {
+export type LocationsRequest = {
   index: string;
   preference: string;
   documentFacts: DocumentFactsReads;
@@ -114,14 +115,14 @@ export type OtherLocationsRequest = {
   outlines?: ReachGeometry[];
 };
 
-export type EsOtherLocations = SearchResponse<unknown>;
+export type EsLocations = SearchResponse<unknown>;
 
-export type OtherLocationsReply = {
-  hits: EsOtherLocations['hits']['hits'];
+export type LocationsReply = {
+  hits: EsLocations['hits']['hits'];
   narrowed?: Set<string>;
 };
 
-export type BatchTab = { batch: TabBatch; tab: number };
+export type BatchSeat = { batch: TabBatch; seat: number };
 
 /** The services of the whole list, once its search has decided them. Undefined: the scores did not decide. */
 export class SharedCut {
@@ -138,35 +139,32 @@ export class SharedCut {
 export class TabBatch {
   readonly cut = new SharedCut();
   readonly gate: SharedRead<GateArgs, PinnedGate>;
-  readonly otherLocations: SharedRead<
-    OtherLocationsRequest,
-    OtherLocationsReply
-  >;
+  readonly locations: SharedRead<LocationsRequest, LocationsReply>;
   private readonly known = new Map<
     number,
     { ids: Set<string>; filters: string; matching: Set<string> }
   >();
 
   constructor(
-    tabCount: number,
+    seatCount: number,
     gate: (
       requests: ReadonlyMap<number, GateArgs>,
     ) => Promise<Map<number, PinnedGate>>,
-    otherLocations: (
-      requests: ReadonlyMap<number, OtherLocationsRequest>,
-    ) => Promise<Map<number, Promise<OtherLocationsReply>>>,
+    locations: (
+      requests: ReadonlyMap<number, LocationsRequest>,
+    ) => Promise<Map<number, Promise<LocationsReply>>>,
   ) {
-    this.gate = new SharedRead(tabCount, gate);
-    this.otherLocations = new SharedRead(tabCount, otherLocations);
+    this.gate = new SharedRead(seatCount, gate);
+    this.locations = new SharedRead(seatCount, locations);
   }
 
-  async joinOtherLocations(
-    tab: number,
-    request: OtherLocationsRequest,
-  ): Promise<OtherLocationsReply | undefined> {
-    const reply = await this.otherLocations.join(tab, request);
+  async joinLocations(
+    seat: number,
+    request: LocationsRequest,
+  ): Promise<LocationsReply | undefined> {
+    const reply = await this.locations.join(seat, request);
     if (reply?.narrowed && request.narrow) {
-      this.known.set(tab, {
+      this.known.set(seat, {
         ids: new Set(request.ids),
         filters: JSON.stringify(request.narrow),
         matching: reply.narrowed,
@@ -176,19 +174,19 @@ export class TabBatch {
   }
 
   narrowed(
-    tab: number,
+    seat: number,
     ids: readonly string[],
     filters: QueryDslQueryContainer[],
   ): Set<string> | undefined {
-    const known = this.known.get(tab);
+    const known = this.known.get(seat);
     if (!known || known.filters !== JSON.stringify(filters)) return undefined;
     if (!ids.every((id) => known.ids.has(id))) return undefined;
     return new Set(ids.filter((id) => known.matching.has(id)));
   }
 
-  done(tab: number): void {
-    this.gate.skip(tab);
-    this.otherLocations.skip(tab);
-    if (tab === MAIN_TAB) this.cut.settle(undefined);
+  done(seat: number): void {
+    this.gate.skip(seat);
+    this.locations.skip(seat);
+    if (seat === MAIN_SEAT) this.cut.settle(undefined);
   }
 }

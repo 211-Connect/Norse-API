@@ -2,7 +2,7 @@ import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
-import { MAIN_TAB } from './tab-batch';
+import { MAIN_SEAT } from './tab-batch';
 import { JUDGE_ROWS } from './internal/relevance-cutoff/fused-cut';
 import { FakeDoc, FakeHybridIndex } from './testing/fake-hybrid-index';
 import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
@@ -229,7 +229,7 @@ describe('HybridSearchService - the lists Best and All', () => {
         service.searchHybrid(
           options(
             { limit: 300 },
-            { ...extra, batch: { batch, tab: MAIN_TAB } },
+            { ...extra, batch: { batch, seat: MAIN_SEAT } },
           ),
         ),
         service.searchHybrid(
@@ -239,7 +239,7 @@ describe('HybridSearchService - the lists Best and All', () => {
               ...extra,
               memberNeeds: [[NEED]],
               memberStrong: true,
-              batch: { batch, tab: 1 },
+              batch: { batch, seat: 1 },
             },
           ),
         ),

@@ -240,8 +240,8 @@ describe('HybridSearchService', () => {
       ids: ['a'],
       coords: undefined,
     };
-    const main = batch.otherLocations.join(0, { ...request, index: 'docs' })!;
-    const tab = batch.otherLocations.join(1, { ...request, index: 'broken' })!;
+    const main = batch.locations.join(0, { ...request, index: 'docs' })!;
+    const tab = batch.locations.join(1, { ...request, index: 'broken' })!;
     await expect(tab).rejects.toThrow('shard down');
     await expect(main).resolves.toMatchObject({ hits: [{ _id: 'a' }] });
   });

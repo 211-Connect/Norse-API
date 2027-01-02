@@ -117,11 +117,11 @@ import {
 import { envFlag } from 'src/common/config/configuration';
 import type { ReachGeometry } from './internal/area/area-match';
 import {
-  BatchTab,
-  OtherLocationsReply,
-  OtherLocationsRequest,
-  EsOtherLocations,
-  MAIN_TAB,
+  BatchSeat,
+  LocationsReply,
+  LocationsRequest,
+  EsLocations,
+  MAIN_SEAT,
   TabBatch,
   extraFilters,
   splitByCanShare,
@@ -164,7 +164,7 @@ import { shardPreference } from 'src/common/elasticsearch/shard-preference';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { relevanceCutoffCacheKey } from './internal/cache-key/relevance-cutoff-cache-key';
 import {
-  bestPerService,
+  highestPerService,
   CUT_TABLE,
   cutTo,
   JUDGE_ROWS,
@@ -637,7 +637,7 @@ type FusedOrderArgs = JudgeArgs & {
   strictDistance: boolean;
   fusion?: Fusion;
   memberStrong?: boolean;
-  batch?: BatchTab;
+  batch?: BatchSeat;
   page?: PageFilters;
 };
 
@@ -861,16 +861,16 @@ type ServiceOrder = {
   nearby?: 'some' | 'none';
   tab?: TabMembers;
   /** What the page must pass beside the filters of the request. */
-  kept: QueryDslQueryContainer[];
+  orderFilters: QueryDslQueryContainer[];
   /** Lifts the boosted needs when the index orders the list. */
   lifts?: QueryDslQueryContainer[];
   /** The locations that the filter counts read. Absent: all that pass the filters. */
   counted?: string[];
 };
 
-type SummedCut = Pick<ServiceOrder, 'cutoff' | 'kept'>;
+type SummedCut = Pick<ServiceOrder, 'cutoff' | 'orderFilters'>;
 
-const NO_CUT: SummedCut = { kept: [] };
+const NO_CUT: SummedCut = { orderFilters: [] };
 
 type LeaderReads = {
   gate: Promise<PinnedGate>;
@@ -915,9 +915,9 @@ const inTabOf = (tab: TabMembers | undefined) => {
 /** The filters of the page when the judges did not see all of them. */
 const unseenFiltersOf = (
   { scope, narrows }: AskedSearch,
-  { tab, kept }: Pick<ServiceOrder, 'tab' | 'kept'>,
+  { tab, orderFilters }: Pick<ServiceOrder, 'tab' | 'orderFilters'>,
 ): QueryDslQueryContainer[] | undefined =>
-  narrows || tab ? [...scope.narrow, ...kept] : undefined;
+  narrows || tab ? [...scope.narrow, ...orderFilters] : undefined;
 
 /** The crisis lines after the pins, and those whose service is in the order. */
 const crisisMoreOf = ({ ids = [], leading }: LedOrder): CrisisMoreRead => {
@@ -1034,7 +1034,7 @@ export type HybridSearchOptions = {
    */
   memberStrong?: boolean;
   /** v2 need tabs only. Shares the pinned-gate and other-location reads across the searches of one request. */
-  batch?: BatchTab;
+  batch?: BatchSeat;
   /**
    * v2 only. Need codes to count: results per code, from a terms aggregation
    * on `sune_needs`, over the same filters as the results but without the
@@ -1492,15 +1492,15 @@ export class HybridSearchService {
     try {
       return await this.runHybrid(options);
     } finally {
-      options.batch?.batch.done(options.batch.tab);
+      options.batch?.batch.done(options.batch.seat);
     }
   }
 
-  createTabBatch(parties: number): TabBatch {
+  createTabBatch(seats: number): TabBatch {
     return new TabBatch(
-      parties,
+      seats,
       (requests) => this.runGateBatch(requests),
-      (requests) => this.runOtherLocationsBatch(requests),
+      (requests) => this.runLocationsBatch(requests),
     );
   }
 
@@ -1870,7 +1870,7 @@ export class HybridSearchService {
     // shows what the list shows (plan rule 7). Everything else is unranked.
     const prepare = (call: HybridSearchOptions) =>
       this.prepareMap(call).finally(() =>
-        call.batch?.batch.done(call.batch.tab),
+        call.batch?.batch.done(call.batch.seat),
       );
     const {
       request,
@@ -1913,12 +1913,12 @@ export class HybridSearchService {
         ...options.listNeeds,
         memberNeeds: undefined,
         memberStrong: undefined,
-        batch: { batch, tab: MAIN_TAB },
+        batch: { batch, seat: MAIN_SEAT },
       }),
       prepare({
         ...options,
         crisisPins: undefined,
-        batch: { batch, tab: MAIN_TAB + 1 },
+        batch: { batch, seat: MAIN_SEAT + 1 },
       }),
     ]);
     return tab;
@@ -1990,14 +1990,14 @@ export class HybridSearchService {
   private async namedServicesThatPass(args: {
     index: string;
     preference: string;
-    pins: string[];
+    namedIds: string[];
     listed: string[] | undefined;
     filters: QueryDslQueryContainer[] | undefined;
   }): Promise<string[]> {
-    const { index, preference, pins, listed, filters } = args;
-    if (!filters) return pins;
+    const { index, preference, namedIds, listed, filters } = args;
+    if (!filters) return namedIds;
     const passing = new Set(listed);
-    const unchecked = pins.filter((id) => !passing.has(id));
+    const unchecked = namedIds.filter((id) => !passing.has(id));
     try {
       const matching = await this.matchingIds({
         index,
@@ -2010,7 +2010,7 @@ export class HybridSearchService {
       noteDegraded();
       this.logger.warn(`pin narrowing failed: ${(error as Error).message}`);
     }
-    return pins.filter((id) => passing.has(id));
+    return namedIds.filter((id) => passing.has(id));
   }
 
   /**
@@ -2022,11 +2022,11 @@ export class HybridSearchService {
     preference: string;
     ids: string[];
     filters: QueryDslQueryContainer[];
-    batch?: BatchTab;
+    batch?: BatchSeat;
   }): Promise<Set<string>> {
     const { index, preference, ids, filters, batch } = args;
     if (ids.length === 0) return new Set();
-    const known = batch?.batch.narrowed(batch.tab, ids, filters);
+    const known = batch?.batch.narrowed(batch.seat, ids, filters);
     if (known) return known;
     const chunks: string[][] = [];
     for (let i = 0; i < ids.length; i += MATCHING_IDS_CHUNK) {
@@ -2073,7 +2073,7 @@ export class HybridSearchService {
     cap: number;
     filters: QueryDslQueryContainer[] | undefined;
     matchingShown: Set<string> | undefined;
-    batch?: BatchTab;
+    batch?: BatchSeat;
   }): Promise<{ shown: string[]; promoted: Map<string, string> }> {
     const { dedupeInfo, shownIds, cap, filters, index, preference } = args;
     const promoted = new Map<string, string>();
@@ -2640,7 +2640,7 @@ export class HybridSearchService {
     const joined = await withSpan('hybrid.fused_order', () =>
       this.fetchFusedOrder(this.fusedOrderArgsOf(asked)),
     );
-    options.batch?.batch.otherLocations.skip(options.batch.tab);
+    options.batch?.batch.locations.skip(options.batch.seat);
     const { tab, judges, names, listCut } = joined;
     const inTab = tabFilterOf(tab);
     const heard = {
@@ -2654,14 +2654,14 @@ export class HybridSearchService {
       return this.orderOfSummedScore(asked, {
         ...heard,
         cutoff: cut.cutoff,
-        kept: [...cut.kept, ...inTab],
+        orderFilters: [...cut.orderFilters, ...inTab],
       });
     }
     const order = {
       ...heard,
       listCut,
       cutoff: listCut && this.listCutoff(listCut),
-      kept: inTab,
+      orderFilters: inTab,
     };
     if (!joined.ids) return this.orderOfSummedScore(asked, order);
     try {
@@ -2676,7 +2676,7 @@ export class HybridSearchService {
       return this.orderOfSummedScore(asked, {
         ...heard,
         cutoff: cut.cutoff,
-        kept: [...inTab, ...cut.kept],
+        orderFilters: [...inTab, ...cut.orderFilters],
       });
     }
   }
@@ -2780,7 +2780,7 @@ export class HybridSearchService {
     };
     const filters = unseenFiltersOf(asked, {
       tab: joined.tab,
-      kept: tabFilterOf(joined.tab),
+      orderFilters: tabFilterOf(joined.tab),
     });
     const matching =
       filters &&
@@ -2820,7 +2820,7 @@ export class HybridSearchService {
     asked: AskedSearch,
     order: Omit<ServiceOrder, 'ids' | 'lifts'>,
   ): Promise<ServiceOrder> {
-    return { ...order, lifts: await this.liftsOf(asked, order.kept) };
+    return { ...order, lifts: await this.liftsOf(asked, order.orderFilters) };
   }
 
   /** With nothing to judge, the index orders the list, and an open tab keeps its members. */
@@ -2830,7 +2830,7 @@ export class HybridSearchService {
       asked.options.memberStrong && asked.boosts.length > 0
         ? await this.readTab(asked)
         : undefined;
-    return { lifts, tab, kept: tabFilterOf(tab), copies: [] };
+    return { lifts, tab, orderFilters: tabFilterOf(tab), copies: [] };
   }
 
   private async readTab(asked: AskedSearch): Promise<TabMembers> {
@@ -2856,7 +2856,7 @@ export class HybridSearchService {
   /** The clauses that lift the boosted needs, in the scale of the summed score. */
   private async liftsOf(
     asked: AskedSearch,
-    kept: QueryDslQueryContainer[],
+    orderFilters: QueryDslQueryContainer[],
   ): Promise<QueryDslQueryContainer[]> {
     const { boosts, scope } = asked;
     if (boosts.length === 0) return [];
@@ -2864,7 +2864,7 @@ export class HybridSearchService {
       index: scope.index,
       preference: scope.preference,
       query: buildHybridScoredQuery(
-        this.summedScoreOf(asked, [...scope.narrow, ...kept]),
+        this.summedScoreOf(asked, [...scope.narrow, ...orderFilters]),
       ),
     });
     return topScore > 0 ? this.buildNeedBoostClauses(boosts, topScore) : [];
@@ -2906,7 +2906,7 @@ export class HybridSearchService {
       wantsVector && wordRarity === null
         ? await probe()
         : await getOrSetComplete(shared, probe);
-    return { cutoff, kept: keptIds ? [idsFilter(keptIds)] : [] };
+    return { cutoff, orderFilters: keptIds ? [idsFilter(keptIds)] : [] };
   }
 
   /** The pinned and the crisis services are read beside the judges. */
@@ -2934,7 +2934,7 @@ export class HybridSearchService {
           batch,
         )
       : Promise.resolve<PinnedGate>({ ids: [] });
-    if (!gateActive) batch?.batch.gate.skip(batch.tab);
+    if (!gateActive) batch?.batch.gate.skip(batch.seat);
     return {
       gate,
       gateKeys,
@@ -3032,7 +3032,7 @@ export class HybridSearchService {
       ? await this.namedServicesThatPass({
           index: scope.index,
           preference: scope.preference,
-          pins: mayLead(nameClaim?.leadingServiceIds ?? []),
+          namedIds: mayLead(nameClaim?.leadingServiceIds ?? []),
           listed: order.ids,
           filters: unseenFiltersOf(asked, order),
         })
@@ -3068,7 +3068,7 @@ export class HybridSearchService {
   ): Promise<LedOrder> {
     const { options, scope, sortPlan } = asked;
     const onlyCrisis = options.crisisPins?.only;
-    const filters = [...scope.narrow, ...order.kept];
+    const filters = [...scope.narrow, ...order.orderFilters];
     if (!order.ids) {
       return {
         ...order,
@@ -3081,24 +3081,24 @@ export class HybridSearchService {
       ...order.dedupe,
       keyOfDoc: new Map([...leading.crisisKeys, ...order.dedupe.keyOfDoc]),
     };
-    const opensWithBest = (id: string) =>
+    const inTopSegment = (id: string) =>
       !sortPlan.bestFirst || leading.isBest(id);
     const placed = leadingServicesFirst({
       leading: leading.ids,
       order: {
-        best: order.ids.filter(opensWithBest),
-        rest: order.ids.filter((id) => !opensWithBest(id)),
+        top: order.ids.filter(inTopSegment),
+        rest: order.ids.filter((id) => !inTopSegment(id)),
       },
       keyOf: (id) => dedupe?.keyOfDoc.get(id),
       followersByKey: dedupe?.followersByKey ?? new Map(),
     });
-    const best = await this.demoteFarLeaders(
+    const top = await this.demoteFarLeaders(
       asked,
-      placed.best.slice(0, scope.list ? undefined : RRF_LIST_SIZE),
+      placed.top.slice(0, scope.list ? undefined : RRF_LIST_SIZE),
       leading,
       filters,
     );
-    const ids = onlyCrisis ? leading.ids : [...best, ...placed.rest];
+    const ids = onlyCrisis ? leading.ids : [...top, ...placed.rest];
     const nothingPasses = order.ids.length === 0 && ids.length === 0;
     return {
       ...order,
@@ -3247,7 +3247,7 @@ export class HybridSearchService {
       facetRequest: buildFacetRequest({
         index,
         preference,
-        filters: [...scope.wide, ...order.kept],
+        filters: [...scope.wide, ...order.orderFilters],
         ids:
           order.counted && hasText
             ? [...order.counted, ...leading.ids]
@@ -4592,13 +4592,13 @@ export class HybridSearchService {
    * it holds no service that the whole list does not hold.
    */
   private async cutToList(
-    args: { list?: ResultList; batch?: BatchTab },
+    args: { list?: ResultList; batch?: BatchSeat },
     order: string[],
     cutsBy: CutInput | undefined,
     keys: ReadonlyMap<string, string>,
   ): Promise<ListCut | undefined> {
     const { list, batch } = args;
-    if (batch && batch.tab !== MAIN_TAB) return batch.batch.cut.read();
+    if (batch && batch.seat !== MAIN_SEAT) return batch.batch.cut.read();
     const cut = (): ListCut | undefined => {
       if (!list || !cutsBy) return undefined;
       const services = (ids: readonly string[] = []) =>
@@ -4607,7 +4607,7 @@ export class HybridSearchService {
         order,
         scores: serviceScores({
           keys: order,
-          closeness: bestPerService(cutsBy.closeness, keys),
+          closeness: highestPerService(cutsBy.closeness, keys),
           marked: {
             need: services(cutsBy.need?.labelled),
             topic: services(cutsBy.taxonomy?.ids),
@@ -4807,11 +4807,11 @@ export class HybridSearchService {
                 k: RRF_K,
               });
     }
-    const opensWithBest = (key: string) =>
+    const inTopSegment = (key: string) =>
       !args.bestFirst || !listCut || listCut.best.has(key);
     const orderedKeys = [
-      ...arrange(keptKeys.filter(opensWithBest)),
-      ...arrange(keptKeys.filter((key) => !opensWithBest(key))),
+      ...arrange(keptKeys.filter(inTopSegment)),
+      ...arrange(keptKeys.filter((key) => !inTopSegment(key))),
     ];
 
     const alsoAtByKey = new Map<string, number>();
@@ -5299,7 +5299,7 @@ export class HybridSearchService {
     return byId;
   }
 
-  private searchOtherLocations(
+  private searchLocations(
     args: { index: string; preference: string },
     query: QueryDslQueryContainer,
     coords: number[] | undefined,
@@ -5337,9 +5337,7 @@ export class HybridSearchService {
     );
   }
 
-  private checkOtherLocations(
-    response: EsOtherLocations,
-  ): EsOtherLocations['hits']['hits'] {
+  private checkLocations(response: EsLocations): EsLocations['hits']['hits'] {
     if (response.timed_out || (response._shards?.failed ?? 0) > 0) {
       throw new Error('partial response');
     }
@@ -5352,7 +5350,7 @@ export class HybridSearchService {
   }
 
   /** The locations of `ids`, and with `names` every location of a service with such a name. */
-  private otherLocationsQuery(
+  private locationsQuery(
     filters: QueryDslQueryContainer[],
     ids: string[],
     names: string[] | undefined,
@@ -5375,14 +5373,14 @@ export class HybridSearchService {
     };
   }
 
-  private async readOtherLocations(
-    request: OtherLocationsRequest,
-  ): Promise<EsOtherLocations['hits']['hits']> {
+  private async readLocations(
+    request: LocationsRequest,
+  ): Promise<EsLocations['hits']['hits']> {
     const { filters, ids, names, coords, outlines } = request;
-    const hits = this.checkOtherLocations(
-      await this.searchOtherLocations(
+    const hits = this.checkLocations(
+      await this.searchLocations(
         request,
-        this.otherLocationsQuery(filters, ids, names),
+        this.locationsQuery(filters, ids, names),
         coords,
         outlines,
         ids.length,
@@ -5392,9 +5390,9 @@ export class HybridSearchService {
     return names ? this.withFacts(request, hits) : hits;
   }
 
-  private runOtherLocationsBatch(
-    requests: ReadonlyMap<number, OtherLocationsRequest>,
-  ): Promise<Map<number, Promise<OtherLocationsReply>>> {
+  private runLocationsBatch(
+    requests: ReadonlyMap<number, LocationsRequest>,
+  ): Promise<Map<number, Promise<LocationsReply>>> {
     const { base, shared, unshared } = splitByCanShare(
       requests,
       (r) => r.filters,
@@ -5412,40 +5410,40 @@ export class HybridSearchService {
       unshared.push(...shared.keys());
       shared.clear();
     }
-    const out = new Map<number, Promise<OtherLocationsReply>>();
+    const out = new Map<number, Promise<LocationsReply>>();
     if (shared.size > 0) {
       const narrowExtra = new Map<number, QueryDslQueryContainer[]>();
       const should: QueryDslQueryContainer[] = [];
       const name = (_name: string, filter: QueryDslQueryContainer[]) => {
         if (filter.length > 0) should.push({ bool: { filter, _name } });
       };
-      for (const [tab, extra] of shared) {
-        name(`copies${tab}`, extra);
-        const narrow = requests.get(tab)!.narrow;
+      for (const [seat, extra] of shared) {
+        name(`copies${seat}`, extra);
+        const narrow = requests.get(seat)!.narrow;
         const more = narrow && extraFilters(base.filters, narrow);
         if (more) {
-          narrowExtra.set(tab, more);
-          name(`narrow${tab}`, more);
+          narrowExtra.set(seat, more);
+          name(`narrow${seat}`, more);
         }
       }
-      const sharedRead = this.searchOtherLocations(
+      const sharedRead = this.searchLocations(
         base,
-        this.otherLocationsQuery(base.filters, union, unionNames, should),
+        this.locationsQuery(base.filters, union, unionNames, should),
         base.coords,
         base.outlines,
         union.length,
         unionNames !== undefined,
       );
       const checked = sharedRead.then((response) => {
-        const hits = this.checkOtherLocations(response);
+        const hits = this.checkLocations(response);
         return unionNames ? this.withFacts(base, hits) : hits;
       });
       const replyTo = (
-        hits: EsOtherLocations['hits']['hits'],
-        tab: number,
+        hits: EsLocations['hits']['hits'],
+        seat: number,
         extra: QueryDslQueryContainer[],
-      ): OtherLocationsReply => {
-        const request = requests.get(tab)!;
+      ): LocationsReply => {
+        const request = requests.get(seat)!;
         const ids = new Set(request.ids);
         const names = new Set(request.names);
         const isWanted = (hit: (typeof hits)[number]) =>
@@ -5457,9 +5455,9 @@ export class HybridSearchService {
         const own = hits.filter(
           (hit) =>
             isWanted(hit) &&
-            (extra.length === 0 || matches(hit, `copies${tab}`)),
+            (extra.length === 0 || matches(hit, `copies${seat}`)),
         );
-        const more = narrowExtra.get(tab);
+        const more = narrowExtra.get(seat);
         return {
           hits: own,
           ...(more && {
@@ -5468,24 +5466,24 @@ export class HybridSearchService {
                 .filter(
                   (hit) =>
                     isWanted(hit) &&
-                    (more.length === 0 || matches(hit, `narrow${tab}`)),
+                    (more.length === 0 || matches(hit, `narrow${seat}`)),
                 )
                 .map((hit) => hit._id as string),
             ),
           }),
         };
       };
-      for (const [tab, extra] of shared) {
+      for (const [seat, extra] of shared) {
         out.set(
-          tab,
-          checked.then((hits) => replyTo(hits, tab, extra)),
+          seat,
+          checked.then((hits) => replyTo(hits, seat, extra)),
         );
       }
     }
-    for (const tab of unshared) {
+    for (const seat of unshared) {
       out.set(
-        tab,
-        this.readOtherLocations(requests.get(tab)!).then((hits) => ({ hits })),
+        seat,
+        this.readLocations(requests.get(seat)!).then((hits) => ({ hits })),
       );
     }
     return Promise.resolve(out);
@@ -5496,7 +5494,7 @@ export class HybridSearchService {
       index: string;
       preference: string;
       documentFacts: DocumentFactsReads;
-      batch?: BatchTab;
+      batch?: BatchSeat;
       narrow?: QueryDslQueryContainer[];
     },
     filters: QueryDslQueryContainer[],
@@ -5505,7 +5503,7 @@ export class HybridSearchService {
     outlines?: ReachGeometry[],
     names?: string[],
   ): Promise<Map<string, ServiceLocations>> {
-    const request: OtherLocationsRequest = {
+    const request: LocationsRequest = {
       index: args.index,
       preference: args.preference,
       documentFacts: args.documentFacts,
@@ -5517,8 +5515,8 @@ export class HybridSearchService {
       narrow: args.batch && args.narrow,
     };
     const hits =
-      (await args.batch?.batch.joinOtherLocations(args.batch.tab, request))
-        ?.hits ?? (await this.readOtherLocations(request));
+      (await args.batch?.batch.joinLocations(args.batch.seat, request))?.hits ??
+      (await this.readLocations(request));
     const found = new Map<string, ServiceLocations>();
     for (const hit of hits) {
       if (hit._id === undefined) continue;
@@ -6940,10 +6938,10 @@ export class HybridSearchService {
    */
   private async fetchPinnedGate(
     args: GateArgs,
-    seat?: BatchTab,
+    seat?: BatchSeat,
   ): Promise<PinnedGate> {
     try {
-      const shared = seat?.batch.gate.join(seat.tab, args);
+      const shared = seat?.batch.gate.join(seat.seat, args);
       if (shared) return await shared;
       const response = await this.searchGate(args, {});
       return this.readGate(args, response.aggregations);
@@ -7103,23 +7101,23 @@ export class HybridSearchService {
     const named = Object.fromEntries(
       [...shared]
         .filter(([, extra]) => extra.length > 0)
-        .map(([tab, extra]) => [`tab${tab}`, extra]),
+        .map(([seat, extra]) => [`tab${seat}`, extra]),
     );
     const response = await this.searchGate(base, named);
     const aggregations = response.aggregations as Record<string, unknown>;
-    for (const [tab, extra] of shared) {
+    for (const [seat, extra] of shared) {
       out.set(
-        tab,
+        seat,
         this.readGate(
-          requests.get(tab)!,
-          extra.length > 0 ? aggregations?.[`tab${tab}`] : aggregations,
+          requests.get(seat)!,
+          extra.length > 0 ? aggregations?.[`tab${seat}`] : aggregations,
         ),
       );
     }
     await Promise.all(
-      unshared.map(async (tab) => {
-        const args = requests.get(tab)!;
-        out.set(tab, await this.fetchPinnedGate(args));
+      unshared.map(async (seat) => {
+        const args = requests.get(seat)!;
+        out.set(seat, await this.fetchPinnedGate(args));
       }),
     );
     return out;

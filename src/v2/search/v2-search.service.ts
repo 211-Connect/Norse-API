@@ -44,7 +44,7 @@ import {
   ListGoneError,
   type DecidedList,
 } from 'src/search/internal/ranking/decided-list';
-import { MAIN_TAB, TabBatch } from 'src/search/tab-batch';
+import { MAIN_SEAT, TabBatch } from 'src/search/tab-batch';
 import * as rules from '../rules';
 import type { Decision } from '../rules/types';
 import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
@@ -616,7 +616,7 @@ export class V2SearchService {
       this.runSearch(
         {
           ...hybridCall,
-          ...(batch && { batch: { batch, tab: MAIN_TAB } }),
+          ...(batch && { batch: { batch, seat: MAIN_SEAT } }),
           ...(savedMain && { decided: savedMain.list }),
         },
         headers,
@@ -798,7 +798,7 @@ export class V2SearchService {
             ...(saved.has(def.key)
               ? { decided: saved.get(def.key) }
               : batch && {
-                  batch: { batch, tab: newTabs.indexOf(def) + 1 },
+                  batch: { batch, seat: newTabs.indexOf(def) + 1 },
                 }),
           },
           headers,
@@ -857,7 +857,7 @@ export class V2SearchService {
     const [mainDecided, run] = await Promise.all([
       runReportingLoss(() =>
         this.runSearch(
-          { ...hybridCall, batch: { batch, tab: MAIN_TAB } },
+          { ...hybridCall, batch: { batch, seat: MAIN_SEAT } },
           headers,
         ),
       ).then(

@@ -50,7 +50,7 @@ export const scoredHits = (
 };
 
 /** Folds the locations of a list to services: a service has its best score. */
-export const bestPerService = (
+export const highestPerService = (
   list: ListScores,
   keys: ReadonlyMap<string, string>,
 ): ListScores => {

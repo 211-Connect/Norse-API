@@ -6701,7 +6701,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
       } as never),
     });
     expect(createTabBatch).toHaveBeenCalledWith(4);
-    expect(searchHybrid.mock.calls.map((c) => c[0].batch.tab)).toEqual([
+    expect(searchHybrid.mock.calls.map((c) => c[0].batch.seat)).toEqual([
       0, 1, 2, 3,
     ]);
   });
