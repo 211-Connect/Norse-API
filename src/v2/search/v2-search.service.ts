@@ -100,6 +100,7 @@ import {
   UnderstandingService,
 } from './understanding/understanding.service';
 import { SavedList, V2AnswerCache } from './v2-answer-cache';
+import { storeRefusal, StoreRefusal } from './store-rule';
 import { languageOf, type V2Request } from './v2-request';
 
 const totalLogger = new Logger('V2SearchService');
@@ -204,14 +205,14 @@ const lostWhatIsShown = ({ request, shown, tabs }: Found): boolean =>
  * Decision 28), and never an answer that lost a read or holds a street address. The controller's TTL
  * covers the rest.
  */
-function mayBeStored({
+function sharedCacheRefusal({
   request,
   understood,
   plan,
   shown,
   main,
   tabs,
-}: Found): boolean {
+}: Found): StoreRefusal | undefined {
   const { town, decision } = understood;
   const lostRead =
     isMarkedNotStorable(request.settings) ||
@@ -222,7 +223,11 @@ function mayBeStored({
     main.crisisPinsFailed ||
     main.pinsFailed ||
     tabs?.failed;
-  return decision.cacheable && !lostRead && !holdsAddress(town);
+  return storeRefusal({
+    uncacheable_decision: !decision.cacheable,
+    lost_read: Boolean(lostRead),
+    street_address: holdsAddress(town),
+  });
 }
 
 /** The map sends the distance of an area with its query too; the list leaves it to the area. */
@@ -342,7 +347,14 @@ export class V2SearchService {
     if (!listComplete) {
       return markNotStorable(incompleteAnswer(result, page, asksEmergency));
     }
-    if (degraded || asksEmergency) return markNotStorable(result);
+    const refusal = storeRefusal({
+      lost_read: degraded,
+      asks_emergency: asksEmergency,
+    });
+    if (refusal) {
+      span.setAttribute('v2.store_refusal', refusal);
+      return markNotStorable(result);
+    }
     if (!lists.usedSavedList() && !isMarkedNotStorable(result)) {
       void this.answerCache.write(key, result);
     }
@@ -377,7 +389,10 @@ export class V2SearchService {
     if (lostWhatIsShown(found)) noteDegraded();
     const clarification = questionsFor(found, span);
     const answer = answerOf(found, clarification);
-    return mayBeStored(found) ? answer : markNotStorable(answer);
+    const refusal = sharedCacheRefusal(found);
+    if (!refusal) return answer;
+    span.setAttribute('v2.store_refusal', refusal);
+    return markNotStorable(answer);
   }
 
   /**

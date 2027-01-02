@@ -4,7 +4,7 @@ import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
 import { v1Of } from './testing/v1-of';
 import { SearchUtilsService } from './search-utils.service';
-import { buildLexicalShouldClauses } from './internal/ranking/summed-score';
+import { buildLexicalShouldClauses } from './internal/ranking/word-query';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';

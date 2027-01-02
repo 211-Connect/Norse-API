@@ -230,14 +230,15 @@ import {
   buildHardTaxonomyScopeFilter,
   buildHybridScoredQuery,
   buildHybridSort,
-  buildLexicalShouldClauses,
   buildScoreFunctions,
   buildScoreFunctionsWithVirtual,
   buildTaxonomyBoostClauses,
   PINNED_SCORE_BOOST,
   type PredictedTaxonomy,
   type WordRarity,
+  scoredQuery,
 } from './internal/ranking/summed-score';
+import { buildLexicalShouldClauses } from './internal/ranking/word-query';
 import { SEARCH_SOURCE_EXCLUDES } from './internal/response-fields';
 import { ModelUrgencyLevel, URGENCY } from 'src/common/urgency-codes';
 import { NX } from 'src/v2/rules/sune';
@@ -6591,25 +6592,12 @@ export class HybridSearchService {
     const buildProbeQuery = (
       extraShould: QueryDslQueryContainer[],
       extraFilter?: QueryDslQueryContainer,
-    ): QueryDslQueryContainer => {
-      const innerBool: QueryDslQueryContainer = {
-        bool: {
-          minimum_should_match: 0,
-          filter: extraFilter ? [...filters, extraFilter] : filters,
-          should: [...should, ...extraShould],
-        },
-      };
-      return scoreFunctions.length > 0
-        ? {
-            function_score: {
-              query: innerBool,
-              functions: scoreFunctions,
-              score_mode: 'sum',
-              boost_mode: 'sum',
-            },
-          }
-        : innerBool;
-    };
+    ): QueryDslQueryContainer =>
+      scoredQuery({
+        filter: extraFilter ? [...filters, extraFilter] : filters,
+        should: [...should, ...extraShould],
+        functions: scoreFunctions,
+      });
 
     /**
      * The rule needs three numbers — the top score, the top-20 score, and how
@@ -6965,36 +6953,16 @@ export class HybridSearchService {
       coords,
       distance,
     } = args;
-    const innerBool: QueryDslQueryContainer = {
-      bool: {
-        minimum_should_match: 0,
-        filter: filters,
-        should: [
-          ...(queryStr
-            ? buildLexicalShouldClauses(queryStr, wordRarity, true)
-            : []),
-          ...buildTaxonomyBoostClauses(predicted, queryStr),
-        ],
-      },
-    };
-    const scoreFunctions = buildScoreFunctionsWithVirtual(
-      queryVector,
-      coords,
-      distance,
-    );
-    const query: QueryDslQueryContainer =
-      scoreFunctions.length > 0
-        ? {
-            function_score: {
-              query: innerBool,
-              functions: scoreFunctions,
-              score_mode: 'sum',
-              boost_mode: 'sum',
-            },
-          }
-        : innerBool;
-
-    return query;
+    return scoredQuery({
+      filter: filters,
+      should: [
+        ...(queryStr
+          ? buildLexicalShouldClauses(queryStr, wordRarity, true)
+          : []),
+        ...buildTaxonomyBoostClauses(predicted, queryStr),
+      ],
+      functions: buildScoreFunctionsWithVirtual(queryVector, coords, distance),
+    });
   }
 
   private searchGate(
