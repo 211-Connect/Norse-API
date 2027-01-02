@@ -4802,6 +4802,33 @@ describe('V2SearchService typed town (G6)', () => {
     });
 
     it.each([
+      ['a picked place', { region: ['place:5370000'] }, 'food pantry'],
+      ['a picked point', { coords: [-122.2, 47.6] }, 'food pantry'],
+      ['no picked place', {}, 'food pantry in spokane'],
+    ])(
+      'town=off with %s ranks "food pantry in Spokane" as "%s"',
+      async (_name, place, expected) => {
+        const { service, searchHybrid, searchPins } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        const query = dto({
+          query: 'food pantry in Spokane',
+          town: 'off',
+          ...(place as object),
+        });
+        await service.search({ headers, query });
+        await service.pins({ headers, query });
+        for (const [arg] of [
+          searchHybrid.mock.calls[0],
+          searchPins.mock.calls[0],
+        ]) {
+          expect(arg.query.query).toBe(expected);
+        }
+      },
+    );
+
+    it.each([
       ['en', 'shelter near Spokane', 'shelter'],
       ['en', 'food for Spokane', 'food'],
       ['en', 'walk in clinic Spokane', 'walk in clinic'],
