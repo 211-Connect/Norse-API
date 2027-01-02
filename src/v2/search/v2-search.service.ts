@@ -101,6 +101,7 @@ import {
 } from './understanding/understanding.service';
 import { SavedList, V2AnswerCache } from './v2-answer-cache';
 import { storeRefusal, StoreRefusal } from './store-rule';
+import type { RankTrace } from '../../search/internal/ranking/rank-trace';
 import { languageOf, type V2Request } from './v2-request';
 
 const totalLogger = new Logger('V2SearchService');
@@ -284,6 +285,7 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
+    rankTrace?: RankTrace;
   }): Promise<V2InternalAnswerDto> {
     return withSpan('v2.search', async (span) => {
       const settings = await this.settingsOf(args.headers);
@@ -304,12 +306,18 @@ export class V2SearchService {
   ): Promise<V2InternalAnswerDto> {
     const cacheRequest = cacheRequestOf(args, tenantCutoffWindow(settings));
     const key = answerCacheKey(cacheRequest);
-    const stored = await this.answerCache.read(key, args.query.query);
+    const stored = args.rankTrace
+      ? undefined
+      : await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
     const answerOn = (lists: RequestLists) =>
       this.answerOnLists(args, settings, span, key, lists);
-    const lists = new RequestLists(this.answerCache, cacheRequest);
+    const lists = new RequestLists(
+      this.answerCache,
+      cacheRequest,
+      args.rankTrace !== undefined,
+    );
     return answerOn(lists).catch((error: unknown) => {
       if (!(error instanceof ListGoneError)) throw error;
       span.setAttribute('v2.list_gone', true);
@@ -329,6 +337,7 @@ export class V2SearchService {
       dto: args.query,
       body: args.body,
       settings,
+      rankTrace: args.rankTrace,
       savedList: isTextList(args.query)
         ? await lists.read(ALL_RESULTS_TAB)
         : undefined,
@@ -343,13 +352,16 @@ export class V2SearchService {
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
-    void lists.save({ complete: listComplete, asksEmergency });
+    if (!args.rankTrace) {
+      void lists.save({ complete: listComplete, asksEmergency });
+    }
     if (!listComplete) {
       return markNotStorable(incompleteAnswer(result, page, asksEmergency));
     }
     const refusal = storeRefusal({
       lost_read: degraded,
       asks_emergency: asksEmergency,
+      rank_trace: args.rankTrace !== undefined,
     });
     if (refusal) {
       span.setAttribute('v2.store_refusal', refusal);
@@ -624,6 +636,9 @@ export class V2SearchService {
     const saved = await savedTabsOf(lists, plan.crisisPins ? [] : defs);
     const newTabs = newTabsOf(defs, saved);
     if (savedMain && newTabs.length === 0) listAlreadyDecided();
+    const { rankTrace } = request;
+    const shownTab =
+      dto.need_tab !== undefined && dto.need_tab !== ALL_RESULTS_TAB;
     const batch =
       newTabs.length > 0 && !savedMain
         ? this.hybridSearch.createTabBatch(newTabs.length + 1)
@@ -634,12 +649,18 @@ export class V2SearchService {
           ...hybridCall,
           ...(batch && { batch: { batch, seat: MAIN_SEAT } }),
           ...(savedMain && { decided: savedMain.list }),
+          ...(!shownTab && { rankTrace }),
         },
         headers,
       ),
     );
     const readTabs = async (): Promise<NeedTabsRead> => {
-      const call = { hybridCall, headers, defs, saved };
+      const call = {
+        hybridCall: { ...hybridCall, ...(shownTab && { rankTrace }) },
+        headers,
+        defs,
+        saved,
+      };
       const { result, listComplete } = await runReportingLoss(() =>
         savedMain && newTabs.length > 0
           ? this.runTabsOfSavedMain(call)

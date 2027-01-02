@@ -6,6 +6,7 @@ export interface StoreFacts {
   uncacheable_decision?: boolean;
   lost_read?: boolean;
   street_address?: boolean;
+  rank_trace?: boolean;
 }
 
 export type StoreRefusal = keyof StoreFacts;

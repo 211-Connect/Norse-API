@@ -8,6 +8,15 @@ const itemWeightOf = (
   return Number.isFinite(w) && w > 0 ? w : 0;
 };
 
+export type FusionVote = {
+  id: string;
+  list: number;
+  rank: number;
+  weight: number;
+  item_weight: number;
+  points: number;
+};
+
 /**
  * Reciprocal rank fusion (Cormack et al., 2009). Each list votes for an id
  * with 1 / (k + rank), where rank is the 1-based position of the id's first
@@ -29,6 +38,7 @@ export function reciprocalRankFusionScored(
   weights?: readonly number[],
   itemWeights?: readonly (ReadonlyMap<string, number> | undefined)[],
   tieScores?: readonly (ReadonlyMap<string, number> | undefined)[],
+  onVote?: (vote: FusionVote) => void,
 ): { id: string; score: number }[] {
   if (weights !== undefined && weights.length !== lists.length) {
     throw new Error('weights must match lists');
@@ -64,7 +74,16 @@ export function reciprocalRankFusionScored(
       }
       runScore = score;
       const rank = tieMap ? runRank : i + 1;
-      const vote = (weight * itemWeightOf(itemMap, id)) / (k + rank);
+      const itemWeight = itemWeightOf(itemMap, id);
+      const vote = (weight * itemWeight) / (k + rank);
+      onVote?.({
+        id,
+        list: listIndex,
+        rank,
+        weight,
+        item_weight: itemWeight,
+        points: vote,
+      });
       const entry = entries.get(id);
       if (!entry) {
         entries.set(id, {

@@ -1,3 +1,4 @@
+import type { RankTrace } from '../../search/internal/ranking/rank-trace';
 import type { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import type { HeadersDto } from 'src/common/dto/headers.dto';
 import type { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
@@ -11,6 +12,7 @@ export type V2Request = {
   body?: SearchResourcesBodyDto;
   settings: SearchConfigCache;
   savedList?: SavedList;
+  rankTrace?: RankTrace;
 };
 
 export const languageOf = ({ headers }: Pick<V2Request, 'headers'>): string =>

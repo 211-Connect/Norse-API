@@ -49,6 +49,7 @@ describe('serviceVoteOf', () => {
       ['b1', 'b'],
     ]);
     const vote = {
+      name: 'keyword' as const,
       ids: ['a2', 'b1', 'a1'],
       weight: 2,
       itemWeights: new Map([
@@ -57,6 +58,7 @@ describe('serviceVoteOf', () => {
       ]),
     };
     expect(serviceVoteOf(vote, keys)).toEqual({
+      name: 'keyword',
       ids: ['a', 'b'],
       weight: 2,
       itemWeights: new Map([['a', 0.5]]),

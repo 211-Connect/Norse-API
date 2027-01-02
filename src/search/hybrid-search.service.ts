@@ -73,6 +73,7 @@ import {
   serviceVoteOf,
   Vote,
   weigh,
+  type RankListName,
 } from './internal/ranking/votes';
 import {
   ELIGIBILITY_SOURCE_FIELDS,
@@ -84,6 +85,7 @@ import {
   DocumentFactsReads,
 } from './internal/ranking/document-facts-reads';
 import { type CrisisPins } from 'src/v2/search/crisis-pins';
+import type { RankTrace } from './internal/ranking/rank-trace';
 import {
   CRISIS_FALLBACK_TAXONOMY_CODES,
   CRISIS_P_FIELD,
@@ -628,6 +630,7 @@ type JudgeArgs = {
   browse?: BrowseOrder;
   cacheNeedList?: boolean;
   strongAreas?: string[][];
+  rankTrace?: RankTrace;
 };
 
 type FusedOrderArgs = JudgeArgs & {
@@ -986,6 +989,7 @@ type PreparedMap = Pick<
 > & { groupKeyOfDoc?: Map<string, string> };
 
 export type HybridSearchOptions = {
+  rankTrace?: RankTrace;
   headers: HeadersDto;
   query: SearchResourcesQueryDto;
   body?: SearchResourcesBodyDto;
@@ -2629,6 +2633,9 @@ export class HybridSearchService {
    * order, the order keeps what the page may show, and the leading services open it.
    */
   private async decideOrder(asked: AskedSearch): Promise<LedOrder> {
+    if (!asked.sortPlan.orderedByFusion) {
+      asked.options.rankTrace?.sortReplacesPoints();
+    }
     const reads = this.startLeaders(asked);
     const order = asked.fuseEligible
       ? await this.orderServices(asked)
@@ -2724,6 +2731,7 @@ export class HybridSearchService {
         strongAreas: options.memberNeeds,
       }),
       batch: options.batch,
+      rankTrace: options.rankTrace,
       page: {
         filters: narrow,
         narrows: hasPanelFilters(scope) || asked.narrows,
@@ -3045,12 +3053,14 @@ export class HybridSearchService {
     const crisis = (found ?? []).slice(0, count);
     const keyOf = (id: string) =>
       listedKeyOf(id) ?? crisisKeys.get(id) ?? names?.keys?.get(id);
+    const ids = onePinnedPerService(
+      [...new Set([...crisis, ...(only ? [] : [...named, ...pinned])])],
+      keyOf,
+      new Set(crisis),
+    ).slice(0, RRF_LIST_SIZE);
+    this.tracePins(options.rankTrace, { ids, named, crisis, keyOf });
     return {
-      ids: onePinnedPerService(
-        [...new Set([...crisis, ...(only ? [] : [...named, ...pinned])])],
-        keyOf,
-        new Set(crisis),
-      ).slice(0, RRF_LIST_SIZE),
+      ids,
       crisis,
       crisisMore: (found ?? []).slice(count),
       crisisFailed: found === null,
@@ -3061,6 +3071,27 @@ export class HybridSearchService {
       isBest,
       keyOf,
     };
+  }
+
+  private tracePins(
+    rankTrace: RankTrace | undefined,
+    {
+      ids,
+      named,
+      crisis,
+      keyOf,
+    }: {
+      ids: string[];
+      named: string[];
+      crisis: string[];
+      keyOf: LeadingServices['keyOf'];
+    },
+  ): void {
+    const serviceOf = (id: string) => keyOf(id) ?? id;
+    const among = (group: string[]) => ids.filter((id) => group.includes(id));
+    rankTrace?.place('tenant_pin', ids, serviceOf);
+    rankTrace?.place('name_match', among(named), serviceOf);
+    rankTrace?.place('crisis_pin', among(crisis), serviceOf);
   }
 
   /** The leading services open the order; a far one waits behind the first near services. */
@@ -3133,14 +3164,23 @@ export class HybridSearchService {
     ) {
       return ordered;
     }
-    const demote = (meters: Map<string, number>, radiusMiles: number) =>
-      demoteFarLeadingIds({
+    const demote = (meters: Map<string, number>, radiusMiles: number) => {
+      const demoted = demoteFarLeadingIds({
         ordered,
         crisisIds: leading.crisis,
         demotableIds: demotableIds,
         meters,
         radiusMiles,
       });
+      options.rankTrace?.place(
+        'pin_too_far',
+        demotableIds.filter(
+          (id) => ordered.indexOf(id) !== demoted.indexOf(id),
+        ),
+        (id) => leading.keyOf(id) ?? id,
+      );
+      return demoted;
+    };
     if (coords?.length === 2) {
       return demote(
         await this.fetchPinMeters(
@@ -4324,10 +4364,11 @@ export class HybridSearchService {
     const [keywordRes, vectorRes, taxonomyRes, needRes, browseRes] =
       await Promise.allSettled([keyword, vector, taxonomy, need, browse]);
     const listOf = (
-      name: string,
+      name: RankListName,
       res: PromiseSettledResult<RankedList | undefined>,
     ) => {
       if (res.status === 'fulfilled') return res.value;
+      args.rankTrace?.listFailed(name);
       noteDegraded();
       this.logger.warn(
         `RRF ${name} list failed: ${(res.reason as Error)?.message}`,
@@ -4345,6 +4386,7 @@ export class HybridSearchService {
       vectorRes.status === 'fulfilled' &&
       vectorList === undefined
     ) {
+      args.rankTrace?.listFailed('vector');
       this.logger.warn('RRF vector list skipped: no query vector');
     }
     const eligibilityById = await this.eligibilityWeightsFor(
@@ -4412,6 +4454,7 @@ export class HybridSearchService {
       }
       const clearNeeds = clearNeedsOf(args.needs);
       const nameVote: Vote = {
+        name: 'name_lift',
         ids: nameLiftOf(args.nameWords, names, clearNeeds),
         weight:
           plan.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * plan.textWeight,
@@ -4476,8 +4519,9 @@ export class HybridSearchService {
     const { filters } = args;
     const lifts = nameVote.ids.length > 0;
     const liftedVotes = lifts ? [...votes, nameVote] : votes;
-    const topOf = (input: Vote[]) => fuse(input).slice(0, RRF_LIST_SIZE);
-    const keptScored = topOf(liftedVotes);
+    const topOf = (input: Vote[], combine = fuse) =>
+      combine(input).slice(0, RRF_LIST_SIZE);
+    const keptScored = topOf(liftedVotes, args.rankTrace?.fuse);
     const kept = keptScored.map((e) => e.id);
     if (kept.length === 0) return {};
 
@@ -4491,6 +4535,7 @@ export class HybridSearchService {
           args.outlines,
         );
         ordered = orderByRegionDistance({ order: kept, miles });
+        this.traceOutline(args.rankTrace, miles);
       } catch (error) {
         noteDegraded();
         this.logger.warn(
@@ -4524,8 +4569,15 @@ export class HybridSearchService {
           );
           const nearKind = await milesToSimilarServices;
           const needKeys = new Set(needIds ?? []);
-          const nearer = (scored: { id: string; score: number }[]) =>
-            orderByDistanceScore({
+          const nearer = (
+            scored: { id: string; score: number }[],
+            rankTrace?: RankTrace,
+          ) => {
+            rankTrace?.place(
+              'distance',
+              scored.map((e) => e.id),
+            );
+            return orderByDistanceScore({
               order: scored.map((e) => e.id),
               relevance: new Map<string, number>(
                 scored.map((e) => [e.id, e.score]),
@@ -4533,21 +4585,24 @@ export class HybridSearchService {
               miles: milesById,
               milesToSimilarServices: nearKind,
               needKeys,
+              explain: rankTrace && ((id, why) => rankTrace.measure(id, why)),
             });
-          ordered = nearer(keptScored);
+          };
+          ordered = nearer(keptScored, args.rankTrace);
           claimOrder = claimOrder && nearer(topOf(votes));
         } else {
           const nearVote: Vote = {
+            name: 'proximity',
             ids: proximity.map((p) => p.id),
             weight: RRF_PROXIMITY_RELEVANCE_WEIGHT,
           };
-          const nearer = (input: Vote[], pool: string[]) => {
+          const nearer = (input: Vote[], pool: string[], combine = fuse) => {
             const inPool = new Set(pool);
-            return fuse([...input, nearVote])
+            return combine([...input, nearVote])
               .map((e) => e.id)
               .filter((id) => inPool.has(id));
           };
-          ordered = nearer(liftedVotes, kept);
+          ordered = nearer(liftedVotes, kept, args.rankTrace?.fuse);
           claimOrder = claimOrder && nearer(votes, claimOrder);
         }
       }
@@ -4558,6 +4613,17 @@ export class HybridSearchService {
       ...(args.wantsMeters && meters && { meters }),
       scores: new Map(keptScored.map((e) => [e.id, e.score])),
     };
+  }
+
+  private traceOutline(
+    rankTrace: RankTrace | undefined,
+    miles: ReadonlyMap<string, number | undefined>,
+  ): void {
+    if (!rankTrace) return;
+    rankTrace.place('region_outline', [...miles.keys()]);
+    for (const [key, away] of miles) {
+      if (away !== undefined) rankTrace.measure(key, { miles: away });
+    }
   }
 
   /** The hits of an organization that the search text names. */
@@ -4657,7 +4723,9 @@ export class HybridSearchService {
       ...votes,
       ...(nameVote.ids.length > 0 ? [nameVote] : []),
     ].map((vote) => serviceVoteOf(vote, keys));
-    const scored = fuse(serviceVotes);
+    const { rankTrace } = args;
+    const fuseServices = rankTrace?.fuse ?? fuse;
+    const scored = fuseServices(serviceVotes);
     const order = scored.map((e) => e.id);
     const listCut = await this.cutToList(args, order, cutsBy, keys);
     const keptKeys = listCut
@@ -4719,15 +4787,18 @@ export class HybridSearchService {
             keys,
             serviceLocations,
           });
-          arrange = (part) =>
-            orderByDistanceScore({
+          arrange = (part) => {
+            rankTrace?.place('distance', part);
+            return orderByDistanceScore({
               order: part,
               relevance: scoreOfKey,
               miles: milesByKey,
               milesToSimilarServices: milesToSimilarServices,
               cutShare,
               needKeys,
+              explain: rankTrace && ((key, why) => rankTrace.measure(key, why)),
             });
+          };
         } catch (error) {
           this.logger.warn(
             `Distance score failed, using relevance fusion: ${(error as Error).message}`,
@@ -4772,9 +4843,13 @@ export class HybridSearchService {
           noteDegraded();
         }
         if (proximity.length > 0) {
-          const nearer = fuse([
+          const nearer = fuseServices([
             ...serviceVotes,
-            { ids: proximity, weight: RRF_PROXIMITY_RELEVANCE_WEIGHT },
+            {
+              name: 'proximity',
+              ids: proximity,
+              weight: RRF_PROXIMITY_RELEVANCE_WEIGHT,
+            },
           ]).map((e) => e.id);
           arrange = (part) => {
             const members = new Set(part);
@@ -4789,6 +4864,7 @@ export class HybridSearchService {
       const regionMiles = new Map(
         keptKeys.map((key) => [key, found.get(key)?.nearestOutlineMiles]),
       );
+      this.traceOutline(rankTrace, regionMiles);
       const near = arrange;
       arrange = (part) =>
         args.sortByOutline
@@ -4814,10 +4890,12 @@ export class HybridSearchService {
     }
     const inTopSegment = (key: string) =>
       !args.bestFirst || !listCut || listCut.best.has(key);
+    const afterBest = keptKeys.filter((key) => !inTopSegment(key));
     const orderedKeys = [
       ...arrange(keptKeys.filter(inTopSegment)),
-      ...arrange(keptKeys.filter((key) => !inTopSegment(key))),
+      ...arrange(afterBest),
     ];
+    rankTrace?.place('after_best', afterBest);
 
     const alsoAtByKey = new Map<string, number>();
     const keyOfDoc = new Map<string, string>();
@@ -4883,6 +4961,7 @@ export class HybridSearchService {
             }),
           )
         : undefined;
+    rankTrace?.services(keyOfDoc);
     return {
       ids,
       scores,

@@ -61,8 +61,17 @@ export function orderByDistanceScore(input: {
   milesToSimilarServices?: readonly number[];
   cutShare?: number;
   needKeys?: ReadonlySet<string>;
+  explain?: (
+    key: string,
+    distance: {
+      miles?: number;
+      relevance: number;
+      loss: number;
+      score: number;
+    },
+  ) => void;
 }): string[] {
-  const { order, relevance, miles, cutShare = 0, needKeys } = input;
+  const { order, relevance, miles, cutShare = 0, needKeys, explain } = input;
   const listMiles = order.flatMap((key) => miles.get(key) ?? []);
   const similar = similarMiles(input.milesToSimilarServices ?? listMiles);
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
@@ -74,13 +83,16 @@ export function orderByDistanceScore(input: {
     const missingNeedPenalty = needKeys?.has(key)
       ? 0
       : MISSING_NEED_PENALTY * (1 - stretched);
-    return {
-      key,
+    const away = miles.get(key);
+    const loss = distanceLoss(away ?? similar, similar, missingNeedPenalty);
+    const score = stretched - loss;
+    explain?.(key, {
+      ...(away !== undefined && { miles: away }),
       relevance: stretched,
-      score:
-        stretched -
-        distanceLoss(miles.get(key) ?? similar, similar, missingNeedPenalty),
-    };
+      loss,
+      score,
+    });
+    return { key, relevance: stretched, score };
   });
   return bestFirstAfterClearlyMoreRelevant(rows);
 }
