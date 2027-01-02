@@ -1515,16 +1515,49 @@ describe('V2SearchService', () => {
       });
 
       it.each([
-        ['Crisis Nurseries/Child Care', { score: 0.4 }],
-        ['Food Poisoning Investigation', { score: 0.1, floor_hit: true }],
-      ])('%s: a soft sign asks nothing', async (name, sign) => {
-        const { res, searchHybrid } = await pick({
-          namesOfCodes: named(name),
-          classify: danger(sign),
-        });
-        expect(questionTypes(res)).toEqual([]);
-        expect(searchHybrid.mock.calls[0][0].crisisPins).toBeUndefined();
-      });
+        ['a model score', ['RP-1500.1400-190'], { score: 0.4 }],
+        [
+          'a keyword hit',
+          ['RP-1500.1400-300'],
+          { score: 0.1, floor_hit: true },
+        ],
+        [
+          'one crisis code among others',
+          ['FT-1000.900', 'rp-1500.1400-9000'],
+          { score: 0.4 },
+        ],
+      ])(
+        'a crisis pick asks the soft question of its name, as typed words do: %s',
+        async (_case, taxonomy, sign) => {
+          const { res } = await pick(
+            {
+              namesOfCodes: named('Dating Abuse Hotlines'),
+              classify: danger(sign),
+            },
+            { taxonomy },
+          );
+          expect(questionTypes(res)).toEqual(['emergency']);
+        },
+      );
+
+      it.each([
+        ['Crisis Nurseries/Child Care', 'PH-1250', { score: 0.4 }],
+        [
+          'Food Poisoning Investigation',
+          'LR-7000',
+          { score: 0.1, floor_hit: true },
+        ],
+      ])(
+        '%s is no crisis pick: a soft sign asks nothing',
+        async (name, code, sign) => {
+          const { res, searchHybrid } = await pick(
+            { namesOfCodes: named(name), classify: danger(sign) },
+            { taxonomy: [code] },
+          );
+          expect(questionTypes(res)).toEqual([]);
+          expect(searchHybrid.mock.calls[0][0].crisisPins).toBeUndefined();
+        },
+      );
 
       it('typed words are checked, not the topic name beside them', async () => {
         const namesOfCodes = named('Suicide Prevention Hotlines');
