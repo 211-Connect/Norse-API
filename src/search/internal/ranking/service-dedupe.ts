@@ -3,7 +3,7 @@ import { wordsOfEveryLanguage } from '../text-matching/words';
 
 export const FOLLOWERS_PER_GROUP_ADDRESS = 3;
 export const FOLLOWERS_PER_GROUP_REGION = 10;
-export const LEADER_SHARE = 0.25;
+export const SHOWN_LOCATION_SHARE = 0.25;
 export const PINS_PER_GROUP = 11;
 export const FOLLOWER_MAX_METERS = 50 * 1609.344;
 
@@ -178,7 +178,7 @@ function planOnePage(
 ): FoldPagePlan {
   const remaining = available.length - start;
   let count = Math.min(
-    Math.max(Math.ceil(limit * LEADER_SHARE), minLeaders),
+    Math.max(Math.ceil(limit * SHOWN_LOCATION_SHARE), minLeaders),
     remaining,
     limit,
   );

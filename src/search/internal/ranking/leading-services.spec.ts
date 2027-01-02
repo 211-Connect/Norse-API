@@ -12,12 +12,12 @@ const place = (
   const followersByKey = new Map(Object.entries(followers));
   const placed = leadingServicesFirst({
     leading: leaders,
-    order: { top: best, rest },
+    order: { first: best, rest },
     keyOf,
     followersByKey,
   });
   return {
-    best: placed.top,
+    best: placed.first,
     rest: placed.rest,
     followers: Object.fromEntries(placed.followersByKey),
     before: Object.fromEntries(followersByKey),

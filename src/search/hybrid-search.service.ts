@@ -218,7 +218,7 @@ import {
   PINNED_GATE_MAX_HITS,
   onePinnedPerService,
   CRISIS_PINNED_GATE_FRACTION,
-  demoteFarPins,
+  demoteFarLeadingIds,
   selectGatedPinnedIds,
   v2RankingPinnedMode,
 } from './internal/ranking/pinned-gate';
@@ -3088,19 +3088,19 @@ export class HybridSearchService {
     const placed = leadingServicesFirst({
       leading: leading.ids,
       order: {
-        top: order.ids.filter(inTopSegment),
+        first: order.ids.filter(inTopSegment),
         rest: order.ids.filter((id) => !inTopSegment(id)),
       },
       keyOf: (id) => dedupe?.keyOfDoc.get(id),
       followersByKey: dedupe?.followersByKey ?? new Map(),
     });
-    const top = await this.demoteFarLeaders(
+    const first = await this.demoteFarLeaders(
       asked,
-      placed.top.slice(0, scope.list ? undefined : RRF_LIST_SIZE),
+      placed.first.slice(0, scope.list ? undefined : RRF_LIST_SIZE),
       leading,
       filters,
     );
-    const ids = onlyCrisis ? leading.ids : [...top, ...placed.rest];
+    const ids = onlyCrisis ? leading.ids : [...first, ...placed.rest];
     const nothingPasses = order.ids.length === 0 && ids.length === 0;
     return {
       ...order,
@@ -3122,19 +3122,21 @@ export class HybridSearchService {
     const { index, preference } = scope;
     const { coords, distance } = options.query;
     const { outlines } = sortPlan;
-    const pinIds = leading.ids.filter((id) => !leading.crisis.includes(id));
+    const demotableIds = leading.ids.filter(
+      (id) => !leading.crisis.includes(id),
+    );
     if (
       !this.pinLocalityEnabled ||
       !isByRelevance(sort) ||
-      pinIds.length === 0
+      demotableIds.length === 0
     ) {
       return ordered;
     }
     const demote = (meters: Map<string, number>, radiusMiles: number) =>
-      demoteFarPins({
+      demoteFarLeadingIds({
         ordered,
         crisisIds: leading.crisis,
-        pinIds,
+        demotableIds: demotableIds,
         meters,
         radiusMiles,
       });
@@ -3143,14 +3145,14 @@ export class HybridSearchService {
         await this.fetchPinMeters(
           { index, preference },
           filters,
-          pinIds,
+          demotableIds,
           coords,
         ),
         distance ?? 0,
       );
     }
     if (!outlines) return ordered;
-    const unread = pinIds.filter((id) => !leading.pinned.includes(id));
+    const unread = demotableIds.filter((id) => !leading.pinned.includes(id));
     const read =
       unread.length > 0
         ? await this.fetchPinOutlineMeters(

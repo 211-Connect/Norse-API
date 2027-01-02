@@ -85,19 +85,19 @@ const METERS_PER_MILE = 1609.344;
  * first, in place. A pin with no known distance (no map point) is not far.
  * Returns `ordered` unchanged when no pin is far.
  */
-export function demoteFarPins(args: {
+export function demoteFarLeadingIds(args: {
   ordered: string[];
   crisisIds: string[];
-  pinIds: string[];
+  demotableIds: string[];
   meters: Map<string, number>;
   radiusMiles: number;
 }): string[] {
-  const { ordered, crisisIds, pinIds, meters, radiusMiles } = args;
+  const { ordered, crisisIds, demotableIds, meters, radiusMiles } = args;
   const limit =
     (radiusMiles > 0 ? radiusMiles : FAR_PIN_DEFAULT_MILES) * METERS_PER_MILE;
   const crisis = new Set(crisisIds);
   const far = new Set(
-    pinIds.filter((id) => {
+    demotableIds.filter((id) => {
       const m = meters.get(id);
       return !crisis.has(id) && m !== undefined && m > limit;
     }),
