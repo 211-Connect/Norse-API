@@ -523,6 +523,21 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       ]);
     });
 
+    it.each(['name', 'organization', 'distance'])(
+      'a search with no text takes the same crisis services when sorted by %s',
+      async (sort) => {
+        poolList = ['a', 'b', 'c'];
+        poolCrisisP = { a: 0.9, b: 0.9, c: 0.9 };
+        const place = { query: '', coords: [-122, 47] };
+        await run({ crisisPins: pins() }, { ...place, sort: 'relevance' });
+        await run({ crisisPins: pins() }, { ...place, sort });
+        expect(poolLists()).toHaveLength(2);
+        const [byRelevance, bySort] = poolLists();
+        expect(byRelevance.sort).toContain('_score');
+        expect(bySort).toEqual(byRelevance);
+      },
+    );
+
     describe('in_results', () => {
       const moreRead = () =>
         requests.find((r) =>

@@ -2771,12 +2771,15 @@ export class HybridSearchService {
 
     const browseOrder = queryStr.trim()
       ? undefined
-      : (scope: QueryDslQueryContainer[]): BrowseOrder => ({
+      : (
+          filters: QueryDslQueryContainer[],
+          order: SearchResourcesQueryDto['sort'],
+        ): BrowseOrder => ({
           query: this.buildHybridScoredQuery({
             queryStr,
             queryVector,
             predicted: predictedTaxonomies,
-            filters: scope,
+            filters,
             coords,
             distance: distance ?? 0,
             pinnedMode: rankingPinnedMode,
@@ -2784,7 +2787,7 @@ export class HybridSearchService {
             keyword,
             v2,
           }),
-          sort: this.buildHybridSort(sort, coords, rankingPinnedMode),
+          sort: this.buildHybridSort(order, coords, rankingPinnedMode),
         });
 
     const crisisPins = options.crisisPins;
@@ -2813,7 +2816,8 @@ export class HybridSearchService {
         gate: crisisGateActive,
         coords,
         pool: crisisPins!.pool,
-        browseOrder,
+        browseOrder:
+          browseOrder && ((filters) => browseOrder(filters, 'relevance')),
         dedupe: crisisDedupe,
         keysOut: crisisKeys,
         count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
@@ -2929,7 +2933,7 @@ export class HybridSearchService {
               ? [...baseFilters, ...strong]
               : undefined;
           },
-          ...(browseOrder && { browse: browseOrder(listFilters) }),
+          ...(browseOrder && { browse: browseOrder(listFilters, sort) }),
         }),
       );
       options.batch?.batch.copies.skip(options.batch.party);
