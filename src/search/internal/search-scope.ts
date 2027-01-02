@@ -1,6 +1,5 @@
 import type { QueryDslQueryContainer } from '@elastic/elasticsearch/lib/api/types';
 import { shardPreference } from 'src/common/elasticsearch/shard-preference';
-import type { HybridSearchOptions } from '../hybrid-search.service';
 import {
   organizationNameOf,
   SearchUtilsService,
@@ -8,9 +7,10 @@ import {
 import { buildHardTaxonomyScopeFilter } from './ranking/summed-score';
 import { assertQueryLength } from './query-log';
 import type { ResultList } from './relevance-cutoff/fused-cut';
+import type { SearchWhere } from './search-call';
 import { SearchIdentity, searchFingerprint } from './search-fingerprint';
 
-type FacetFilters = HybridSearchOptions['query']['filters'];
+type FacetFilters = SearchWhere['query']['filters'];
 
 /** Where one search looks. The request alone decides it, and no step changes it. */
 export type SearchScope = {
@@ -36,7 +36,7 @@ export function needMemberFilter(picks: string[]): QueryDslQueryContainer {
   return { terms: { sune_needs: [...new Set(picks)] } };
 }
 
-export const tenantAndLangOf = (headers: HybridSearchOptions['headers']) => ({
+export const tenantAndLangOf = (headers: SearchWhere['headers']) => ({
   tenantId: headers['x-tenant-id'],
   lang: headers['accept-language'] || 'en',
 });
@@ -48,7 +48,7 @@ export function queryTextOf({ query }: { query?: unknown }): string {
 }
 
 function requestFilters(
-  options: HybridSearchOptions,
+  options: SearchWhere,
   facets: FacetFilters,
   coords: number[] | undefined,
 ): QueryDslQueryContainer[] {
@@ -88,7 +88,7 @@ function requestFilters(
 }
 
 export function scopeOf(
-  options: HybridSearchOptions,
+  options: SearchWhere & { memberNeeds?: string[][] },
   index: string,
 ): SearchScope {
   const { query: q } = options;
@@ -148,7 +148,7 @@ export const hasPanelFilters = ({ facetGroups }: SearchScope): boolean =>
  * a far crisis line counts. `served` keeps, for a point search, the services
  * whose area holds the point.
  */
-export function crisisScopeOf(options: HybridSearchOptions): {
+export function crisisScopeOf(options: SearchWhere): {
   filters: QueryDslQueryContainer[];
   served?: QueryDslQueryContainer;
 } {

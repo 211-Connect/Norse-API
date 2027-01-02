@@ -6614,7 +6614,7 @@ describe('V2SearchService need tabs (tabs=need)', () => {
     const mainEarly = searchHybrid.mock.calls[0][0].early;
     for (const call of calls) {
       expect(call.early).toBe(mainEarly);
-      expect(call.withPins).toBe(false);
+      expect(call.withPins).toBeUndefined();
       expect(call.countCodes).toBeUndefined();
       expect(call.query).not.toHaveProperty('tabs');
     }

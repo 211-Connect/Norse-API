@@ -76,7 +76,6 @@ import {
   eligibilityOf,
   eligibilityReadOf,
   fusionOf,
-  HybridCall,
   nameReadingsOf,
   planOf,
   listFromCutoffParameter,
@@ -86,6 +85,14 @@ import {
   whereOf,
   withTown,
 } from './search-plan';
+import type {
+  CrisisCall,
+  HybridSearchOptions,
+  ListCall,
+  MapCall,
+  RankedSearch,
+  SearchWhere,
+} from 'src/search/internal/search-call';
 import {
   countedTotal,
   isPartial,
@@ -156,10 +163,7 @@ export interface SelectedRegions {
 function countsOf(
   { dto }: V2Request,
   decision: Decision,
-): Pick<
-  HybridCall,
-  'countCodes' | 'countUrgent' | 'nullCountsWithoutNeedTags'
-> {
+): Pick<ListCall, 'countCodes' | 'countUrgent' | 'nullCountsWithoutNeedTags'> {
   const asks = dto.clarify !== 'never';
   return {
     ...(asks &&
@@ -232,7 +236,7 @@ function sharedCacheRefusal({
 }
 
 /** The map sends the distance of an area with its query too; the list leaves it to the area. */
-const withAreaDistance = (where: HybridCall): HybridCall =>
+const withAreaDistance = (where: SearchWhere): SearchWhere =>
   where.area
     ? {
         ...where,
@@ -244,7 +248,7 @@ const withAreaDistance = (where: HybridCall): HybridCall =>
 function openTabOf(
   dto: V2SearchQueryDto,
   { lifts }: SearchPlan,
-): Pick<HybridCall, 'openTab'> {
+): Pick<MapCall, 'openTab'> {
   if (dto.need_tab === undefined) return {};
   const [open] = tabsToShow(dto, lifts.needScores ?? []);
   return open ? { openTab: tabCallOf(open) } : {};
@@ -522,7 +526,7 @@ export class V2SearchService {
     { headers }: V2Request,
     { eligibility }: Understanding,
     plan: SearchPlan,
-  ): Promise<Pick<HybridCall, 'eligibility' | 'crisisPins' | 'fusion'>> {
+  ): Promise<Pick<ListCall, 'eligibility' | 'crisisPins' | 'fusion'>> {
     const { where, crisisPins } = plan;
     return {
       ...eligibilityOf(eligibility),
@@ -542,7 +546,16 @@ export class V2SearchService {
     request: V2Request,
     understood: Understanding,
     plan: SearchPlan,
-  ): Promise<Partial<HybridCall>> {
+  ): Promise<
+    Pick<
+      MapCall,
+      | 'eligibility'
+      | 'crisisPins'
+      | 'fusion'
+      | 'emptyUnder'
+      | 'crisisPinsWhenEmpty'
+    >
+  > {
     const { where, answeredNeeds, weakUnder, crisisPinsWhenEmpty } = plan;
     if (!where.list) {
       return { fusion: fusionOf({ ...plan, weakUnder: undefined }) };
@@ -563,7 +576,7 @@ export class V2SearchService {
   /** Crisis services serve the place of the search, else the tenant's state. */
   private inSearchedPlace(
     pins: CrisisPins,
-    { area, query }: HybridCall,
+    { area, query }: SearchWhere,
     headers: HeadersDto,
   ): CrisisPins | Promise<CrisisPins> {
     return area || query.coords ? pins : this.withTenantState(pins, headers);
@@ -605,14 +618,15 @@ export class V2SearchService {
     early: EarlyRetrieval | undefined,
   ): Promise<ListReads> {
     const { headers, dto } = request;
-    const hybridCall: HybridCall = {
+    const ranked = {
       ...plan.where,
       ...plan.lifts,
       ...(await this.rankingRulesOf(request, understood, plan)),
-      ...pinsOf(dto),
-      ...countsOf(request, understood.decision),
       ...(early && { early }),
-      ...(lists.decidesAgain && { decidesAgain: true }),
+    };
+    const counted = {
+      ...countsOf(request, understood.decision),
+      ...pinsOf(dto),
     };
     const savedMain = plan.crisisPins ? undefined : request.savedList;
     const defs = tabsToShow(dto, understood.needScores);
@@ -625,16 +639,25 @@ export class V2SearchService {
         : undefined;
     const mainRead = withSpan('v2.retrieval', () =>
       this.runSearch(
-        {
-          ...hybridCall,
-          ...(batch && { batch: { batch, seat: MAIN_SEAT } }),
-          ...(savedMain && { decided: savedMain.list }),
-        },
+        savedMain
+          ? { ...plan.where, ...counted, decided: savedMain.list }
+          : {
+              ...ranked,
+              ...counted,
+              ...(batch && { batch: { batch, seat: MAIN_SEAT } }),
+            },
         headers,
       ),
     );
     const readTabs = async (): Promise<NeedTabsRead> => {
-      const call = { hybridCall, headers, defs, saved };
+      const call = {
+        where: plan.where,
+        ranked,
+        decidesAgain: lists.decidesAgain,
+        headers,
+        defs,
+        saved,
+      };
       const { result, listComplete } = await runReportingLoss(() =>
         savedMain && newTabs.length > 0
           ? this.runTabsOfSavedMain(call)
@@ -716,7 +739,7 @@ export class V2SearchService {
 
   /** The services of each need in the searched place, whatever the text says. */
   private countWithoutText(
-    where: HybridCall,
+    where: SearchWhere,
     counts: ReturnType<typeof countsOf>,
     headers: HeadersDto,
   ): Promise<HybridSearchResult> {
@@ -746,7 +769,7 @@ export class V2SearchService {
    * no index. That was a 500 (break run 2026-11-14) and is a caller error.
    */
   private runSearch(
-    call: HybridCall,
+    call: HybridSearchOptions,
     headers: HeadersDto,
   ): Promise<HybridSearchResult> {
     return this.hybridSearch
@@ -756,7 +779,7 @@ export class V2SearchService {
 
   /** The crisis services alone, as one list. A failed read leaves the list empty: the danger question still answers. */
   private async runCrisisOnly(
-    call: HybridCall,
+    call: CrisisCall,
     headers: HeadersDto,
   ): Promise<HybridSearchResult | undefined> {
     try {
@@ -766,8 +789,6 @@ export class V2SearchService {
             ...call,
             query: { ...call.query, relevance_cutoff: 'on' },
             list: 'best',
-            countCodes: undefined,
-            countUrgent: undefined,
           },
           headers,
         ),
@@ -787,34 +808,40 @@ export class V2SearchService {
    * that fails is dropped and the answer is not stored (never read as empty).
    */
   private async runNeedTabs(args: {
-    hybridCall: HybridCall;
+    where: SearchWhere;
+    ranked: RankedSearch;
+    decidesAgain: boolean;
     headers: HeadersDto;
     defs: NeedTabDef[];
     batch: TabBatch | undefined;
     saved: ReadonlyMap<string, DecidedList>;
   }): Promise<NeedTabRun> {
-    const { hybridCall, headers, defs, batch, saved } = args;
+    const { where, ranked, decidesAgain, headers, defs, batch, saved } = args;
     const newTabs = newTabsOf(defs, saved);
-    const { crisisPins: _crisisPins, ...shared } = hybridCall;
+    const { crisisPins: _crisisPins, ...unpinned } = ranked;
     void _crisisPins;
     const runs = await Promise.allSettled(
-      defs.map((def) =>
-        this.runSearch(
-          {
-            ...shared,
-            ...tabCallOf(def),
-            countCodes: undefined,
-            countUrgent: undefined,
-            withPins: false,
-            ...(saved.has(def.key)
-              ? { decided: saved.get(def.key) }
-              : batch && {
+      defs.map((def) => {
+        const { selectedNeeds, memberNeeds } = tabCallOf(def);
+        return this.runSearch(
+          saved.has(def.key)
+            ? {
+                ...where,
+                selectedNeeds,
+                memberNeeds,
+                decided: saved.get(def.key),
+              }
+            : {
+                ...unpinned,
+                ...tabCallOf(def),
+                ...(decidesAgain && { decidesAgain }),
+                ...(batch && {
                   batch: { batch, seat: newTabs.indexOf(def) + 1 },
                 }),
-          },
+              },
           headers,
-        ),
-      ),
+        );
+      }),
     );
     const tabs: NeedTabRead[] = [];
     let failed = false;
@@ -858,24 +885,21 @@ export class V2SearchService {
     const batch = this.hybridSearch.createTabBatch(
       newTabsOf(defs, saved).length + 1,
     );
-    const hybridCall: HybridCall = {
-      ...args.hybridCall,
-      early: this.hybridSearch.startEarlyRetrieval(args.hybridCall),
-      countCodes: undefined,
-      countUrgent: undefined,
-      withPins: false,
+    const ranked: RankedSearch = {
+      ...args.ranked,
+      early: this.hybridSearch.startEarlyRetrieval(args.ranked),
     };
     const [mainDecided, run] = await Promise.all([
       runReportingLoss(() =>
         this.runSearch(
-          { ...hybridCall, batch: { batch, seat: MAIN_SEAT } },
+          { ...ranked, batch: { batch, seat: MAIN_SEAT } },
           headers,
         ),
       ).then(
         ({ listComplete }) => listComplete,
         () => false,
       ),
-      this.runNeedTabs({ ...args, hybridCall, batch }),
+      this.runNeedTabs({ ...args, ranked, batch }),
     ]);
     return mainDecided ? run : { tabs: [], failed: true, decided: [] };
   }

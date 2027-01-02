@@ -1,7 +1,5 @@
-import {
-  isBoostableUrgency,
-  type HybridSearchService,
-} from 'src/search/hybrid-search.service';
+import { isBoostableUrgency } from 'src/search/hybrid-search.service';
+import type { ListCall, SearchWhere } from 'src/search/internal/search-call';
 import {
   TEXT_ONLY,
   type Fusion,
@@ -34,8 +32,6 @@ import type {
 import type { EligibilitySignal } from './eligibility-signal';
 import { DEFAULT_ADDRESS_DISTANCE_MI } from './typed-town/address-place';
 import { isAddress, type TownOutcome } from './understanding/typed-text';
-
-export type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
 const LIST_OF_CUTOFF: Partial<
   Record<V2RelevanceCutoffValue, ResultList | undefined>
@@ -100,7 +96,7 @@ export function fusionOf({
 export function urgencyBoostOf(
   decision: { urgency: { source?: string; state: string; value: string } },
   signals: { urgency?: { score?: number } | null },
-): HybridCall['urgencyBoost'] {
+): ListCall['urgencyBoost'] {
   const u = decision.urgency;
   const urgencyScore =
     u.source === 'caller' ? 1 : (signals.urgency?.score ?? 0);
@@ -118,7 +114,7 @@ const ELIGIBILITY_FAILED_CAUSES: ReadonlySet<string> = new Set([
 
 export const eligibilityOf = (
   signal: EligibilitySignal,
-): Pick<HybridCall, 'eligibility'> => {
+): Pick<ListCall, 'eligibility'> => {
   if (signal.status === 'ok') return { eligibility: { values: signal.codes } };
   return ELIGIBILITY_FAILED_CAUSES.has(signal.cause)
     ? { eligibility: { values: [], unavailable: true } }
@@ -165,7 +161,7 @@ export function nameReadingsOf(
   ranked: string,
   whole: string,
   lang: string,
-): Pick<HybridCall, 'nameWords' | 'nameWordsWithPlace'> {
+): Pick<ListCall, 'nameWords' | 'nameWordsWithPlace'> {
   const words = orgWordsOf(ranked, lang);
   if (words.length === 0) return {};
   return {
@@ -198,10 +194,7 @@ function searchFieldsOf(query: V2SearchQueryDto) {
   return fields;
 }
 
-/** The list also reads the pins of its map, when the client asks for both at once. */
-export const pinsOf = (
-  query: V2SearchQueryDto,
-): Pick<HybridCall, 'withPins'> =>
+export const pinsOf = (query: V2SearchQueryDto): Pick<ListCall, 'withPins'> =>
   query.include_pins === 'true' ? { withPins: true } : {};
 
 /** What to search and where, and how a card holds its services: nothing that the text only hints at. */
@@ -209,7 +202,7 @@ export function whereOf(
   { headers, body }: Pick<V2Request, 'headers' | 'body'>,
   query: V2SearchQueryDto,
   ranked: string,
-): HybridCall {
+): SearchWhere {
   const hasWords = ranked.trim().length > 0;
   const list = hasWords ? listFromCutoffParameter(query) : undefined;
   const picked = pickedNeedsOf(query);
@@ -239,10 +232,10 @@ export function whereOf(
 /** The slip that the list and the map both follow. */
 export type SearchPlan = {
   /** What to search and where. */
-  where: HybridCall;
+  where: SearchWhere;
   /** What the text adds: names, needs and urgency lift services. */
   lifts: Pick<
-    HybridCall,
+    ListCall,
     'nameWords' | 'nameWordsWithPlace' | 'needScores' | 'urgencyBoost'
   >;
   picked: boolean;
