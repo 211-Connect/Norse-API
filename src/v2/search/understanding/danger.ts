@@ -4,6 +4,7 @@ import type {
   RulesRequest,
 } from '../../rules/types';
 import type { TownOutcome } from './typed-text';
+import { URGENCY } from 'src/common/urgency-codes';
 
 /** A spelling correction never lowers the danger the typed text showed. */
 export function moreUrgent(
@@ -41,6 +42,8 @@ export function safeForEmergency(
   rulesRequest: Pick<RulesRequest, 'urgency'>,
 ): TownOutcome {
   const emergency =
-    band === 'popup' || band === 'unknown' || rulesRequest.urgency === 'U-0';
+    band === 'popup' ||
+    band === 'unknown' ||
+    rulesRequest.urgency === URGENCY.dangerNow;
   return emergency ? offerInstead(resolution) : resolution;
 }

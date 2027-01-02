@@ -3,6 +3,7 @@ import { CUTOFFS } from './config';
 import { scoreOf } from './scores';
 import { NX } from './sune';
 import { AiClassificationSetting, RulesRequest, RulesSignals } from './types';
+import { URGENCY } from 'src/common/urgency-codes';
 
 /** Raw top score of the keyword list and of the vector list; 0 when a list has no hit. */
 export type JudgeTops = { keyword_top: number; vector_top: number };
@@ -21,7 +22,7 @@ export type JudgeTops = { keyword_top: number; vector_top: number };
  *    path) the query is never weak.
  *
  * Rules 1, 2, 3 and 5 need no search: `weakLimitsOf` reads them and says under
- * which judge tops the text is weak. Rules 4, 6 and 7 are `isUnder`. When only
+ * which judge tops the text is weak. Rules 4, 6 and 7 are `isWeakMatch`. When only
  * rule 4 fails, the words were found and lead: `areOnlyWordsSure`.
  */
 export function weakLimitsOf(input: {
@@ -42,7 +43,7 @@ export function weakLimitsOf(input: {
     band === 'popup' ||
     band === 'unknown' ||
     signals.emergency?.floor_hit === true ||
-    req.urgency === 'U-0'
+    req.urgency === URGENCY.dangerNow
   ) {
     return undefined;
   }
@@ -75,7 +76,7 @@ const areWordsFound = (...[judges, limits]: Judged): boolean =>
   limits !== undefined &&
   judges.keyword_top >= limits.keyword_top;
 
-export const isUnder = (...judged: Judged): boolean =>
+export const isWeakMatch = (...judged: Judged): boolean =>
   isMeaningUnsure(...judged) && !areWordsFound(...judged);
 
 /**

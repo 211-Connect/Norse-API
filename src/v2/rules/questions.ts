@@ -1,4 +1,9 @@
-import { confirmedCodes, needStates, passedCodes, skippedCodes } from './bands';
+import {
+  confirmedCodes,
+  needStates,
+  declinedCodes,
+  skippedCodes,
+} from './bands';
 import { clearAreas, likelyAreas, needLevel, openAreas } from './need-level';
 import {
   CUTOFFS,
@@ -32,6 +37,7 @@ import {
   UrgencyState,
 } from './types';
 import { cmp } from './util';
+import { MODEL_URGENCY_LEVELS, URGENCY } from 'src/common/urgency-codes';
 
 // Key order follows ADR 0039 Decision 55: {label, parameter, value}.
 const urgencyOption = (v: string): QuestionOption => ({
@@ -65,11 +71,11 @@ export function areasInPlay(
   if (signals.needs.status !== 'ok') return [];
   const scores = signals.needs.scores ?? {};
   const confirmed = confirmedCodes(req);
-  const passed = passedCodes(req);
+  const declined = declinedCodes(req);
   return TIER1_CODES.filter(
     (c) =>
       !confirmed.includes(c) &&
-      !passed.has(c) &&
+      !declined.has(c) &&
       scoreOf(scores, c) >= CUTOFFS.spread.areaInPlayMin,
   ).sort((a, b) => scoreOf(scores, b) - scoreOf(scores, a));
 }
@@ -108,7 +114,8 @@ const needOption = (
 export const dangerOn = (
   band: EmergencyBand | undefined,
   req: Pick<RulesRequest, 'urgency'>,
-): boolean => band === 'popup' || band === 'soft' || req.urgency === 'U-0';
+): boolean =>
+  band === 'popup' || band === 'soft' || req.urgency === URGENCY.dangerNow;
 
 /** A question that offers need codes (start, area, no_match). */
 export const asksNeeds = (q: Question): boolean => q.type === 'find_need';
@@ -211,8 +218,10 @@ export function noMatchQuestion(
   tenant: TenantContext,
 ): Question | null {
   const confirmed = confirmedCodes(req);
-  const passed = passedCodes(req);
-  const picks = fallbackAreas((c) => !confirmed.includes(c) && !passed.has(c));
+  const declined = declinedCodes(req);
+  const picks = fallbackAreas(
+    (c) => !confirmed.includes(c) && !declined.has(c),
+  );
   if (picks.length < MIN_OPTIONS) return null;
   const skipped = skippedCodes(req);
   if (picks.every((c) => skipped.has(c))) return null;
@@ -235,8 +244,7 @@ export function noMatchQuestion(
   return placed;
 }
 
-const URGENCY_CHOICES = ['U-1', 'U-2', 'U-3', 'U-4'];
-const DANGER_CHOICES = ['U-0', ...URGENCY_CHOICES];
+const DANGER_CHOICES = [URGENCY.dangerNow, ...MODEL_URGENCY_LEVELS];
 
 /**
  * The urgency question, built on every search (Lucas 2026-12-11). `ask`: the
@@ -260,7 +268,7 @@ export function urgencyQuestion(
     reason: ask ? 'urgency_unsure' : 'urgency_inferred',
     step: ask ? 1 : 5,
     stem: ask ? STEMS.urgencyAsk : STEMS.urgencyConfirm,
-    options: URGENCY_CHOICES.map((v) => ({
+    options: MODEL_URGENCY_LEVELS.map((v) => ({
       ...urgencyOption(v),
       ...(v === level && { preselected: true }),
     })),
@@ -293,12 +301,12 @@ export function buildCandidates(
     !((e?.score ?? 0) >= CUTOFFS.emergency.popup);
   const answeredCrisis = req.crisis_declined || req.crisis_skipped;
   const hasEmergency =
-    req.urgency === 'U-0' ||
+    req.urgency === URGENCY.dangerNow ||
     ((band === 'popup' || band === 'soft') &&
       !req.urgency &&
       !thinSoft &&
       !answeredCrisis);
-  if (req.urgency === 'U-0') {
+  if (req.urgency === URGENCY.dangerNow) {
     out.push(callerU0EmergencyQuestion(tenant));
   } else if (hasEmergency) {
     out.push(bandEmergencyQuestion(tenant, band));
@@ -319,7 +327,7 @@ export function buildCandidates(
 
   // needs questions
   const confirmed = confirmedCodes(req);
-  const passed = passedCodes(req);
+  const declined = declinedCodes(req);
   if (signals.needs.status === 'ok' && !confirmed.includes(NX)) {
     const scores = signals.needs.scores ?? {};
     const sc = (c: string) => scoreOf(scores, c);
@@ -328,7 +336,9 @@ export function buildCandidates(
       if (isTier2(c)) lockedAreas.add(tier1Of(c));
     }
     const eligible = (c: string) =>
-      !confirmed.includes(c) && !passed.has(c) && !lockedAreas.has(tier1Of(c));
+      !confirmed.includes(c) &&
+      !declined.has(c) &&
+      !lockedAreas.has(tier1Of(c));
     // Stable sort: ties keep vocabulary order.
     const byScore = (a: string, b: string) => sc(b) - sc(a);
     // Every eligible Tier 2 need of the area, best score first. The page
@@ -439,7 +449,7 @@ export function buildCandidates(
     out.push(...broadenQuestions(req, signals, tenant, matchNone));
   }
 
-  const marked = new Set([...confirmed, ...passed, ...skippedCodes(req)]);
+  const marked = new Set([...confirmed, ...declined, ...skippedCodes(req)]);
   const open = out.filter(
     (q) =>
       !asksNeeds(q) ||
@@ -475,7 +485,7 @@ function broadenQuestions(
   const areas = clearAreas(req, signals, matchNone);
   if (areas.length === 0) return [];
   const confirmed = confirmedCodes(req);
-  const passed = passedCodes(req);
+  const declined = declinedCodes(req);
   const scores = signals.needs.scores ?? {};
   const used = needStates(req, signals).needs.filter(
     (n) => n.state === 'use' && n.code !== NX,
@@ -500,7 +510,7 @@ function broadenQuestions(
     .filter((g) => g.kinds.length > 0);
   for (const g of guessed) {
     const options = childrenOf(g.area)
-      .filter((c) => !passed.has(c))
+      .filter((c) => !declined.has(c))
       .map((c) => option(c));
     if (options.length < MIN_OPTIONS) continue;
     out.push(
@@ -536,7 +546,7 @@ function broadenQuestions(
     areas.every((a) => hasCallerKind(a.code))
   ) {
     const inUse = new Set(areas.map((a) => a.code));
-    const options = TIER1_CODES.filter((c) => !passed.has(c)).map((c) =>
+    const options = TIER1_CODES.filter((c) => !declined.has(c)).map((c) =>
       option(c, inUse.has(c)),
     );
     if (options.length >= MIN_OPTIONS) {

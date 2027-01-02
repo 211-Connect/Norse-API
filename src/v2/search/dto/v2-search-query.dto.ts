@@ -26,15 +26,9 @@ import { ValidatedByRoutePipe } from '../../../common/pipes/global-validation.pi
 import { RELEVANCE_CUTOFF_VALUES } from '../../../search/internal/relevance-cutoff/types';
 import { MAX_QUERY_LENGTH } from '../../../search/internal/query-log';
 import { NX, isKnownCode, isTier1, isTier2 } from '../../rules/sune';
+import { URGENCY } from 'src/common/urgency-codes';
 
-export const V2_URGENCY_CODES = [
-  'U-0',
-  'U-1',
-  'U-2',
-  'U-3',
-  'U-4',
-  'U-X',
-] as const;
+export const V2_URGENCY_CODES = Object.values(URGENCY);
 export const V2_CRISIS_VALUES = ['yes', 'no', 'unanswered'] as const;
 
 export const V2_CLARIFY_VALUES = ['auto', 'step', 'never'] as const;

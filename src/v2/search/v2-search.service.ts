@@ -57,7 +57,7 @@ import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
   V2SearchHitDto,
   V2SearchPinsResponseDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
 } from './dto/v2-search-response.dto';
 import {
   ALL_RESULTS_TAB,
@@ -109,10 +109,10 @@ export const PAGE_NOT_READ_TEXT =
 
 /** An incomplete list: page 1 and an emergency answer say so, a later page fails. */
 function incompleteAnswer(
-  answer: V2SearchResponseDto,
+  answer: V2InternalAnswerDto,
   page: number,
   asksEmergency: boolean,
-): V2SearchResponseDto {
+): V2InternalAnswerDto {
   if (page > 1 && !asksEmergency) {
     throw new ServiceUnavailableException(PAGE_NOT_READ_TEXT);
   }
@@ -172,7 +172,8 @@ const foundNothing = (
   { answeredNeeds, weakUnder }: SearchPlan,
   { judges, crisisPinned }: HybridSearchResult,
 ): boolean =>
-  rules.isUnder(judges, weakUnder) && (answeredNeeds || !crisisPinned?.length);
+  rules.isWeakMatch(judges, weakUnder) &&
+  (answeredNeeds || !crisisPinned?.length);
 
 /** Keeps the new lists of this answer, so the next page and the map show the same ones. A list that crisis services lead is never kept. */
 function keepLists(
@@ -278,7 +279,7 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
-  }): Promise<V2SearchResponseDto> {
+  }): Promise<V2InternalAnswerDto> {
     return withSpan('v2.search', async (span) => {
       const settings = await this.settingsOf(args.headers);
       const query = this.withCutoffDefault(args.query, settings);
@@ -295,7 +296,7 @@ export class V2SearchService {
     args: Parameters<V2SearchService['search']>[0],
     settings: SearchConfigCache,
     span: Span,
-  ): Promise<V2SearchResponseDto> {
+  ): Promise<V2InternalAnswerDto> {
     const cacheRequest = cacheRequestOf(args, tenantCutoffWindow(settings));
     const key = answerCacheKey(cacheRequest);
     const stored = await this.answerCache.read(key, args.query.query);
@@ -317,7 +318,7 @@ export class V2SearchService {
     span: Span,
     key: string,
     lists: RequestLists,
-  ): Promise<V2SearchResponseDto> {
+  ): Promise<V2InternalAnswerDto> {
     const request: V2Request = {
       headers: args.headers,
       dto: args.query,
@@ -352,7 +353,7 @@ export class V2SearchService {
     asked: V2Request,
     lists: RequestLists,
     span: Span,
-  ): Promise<V2SearchResponseDto> {
+  ): Promise<V2InternalAnswerDto> {
     const started = this.startJudges(asked);
     const settings = await this.settingsOf(asked.headers);
     const request = { ...asked, settings };
@@ -871,7 +872,7 @@ export class V2SearchService {
 
   /** The Regions the request sent, for `location.selected`. Read per request: the cached answer is shared. */
   async selectedRegions(
-    answer: V2SearchResponseDto,
+    answer: V2InternalAnswerDto,
     ids: readonly string[] | undefined,
   ): Promise<SelectedRegions> {
     const known = new Map<string, RegionSummaryDto>(

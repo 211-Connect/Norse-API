@@ -2,7 +2,7 @@ import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { TIER1_CODES } from '../rules/sune';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { planUnder } from 'src/search/internal/ranking/fusion-plan';
-import { isUnder } from 'src/v2/rules/weak-match';
+import { isWeakMatch } from 'src/v2/rules/weak-match';
 import { CRISIS_POOL } from './crisis-pool';
 import { errors } from '@elastic/elasticsearch';
 import { trace } from '@opentelemetry/api';
@@ -2572,12 +2572,12 @@ describe('V2SearchService.pins', () => {
       const { service, searchPins } = build({});
       await service.pins({ headers, query: dto({ query: 'xq zzv' }) });
       const { emptyUnder } = searchPins.mock.calls[0][0];
-      expect(isUnder({ keyword_top: 0, vector_top: 0.1 }, emptyUnder)).toBe(
+      expect(isWeakMatch({ keyword_top: 0, vector_top: 0.1 }, emptyUnder)).toBe(
         true,
       );
-      expect(isUnder({ keyword_top: 100, vector_top: 0.8 }, emptyUnder)).toBe(
-        false,
-      );
+      expect(
+        isWeakMatch({ keyword_top: 100, vector_top: 0.8 }, emptyUnder),
+      ).toBe(false);
     });
 
     it('a blank search has no list to pick', async () => {

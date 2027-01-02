@@ -21,6 +21,7 @@ import {
   QUESTION_KINDS,
 } from '../../rules/contract';
 import type { QuestionKind } from '../../rules/types';
+import { URGENCY } from 'src/common/urgency-codes';
 
 // The v1 response DTOs describe the v1 document and feed the frontend SDK, so
 // they stay as they are. The classes below describe what /v2/search returns,
@@ -413,7 +414,7 @@ export class V2ErrorDto {
 }
 
 export class V2IntentUrgencyDto {
-  @ApiProperty({ enum: ['U-0', 'U-1', 'U-2', 'U-3', 'U-4', 'U-X'] })
+  @ApiProperty({ enum: Object.values(URGENCY) })
   value: string;
 
   @ApiProperty({ enum: ['caller', 'inferred', 'default'] })
@@ -533,11 +534,11 @@ export class V2QuestionOptionDto {
   secondary?: boolean;
 
   @ApiPropertyOptional({
-    enum: ['U-1'],
+    enum: [URGENCY.today],
     description:
       'Need options only, optional. When the person picks this option, also send `urgency` with this value (help today). Absent for most options; old callers can ignore it.',
   })
-  urgency?: 'U-1';
+  urgency?: typeof URGENCY.today;
 }
 
 export class V2HotlineDto {
@@ -790,7 +791,7 @@ export class V2NeedTabDto {
   facets: V2FacetDto[];
 }
 
-export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
+export class V2InternalAnswerDto extends OmitType(SearchResponseDto, [
   'search',
   'facets',
 ] as const) {

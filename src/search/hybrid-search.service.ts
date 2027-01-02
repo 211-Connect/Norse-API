@@ -60,7 +60,7 @@ import { SearchUtilsService } from './search-utils.service';
 import { DEFAULT_V2_ANSWER_CACHE_TTL_MS } from 'src/v2/search/v2-answer-cache';
 import { CUTOFFS, ELIGIBILITY_DEMOTE } from 'src/v2/rules/config';
 import { tier1Of } from 'src/v2/rules/sune';
-import { isUnder, type JudgeTops } from 'src/v2/rules/weak-match';
+import { isWeakMatch, type JudgeTops } from 'src/v2/rules/weak-match';
 import {
   Fusion,
   FusionPlan,
@@ -239,6 +239,8 @@ import {
   type WordRarity,
 } from './internal/ranking/summed-score';
 import { SEARCH_SOURCE_EXCLUDES } from './internal/response-fields';
+import { ModelUrgencyLevel, URGENCY } from 'src/common/urgency-codes';
+import { NX } from 'src/v2/rules/sune';
 
 // An embedding of a text never changes, so it can live long in the cache.
 const DEFAULT_EMBEDDING_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -259,7 +261,7 @@ const URGENCY_BOOST_FACTOR = 0.1;
 export function isBoostableUrgency(
   code: string,
   score: number,
-): code is 'U-1' | 'U-2' | 'U-3' | 'U-4' {
+): code is ModelUrgencyLevel {
   return /^U-[1-4]$/.test(code) && Number.isFinite(score) && score > 0;
 }
 
@@ -1015,7 +1017,7 @@ export type HybridSearchOptions = {
    * v2 only. The used urgency (U-1..U-4) and its score. Boosts services tagged
    * with that level. Ignored unless URGENCY_BOOST_ENABLED is true (any case, no spaces).
    */
-  urgencyBoost?: { code: 'U-1' | 'U-2' | 'U-3' | 'U-4'; score: number };
+  urgencyBoost?: { code: ModelUrgencyLevel; score: number };
   /**
    * v2 only. Caller-sent need codes. They never filter. They label hits with
    * `matched_needs`, and a browse with them fuses.
@@ -1884,7 +1886,7 @@ export class HybridSearchService {
       : prepare(options));
     if (crisisPinsFailed) noteDegraded();
     const empty =
-      crisisPinned === undefined && isUnder(judges, options.emptyUnder);
+      crisisPinned === undefined && isWeakMatch(judges, options.emptyUnder);
     if (empty && options.crisisPinsWhenEmpty) {
       return this.buildPinsRequest({
         ...options,
@@ -2306,7 +2308,7 @@ export class HybridSearchService {
           urgent_tagged: {
             filter: {
               bool: {
-                should: ['U-1', 'U-2'].map((code) => ({
+                should: [URGENCY.today, URGENCY.thisWeek].map((code) => ({
                   rank_feature: { field: `sune_urgency_weights.${code}` },
                 })),
                 minimum_should_match: 1,
@@ -2608,7 +2610,7 @@ export class HybridSearchService {
     const needs = needScores.filter(
       (n) =>
         (n.tier === 'tier1' || n.tier === 'tier2') &&
-        n.code !== 'N-X' &&
+        n.code !== NX &&
         n.score >= needBoostGateOf(n.tier),
     );
     const boostsUrgency =

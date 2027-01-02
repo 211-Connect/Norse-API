@@ -22,13 +22,13 @@ import {
   V2RegionDto,
   V2SearchBodyDto,
   V2SearchHitDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
   V2SearchSourceDto,
 } from '../dto/v2-search-response.dto';
-import { toSwitchDayAnswer } from './index';
+import { toPublicAnswer } from './index';
 
 type Node = Record<string, any>;
-type Out = ReturnType<typeof toSwitchDayAnswer>;
+type Out = ReturnType<typeof toPublicAnswer>;
 
 const scenarios: [string, OldAnswer, string[] | undefined][] = [
   [
@@ -56,7 +56,7 @@ const INSTANCES: [
   { name: string; prototype: object },
   (a: Node) => unknown[],
 ][] = [
-  [V2SearchResponseDto, (a) => [a]],
+  [V2InternalAnswerDto, (a) => [a]],
   [V2SearchBodyDto, (a) => [a.search]],
   [V2SearchHitDto, hitsOf],
   [V2SearchSourceDto, (a) => hitsOf(a).map((h) => h._source)],
@@ -268,7 +268,7 @@ describe('no fact of the old answer is lost', () => {
   });
 
   it.each(scenarios)('%s', (_name, old, region) => {
-    const out = toSwitchDayAnswer(old, {
+    const out = toPublicAnswer(old, {
       debug: true,
       place: { region, regions: new Map([[SPOKANE.id, SPOKANE]]) },
     });
@@ -305,7 +305,7 @@ describe('no fact of the old answer is lost', () => {
   });
 
   it('keeps the fixture scenarios honest: a plain answer has no places', () => {
-    const out = toSwitchDayAnswer(oldAnswer(), { debug: false });
+    const out = toPublicAnswer(oldAnswer(), { debug: false });
     expect(out.location).toEqual({ typed: [], selected: [] });
   });
 });

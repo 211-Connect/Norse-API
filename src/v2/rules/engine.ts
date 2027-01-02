@@ -36,6 +36,7 @@ import {
   TenantContext,
 } from './types';
 import { cmp } from './util';
+import { URGENCY } from 'src/common/urgency-codes';
 
 const byScoreDesc = (a: QuestionOption, b: QuestionOption) =>
   (b.score ?? 0) - (a.score ?? 0);
@@ -49,7 +50,8 @@ export function decide(
 ): Decision {
   // U-X means "time not known": same as no urgency sent (ISS-2499).
   const skippedUrgency =
-    request.urgency === 'U-X' || (request.urgency as string) === 'skipped';
+    request.urgency === URGENCY.notSaid ||
+    (request.urgency as string) === 'skipped';
   const req: RulesRequest = skippedUrgency
     ? { ...request, urgency: undefined, urgency_skipped: true }
     : request;

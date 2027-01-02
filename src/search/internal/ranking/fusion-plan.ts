@@ -1,6 +1,6 @@
 import {
   areOnlyWordsSure,
-  isUnder,
+  isWeakMatch,
   type JudgeTops,
 } from 'src/v2/rules/weak-match';
 
@@ -33,7 +33,7 @@ export function planUnder(
   { plan, weak, wordsOnly }: Fusion,
   judges: JudgeTops | undefined,
 ): FusionPlan {
-  if (weak && isUnder(judges, weak.under)) return weak.plan;
+  if (weak && isWeakMatch(judges, weak.under)) return weak.plan;
   if (wordsOnly && areOnlyWordsSure(judges, wordsOnly.under)) {
     return wordsOnly.plan;
   }

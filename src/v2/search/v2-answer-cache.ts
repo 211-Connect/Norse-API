@@ -13,13 +13,13 @@ import {
   withChangedWords,
 } from '../../search/internal/text-matching/word-rarity';
 import type { InternalAnswer } from './answer';
-import { V2SearchResponseDto } from './dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from './dto/v2-search-response.dto';
 import type { AppliedTown } from './typed-town/detect';
 
 export const DEFAULT_V2_ANSWER_CACHE_TTL_MS = 5 * 60 * 1000;
 
-const isAnswer = (value: unknown): value is V2SearchResponseDto => {
-  const answer = value as Partial<V2SearchResponseDto> | null | undefined;
+const isAnswer = (value: unknown): value is V2InternalAnswerDto => {
+  const answer = value as Partial<V2InternalAnswerDto> | null | undefined;
   return (
     !!answer?.search?.hits &&
     !!answer.intent &&
@@ -127,7 +127,7 @@ const fromStored = ({
   ...(town && { town }),
 });
 
-type StoredAnswer = V2SearchResponseDto & { corrections?: ChangedWord[] };
+type StoredAnswer = V2InternalAnswerDto & { corrections?: ChangedWord[] };
 
 const holdsWholeText = (held: string, text: string): boolean => {
   const words = queryWords(text);
@@ -169,7 +169,7 @@ const toStoredAnswer = (answer: InternalAnswer): StoredAnswer | undefined => {
 const fromStoredAnswer = (
   { corrections, ...answer }: StoredAnswer,
   text: string,
-): V2SearchResponseDto => ({
+): V2InternalAnswerDto => ({
   ...answer,
   ...(corrections && {
     corrected_query: withChangedWords(text, corrections),
@@ -187,7 +187,7 @@ export class V2AnswerCache {
   async read(
     key: string,
     text: string,
-  ): Promise<V2SearchResponseDto | undefined> {
+  ): Promise<V2InternalAnswerDto | undefined> {
     const [stored] = await this.requestCache.getMany<unknown>([key]);
     const answer = isAnswer(stored)
       ? fromStoredAnswer(stored, text)
@@ -196,7 +196,7 @@ export class V2AnswerCache {
     return answer;
   }
 
-  write(key: string, answer: V2SearchResponseDto): Promise<void> {
+  write(key: string, answer: V2InternalAnswerDto): Promise<void> {
     const stored = toStoredAnswer(answer);
     if (!stored) return Promise.resolve();
     return this.requestCache.setMany(

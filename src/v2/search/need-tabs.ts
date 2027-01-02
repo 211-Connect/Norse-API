@@ -5,7 +5,7 @@ import type { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import type {
   V2NeedTabDto,
   V2SearchHitDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
 } from './dto/v2-search-response.dto';
 import type { RequestLists } from './request-lists';
 
@@ -28,7 +28,7 @@ export type NeedTabDef = {
 
 export type NeedTabRead = Pick<NeedTabDef, 'key' | 'areas' | 'coversAll'> & {
   count: number | null;
-  facets: V2SearchResponseDto['facets'];
+  facets: V2InternalAnswerDto['facets'];
   hits: V2SearchHitDto[];
 };
 

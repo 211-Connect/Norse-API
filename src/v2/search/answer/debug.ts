@@ -1,11 +1,11 @@
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from '../dto/v2-search-response.dto';
 import { V2DebugDto } from './answer.dto';
 
 const placeDebug = ({
   resolved_location,
   location_used,
   location_note,
-}: V2SearchResponseDto) => ({
+}: V2InternalAnswerDto) => ({
   ...(resolved_location && {
     distance: resolved_location.distance,
     radius_match: resolved_location.radius_match,
@@ -22,7 +22,7 @@ const placeDebug = ({
 
 /** Elasticsearch and place-matching internals. The answer carries them only when the request sends `debug=true`. */
 export function toDebug(
-  answer: V2SearchResponseDto,
+  answer: V2InternalAnswerDto,
   relevanceCutoff: unknown,
 ): V2DebugDto {
   const { took, timed_out, _shards, hits } = answer.search;

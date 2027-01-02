@@ -42,9 +42,9 @@ import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
   V2ErrorDto,
   V2SearchPinsResponseDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
 } from './dto/v2-search-response.dto';
-import { toSwitchDayAnswer } from './answer';
+import { toPublicAnswer } from './answer';
 import { withOnlyNextQuestion } from './answer/next-question';
 import { V2SearchAnswerDto } from './answer/answer.dto';
 import { V2HeadersPipe } from './v2-headers.pipe';
@@ -294,14 +294,14 @@ export class V2SearchController {
   }
 
   private async answerFor(
-    response: V2SearchResponseDto,
+    response: V2InternalAnswerDto,
     { region, coords }: Partial<V2SearchQueryDto>,
     debug: V2SearchQueryDto['debug'],
     headers: HeadersDto,
     req: Request,
   ): Promise<V2SearchAnswerDto> {
     const lookup = await this.v2SearchService.selectedRegions(response, region);
-    return toSwitchDayAnswer(response, {
+    return toPublicAnswer(response, {
       debug: debug === 'true',
       place: { region, coords, ...lookup },
       locale: headers['accept-language'],
@@ -312,8 +312,8 @@ export class V2SearchController {
   // Same usage counter as v1's SearchController.trackSearch: once per request.
   private async trackSearch(
     req: Request,
-    run: () => Promise<V2SearchResponseDto>,
-  ): Promise<V2SearchResponseDto> {
+    run: () => Promise<V2InternalAnswerDto>,
+  ): Promise<V2InternalAnswerDto> {
     const context = {
       tenantId: req?.tenantId,
       acceptLanguage: req?.headers?.['accept-language'],

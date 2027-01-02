@@ -6,11 +6,12 @@ import { toContractClarification } from '../../rules/contract';
 import { localizeClarification } from '../../rules/localize';
 import { urgencyQuestion } from '../../rules/questions';
 import { V2SearchQueryDto } from '../dto/v2-search-query.dto';
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from '../dto/v2-search-response.dto';
 import { marksOf } from '../needs-marks';
 import type { InternalAnswer } from './index';
+import { URGENCY } from 'src/common/urgency-codes';
 
-type Question = V2SearchResponseDto['clarification']['questions'][number];
+type Question = V2InternalAnswerDto['clarification']['questions'][number];
 export type StepRequest = Pick<V2SearchQueryDto, 'urgency' | 'crisis'>;
 
 const isSafetyQuestion = (q: Question): boolean => Boolean(q.hotlines?.length);
@@ -45,7 +46,7 @@ function nextQuestionOf(
   const { questions } = answer.clarification;
   const { urgency, crisis } = marksOf(request);
   const safety = questions.find(isSafetyQuestion);
-  if (safety && urgency !== 'U-X') return safety;
+  if (safety && urgency !== URGENCY.notSaid) return safety;
   if (!urgency && !crisis && !answer.optional_questions_off) {
     return (
       questions.find(isUrgencyQuestion) ?? urgencyQuestionFor(answer, locale)

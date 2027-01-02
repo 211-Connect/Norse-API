@@ -1,5 +1,5 @@
 import { RegionSummaryDto } from '../../../region/internal';
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from '../dto/v2-search-response.dto';
 import type { TypedPlace } from '../typed-town/detect';
 import { V2AnswerLocationDto, V2PlaceDto } from './answer.dto';
 
@@ -10,7 +10,7 @@ export type PlaceRequest = {
   lookupFailed?: boolean;
 };
 
-type PlaceAnswer = Pick<V2SearchResponseDto, 'location_used' | 'location_note'>;
+type PlaceAnswer = Pick<V2InternalAnswerDto, 'location_used' | 'location_note'>;
 
 const nameOf = ({ name, state, type }: TypedPlace): string =>
   type === 'state' || !state || name.endsWith(`, ${state}`)

@@ -6,7 +6,7 @@ import type { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import type {
   V2LocationNoteDto,
   V2SearchHitDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
 } from './dto/v2-search-response.dto';
 import {
   ALL_RESULTS_TAB,
@@ -38,7 +38,7 @@ const locationNote = (
 function locationFields(
   dto: V2SearchQueryDto,
   town: TownOutcome,
-): Pick<V2SearchResponseDto, 'location_used' | 'location_note'> {
+): Pick<V2InternalAnswerDto, 'location_used' | 'location_note'> {
   if (town.kind === 'apply') {
     const { region, matched_text, offers } = town;
     return {
@@ -50,7 +50,7 @@ function locationFields(
       ...(offers && { location_note: locationNote('weak_match', offers) }),
     };
   }
-  const location_used: V2SearchResponseDto['location_used'] = {
+  const location_used: V2InternalAnswerDto['location_used'] = {
     source: dto.region?.length || dto.coords ? 'request' : 'none',
     ...(town.failed && { town_lookup_failed: true as const }),
   };
@@ -65,7 +65,7 @@ function locationFields(
 function intentOf(
   { dto }: V2Request,
   { decision, tenantContext }: Understanding,
-): V2SearchResponseDto['intent'] {
+): V2InternalAnswerDto['intent'] {
   const { value, source, state } = decision.urgency;
   const urgency = { value, source, state };
   return {
@@ -95,8 +95,8 @@ function tabFields(
   { decision, rulesRequest }: Understanding,
   { page, counts }: Shown,
   tabs: NeedTabRun | undefined,
-): Pick<V2SearchResponseDto, 'need_tabs' | 'need_tabs_failed'> &
-  Partial<Pick<V2SearchResponseDto, 'search'>> {
+): Pick<V2InternalAnswerDto, 'need_tabs' | 'need_tabs_failed'> &
+  Partial<Pick<V2InternalAnswerDto, 'search'>> {
   if (!tabs) return {};
   const { hits, need_tabs } = needTabsReply(
     page.search.hits.hits as V2SearchHitDto[],
@@ -132,7 +132,7 @@ export type Found = {
 export function answerOf(
   { request, understood, plan, shown, main, tabs }: Found,
   clarification: ContractClarification,
-): V2SearchResponseDto {
+): V2InternalAnswerDto {
   const { dto } = request;
   const { searched, placeOnly } = understood;
   const namedOrg =
@@ -152,7 +152,7 @@ export function answerOf(
     }),
     ...(shown.crisisMore &&
       (dto.page ?? 1) === 1 && {
-        crisis_more: shown.crisisMore as V2SearchResponseDto['crisis_more'],
+        crisis_more: shown.crisisMore as V2InternalAnswerDto['crisis_more'],
       }),
     ...(plan.resolved && { resolved_location: plan.resolved }),
     ...locationFields(dto, understood.town),
