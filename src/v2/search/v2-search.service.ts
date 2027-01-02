@@ -644,7 +644,10 @@ const eligibilityOf = (
     : {};
 };
 
-type TownOutcome = TownResolution & { failed?: true };
+type TownOutcome = TownResolution & {
+  failed?: true;
+  replacedTown?: PlaceName;
+};
 
 const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
   matched_text,
@@ -669,6 +672,11 @@ const addressWordsOnly = ({ address }: TownOutcome): TownOutcome => ({
   ...(address && { address }),
 });
 
+const replacedByPickedPlace = (outcome: TownOutcome): TownOutcome => ({
+  ...addressWordsOnly(outcome),
+  ...(outcome.kind === 'apply' && { replacedTown: placeNameOf(outcome) }),
+});
+
 const placeWordsOf = (
   resolution: TownOutcome | undefined,
   text: string,
@@ -676,6 +684,7 @@ const placeWordsOf = (
   if (!resolution) return [];
   return [
     ...(resolution.kind === 'apply' ? [placeNameOf(resolution)] : []),
+    ...(resolution.replacedTown ? [resolution.replacedTown] : []),
     ...addressOf(resolution, text),
   ];
 };
@@ -915,9 +924,14 @@ export class V2SearchService {
       signals,
       { region: dto.region, coords: dto.coords },
     );
-    return dto.town === 'off'
-      ? { ...run, outcome: run.outcome.then(addressWordsOnly) }
-      : run;
+    if (dto.town !== 'off') return run;
+    const picked = Boolean(dto.region?.length || dto.coords);
+    return {
+      ...run,
+      outcome: run.outcome.then(
+        picked ? replacedByPickedPlace : addressWordsOnly,
+      ),
+    };
   }
 
   /** The town a saved list was decided in, else a new lookup. */
