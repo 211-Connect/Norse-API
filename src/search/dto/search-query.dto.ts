@@ -53,13 +53,6 @@ export function toRegionIds(value: unknown): string[] | undefined {
   return ids.length ? Array.from(new Set(ids)) : undefined;
 }
 
-/** `true`/`false` from a query string; anything else is left to fail validation. */
-export function toBoolean(value: unknown): unknown {
-  if (value === 'true' || value === true) return true;
-  if (value === 'false' || value === false) return false;
-  return value;
-}
-
 interface ComplexQuery {
   OR?: (string | ComplexQuery)[];
   AND?: (string | ComplexQuery)[];

@@ -187,8 +187,7 @@ export function gridRule(base: Decision, input: FinalizeInput): GridRule {
 /**
  * Rule R5 (no clear need, the hits do not hold the query words): the start
  * question only, with the notice and the phone line. R5 is not final (Lucas
- * 2026-11-23 13:50): every effect of R5 lives here, so a later change touches
- * one place.
+ * 2026-11-23 13:50).
  */
 function applyR5(questions: Question[]): {
   questions: Question[];

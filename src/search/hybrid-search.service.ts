@@ -254,8 +254,7 @@ const URGENCY_BOOST_FACTOR = 0.1;
 /**
  * The one check for a boostable urgency (David, PR #364): code U-1..U-4 and a
  * finite score above 0. U-0 comes only from the emergency check and has no
- * service weights. `urgencyBoostOf` (v2-search.service.ts) and the boost
- * builder in `searchHybrid` both call it.
+ * service weights.
  */
 export function isBoostableUrgency(
   code: string,
@@ -366,6 +365,8 @@ export const hasLabelWeightInEachArea = (
 const PICK_WEIGHT = 4;
 const termWeight = (term: NeedScore): number =>
   term.picked ? PICK_WEIGHT : term.score;
+// Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
+// services on 2026-11-16.
 const needListWeightOf = (terms: NeedScore[]): number =>
   terms.some((term) => term.picked) ? PICK_WEIGHT : 1;
 
@@ -1128,8 +1129,6 @@ const CRISIS_CANDIDATE_FACTOR = 3;
 
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
-// Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
-// services on 2026-11-16.
 const RRF_SERVICE_NAME_LIST_WEIGHT = 2;
 const SERVICE_NAME_FIELD = 'service.name.raw';
 const ORG_NAME_FIELD = 'organization.name.raw';
@@ -1833,12 +1832,6 @@ export class HybridSearchService {
     }
   }
 
-  /**
-   * The request behind a map's pins: the same population as `searchHybrid`, but
-   * unranked by default. Filters alone decide membership here, so embedding the
-   * query and running exact cosine over the population would buy only the order
-   * of a truncated set. `relevance_cutoff` does read scores, so it keeps them.
-   */
   /** Every location of the services that the list of the same search holds. */
   async searchPins(
     options: HybridSearchOptions,
@@ -1862,6 +1855,12 @@ export class HybridSearchService {
     return toPinsResponse(data, groupKeyOfDoc, true);
   }
 
+  /**
+   * The request behind a map's pins: the same population as `searchHybrid`, but
+   * unranked by default. Filters alone decide membership here, so embedding the
+   * query and running exact cosine over the population would buy only the order
+   * of a truncated set. `relevance_cutoff` does read scores, so it keeps them.
+   */
   async buildPinsRequest(options: HybridSearchOptions): Promise<{
     request: SearchRequest;
     groupKeyOfDoc?: Map<string, string>;
@@ -4282,24 +4281,6 @@ export class HybridSearchService {
   }
 
   /**
-   * Ranked lists (keyword, vector, taxonomy, and a need list when needs are
-   * active), each the top `RRF_LIST_SIZE` ids, fused by reciprocal rank. The
-   * fused top `RRF_LIST_SIZE` ids are the kept set. A failed list is logged
-   * and the surviving lists fuse; no query vector counts as a failed vector
-   * list. Judges (ISS-2796) come back only when the keyword and the vector
-   * list both succeeded. With `nearYou`, a proximity list (`runProximityList`)
-   * re-orders the kept set at `RRF_PROXIMITY_RELEVANCE_WEIGHT`; membership never
-   * changes, and a failed or empty proximity list keeps the relevance order.
-   * `pinned_resources_mode` `boost` (+5 constant) and the priority function
-   * are not in the lists. Mode `top` still works: its sort tiers come before
-   * `_score`. `earlyLists` holds the keyword, vector and taxonomy lists when
-   * stage 1 already started them; then this method sends only the need list.
-   * Otherwise it sends all of them through the same list methods.
-   * Plain `search`, not `msearch`: the read-only Elasticsearch guard rejects
-   * `_msearch`. Never rejects: when every list failed (or the fusion is
-   * empty) the search keeps today's summed ranking.
-   */
-  /**
    * Asks each judge once, side by side. A judge that fails has no list, and the
    * others still count. Services for another group lose weight in the topic and
    * need lists.
@@ -4405,7 +4386,12 @@ export class HybridSearchService {
     return { ids: strongIdsOf(needList), ...(lost && { failed: true }) };
   }
 
-  /** Asks the judges, weighs their votes and joins them in one order. */
+  /**
+   * Asks the judges, weighs their votes and joins them in one order. Plain
+   * `search`, not `msearch`: the read-only Elasticsearch guard rejects
+   * `_msearch`. Never rejects: when every list failed (or the fusion is
+   * empty) the search keeps today's summed ranking.
+   */
   private async fetchFusedOrder(args: FusedOrderArgs): Promise<FusedOrder> {
     let tab: TabMembers | undefined;
     try {
@@ -5767,14 +5753,6 @@ export class HybridSearchService {
     }
   }
 
-  /**
-   * The proximity list: the ids of `pool` (the kept set) ordered by distance
-   * to `coords`, nearest first. The pool is relevance-gated on purpose: a
-   * close but irrelevant service must not win. A service with no
-   * `location.point` gets no vote. Distance ties break by position in `pool`
-   * (relevance order), sorted here because Elasticsearch tie order is not
-   * stable. Rejects when the request fails; `fetchFusedOrder` handles that.
-   */
   private async milesByKey(input: {
     args: { index: string; preference: string; strictDistance: boolean };
     filters: QueryDslQueryContainer[];
@@ -5810,6 +5788,14 @@ export class HybridSearchService {
     return miles;
   }
 
+  /**
+   * The proximity list: the ids of `pool` (the kept set) ordered by distance
+   * to `coords`, nearest first. The pool is relevance-gated on purpose: a
+   * close but irrelevant service must not win. A service with no
+   * `location.point` gets no vote. Distance ties break by position in `pool`
+   * (relevance order), sorted here because Elasticsearch tie order is not
+   * stable. Rejects when the request fails; `fetchFusedOrder` handles that.
+   */
   private async runProximityList(
     args: { index: string; preference: string },
     filters: QueryDslQueryContainer[],
@@ -6489,6 +6475,20 @@ export class HybridSearchService {
   }
 
   /**
+   * One Elasticsearch search inside a named span (trace only, no metric
+   * series), with the server-side `took` on the span.
+   */
+  private tracedSearch<TDocument>(operation: string, request: SearchRequest) {
+    return withSpan(`elasticsearch ${operation}`, async (span) => {
+      const response =
+        await this.elasticsearchService.search<TDocument>(request);
+      if (isPartialElasticsearchResult(response)) noteDegraded();
+      span.setAttribute('downstream.took_ms', response.took);
+      return response;
+    });
+  }
+
+  /**
    * Locates the cutoff on **semantic and lexical relevance only**.
    *
    * Geography is deliberately absent from this query, and that is the whole
@@ -6509,20 +6509,6 @@ export class HybridSearchService {
    * `pinned_resources_mode`, so a tenant's curated resources rank high in the
    * probe and survive the cut.
    */
-  /**
-   * One Elasticsearch search inside a named span (trace only, no metric
-   * series), with the server-side `took` on the span.
-   */
-  private tracedSearch<TDocument>(operation: string, request: SearchRequest) {
-    return withSpan(`elasticsearch ${operation}`, async (span) => {
-      const response =
-        await this.elasticsearchService.search<TDocument>(request);
-      if (isPartialElasticsearchResult(response)) noteDegraded();
-      span.setAttribute('downstream.took_ms', response.took);
-      return response;
-    });
-  }
-
   async probeRelevanceCutoff(args: {
     index: string;
     preference: string;

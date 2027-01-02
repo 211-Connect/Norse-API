@@ -118,8 +118,7 @@ const hotlinesOf = (tenant: TenantContext) =>
 
 /**
  * Emergency question from the emergency band (ADR 0039 Decision 54). It asks danger and urgency in
- * one question (d2612-a87c); both bands use the same stem and labels. "Yes" sends `urgency=U-0` (the next call shows only the hotlines,
- * callerU0EmergencyQuestion); "safe" writes nothing to the URL.
+ * one question (d2612-a87c); both bands use the same stem and labels.
  */
 // Lucas 2026-11-13: "bring back the popup if the model is very sure". The
 // strong band is critical (popup), the soft band high (in-page card).

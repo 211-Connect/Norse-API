@@ -67,6 +67,15 @@ const PINS_UNAVAILABLE = `A search with a text could not read the need list. Sen
 const NOT_FOUND =
   'The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`.';
 
+/** ADR 0039 Question 11 (Lucas, 2026-11-18): a calm answer is cached 30 minutes, because the index and pins change fast. */
+export const V2_SEARCH_CDN_TTL = THIRTY_MINUTES;
+
+const splitAnswerOptions = ({ debug, ...query }: V2SearchQueryDto) => {
+  const step = query.clarify === 'step';
+  const search = step ? { ...query, clarify: 'auto' as const } : query;
+  return { debug, step, search: search as V2SearchQueryDto };
+};
+
 /**
  * Reached by `GET /v2/search` and `POST /v2/search` only: the path picks the
  * version (ISS-2496; Lucas, 2026-11-17). `x-api-version: 2` is a 400.
@@ -84,15 +93,6 @@ const NOT_FOUND =
  * generates the frontend SDK, and a draft must not reach it. Remove
  * `@ApiExcludeController()` when the v2 ADR (ISS-2493) is accepted.
  */
-/** ADR 0039 Question 11 (Lucas, 2026-11-18): a calm answer is cached 30 minutes, because the index and pins change fast. */
-export const V2_SEARCH_CDN_TTL = THIRTY_MINUTES;
-
-const splitAnswerOptions = ({ debug, ...query }: V2SearchQueryDto) => {
-  const step = query.clarify === 'step';
-  const search = step ? { ...query, clarify: 'auto' as const } : query;
-  return { debug, step, search: search as V2SearchQueryDto };
-};
-
 @ApiExcludeController()
 @ApiTags('Search v2')
 @Controller('search')

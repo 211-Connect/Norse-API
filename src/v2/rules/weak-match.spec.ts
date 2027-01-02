@@ -1,9 +1,21 @@
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 import { CUTOFFS } from './config';
-import { isWeakMatch, wordsBeatMeaning } from './weak-match';
+import {
+  areOnlyWordsSure,
+  isUnder,
+  JudgeTops,
+  weakLimitsOf,
+} from './weak-match';
 import { RulesRequest, RulesSignals } from './types';
 
-type Input = Parameters<typeof isWeakMatch>[0];
+type Input = Parameters<typeof weakLimitsOf>[0] & {
+  judges: JudgeTops | null;
+};
+
+const isWeakMatch = ({ judges, ...text }: Input) =>
+  isUnder(judges, weakLimitsOf(text));
+const wordsBeatMeaning = ({ judges, ...text }: Input) =>
+  areOnlyWordsSure(judges, weakLimitsOf(text));
 
 const quiet = { keyword_top: 0.5, vector_top: 0.3 };
 const weak = (over: Partial<Input> = {}): boolean =>

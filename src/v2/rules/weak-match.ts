@@ -84,13 +84,3 @@ export const isUnder = (...judged: Judged): boolean =>
  */
 export const areOnlyWordsSure = (...judged: Judged): boolean =>
   isMeaningUnsure(...judged) && areWordsFound(...judged);
-
-type MatchInput = Parameters<typeof weakLimitsOf>[0] & {
-  judges: JudgeTops | null;
-};
-
-export const isWeakMatch = ({ judges, ...text }: MatchInput): boolean =>
-  isUnder(judges, weakLimitsOf(text));
-
-export const wordsBeatMeaning = ({ judges, ...text }: MatchInput): boolean =>
-  areOnlyWordsSure(judges, weakLimitsOf(text));

@@ -13,7 +13,7 @@ import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
 import { MetricsService } from 'src/metrics/metrics.service';
-import { reciprocalRankFusion } from './internal/ranking/rank-fusion';
+import { reciprocalRankFusionScored } from './internal/ranking/rank-fusion';
 
 const headers = {
   'x-tenant-id': 'tenant-a',
@@ -590,11 +590,11 @@ describe('HybridSearchService — early retrieval start', () => {
     it('same lists, same order: keyword, vector, taxonomy, need', async () => {
       enabled = 'true';
       await build();
-      const expected = reciprocalRankFusion(
+      const expected = reciprocalRankFusionScored(
         [KEYWORD, VECTOR, TAXONOMY, NEED],
         60,
         [1, 1, 1, 1],
-      );
+      ).map((e) => e.id);
       const fusedIds = () =>
         requests.find((r) => r.query?.pinned)?.query.pinned.ids;
       const opts = options({ needScores });

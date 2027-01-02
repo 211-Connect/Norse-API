@@ -9,12 +9,7 @@ import {
 } from '@elastic/elasticsearch/lib/api/types';
 import { SearchResourcesBodyDto } from './dto/search-body.dto';
 import { DocumentFacets, SearchFacet } from './dto/search-response.dto';
-import {
-  Aggregations,
-  LocationPointInput,
-  RawResourceDocument,
-  ShardsInfo,
-} from './types';
+import { Aggregations, LocationPointInput, RawResourceDocument } from './types';
 import { FacetConfig, PinnedResourcesMode } from '../cms-config/types';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { QueryType } from './search.service';
@@ -841,15 +836,6 @@ export class SearchUtilsService {
     }
 
     return result;
-  }
-
-  static mergeShardsInfo(a: ShardsInfo, b: ShardsInfo): ShardsInfo {
-    return {
-      total: a.total + b.total,
-      successful: a.successful + b.successful,
-      skipped: a.skipped + b.skipped,
-      failed: a.failed + b.failed,
-    };
   }
 
   private static getLabelFromAgg(
