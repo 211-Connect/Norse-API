@@ -1,3 +1,4 @@
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { TIER1_CODES } from '../rules/sune';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { planUnder } from 'src/search/internal/ranking/fusion-plan';
@@ -142,6 +143,7 @@ function build(opts: {
     begin?: jest.Mock;
     tenantPlaces?: jest.Mock;
   };
+  namesOfCodes?: jest.Mock;
   spelling?: Record<string, string>;
   config?: Record<string, string>;
 }) {
@@ -173,6 +175,7 @@ function build(opts: {
       },
     ),
   };
+  const namesOfCodes = opts.namesOfCodes ?? jest.fn().mockResolvedValue([]);
   const hybrid = {
     searchHybrid,
     searchPins,
@@ -187,6 +190,7 @@ function build(opts: {
       { classify } as unknown as SearchClassificationClient,
       hybrid,
       typedTown as unknown as TypedTownService,
+      { namesOfCodes } as unknown as TaxonomyService,
     ),
     hybrid,
     { getSearchConfig } as unknown as TenantConfigService,
@@ -1447,7 +1451,7 @@ describe('V2SearchService', () => {
   // canonical page sends codes and no text: no classify call (Decision 14);
   // needs order and boost, never filter (Decision 18).
   describe('taxonomy (ISS-2612)', () => {
-    it('taxonomy alone: no classify, codes reach the hybrid search as the hard scope', async () => {
+    it('taxonomy with no known name: no classify, codes reach the hybrid search as the hard scope', async () => {
       const { service, classify, searchHybrid } = build({});
       const res = await service.search({
         headers,
@@ -1460,6 +1464,95 @@ describe('V2SearchService', () => {
       expect(call.selectedNeeds).toBeUndefined();
       expect(res.intent.query).toBeNull();
       expect(res.model_version).toBeNull();
+    });
+
+    describe('the danger check reads the name of a picked topic (ISS-3504)', () => {
+      const named = (name: string) => jest.fn().mockResolvedValue([name]);
+      const danger = (emergency: Record<string, unknown>) =>
+        jest.fn().mockResolvedValue({
+          ...okResult({ 'N-FOD': 0.9 }),
+          signals: {
+            needs: { status: 'ok', scores: { 'N-FOD': 0.9 } },
+            emergency: { status: 'ok', ...emergency },
+          },
+        });
+      const pick = (
+        opts: Parameters<typeof build>[0],
+        over: Record<string, unknown> = {},
+      ) => {
+        const built = build(opts);
+        return built.service
+          .search({
+            headers,
+            query: dto({ taxonomy: ['RP-1500.1400-800'], ...over }),
+          })
+          .then((res) => ({ ...built, res }));
+      };
+      const questionTypes = (res: any) =>
+        res.clarification.questions.map((q: any) => q.type);
+
+      it('a strong sign asks the emergency question and pins crisis lines', async () => {
+        const { res, classify, searchHybrid } = await pick({
+          namesOfCodes: named('Suicide Prevention Hotlines'),
+          classify: danger({ score: 0.99 }),
+        });
+        expect(classify.mock.calls.map(([text]) => text)).toEqual([
+          'Suicide Prevention Hotlines',
+        ]);
+        expect(questionTypes(res)).toEqual(['emergency']);
+        expect(searchHybrid.mock.calls[0][0].crisisPins.count).toBe(3);
+      });
+
+      it('changes nothing else: no text, no guessed need', async () => {
+        const { searchHybrid, res } = await pick({
+          namesOfCodes: named('Suicide Prevention Hotlines'),
+          classify: danger({ score: 0.99 }),
+        });
+        const call = searchHybrid.mock.calls[0][0];
+        expect(call.query.query).toBe('');
+        expect(call.needScores).toEqual([]);
+        expect(res.intent).toMatchObject({ query: null, needs: [] });
+      });
+
+      it.each([
+        ['Crisis Nurseries/Child Care', { score: 0.4 }],
+        ['Food Poisoning Investigation', { score: 0.1, floor_hit: true }],
+      ])('%s: a soft sign asks nothing', async (name, sign) => {
+        const { res, searchHybrid } = await pick({
+          namesOfCodes: named(name),
+          classify: danger(sign),
+        });
+        expect(questionTypes(res)).toEqual([]);
+        expect(searchHybrid.mock.calls[0][0].crisisPins).toBeUndefined();
+      });
+
+      it('typed words are checked, not the topic name beside them', async () => {
+        const namesOfCodes = named('Suicide Prevention Hotlines');
+        const { classify } = await pick({ namesOfCodes }, { query: 'food' });
+        expect(namesOfCodes).not.toHaveBeenCalled();
+        expect(classify.mock.calls.map(([text]) => text)).toEqual(['food']);
+      });
+
+      it.each([
+        [
+          'the name read fails',
+          { namesOfCodes: jest.fn().mockRejectedValue(new Error('down')) },
+        ],
+        [
+          'the danger check fails',
+          {
+            namesOfCodes: named('Suicide Prevention Hotlines'),
+            classify: jest.fn().mockResolvedValue(errorResult()),
+          },
+        ],
+      ])(
+        '%s: the list is complete, and the answer is not stored',
+        async (_name, opts) => {
+          const { res } = await pick(opts);
+          expect(res).not.toHaveProperty('partial');
+          expect(isMarkedNotStorable(res)).toBe(true);
+        },
+      );
     });
 
     it('taxonomy alone: a clear need, so no which-need question', async () => {

@@ -11,6 +11,7 @@ import { isMarkedNotStorable } from 'src/common/interceptors/cdn-cache-control.i
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionReachService, RegionService } from 'src/region/internal';
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { SearchClassificationClient } from 'src/v2/search/search-classification.client';
 import { UnderstandingService } from 'src/v2/search/understanding/understanding.service';
 import type { TownResolution } from 'src/v2/search/typed-town/detect';
@@ -325,6 +326,10 @@ export class World {
               return turns.after(() => given.reads ?? CLEAR);
             },
           },
+        },
+        {
+          provide: TaxonomyService,
+          useValue: { namesOfCodes: () => turns.after(() => []) },
         },
         {
           provide: TypedTownService,

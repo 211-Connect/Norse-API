@@ -6,6 +6,7 @@ import { SharedElasticsearchModule } from 'src/common/providers/elasticsearch.mo
 import { GeocodingModule } from 'src/geocoding/geocoding.module';
 import { RegionServiceModule } from 'src/region/internal';
 import { SearchModule } from '../../search/search.module';
+import { TaxonomyModule } from '../../taxonomy/taxonomy.module';
 import { AnalyticsEventsModule } from '../../analytics/v2/events/analytics-events.module';
 import { UnderstandingService } from './understanding/understanding.service';
 import { TypedTownService } from './typed-town/typed-town.service';
@@ -27,6 +28,7 @@ import { V2SearchService } from './v2-search.service';
     GeocodingModule,
     RequestCacheModule,
     SharedElasticsearchModule,
+    TaxonomyModule,
   ],
   controllers: [V2SearchController, V2NeedsController],
   providers: [

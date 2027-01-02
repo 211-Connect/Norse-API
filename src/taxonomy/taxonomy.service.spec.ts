@@ -30,6 +30,33 @@ describe('TaxonomyService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('namesOfCodes', () => {
+    const headers = { 'x-tenant-id': 'tenant-a', 'accept-language': 'en' };
+
+    it('reads the name of each code, in any letter case', async () => {
+      search.mockResolvedValue({
+        hits: { hits: [{ _source: { name: 'Suicide Prevention Hotlines' } }] },
+      });
+      await expect(
+        service.namesOfCodes(headers as never, ['rp-1500.1400-800']),
+      ).resolves.toEqual(['Suicide Prevention Hotlines']);
+      expect(search.mock.calls[0][0].query.bool.should).toEqual([
+        {
+          term: {
+            'code.raw': { value: 'rp-1500.1400-800', case_insensitive: true },
+          },
+        },
+      ]);
+    });
+
+    it('a failed read rejects: it is not a code with no name', async () => {
+      search.mockRejectedValue(new Error('down'));
+      await expect(
+        service.namesOfCodes(headers as never, ['RP-1500']),
+      ).rejects.toThrow('down');
+    });
+  });
+
   describe('search ordering', () => {
     const headers = { 'x-tenant-id': 'tenant-a', 'accept-language': 'en' };
     const requestFor = async (

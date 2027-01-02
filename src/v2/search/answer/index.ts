@@ -10,7 +10,7 @@ import { OldRequestName } from '../old-request-names';
 import { needNamesOf } from './need-names';
 import { NoticeSource, noticesOf } from './notices';
 import { toAnswerQuestion } from './questions';
-import { toResult } from './results';
+import { toCrisisMoreResult, toResult } from './results';
 
 export type InternalAnswer = V2SearchResponseDto & {
   partial?: true;
@@ -81,7 +81,7 @@ export function toSwitchDayAnswer(
     }),
     total_items: totalOf(answer),
     results: answer.search.hits.hits.map(toResult),
-    ...(crisis_more && { crisis_more: crisis_more.map(toResult) }),
+    ...(crisis_more && { crisis_more: crisis_more.map(toCrisisMoreResult) }),
     location: toLocation(answer, options.place ?? {}),
     questions: questions.map((q) => toAnswerQuestion(q, options.locale)),
     ...(phone_line && { phone_line }),

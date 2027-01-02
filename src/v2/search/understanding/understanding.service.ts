@@ -1,6 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { HeadersDto } from 'src/common/dto/headers.dto';
-import { noteDegraded } from 'src/common/degraded/degraded-scope';
+import {
+  noteDegraded,
+  readBesideList,
+} from 'src/common/degraded/degraded-scope';
 import { withSpan, withSpanSync } from 'src/common/tracing/with-span';
 import {
   EarlyRetrieval,
@@ -12,6 +15,7 @@ import {
   applyCorrections,
   contentWords,
 } from 'src/search/internal/text-matching/word-rarity';
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import * as rules from '../../rules';
 import { floorOnlyEmergency, isFullV2Locale } from '../../rules/localize';
 import { isTier1, isTier2, withParents } from '../../rules/sune';
@@ -84,10 +88,13 @@ type TextToRead = {
 
 @Injectable()
 export class UnderstandingService {
+  private readonly logger = new Logger(UnderstandingService.name);
+
   constructor(
     private readonly classifier: SearchClassificationClient,
     private readonly hybridSearch: HybridSearchService,
     private readonly typedTown: TypedTownService,
+    private readonly taxonomy: TaxonomyService,
   ) {}
 
   /** Corrects and classifies the text, finds its town, and reads danger before the town may be used. */
@@ -261,11 +268,17 @@ export class UnderstandingService {
       ? { ...read, emergency: withoutPlaceGuess(read.emergency) }
       : read;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
+    const checked = {
+      ...classifiedSignals,
+      emergency: hasText
+        ? classifiedSignals.emergency
+        : await this.topicEmergency(dto.taxonomy, headers, aiClassification),
+    };
     const signals = limitedLocale
-      ? floorOnlyEmergency(classifiedSignals)
+      ? floorOnlyEmergency(checked)
       : {
-          ...classifiedSignals,
-          emergency: moreUrgent(typedEmergency, classifiedSignals.emergency),
+          ...checked,
+          emergency: moreUrgent(typedEmergency, checked.emergency),
         };
 
     const rulesRequest: RulesRequest = {
@@ -305,6 +318,34 @@ export class UnderstandingService {
       tenantContext,
       eligibility,
     };
+  }
+
+  /** A picked topic has no typed text: its name gets the danger check. */
+  private async topicEmergency(
+    codes: string[] | undefined,
+    headers: HeadersDto,
+    aiClassification: AiClassificationSetting,
+  ): Promise<EmergencySignal | null> {
+    if (!codes?.length) return null;
+    return readBesideList('questions', async () => {
+      try {
+        const names = await this.taxonomy.namesOfCodes(headers, codes);
+        if (names.length === 0) return null;
+        const {
+          signals: { emergency },
+        } = await this.classifier.classify(
+          cutWholeCharacters(names.join(', '), CLASSIFY_MAX_TEXT_LENGTH),
+          headers['x-tenant-id'],
+          aiClassification,
+        );
+        if (emergency?.status === 'error') noteDegraded();
+        return emergency && { ...emergency, floor_hit: false };
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(`Topic name read failed: ${String(error)}`);
+        return { status: 'error' };
+      }
+    });
   }
 
   private classify(

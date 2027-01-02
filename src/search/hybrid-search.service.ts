@@ -502,7 +502,7 @@ export type HybridSearchResult = SearchResponse & {
   nameClaim?: NameClaim;
   crisisPinned?: string[];
   /** v2 only: the crisis lines after the pins, for "Show more crisis lines". Never pinned. */
-  crisisMore?: SearchHit[];
+  crisisMore?: CrisisMoreHit[];
   crisisPinsFailed?: true;
   /** v2 only, internal. Present when `memberStrong` was asked and the need list was missing or partial. */
   needListFailed?: true;
@@ -621,7 +621,7 @@ type JudgeArgs = {
   dedupe?: boolean;
   listSize?: number;
   outlines?: ReachGeometry[];
-  browse?: { query: QueryDslQueryContainer; sort: Sort };
+  browse?: BrowseOrder;
   cacheNeedList?: boolean;
   strongAreas?: string[][];
 };
@@ -762,6 +762,14 @@ type ListScope = Pick<
   rankingPinnedMode: PinnedResourcesMode;
 };
 
+type BrowseOrder = { query: QueryDslQueryContainer; sort: Sort };
+
+const IN_RESULTS = 'in_results';
+
+type CrisisMoreRead = { ids: string[]; listedIds: string[] };
+
+export type CrisisMoreHit = SearchHit & { in_results: boolean };
+
 /** What `runHybrid` and `buildPinsRequest` read of a search before it runs. */
 type PreparedSearch = {
   request: SearchRequest;
@@ -782,7 +790,7 @@ type PreparedSearch = {
   nearby?: 'some' | 'none';
   nameClaim?: NameClaim;
   crisisPinned?: string[];
-  crisisMoreIds?: string[];
+  crisisMore?: CrisisMoreRead;
   crisisPinsFailed?: true;
   needListFailed?: true;
   dedupeInfo?: DedupeInfo;
@@ -887,14 +895,27 @@ const unseenFiltersOf = (
 ): QueryDslQueryContainer[] | undefined =>
   narrows || tab ? [...scope.narrow, ...kept] : undefined;
 
+/** The crisis lines after the pins, and those whose service is in the order. */
+const crisisMoreOf = ({ ids = [], leaders }: LedOrder): CrisisMoreRead => {
+  const serviceOf = (id: string) => leaders.keyOf(id) ?? id;
+  const listed = new Set(ids.map(serviceOf));
+  return {
+    ids: leaders.crisisMore,
+    listedIds: leaders.crisisMore.filter((id) => listed.has(serviceOf(id))),
+  };
+};
+
 /** What a page and a map say beside their services. */
-const besideOf = ({ judges, leaders, tab }: LedOrder) => ({
-  judges,
-  ...(leaders.crisis.length > 0 && { crisisPinned: leaders.crisis }),
-  ...(leaders.crisisMore.length > 0 && { crisisMoreIds: leaders.crisisMore }),
-  ...(leaders.crisisFailed && { crisisPinsFailed: true as const }),
-  ...(tab?.failed && { needListFailed: true as const }),
-});
+const besideOf = (order: LedOrder) => {
+  const { judges, leaders, tab } = order;
+  return {
+    judges,
+    ...(leaders.crisis.length > 0 && { crisisPinned: leaders.crisis }),
+    ...(leaders.crisisMore.length > 0 && { crisisMore: crisisMoreOf(order) }),
+    ...(leaders.crisisFailed && { crisisPinsFailed: true as const }),
+    ...(tab?.failed && { needListFailed: true as const }),
+  };
+};
 
 /** The rows of one page of a folded order: `limit` counts leaders and followers. */
 const windowOf = (
@@ -1477,7 +1498,7 @@ export class HybridSearchService {
       fusedOrder,
       nameClaim,
       crisisPinned,
-      crisisMoreIds,
+      crisisMore: crisisMoreRead,
       crisisPinsFailed,
       needListFailed,
       dedupeInfo,
@@ -1612,10 +1633,9 @@ export class HybridSearchService {
       toHit,
       followerRead,
     });
-    const crisisMore =
-      crisisMoreIds && crisisMoreIds.length > 0
-        ? await this.fetchCrisisMore(request, crisisMoreIds, toHit)
-        : [];
+    const crisisMore = crisisMoreRead
+      ? await this.fetchCrisisMore(request, crisisMoreRead, toHit)
+      : [];
 
     const facets = SearchUtilsService.transformAggregations(
       tenantFacets,
@@ -2140,8 +2160,13 @@ export class HybridSearchService {
     options: HybridSearchOptions,
     {
       crisisIds = [],
+      crisisMoreIds = [],
       copiesFailed = false,
-    }: { crisisIds?: string[]; copiesFailed?: boolean } = {},
+    }: {
+      crisisIds?: string[];
+      crisisMoreIds?: string[];
+      copiesFailed?: boolean;
+    } = {},
   ): PreparedSearch {
     const { index, preference, tenantFacets, lang, filters } = scope;
     const { page, limit } = options.query;
@@ -2174,8 +2199,8 @@ export class HybridSearchService {
           this.buildListRequest({
             index,
             preference,
-            ids: keptLocationsOf(list),
-            within: { filters, alsoIds: crisisIds },
+            ids: [...new Set([...keptLocationsOf(list), ...crisisMoreIds])],
+            within: { filters, alsoIds: [...crisisIds, ...crisisMoreIds] },
           }),
           true,
           true,
@@ -2686,12 +2711,20 @@ export class HybridSearchService {
         filters: narrow,
         narrows: hasPanelFilters(scope) || asked.narrows,
       },
-      ...(!queryStr.trim() && {
-        browse: {
-          query: buildHybridScoredQuery(this.summedScoreOf(asked, judged)),
-          sort: buildHybridSort(sort, coords, asked.rankingPinnedMode),
-        },
-      }),
+      browse: this.browseOrderOf(asked, judged),
+    };
+  }
+
+  /** With no text there is no word to judge: the summed score and the asked sort order the services. */
+  private browseOrderOf(
+    asked: AskedSearch,
+    filters: QueryDslQueryContainer[],
+  ): BrowseOrder | undefined {
+    const { options, scope, sort, rankingPinnedMode } = asked;
+    if (scope.queryStr.trim()) return undefined;
+    return {
+      query: buildHybridScoredQuery(this.summedScoreOf(asked, filters)),
+      sort: buildHybridSort(sort, options.query.coords, rankingPinnedMode),
     };
   }
 
@@ -2927,6 +2960,7 @@ export class HybridSearchService {
         gate: asked.crisisGateActive,
         coords: options.query.coords,
         pool,
+        browseOrder: (filters) => this.browseOrderOf(asked, filters),
         dedupe: asked.crisisDedupe,
         keysOut,
         count: lines * CRISIS_CANDIDATE_FACTOR,
@@ -3156,6 +3190,7 @@ export class HybridSearchService {
     return {
       ...this.showList(listScope, decided, options, {
         crisisIds,
+        crisisMoreIds: leaders.crisisMore,
         copiesFailed: dedupe?.degraded,
       }),
       ...besideOf(order),
@@ -3221,6 +3256,7 @@ export class HybridSearchService {
             page: 1,
             limit: SEARCH_PINS_LIMIT,
             aggs: {},
+            leadIds: [...leaders.crisis, ...leaders.crisisMore],
             fusedIds: pins.ids,
             orderedByFusion: false,
           }),
@@ -3541,6 +3577,7 @@ export class HybridSearchService {
     gate?: boolean;
     coords: number[] | undefined;
     pool: CrisisPoolSettings;
+    browseOrder: (filters: QueryDslQueryContainer[]) => BrowseOrder | undefined;
     dedupe?: boolean;
     keysOut?: Map<string, string>;
     count: number;
@@ -3598,6 +3635,7 @@ export class HybridSearchService {
       nearYou: false,
       wantsMeters: false,
       strictDistance: false,
+      browse: args.browseOrder(filters),
     });
     const pool = await this.gradedPoolPins(args, fused);
     const { ids: lifted } = await gated;
@@ -3653,9 +3691,9 @@ export class HybridSearchService {
 
   private async fetchCrisisMore(
     request: SearchRequest,
-    ids: string[],
+    { ids, listedIds }: CrisisMoreRead,
     toHit: (hit: EsHit<SearchSource>) => SearchHit,
-  ): Promise<SearchHit[]> {
+  ): Promise<CrisisMoreHit[]> {
     return readBesideList('more_crisis_lines', async () => {
       try {
         const data = await this.metrics.observeDownstream(
@@ -3668,11 +3706,34 @@ export class HybridSearchService {
               size: ids.length,
               _source: request._source,
               track_total_hits: false,
-              query: { bool: { filter: [{ ids: { values: ids } }] } },
+              query: {
+                bool: {
+                  filter: [{ ids: { values: ids } }],
+                  should: [
+                    {
+                      bool: {
+                        _name: IN_RESULTS,
+                        should: [
+                          { ids: { values: listedIds } },
+                          ...(request.query ? [request.query] : []),
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
             }),
         );
         const byId = new Map(
-          (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
+          (data.hits.hits ?? []).map((h) => [
+            h._id,
+            {
+              ...toHit(h as never),
+              in_results: (
+                (h.matched_queries as string[] | undefined) ?? []
+              ).includes(IN_RESULTS),
+            },
+          ]),
         );
         return ids.flatMap((id) => {
           const hit = byId.get(id);
