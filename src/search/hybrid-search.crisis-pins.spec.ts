@@ -467,9 +467,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
 
     it('a failing state read retries without the state outline and marks the response degraded', async () => {
-      const original = (service as any).fetchCrisisPins.bind(service);
+      const original = (service as any).crisisServicesByTaxonomyCode.bind(
+        service,
+      );
       jest
-        .spyOn(service as any, 'fetchCrisisPins')
+        .spyOn(service as any, 'crisisServicesByTaxonomyCode')
         .mockImplementation(async (args: any) => {
           if (JSON.stringify(args.filters).includes('state:NY')) return null;
           return original(args);
@@ -490,9 +492,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         radiusMatch: 'located',
         unlocated: 'virtual',
       };
-      const original = (service as any).fetchCrisisPins.bind(service);
+      const original = (service as any).crisisServicesByTaxonomyCode.bind(
+        service,
+      );
       jest
-        .spyOn(service as any, 'fetchCrisisPins')
+        .spyOn(service as any, 'crisisServicesByTaxonomyCode')
         .mockImplementation(async (args: any) => {
           if (JSON.stringify(args.filters).includes('state:NY')) return [];
           return original(args);

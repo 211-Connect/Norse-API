@@ -855,7 +855,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         status: 'ok',
         org_ids: ['org-1'],
         veto: null,
-        pins: ['a', 'c'],
+        leadingServiceIds: ['a', 'c'],
         named: expect.anything(),
       });
     });
@@ -896,7 +896,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
           status: 'failed',
           org_ids: [],
           veto: null,
-          pins: [],
+          leadingServiceIds: [],
         });
         expect(order()[0]).toBe('b');
       },
@@ -987,7 +987,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
           status: 'ok',
           org_ids: [],
           veto: null,
-          pins: [],
+          leadingServiceIds: [],
         });
       });
 

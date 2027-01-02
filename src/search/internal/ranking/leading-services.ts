@@ -5,39 +5,41 @@ type Order = {
 };
 
 /**
- * The leaders open the order. A service that leads is not listed again: the
+ * The leading services open the order. A service that leads is not listed again: the
  * location that stood for it becomes its first follower.
  */
-export function leadersFirst({
-  leaders,
+export function leadingServicesFirst({
+  leading,
   order,
   keyOf,
   followersByKey,
 }: {
-  leaders: string[];
+  leading: string[];
   order: Order;
   keyOf: (id: string) => string | undefined;
   followersByKey: ReadonlyMap<string, string[]>;
 }): Order & { followersByKey: Map<string, string[]> } {
-  const leads = new Set(leaders);
-  const ledKeys = new Set(leaders.map(keyOf));
+  const isLeading = new Set(leading);
+  const ledKeys = new Set(leading.map(keyOf));
   const ledKeyOf = (id: string) => {
     const key = keyOf(id);
     return key !== undefined && ledKeys.has(key) ? key : undefined;
   };
   const unled = (ids: string[]) =>
-    ids.filter((id) => !leads.has(id) && ledKeyOf(id) === undefined);
+    ids.filter((id) => !isLeading.has(id) && ledKeyOf(id) === undefined);
   const followers = new Map(followersByKey);
   for (const id of [...order.best, ...order.rest]) {
     const key = ledKeyOf(id);
-    if (key === undefined || leads.has(id)) continue;
+    if (key === undefined || isLeading.has(id)) continue;
     followers.set(
       key,
-      [id, ...(followers.get(key) ?? [])].filter((copy) => !leads.has(copy)),
+      [id, ...(followers.get(key) ?? [])].filter(
+        (copy) => !isLeading.has(copy),
+      ),
     );
   }
   return {
-    best: [...leaders, ...unled(order.best)],
+    best: [...leading, ...unled(order.best)],
     rest: unled(order.rest),
     followersByKey: followers,
   };

@@ -59,7 +59,7 @@ export const NAME_SOURCE = [
 ];
 
 /** Most services of the named org(s) that lead the relevance order. */
-export const NAMED_ORG_PIN_MAX = 3;
+export const NAMED_ORG_LEAD_MAX = 3;
 
 export type NameHit = {
   id: string;
@@ -91,7 +91,7 @@ export type NameClaim = {
   /** Why a claim was dropped: a common word, or a topic of the directory. */
   veto: 'generic' | 'topic' | null;
   /** The ids that lead a relevance order, in the fused order. */
-  pins: string[];
+  leadingServiceIds: string[];
   /** Only with a claim: its words, the claimed orgs' names, and the words of the less specific name read from the same text. */
   named?: ReadWords & { names: string[]; lessSpecific?: ReadWords };
 };
@@ -309,7 +309,12 @@ interface NameReading {
  * the directory or a common word in the top hits.
  */
 function claimReading(i: NameReading): NameClaim {
-  const none: NameClaim = { status: 'ok', org_ids: [], veto: null, pins: [] };
+  const none: NameClaim = {
+    status: 'ok',
+    org_ids: [],
+    veto: null,
+    leadingServiceIds: [],
+  };
   const { hits, state } = i.list;
   if (state !== 'ok') {
     return { ...none, status: state === 'failed' ? 'failed' : 'ok' };
@@ -366,7 +371,9 @@ function claimReading(i: NameReading): NameClaim {
         .filter((c) => ids.has(c.id))
         .flatMap((c) => [c.name, ...c.alternate_names]),
     },
-    pins: [...order, ...rest].filter(own).slice(0, NAMED_ORG_PIN_MAX),
+    leadingServiceIds: [...order, ...rest]
+      .filter(own)
+      .slice(0, NAMED_ORG_LEAD_MAX),
   };
 }
 

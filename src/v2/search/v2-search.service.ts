@@ -44,7 +44,7 @@ import {
   ListGoneError,
   type DecidedList,
 } from 'src/search/internal/ranking/decided-list';
-import { MAIN_PARTY, TabBatch } from 'src/search/tab-batch';
+import { MAIN_TAB, TabBatch } from 'src/search/tab-batch';
 import * as rules from '../rules';
 import type { Decision } from '../rules/types';
 import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
@@ -79,7 +79,7 @@ import {
   HybridCall,
   nameReadingsOf,
   planOf,
-  resultListOf,
+  listFromCutoffParameter,
   type SearchPlan,
   stillHolds,
   whereOf,
@@ -128,7 +128,7 @@ function throwPageError(error: unknown, page: number): never {
 }
 
 const isTextList = (query: V2SearchQueryDto): boolean =>
-  !!resultListOf(query) && !!query.query.trim();
+  !!listFromCutoffParameter(query) && !!query.query.trim();
 
 /** One request form for the saved answer and lists, so every route finds them. */
 const cacheRequestOf = (
@@ -616,7 +616,7 @@ export class V2SearchService {
       this.runSearch(
         {
           ...hybridCall,
-          ...(batch && { batch: { batch, party: MAIN_PARTY } }),
+          ...(batch && { batch: { batch, tab: MAIN_TAB } }),
           ...(savedMain && { decided: savedMain.list }),
         },
         headers,
@@ -798,7 +798,7 @@ export class V2SearchService {
             ...(saved.has(def.key)
               ? { decided: saved.get(def.key) }
               : batch && {
-                  batch: { batch, party: newTabs.indexOf(def) + 1 },
+                  batch: { batch, tab: newTabs.indexOf(def) + 1 },
                 }),
           },
           headers,
@@ -857,7 +857,7 @@ export class V2SearchService {
     const [mainDecided, run] = await Promise.all([
       runReportingLoss(() =>
         this.runSearch(
-          { ...hybridCall, batch: { batch, party: MAIN_PARTY } },
+          { ...hybridCall, batch: { batch, tab: MAIN_TAB } },
           headers,
         ),
       ).then(

@@ -98,7 +98,7 @@ export function cutTo(
   args: {
     order: readonly string[];
     scores: ReadonlyMap<string, number>;
-    held: ReadonlySet<string>;
+    alwaysKeep: ReadonlySet<string>;
   },
 ): string[] {
   const { line, stopsAt } = CUT_TABLE[row];
@@ -106,7 +106,7 @@ export function cutTo(
     .filter(
       (key, i) =>
         i < ALWAYS_KEPT ||
-        args.held.has(key) ||
+        args.alwaysKeep.has(key) ||
         (args.scores.get(key) ?? 0) >= line,
     )
     .slice(0, stopsAt);

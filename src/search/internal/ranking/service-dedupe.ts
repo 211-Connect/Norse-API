@@ -122,16 +122,16 @@ export function toServiceItemWeights(
 
 export function pickShown(args: {
   key: string;
-  copiesNearestFirst?: readonly string[];
+  locationsNearestFirst?: readonly string[];
   docRank: ReadonlyMap<string, number>;
-  seenCopies: readonly string[];
+  seenLocations: readonly string[];
 }): string {
-  const { key, copiesNearestFirst, docRank, seenCopies } = args;
-  if (copiesNearestFirst && copiesNearestFirst.length > 0) {
-    return copiesNearestFirst[0];
+  const { key, locationsNearestFirst, docRank, seenLocations } = args;
+  if (locationsNearestFirst && locationsNearestFirst.length > 0) {
+    return locationsNearestFirst[0];
   }
   let best: string | undefined;
-  for (const id of seenCopies) {
+  for (const id of seenLocations) {
     if (best === undefined) {
       best = id;
       continue;

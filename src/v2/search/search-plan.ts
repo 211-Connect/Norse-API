@@ -41,8 +41,9 @@ const LIST_OF_CUTOFF: Partial<
   Record<V2RelevanceCutoffValue, ResultList | undefined>
 > = { on: 'best', loose: 'all' };
 
-export const resultListOf = (query: V2SearchQueryDto): ResultList | undefined =>
-  LIST_OF_CUTOFF[query.relevance_cutoff ?? 'off'];
+export const listFromCutoffParameter = (
+  query: V2SearchQueryDto,
+): ResultList | undefined => LIST_OF_CUTOFF[query.relevance_cutoff ?? 'off'];
 
 /** The search itself knows `on` and `off`; `loose` is `on` with the list All. */
 export const oneCutoffOf = (query: V2SearchQueryDto) =>
@@ -204,7 +205,7 @@ export function whereOf(
   ranked: string,
 ): HybridCall {
   const hasWords = ranked.trim().length > 0;
-  const list = hasWords ? resultListOf(query) : undefined;
+  const list = hasWords ? listFromCutoffParameter(query) : undefined;
   const picked = pickedNeedsOf(query);
   return {
     headers,

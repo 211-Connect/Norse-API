@@ -119,7 +119,7 @@ export function demoteFarPins(args: {
  * An id with no known key keeps its own slot. An id in `keep` is never dropped
  * (crisis pins have their own selection) but still claims its service key.
  */
-export function foldPinsByService(
+export function onePinnedPerService(
   ids: string[],
   keyOf: (id: string) => string | undefined,
   keep: ReadonlySet<string> = new Set(),

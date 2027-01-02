@@ -173,7 +173,7 @@ describe('orderByRegionHybrid', () => {
         relevance,
         miles,
         bandMiles: 25,
-        kindMiles: [0, 5, 10],
+        milesToSimilarServices: [0, 5, 10],
       }),
     ).toEqual(['inNear', 'inFar', 'outside']);
   });

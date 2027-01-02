@@ -1,4 +1,4 @@
-import { leadersFirst } from './leaders';
+import { leadingServicesFirst } from './leading-services';
 
 const keyOf = (id: string): string | undefined =>
   id.startsWith('unknown') ? undefined : id.split('-')[0];
@@ -10,8 +10,8 @@ const place = (
   followers: Record<string, string[]> = {},
 ) => {
   const followersByKey = new Map(Object.entries(followers));
-  const placed = leadersFirst({
-    leaders,
+  const placed = leadingServicesFirst({
+    leading: leaders,
     order: { best, rest },
     keyOf,
     followersByKey,

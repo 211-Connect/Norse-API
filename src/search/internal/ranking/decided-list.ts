@@ -1,6 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { RelevanceCutoffDto } from '../../dto/search-response.dto';
-import type { DedupeInfo } from '../../hybrid-search.service';
+import type { OtherLocations } from '../../hybrid-search.service';
 import type { NameClaim } from '../name-match/name-match';
 import type { ResultList } from '../relevance-cutoff/fused-cut';
 
@@ -20,7 +20,7 @@ export interface ListFacts {
   list?: ResultList;
   cutoff?: RelevanceCutoffDto;
   nearby?: 'some' | 'none';
-  nameClaim?: Omit<NameClaim, 'pins'>;
+  nameClaim?: Omit<NameClaim, 'leadingServiceIds'>;
 }
 
 export interface DecidedList {
@@ -80,7 +80,7 @@ export const decidedListFrom = ({
   keyOf,
   publicId,
   followersByKey,
-  copiesByKey,
+  locationsByKey,
   locations,
   facts,
 }: {
@@ -88,7 +88,7 @@ export const decidedListFrom = ({
   keyOf: (id: string) => string;
   publicId: (key: string) => string;
   followersByKey: ReadonlyMap<string, readonly string[]>;
-  copiesByKey: Iterable<readonly [string, readonly string[]]>;
+  locationsByKey: Iterable<readonly [string, readonly string[]]>;
   locations?: readonly string[];
   facts: ListFacts;
 }): DecidedList => {
@@ -100,7 +100,7 @@ export const decidedListFrom = ({
       followers: [...(followersByKey.get(key) ?? [])],
     };
   });
-  const copies = [...copiesByKey]
+  const copies = [...locationsByKey]
     .filter(([, copyIds]) => copyIds.length > 0)
     .map(([key, copyIds]) => ({
       groupId: publicId(key),
@@ -155,21 +155,21 @@ export const foldInfoOf = (
   pageIds: string[],
   cap: number,
   copiesFailed = false,
-): DedupeInfo => {
+): OtherLocations => {
   const followers = new Map(
     list.services.map((service) => [service.groupId, service.followers]),
   );
   return {
     keyOfDoc: groupIdOfDocs(list),
     followersByKey: followers,
-    copiesByKey: new Map(
+    locationsByKey: new Map(
       copiesOf(list).map(({ groupId, ids }) => [groupId, ids]),
     ),
     alsoAtByKey: new Map(
       [...followers].map(([groupId, ids]) => [groupId, ids.length]),
     ),
     takeByKey: new Map([...followers.keys()].map((groupId) => [groupId, cap])),
-    windowLeaders: pageIds,
+    windowShownLocations: pageIds,
     publicKey: (key) => key,
     degraded: copiesFailed,
   };

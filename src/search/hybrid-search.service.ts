@@ -27,7 +27,7 @@ import {
   ordersByFusion,
   sortPlanOf,
 } from './internal/ranking/sort-plan';
-import { leadersFirst } from './internal/ranking/leaders';
+import { leadingServicesFirst } from './internal/ranking/leading-services';
 import { searchPastWindow } from './internal/search-past-window';
 import { withSpan } from 'src/common/tracing/with-span';
 import { EmbeddingSide, raceEmbeddings } from './internal/embedding-race';
@@ -111,20 +111,20 @@ import {
 } from 'src/common/services/cache/request-cache-limit';
 import { hybridDocumentsCountCacheKey } from './internal/cache-key/hybrid-documents-count-cache-key';
 import {
-  KIND_COUNT,
+  SIMILAR_SERVICE_COUNT,
   orderByDistanceScore,
 } from './internal/ranking/distance-score';
 import { envFlag } from 'src/common/config/configuration';
 import type { ReachGeometry } from './internal/area/area-match';
 import {
-  BatchSeat,
-  CopiesReply,
-  CopiesRequest,
-  EsCopies,
-  MAIN_PARTY,
+  BatchTab,
+  OtherLocationsReply,
+  OtherLocationsRequest,
+  EsOtherLocations,
+  MAIN_TAB,
   TabBatch,
   extraFilters,
-  foldable,
+  splitByCanShare,
 } from './tab-batch';
 import {
   lonLatOf,
@@ -216,7 +216,7 @@ import { wordRarityCacheKey } from './internal/cache-key/word-rarity-cache-key';
 import {} from './internal/ranking/rank-fusion';
 import {
   PINNED_GATE_MAX_HITS,
-  foldPinsByService,
+  onePinnedPerService,
   CRISIS_PINNED_GATE_FRACTION,
   demoteFarPins,
   selectGatedPinnedIds,
@@ -325,9 +325,9 @@ const followerCapOf = (options: HybridSearchOptions): number =>
 
 const withoutPins = ({
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  pins: _pins,
+  leadingServiceIds: _leadingServiceIds,
   ...claim
-}: NameClaim): Omit<NameClaim, 'pins'> => claim;
+}: NameClaim): Omit<NameClaim, 'leadingServiceIds'> => claim;
 
 const inOrderOf = <T extends { _id?: string }>(
   ids: string[] | undefined,
@@ -600,7 +600,7 @@ type Judged = {
   judges: JudgeTops | undefined;
   names: NameHits;
   judgeLost: boolean;
-  kindMiles: Promise<number[] | undefined> | undefined;
+  milesToSimilarServices: Promise<number[] | undefined> | undefined;
 };
 
 type JudgeArgs = {
@@ -637,7 +637,7 @@ type FusedOrderArgs = JudgeArgs & {
   strictDistance: boolean;
   fusion?: Fusion;
   memberStrong?: boolean;
-  batch?: BatchSeat;
+  batch?: BatchTab;
   page?: PageFilters;
 };
 
@@ -659,7 +659,7 @@ type JoinInput = {
   /** Empty when the text names no service. */
   nameVote: Vote;
   needIds: string[] | undefined;
-  kindMiles: Judged['kindMiles'];
+  milesToSimilarServices: Judged['milesToSimilarServices'];
 };
 
 type JoinedOrder = {
@@ -684,7 +684,7 @@ type CutInput = {
   taxonomy: RankedList | undefined;
   keyword: RankedList | undefined;
   need: RankedList | undefined;
-  held: string[];
+  alwaysKeep: string[];
 };
 
 type JudgeRow = { service?: string; org?: string; orgId?: string };
@@ -718,7 +718,7 @@ export type GateArgs = {
   outlines?: ReachGeometry[];
 };
 
-type ServiceCopies = {
+type ServiceLocations = {
   docs: string[];
   meters: Map<string, number>;
   nearestWithPoint?: string;
@@ -734,13 +734,13 @@ type FollowerRead = {
   >;
 };
 
-export type DedupeInfo = {
+export type OtherLocations = {
   alsoAtByKey: Map<string, number>;
   keyOfDoc: Map<string, string>;
-  copiesByKey: Map<string, string[]>;
+  locationsByKey: Map<string, string[]>;
   followersByKey: Map<string, string[]>;
   takeByKey?: Map<string, number>;
-  windowLeaders?: string[];
+  windowShownLocations?: string[];
   foldTotal?: number;
   degraded: boolean;
   /** The public id of the service that a key of this fold stands for. */
@@ -748,7 +748,7 @@ export type DedupeInfo = {
 };
 
 /** A dedupe as the ranked lists give it: its keys are raw service keys. */
-type RankedDedupe = Omit<DedupeInfo, 'publicKey'>;
+type RankedDedupe = Omit<OtherLocations, 'publicKey'>;
 
 /** What the request fixes before anything is read about its text. */
 type ListScope = Pick<
@@ -794,7 +794,7 @@ type PreparedSearch = {
   crisisMore?: CrisisMoreRead;
   crisisPinsFailed?: true;
   needListFailed?: true;
-  dedupeInfo?: DedupeInfo;
+  dedupeInfo?: OtherLocations;
   pinsRequest?: SearchRequest;
   pinsGroupKeyOfDoc?: Map<string, string>;
   decided?: DecidedList;
@@ -846,12 +846,12 @@ const unsorted = (asked: AskedSearch): AskedSearch => ({
   }),
 });
 
-/** The services of a search in one order, before the leaders take their places. */
+/** The services of a search in one order, before the leading services take their places. */
 type ServiceOrder = {
   /** Absent: the index orders the list. */
   ids?: string[];
   claimIds?: string[];
-  dedupe?: DedupeInfo;
+  dedupe?: OtherLocations;
   /** Lists only: the locations of each service before the page filters. */
   copies: [string, string[]][];
   listCut?: ListCut;
@@ -879,7 +879,7 @@ type LeaderReads = {
   crisisKeys: ReadonlyMap<string, string>;
 };
 
-type Leaders = {
+type LeadingServices = {
   /** All of them, in their order. */
   ids: string[];
   crisis: string[];
@@ -894,7 +894,7 @@ type Leaders = {
 };
 
 type LedOrder = ServiceOrder & {
-  leaders: Leaders;
+  leading: LeadingServices;
   /** What a page of this order may show. */
   filters: QueryDslQueryContainer[];
 };
@@ -920,32 +920,32 @@ const unseenFiltersOf = (
   narrows || tab ? [...scope.narrow, ...kept] : undefined;
 
 /** The crisis lines after the pins, and those whose service is in the order. */
-const crisisMoreOf = ({ ids = [], leaders }: LedOrder): CrisisMoreRead => {
-  const serviceOf = (id: string) => leaders.keyOf(id) ?? id;
+const crisisMoreOf = ({ ids = [], leading }: LedOrder): CrisisMoreRead => {
+  const serviceOf = (id: string) => leading.keyOf(id) ?? id;
   const listed = new Set(ids.map(serviceOf));
   return {
-    ids: leaders.crisisMore,
-    listedIds: leaders.crisisMore.filter((id) => listed.has(serviceOf(id))),
+    ids: leading.crisisMore,
+    listedIds: leading.crisisMore.filter((id) => listed.has(serviceOf(id))),
   };
 };
 
 /** What a page and a map say beside their services. */
 const besideOf = (order: LedOrder) => {
-  const { judges, leaders, tab } = order;
+  const { judges, leading, tab } = order;
   return {
     judges,
-    ...(leaders.crisis.length > 0 && { crisisPinned: leaders.crisis }),
-    ...(leaders.crisisMore.length > 0 && { crisisMore: crisisMoreOf(order) }),
-    ...(leaders.crisisFailed && { crisisPinsFailed: true as const }),
+    ...(leading.crisis.length > 0 && { crisisPinned: leading.crisis }),
+    ...(leading.crisisMore.length > 0 && { crisisMore: crisisMoreOf(order) }),
+    ...(leading.crisisFailed && { crisisPinsFailed: true as const }),
     ...(tab?.failed && { needListFailed: true as const }),
   };
 };
 
-/** The rows of one page of a folded order: `limit` counts leaders and followers. */
+/** The rows of one page of a folded order: `limit` counts shown locations and followers. */
 const windowOf = (
   { options, scope }: AskedSearch,
-  { ids = [], dedupe, leaders }: LedOrder,
-): { window?: { from: number; size: number }; dedupe?: DedupeInfo } => {
+  { ids = [], dedupe, leading }: LedOrder,
+): { window?: { from: number; size: number }; dedupe?: OtherLocations } => {
   if (scope.list || !dedupe || dedupe.degraded || ids.length === 0) {
     return { dedupe };
   }
@@ -957,7 +957,7 @@ const windowOf = (
     ),
     limit: limit || 25,
     cap: followerCapOf(options),
-    pinnedLeaders: leaders.ids.length,
+    pinnedLeaders: leading.ids.length,
   };
   const { start, count, takes } = planFoldPage({ ...foldArgs, page });
   return {
@@ -971,7 +971,7 @@ const windowOf = (
           return key === undefined ? [] : [[key, take]];
         }),
       ),
-      windowLeaders: ids.slice(start, start + count),
+      windowShownLocations: ids.slice(start, start + count),
     },
   };
 };
@@ -1033,8 +1033,8 @@ export type HybridSearchOptions = {
    * the green `matched_needs` mark. So a tab is as long as its need list.
    */
   memberStrong?: boolean;
-  /** v2 need tabs only. Shares the pinned-gate and copies reads across the searches of one request. */
-  batch?: BatchSeat;
+  /** v2 need tabs only. Shares the pinned-gate and other-location reads across the searches of one request. */
+  batch?: BatchTab;
   /**
    * v2 only. Need codes to count: results per code, from a terms aggregation
    * on `sune_needs`, over the same filters as the results but without the
@@ -1492,7 +1492,7 @@ export class HybridSearchService {
     try {
       return await this.runHybrid(options);
     } finally {
-      options.batch?.batch.done(options.batch.party);
+      options.batch?.batch.done(options.batch.tab);
     }
   }
 
@@ -1500,7 +1500,7 @@ export class HybridSearchService {
     return new TabBatch(
       parties,
       (requests) => this.runGateBatch(requests),
-      (requests) => this.runCopiesBatch(requests),
+      (requests) => this.runOtherLocationsBatch(requests),
     );
   }
 
@@ -1647,7 +1647,7 @@ export class HybridSearchService {
       listPage?.ids,
       (data.hits.hits ?? []).map(toHit),
     );
-    const hits = await this.foldPage({
+    const hits = await this.addOtherLocations({
       options,
       request,
       dedupeInfo,
@@ -1870,7 +1870,7 @@ export class HybridSearchService {
     // shows what the list shows (plan rule 7). Everything else is unranked.
     const prepare = (call: HybridSearchOptions) =>
       this.prepareMap(call).finally(() =>
-        call.batch?.batch.done(call.batch.party),
+        call.batch?.batch.done(call.batch.tab),
       );
     const {
       request,
@@ -1913,12 +1913,12 @@ export class HybridSearchService {
         ...options.listNeeds,
         memberNeeds: undefined,
         memberStrong: undefined,
-        batch: { batch, party: MAIN_PARTY },
+        batch: { batch, tab: MAIN_TAB },
       }),
       prepare({
         ...options,
         crisisPins: undefined,
-        batch: { batch, party: MAIN_PARTY + 1 },
+        batch: { batch, tab: MAIN_TAB + 1 },
       }),
     ]);
     return tab;
@@ -1987,7 +1987,7 @@ export class HybridSearchService {
   }
 
   /** `listed` already passes the filters; a pin that cannot be checked is dropped. */
-  private async passingPins(args: {
+  private async namedServicesThatPass(args: {
     index: string;
     preference: string;
     pins: string[];
@@ -2022,11 +2022,11 @@ export class HybridSearchService {
     preference: string;
     ids: string[];
     filters: QueryDslQueryContainer[];
-    batch?: BatchSeat;
+    batch?: BatchTab;
   }): Promise<Set<string>> {
     const { index, preference, ids, filters, batch } = args;
     if (ids.length === 0) return new Set();
-    const known = batch?.batch.narrowed(batch.party, ids, filters);
+    const known = batch?.batch.narrowed(batch.tab, ids, filters);
     if (known) return known;
     const chunks: string[][] = [];
     for (let i = 0; i < ids.length; i += MATCHING_IDS_CHUNK) {
@@ -2057,30 +2057,37 @@ export class HybridSearchService {
   }
 
   /**
-   * Followers obey the facet filters like leaders: a follower that fails them
+   * Followers obey the facet filters like shown locations: a follower that fails them
    * leaves its service's fold, so the page and the total count only matching
-   * copies. A leader that fails them while a follower matches hands the group
-   * to the best-ranked matching follower, who becomes the leader. Returns the
+   * copies. A shown location that fails them while a follower matches hands the group
+   * to the best-ranked matching follower, who becomes the shown location. Returns the
    * followers of the cut services before narrowing, at most the per-service
    * cap as the total counts them (the population a facet count reads, so a
-   * chip equals the total after a click), and the promoted leaders.
+   * chip equals the total after a click), and the promoted followers.
    */
   private async narrowFollowers(args: {
     index: string;
     preference: string;
-    dedupeInfo: DedupeInfo | undefined;
-    leaderIds: string[];
+    dedupeInfo: OtherLocations | undefined;
+    shownIds: string[];
     cap: number;
     filters: QueryDslQueryContainer[] | undefined;
-    matchingLeaders: Set<string> | undefined;
-    batch?: BatchSeat;
+    matchingShown: Set<string> | undefined;
+    batch?: BatchTab;
   }): Promise<{ shown: string[]; promoted: Map<string, string> }> {
-    const { dedupeInfo, leaderIds, cap, filters, index, preference } = args;
+    const {
+      dedupeInfo,
+      shownIds: shownIds,
+      cap,
+      filters,
+      index,
+      preference,
+    } = args;
     const promoted = new Map<string, string>();
     if (!dedupeInfo || dedupeInfo.degraded) return { shown: [], promoted };
     const keyOf = (id: string) => dedupeInfo.keyOfDoc.get(id);
     const keys = new Set(
-      leaderIds.flatMap((id) => {
+      shownIds.flatMap((id) => {
         const key = keyOf(id);
         return key === undefined ? [] : [key];
       }),
@@ -2098,23 +2105,23 @@ export class HybridSearchService {
       filters,
       batch: args.batch,
     });
-    for (const leader of leaderIds) {
-      const key = keyOf(leader);
+    for (const shownId of shownIds) {
+      const key = keyOf(shownId);
       if (key === undefined) continue;
       const all = followersOf(key);
       const kept = all.slice(0, cap).filter((id) => matching.has(id));
-      const leaderFails = args.matchingLeaders?.has(leader) === false;
+      const shownFails = args.matchingShown?.has(shownId) === false;
       const [best, ...rest] =
-        leaderFails && kept.length === 0
+        shownFails && kept.length === 0
           ? all.filter((id) => matching.has(id)).slice(0, 1)
           : kept;
-      if (!leaderFails || best === undefined) {
+      if (!shownFails || best === undefined) {
         dedupeInfo.followersByKey.set(key, kept);
         continue;
       }
-      promoted.set(leader, best);
+      promoted.set(shownId, best);
       dedupeInfo.followersByKey.set(key, rest);
-      dedupeInfo.copiesByKey.set(key, [
+      dedupeInfo.locationsByKey.set(key, [
         best,
         ...all.filter((id) => id !== best && matching.has(id)),
       ]);
@@ -2193,7 +2200,7 @@ export class HybridSearchService {
     const { index, preference, tenantFacets, lang, filters } = scope;
     const { page, limit } = options.query;
     const folds = options.groupBy === 'service';
-    const services = list.services.map(({ leader }) => leader);
+    const services = list.services.map(({ leader: shownId }) => shownId);
     const listPage = pageOf(list, page, limit);
     const groupIds = groupIdOfDocs(list);
     const sort = scope.orderedByFusion
@@ -2261,7 +2268,7 @@ export class HybridSearchService {
       fused: true,
       fusedOrder: scope.orderedByFusion,
       ...(nearby && { nearby }),
-      ...(nameClaim && { nameClaim: { ...nameClaim, pins: [] } }),
+      ...(nameClaim && { nameClaim: { ...nameClaim, leadingServiceIds: [] } }),
       ...(pinsRequest && { pinsRequest, pinsGroupKeyOfDoc: groupIds }),
     };
   }
@@ -2622,16 +2629,16 @@ export class HybridSearchService {
   }
 
   /**
-   * The judges and the leaders are asked side by side. The votes become one
-   * order, the order keeps what the page may show, and the leaders open it.
+   * The judges and the leading services are asked side by side. The votes become one
+   * order, the order keeps what the page may show, and the leading services open it.
    */
   private async decideOrder(asked: AskedSearch): Promise<LedOrder> {
     const reads = this.startLeaders(asked);
     const order = asked.fuseEligible
       ? await this.orderServices(asked)
       : await this.orderOfIndex(asked);
-    const leaders = await this.leadersOf(asked, order, reads);
-    return this.putLeadersFirst(asked, order, leaders);
+    const leading = await this.leadingServicesOf(asked, order, reads);
+    return this.putLeadingServicesFirst(asked, order, leading);
   }
 
   /** The order of the judges, or of the summed score when it is lost. */
@@ -2640,14 +2647,14 @@ export class HybridSearchService {
     const joined = await withSpan('hybrid.fused_order', () =>
       this.fetchFusedOrder(this.fusedOrderArgsOf(asked)),
     );
-    options.batch?.batch.copies.skip(options.batch.party);
+    options.batch?.batch.otherLocations.skip(options.batch.tab);
     const { tab, judges, names, listCut } = joined;
     const inTab = tabFilterOf(tab);
     const heard = {
       tab,
       judges,
       names,
-      copies: scope.list ? [...(joined.dedupe?.copiesByKey ?? [])] : [],
+      copies: scope.list ? [...(joined.dedupe?.locationsByKey ?? [])] : [],
     };
     if (joined.failed) {
       const cut = scope.list ? await this.cutBySummedScore(asked) : NO_CUT;
@@ -2789,10 +2796,10 @@ export class HybridSearchService {
       index,
       preference,
       dedupeInfo: dedupe,
-      leaderIds: ids,
+      shownIds: ids,
       cap: followerCapOf(options),
       filters,
-      matchingLeaders: matching,
+      matchingShown: matching,
       batch,
     });
     const passing = (order: string[]) =>
@@ -2934,7 +2941,7 @@ export class HybridSearchService {
           batch,
         )
       : Promise.resolve<PinnedGate>({ ids: [] });
-    if (!gateActive) batch?.batch.gate.skip(batch.party);
+    if (!gateActive) batch?.batch.gate.skip(batch.tab);
     return {
       gate,
       gateKeys,
@@ -2996,11 +3003,11 @@ export class HybridSearchService {
   }
 
   /** Who goes first: crisis services, then named, then pinned ones, one place for each service. */
-  private async leadersOf(
+  private async leadingServicesOf(
     asked: AskedSearch,
     order: ServiceOrder,
     reads: LeaderReads,
-  ): Promise<Leaders> {
+  ): Promise<LeadingServices> {
     const { options, scope, sort } = asked;
     const { gateKeys, crisisKeys } = reads;
     const { dedupe, names, listCut } = order;
@@ -3029,10 +3036,10 @@ export class HybridSearchService {
           })
         : undefined;
     const named = isByRelevance(sort)
-      ? await this.passingPins({
+      ? await this.namedServicesThatPass({
           index: scope.index,
           preference: scope.preference,
-          pins: mayLead(nameClaim?.pins ?? []),
+          pins: mayLead(nameClaim?.leadingServiceIds ?? []),
           listed: order.ids,
           filters: unseenFiltersOf(asked, order),
         })
@@ -3043,7 +3050,7 @@ export class HybridSearchService {
     const keyOf = (id: string) =>
       listedKeyOf(id) ?? crisisKeys.get(id) ?? names?.keys?.get(id);
     return {
-      ids: foldPinsByService(
+      ids: onePinnedPerService(
         [...new Set([...crisis, ...(only ? [] : [...named, ...pinned])])],
         keyOf,
         new Set(crisis),
@@ -3060,11 +3067,11 @@ export class HybridSearchService {
     };
   }
 
-  /** The leaders open the order; a far one waits behind the first near services. */
-  private async putLeadersFirst(
+  /** The leading services open the order; a far one waits behind the first near services. */
+  private async putLeadingServicesFirst(
     asked: AskedSearch,
     order: ServiceOrder,
-    leaders: Leaders,
+    leading: LeadingServices,
   ): Promise<LedOrder> {
     const { options, scope, sortPlan } = asked;
     const onlyCrisis = options.crisisPins?.only;
@@ -3072,19 +3079,19 @@ export class HybridSearchService {
     if (!order.ids) {
       return {
         ...order,
-        ids: onlyCrisis ? leaders.ids : undefined,
-        leaders,
+        ids: onlyCrisis ? leading.ids : undefined,
+        leading,
         filters,
       };
     }
     const dedupe = order.dedupe && {
       ...order.dedupe,
-      keyOfDoc: new Map([...leaders.crisisKeys, ...order.dedupe.keyOfDoc]),
+      keyOfDoc: new Map([...leading.crisisKeys, ...order.dedupe.keyOfDoc]),
     };
     const opensWithBest = (id: string) =>
-      !sortPlan.bestFirst || leaders.isBest(id);
-    const placed = leadersFirst({
-      leaders: leaders.ids,
+      !sortPlan.bestFirst || leading.isBest(id);
+    const placed = leadingServicesFirst({
+      leading: leading.ids,
       order: {
         best: order.ids.filter(opensWithBest),
         rest: order.ids.filter((id) => !opensWithBest(id)),
@@ -3095,16 +3102,16 @@ export class HybridSearchService {
     const best = await this.demoteFarLeaders(
       asked,
       placed.best.slice(0, scope.list ? undefined : RRF_LIST_SIZE),
-      leaders,
+      leading,
       filters,
     );
-    const ids = onlyCrisis ? leaders.ids : [...best, ...placed.rest];
+    const ids = onlyCrisis ? leading.ids : [...best, ...placed.rest];
     const nothingPasses = order.ids.length === 0 && ids.length === 0;
     return {
       ...order,
       ids,
       dedupe: dedupe && { ...dedupe, followersByKey: placed.followersByKey },
-      leaders,
+      leading,
       filters: nothingPasses ? [...filters, idsFilter([])] : filters,
     };
   }
@@ -3113,14 +3120,14 @@ export class HybridSearchService {
   private async demoteFarLeaders(
     asked: AskedSearch,
     ordered: string[],
-    leaders: Leaders,
+    leading: LeadingServices,
     filters: QueryDslQueryContainer[],
   ): Promise<string[]> {
     const { options, scope, sort, sortPlan } = asked;
     const { index, preference } = scope;
     const { coords, distance } = options.query;
     const { outlines } = sortPlan;
-    const pinIds = leaders.ids.filter((id) => !leaders.crisis.includes(id));
+    const pinIds = leading.ids.filter((id) => !leading.crisis.includes(id));
     if (
       !this.pinLocalityEnabled ||
       !isByRelevance(sort) ||
@@ -3131,7 +3138,7 @@ export class HybridSearchService {
     const demote = (meters: Map<string, number>, radiusMiles: number) =>
       demoteFarPins({
         ordered,
-        crisisIds: leaders.crisis,
+        crisisIds: leading.crisis,
         pinIds,
         meters,
         radiusMiles,
@@ -3148,7 +3155,7 @@ export class HybridSearchService {
       );
     }
     if (!outlines) return ordered;
-    const unread = pinIds.filter((id) => !leaders.pinned.includes(id));
+    const unread = pinIds.filter((id) => !leading.pinned.includes(id));
     const read =
       unread.length > 0
         ? await this.fetchPinOutlineMeters(
@@ -3159,7 +3166,7 @@ export class HybridSearchService {
           )
         : [];
     return demote(
-      new Map([...(leaders.pinnedOutlineMeters ?? []), ...read]),
+      new Map([...(leading.pinnedOutlineMeters ?? []), ...read]),
       options.area?.distance ?? 0,
     );
   }
@@ -3171,8 +3178,8 @@ export class HybridSearchService {
     ids: string[],
   ): Promise<PreparedSearch> {
     const { options, scope, sort, sortPlan } = asked;
-    const { leaders, dedupe, listCut, cutoff, nearby } = order;
-    const { nameClaim, crisis: crisisIds } = leaders;
+    const { leading, dedupe, listCut, cutoff, nearby } = order;
+    const { nameClaim, crisis: crisisIds } = leading;
     const listScope: ListScope = {
       index: scope.index,
       preference: scope.preference,
@@ -3191,7 +3198,7 @@ export class HybridSearchService {
       crisisIds,
       dedupe,
       copies: order.copies.map(([key, copies]) => [key, inTab(copies)]),
-      keyOf: (id) => leaders.keyOf(id) ?? id,
+      keyOf: (id) => leading.keyOf(id) ?? id,
       foldsPage: options.groupBy === 'service',
       facts: {
         list: listCut?.list,
@@ -3204,7 +3211,7 @@ export class HybridSearchService {
     return {
       ...this.showList(listScope, decided, options, {
         crisisIds,
-        crisisMoreIds: leaders.crisisMore,
+        crisisMoreIds: leading.crisisMore,
         copiesFailed: dedupe?.degraded,
       }),
       ...besideOf(order),
@@ -3217,8 +3224,8 @@ export class HybridSearchService {
     const { options, scope, sortPlan } = asked;
     const { index, preference, lang, queryStr } = scope;
     const { page, limit } = options.query;
-    const { ids, leaders, listCut, cutoff, nearby } = order;
-    const { nameClaim } = leaders;
+    const { ids, leading, listCut, cutoff, nearby } = order;
+    const { nameClaim } = leading;
     const hasText = queryStr.trim().length > 0;
     const { window, dedupe } = windowOf(asked, order);
     const pins =
@@ -3250,7 +3257,7 @@ export class HybridSearchService {
         filters: [...scope.wide, ...order.kept],
         ids:
           order.counted && hasText
-            ? [...order.counted, ...leaders.ids]
+            ? [...order.counted, ...leading.ids]
             : undefined,
         aggs: asked.facetAggs,
       }),
@@ -3270,7 +3277,7 @@ export class HybridSearchService {
             page: 1,
             limit: SEARCH_PINS_LIMIT,
             aggs: {},
-            leadIds: [...leaders.crisis, ...leaders.crisisMore],
+            leadIds: [...leading.crisis, ...leading.crisisMore],
             fusedIds: pins.ids,
             orderedByFusion: false,
           }),
@@ -3285,7 +3292,7 @@ export class HybridSearchService {
   private showMap(asked: AskedSearch, order: LedOrder): PreparedMap {
     const { options, scope, sortPlan } = asked;
     const { index, preference, list } = scope;
-    const { dedupe, leaders, filters } = order;
+    const { dedupe, leading, filters } = order;
     const { page, limit } = options.query;
     const size = limit || 25;
     const located =
@@ -3303,7 +3310,7 @@ export class HybridSearchService {
               index,
               preference,
               ids: located.ids.slice((page - 1) * size, page * size),
-              within: { filters, alsoIds: leaders.crisis },
+              within: { filters, alsoIds: leading.crisis },
             })
           : this.buildHybridQuery({
               ...this.indexReadOf(asked, order),
@@ -3321,7 +3328,7 @@ export class HybridSearchService {
   private indexReadOf(asked: AskedSearch, order: LedOrder) {
     const { options, scope, sort } = asked;
     const { coords, distance } = options.query;
-    const { ids, leaders, filters } = order;
+    const { ids, leading, filters } = order;
     const isBrowse = !scope.queryStr.trim();
     return {
       index: scope.index,
@@ -3329,18 +3336,18 @@ export class HybridSearchService {
       queryStr: scope.queryStr,
       queryVector: asked.queryVector,
       predicted: asked.predictedTaxonomies,
-      filters: ids ? filters : this.orIds(filters, leaders.crisis),
+      filters: ids ? filters : this.orIds(filters, leading.crisis),
       coords,
       distance: distance ?? 0,
       pinnedMode:
         isBrowse && ids ? ('ignore' as const) : asked.rankingPinnedMode,
       sort,
-      leadIds: leaders.crisis,
+      leadIds: leading.crisis,
       extraShould: order.lifts,
       wordRarity: asked.wordRarity,
       fusedIds: ids,
       fusionOnlyOrders: isBrowse,
-      gatedPinnedIds: ids ? [] : leaders.ids,
+      gatedPinnedIds: ids ? [] : leading.ids,
       selectedNeeds: [...new Set(options.selectedNeeds ?? [])],
     };
   }
@@ -3348,10 +3355,10 @@ export class HybridSearchService {
   /** The locations of each service, or the documents themselves when no service is known. */
   private locationsToShow(
     ids: string[],
-    dedupe: DedupeInfo | undefined,
+    dedupe: OtherLocations | undefined,
     perService: number | undefined,
   ): { ids: string[]; groupKeyOfDoc?: Map<string, string> } {
-    return dedupe ? this.expandToCopies(ids, dedupe, perService) : { ids };
+    return dedupe ? this.expandToLocations(ids, dedupe, perService) : { ids };
   }
 
   /** The order of a list that the scores kept, as every page of it reads it. */
@@ -3369,7 +3376,7 @@ export class HybridSearchService {
     }: {
       ids: string[];
       crisisIds: string[];
-      dedupe: DedupeInfo | undefined;
+      dedupe: OtherLocations | undefined;
       copies: [string, string[]][];
       keyOf: (id: string) => string;
       foldsPage: boolean;
@@ -3411,7 +3418,7 @@ export class HybridSearchService {
       keyOf,
       publicId: (key) => publicGroupKey(tenantId, key),
       followersByKey: dedupe?.followersByKey ?? new Map(),
-      copiesByKey: copies,
+      locationsByKey: copies,
       locations,
       facts,
     });
@@ -3421,9 +3428,9 @@ export class HybridSearchService {
    * The pin grain of a folded search: each kept service becomes its locations
    * (up to `perService`), all under the group key of the service.
    */
-  private expandToCopies(
+  private expandToLocations(
     keptIds: string[],
-    info: DedupeInfo,
+    info: OtherLocations,
     perService?: number,
   ): { ids: string[]; groupKeyOfDoc: Map<string, string> } {
     const publicKeys = new Map<string, string>();
@@ -3432,7 +3439,7 @@ export class HybridSearchService {
         keptIds.flatMap((id) => {
           const key = info.keyOfDoc.get(id);
           if (key === undefined) return [id];
-          const expanded = (info.copiesByKey.get(key) ?? [id]).slice(
+          const expanded = (info.locationsByKey.get(key) ?? [id]).slice(
             0,
             perService,
           );
@@ -3616,7 +3623,7 @@ export class HybridSearchService {
       return graded;
     }
     this.metrics.recordCrisisPool(poolFailed ? 'error' : 'empty_pool');
-    return this.fetchCrisisPins(args);
+    return this.crisisServicesByTaxonomyCode(args);
   }
 
   private async crisisPoolFor(
@@ -3651,7 +3658,7 @@ export class HybridSearchService {
       strictDistance: false,
       browse: args.browseOrder(filters),
     });
-    const pool = await this.gradedPoolPins(args, fused);
+    const pool = await this.crisisServicesByGrade(args, fused);
     const { ids: lifted } = await gated;
     if (lifted.length === 0) return pool;
     const lead = new Set(lifted);
@@ -3761,7 +3768,7 @@ export class HybridSearchService {
     });
   }
 
-  private async gradedPoolPins(
+  private async crisisServicesByGrade(
     args: Parameters<HybridSearchService['fetchCrisisPool']>[0],
     fused: Awaited<ReturnType<HybridSearchService['fetchFusedOrder']>>,
   ): Promise<{ pins: string[]; allInvalid: boolean }> {
@@ -3823,7 +3830,7 @@ export class HybridSearchService {
     );
   }
 
-  private async fetchCrisisPins(args: {
+  private async crisisServicesByTaxonomyCode(args: {
     index: string;
     preference: string;
     documentFacts: DocumentFactsReads;
@@ -4267,7 +4274,7 @@ export class HybridSearchService {
         };
       };
       let found = await read(KIND_LOCATIONS);
-      if (found.full && found.miles.length < KIND_COUNT) {
+      if (found.full && found.miles.length < SIMILAR_SERVICE_COUNT) {
         found = await read(KIND_LOCATIONS_MANY_SITES);
       }
       return found.miles.length > 0 ? found.miles : undefined;
@@ -4302,7 +4309,7 @@ export class HybridSearchService {
         : undefined;
     const need =
       needs.length > 0 ? this.fetchNeedList(args, filters, needs) : undefined;
-    const kindMiles = this.fusionHybridEnabled
+    const milesToSimilarServices = this.fusionHybridEnabled
       ? this.fetchKindMiles(args)
       : undefined;
     const browse = args.browse
@@ -4375,7 +4382,7 @@ export class HybridSearchService {
       judgeLost: [keywordRes, vectorRes, taxonomyRes, needRes].some(
         (res) => res.status === 'rejected' || res.value?.partial,
       ),
-      kindMiles,
+      milesToSimilarServices: milesToSimilarServices,
     };
   }
 
@@ -4415,7 +4422,7 @@ export class HybridSearchService {
         votes,
         nameVote,
         needIds: lists.need?.ids,
-        kindMiles: judged.kindMiles,
+        milesToSimilarServices: judged.milesToSimilarServices,
       };
       const order = args.dedupe
         ? await this.joinByService(args, {
@@ -4453,14 +4460,20 @@ export class HybridSearchService {
       taxonomy: lists.taxonomy,
       keyword: lists.keyword,
       need: lists.need,
-      held: clearNeeds.length > 0 ? [] : this.namedOrgRows(args, names, lists),
+      alwaysKeep:
+        clearNeeds.length > 0 ? [] : this.namedOrgRows(args, names, lists),
     };
   }
 
   /** One order of documents, near ones first when the search has a point. */
   private async joinByDocument(
     args: FusedOrderArgs,
-    { votes, nameVote, needIds, kindMiles }: JoinInput,
+    {
+      votes,
+      nameVote,
+      needIds,
+      milesToSimilarServices: milesToSimilarServices,
+    }: JoinInput,
   ): Promise<JoinedOrder> {
     const { filters } = args;
     const lifts = nameVote.ids.length > 0;
@@ -4511,7 +4524,7 @@ export class HybridSearchService {
           const milesById = new Map<string, number>(
             proximity.map((p) => [p.id, p.meters / METERS_PER_MILE]),
           );
-          const nearKind = await kindMiles;
+          const nearKind = await milesToSimilarServices;
           const needKeys = new Set(needIds ?? []);
           const nearer = (scored: { id: string; score: number }[]) =>
             orderByDistanceScore({
@@ -4520,7 +4533,7 @@ export class HybridSearchService {
                 scored.map((e) => [e.id, e.score]),
               ),
               miles: milesById,
-              kindMiles: nearKind,
+              milesToSimilarServices: nearKind,
               needKeys,
             });
           ordered = nearer(keptScored);
@@ -4586,13 +4599,13 @@ export class HybridSearchService {
    * it holds no service that the whole list does not hold.
    */
   private async cutToList(
-    args: { list?: ResultList; batch?: BatchSeat },
+    args: { list?: ResultList; batch?: BatchTab },
     order: string[],
     cutsBy: CutInput | undefined,
     keys: ReadonlyMap<string, string>,
   ): Promise<ListCut | undefined> {
     const { list, batch } = args;
-    if (batch && batch.party !== MAIN_PARTY) return batch.batch.cut.read();
+    if (batch && batch.tab !== MAIN_TAB) return batch.batch.cut.read();
     const cut = (): ListCut | undefined => {
       if (!list || !cutsBy) return undefined;
       const services = (ids: readonly string[] = []) =>
@@ -4608,7 +4621,7 @@ export class HybridSearchService {
             word: services(cutsBy.keyword?.ids),
           },
         }),
-        held: services(cutsBy.held),
+        alwaysKeep: services(cutsBy.alwaysKeep),
       };
       return {
         list,
@@ -4634,7 +4647,7 @@ export class HybridSearchService {
   ): Promise<JoinedOrder> {
     const { votes, nameVote, cutsBy, keys, needIds } = input;
     const { filters, distance, outlines, outlineBandMiles } = args;
-    const kindMiles = await input.kindMiles;
+    const milesToSimilarServices = await input.milesToSimilarServices;
     const coords = args.coords?.length === 2 ? args.coords : undefined;
 
     const listedOrder = fuse(
@@ -4665,10 +4678,10 @@ export class HybridSearchService {
       else seenByKey.set(key, [id]);
     }
 
-    let copies: Map<string, ServiceCopies> | undefined;
+    let serviceLocations: Map<string, ServiceLocations> | undefined;
     try {
       const seenDocIds = keptKeys.flatMap((key) => seenByKey.get(key) ?? []);
-      copies = await this.fetchServiceCopies(
+      serviceLocations = await this.fetchServiceLocations(
         { ...args, narrow: input.narrow },
         filters,
         seenDocIds,
@@ -4676,7 +4689,7 @@ export class HybridSearchService {
         outlines,
         args.list && input.namesOf(seenDocIds),
       );
-      if (keptKeys.some((key) => !copies!.has(key))) {
+      if (keptKeys.some((key) => !serviceLocations!.has(key))) {
         throw new Error('a kept service has no copy');
       }
     } catch (error) {
@@ -4684,7 +4697,7 @@ export class HybridSearchService {
         `RRF copies failed or incomplete, using seen copies: ${(error as Error).message}`,
       );
       noteDegraded();
-      copies = undefined;
+      serviceLocations = undefined;
     }
 
     const needKeys = new Set(toServiceList(needIds ?? [], keys));
@@ -4706,14 +4719,14 @@ export class HybridSearchService {
             keptKeys,
             seenByKey,
             keys,
-            copies,
+            serviceLocations,
           });
           arrange = (part) =>
             orderByDistanceScore({
               order: part,
               relevance: scoreOfKey,
               miles: milesByKey,
-              kindMiles,
+              milesToSimilarServices: milesToSimilarServices,
               cutShare,
               needKeys,
             });
@@ -4726,14 +4739,17 @@ export class HybridSearchService {
       } else {
         let proximity: string[] = [];
         try {
-          if (copies) {
+          if (serviceLocations) {
             const position = new Map(keptKeys.map((key, i) => [key, i]));
             proximity = keptKeys
-              .filter((key) => copies!.get(key)?.nearestWithPoint !== undefined)
+              .filter(
+                (key) =>
+                  serviceLocations!.get(key)?.nearestWithPoint !== undefined,
+              )
               .sort(
                 (x, y) =>
-                  copies!.get(x)!.nearestMeters! -
-                    copies!.get(y)!.nearestMeters! ||
+                  serviceLocations!.get(x)!.nearestMeters! -
+                    serviceLocations!.get(y)!.nearestMeters! ||
                   position.get(x)! - position.get(y)!,
               );
           } else {
@@ -4770,8 +4786,8 @@ export class HybridSearchService {
       }
     }
 
-    if (outlines && copies) {
-      const found = copies;
+    if (outlines && serviceLocations) {
+      const found = serviceLocations;
       const regionMiles = new Map(
         keptKeys.map((key) => [key, found.get(key)?.nearestOutlineMiles]),
       );
@@ -4785,7 +4801,7 @@ export class HybridSearchService {
                 relevance: scoreOfKey,
                 miles: regionMiles,
                 bandMiles: outlineBandMiles ?? 0,
-                kindMiles,
+                milesToSimilarServices: milesToSimilarServices,
                 cutShare,
                 needKeys,
               })
@@ -4807,24 +4823,24 @@ export class HybridSearchService {
 
     const alsoAtByKey = new Map<string, number>();
     const keyOfDoc = new Map<string, string>();
-    const copiesByKey = new Map<string, string[]>();
+    const locationsByKey = new Map<string, string[]>();
     const followersByKey = new Map<string, string[]>();
     const capReach =
       coords !== undefined && (distance === undefined || distance <= 0);
     const shownByKey = new Map<string, string>();
     const ids = orderedKeys.map((key) => {
-      const found = copies?.get(key);
+      const found = serviceLocations?.get(key);
       const all = found?.docs ?? seenByKey.get(key) ?? [];
       const shown = pickShown({
         key,
-        copiesNearestFirst:
+        locationsNearestFirst:
           outlines && found?.nearestToOutline !== undefined
             ? [found.nearestToOutline]
             : coords && found?.nearestWithPoint !== undefined
               ? [found.nearestWithPoint]
               : undefined,
         docRank,
-        seenCopies: seenByKey.get(key) ?? [],
+        seenLocations: seenByKey.get(key) ?? [],
       });
       let eligible = [...new Set(all)].filter((id) => id !== shown);
       if (found === undefined) {
@@ -4845,7 +4861,7 @@ export class HybridSearchService {
         });
       }
       const ordered = [shown, ...eligible];
-      copiesByKey.set(key, ordered);
+      locationsByKey.set(key, ordered);
       followersByKey.set(key, eligible);
       alsoAtByKey.set(key, eligible.length);
       for (const id of ordered) keyOfDoc.set(id, key);
@@ -4859,10 +4875,12 @@ export class HybridSearchService {
       if (inKept.has(key) && !keyOfDoc.has(id)) keyOfDoc.set(id, key);
     }
     const meters =
-      args.wantsMeters && coords && copies
+      args.wantsMeters && coords && serviceLocations
         ? new Map(
             ids.flatMap((id, i): [string, number][] => {
-              const nearest = copies.get(orderedKeys[i])?.nearestMeters;
+              const nearest = serviceLocations.get(
+                orderedKeys[i],
+              )?.nearestMeters;
               return nearest === undefined ? [] : [[id, nearest]];
             }),
           )
@@ -4874,9 +4892,9 @@ export class HybridSearchService {
       dedupe: {
         alsoAtByKey,
         keyOfDoc,
-        copiesByKey,
+        locationsByKey,
         followersByKey,
-        degraded: copies === undefined,
+        degraded: serviceLocations === undefined,
       },
       listCut,
     };
@@ -4951,7 +4969,7 @@ export class HybridSearchService {
     index: string;
     preference: string;
     ids: string[];
-    info: DedupeInfo;
+    info: OtherLocations;
     crisisIds: string[];
     filters: QueryDslQueryContainer[];
     sort?: Sort;
@@ -4962,7 +4980,7 @@ export class HybridSearchService {
       ...new Set(
         ids.flatMap((id) => {
           const key = info.keyOfDoc.get(id);
-          return [id, ...((key && info.copiesByKey.get(key)) || [])];
+          return [id, ...((key && info.locationsByKey.get(key)) || [])];
         }),
       ),
     ].filter((id) => !pinned.has(id));
@@ -5075,10 +5093,10 @@ export class HybridSearchService {
     };
   }
 
-  private async foldPage(args: {
+  private async addOtherLocations(args: {
     options: HybridSearchOptions;
     request: SearchRequest;
-    dedupeInfo: DedupeInfo | undefined;
+    dedupeInfo: OtherLocations | undefined;
     leaderHits: SearchHit[];
     toHit: (hit: EsHit<SearchSource>) => SearchHit;
     followerRead?: FollowerRead;
@@ -5102,11 +5120,11 @@ export class HybridSearchService {
       });
     }
 
-    const leaderIds = new Set(leaderHits.map((hit) => hit._id as string));
+    const shownIds = new Set(leaderHits.map((hit) => hit._id as string));
     const chosen = this.chooseFollowers(
       dedupeInfo,
       leaderHits.map((hit) => ({ id: hit._id as string, key: keyOfHit(hit) })),
-      leaderIds,
+      shownIds,
     );
 
     const wanted = [...chosen.values()].flat();
@@ -5165,15 +5183,15 @@ export class HybridSearchService {
   }
 
   private chooseFollowers(
-    dedupeInfo: DedupeInfo,
-    leaders: { id: string; key: string }[],
-    leaderIds: Set<string>,
+    dedupeInfo: OtherLocations,
+    leading: { id: string; key: string }[],
+    shownIds: Set<string>,
   ): Map<string, string[]> {
     const chosen = new Map<string, string[]>();
-    for (const { key } of leaders) {
+    for (const { key } of leading) {
       if (chosen.has(key)) continue;
       const ids = (dedupeInfo.followersByKey.get(key) ?? [])
-        .filter((id) => !leaderIds.has(id))
+        .filter((id) => !shownIds.has(id))
         .slice(0, dedupeInfo.takeByKey?.get(key) ?? 0);
       chosen.set(key, ids);
     }
@@ -5187,20 +5205,24 @@ export class HybridSearchService {
    */
   private startFollowerRead(
     request: SearchRequest,
-    dedupeInfo: DedupeInfo | undefined,
+    dedupeInfo: OtherLocations | undefined,
   ): FollowerRead | undefined {
-    if (!dedupeInfo || dedupeInfo.degraded || !dedupeInfo.windowLeaders) {
+    if (
+      !dedupeInfo ||
+      dedupeInfo.degraded ||
+      !dedupeInfo.windowShownLocations
+    ) {
       return undefined;
     }
-    const leaders = dedupeInfo.windowLeaders.flatMap((id) => {
+    const leading = dedupeInfo.windowShownLocations.flatMap((id) => {
       const key = dedupeInfo.keyOfDoc.get(id);
       return key === undefined ? [] : [{ id, key }];
     });
     const planned = [
       ...this.chooseFollowers(
         dedupeInfo,
-        leaders,
-        new Set(dedupeInfo.windowLeaders),
+        leading,
+        new Set(dedupeInfo.windowShownLocations),
       ).values(),
     ].flat();
     if (planned.length === 0) return undefined;
@@ -5278,7 +5300,7 @@ export class HybridSearchService {
     return byId;
   }
 
-  private searchCopies(
+  private searchOtherLocations(
     args: { index: string; preference: string },
     query: QueryDslQueryContainer,
     coords: number[] | undefined,
@@ -5316,7 +5338,9 @@ export class HybridSearchService {
     );
   }
 
-  private checkCopies(response: EsCopies): EsCopies['hits']['hits'] {
+  private checkOtherLocations(
+    response: EsOtherLocations,
+  ): EsOtherLocations['hits']['hits'] {
     if (response.timed_out || (response._shards?.failed ?? 0) > 0) {
       throw new Error('partial response');
     }
@@ -5329,7 +5353,7 @@ export class HybridSearchService {
   }
 
   /** The locations of `ids`, and with `names` every location of a service with such a name. */
-  private copiesQuery(
+  private otherLocationsQuery(
     filters: QueryDslQueryContainer[],
     ids: string[],
     names: string[] | undefined,
@@ -5352,14 +5376,14 @@ export class HybridSearchService {
     };
   }
 
-  private async readCopies(
-    request: CopiesRequest,
-  ): Promise<EsCopies['hits']['hits']> {
+  private async readOtherLocations(
+    request: OtherLocationsRequest,
+  ): Promise<EsOtherLocations['hits']['hits']> {
     const { filters, ids, names, coords, outlines } = request;
-    const hits = this.checkCopies(
-      await this.searchCopies(
+    const hits = this.checkOtherLocations(
+      await this.searchOtherLocations(
         request,
-        this.copiesQuery(filters, ids, names),
+        this.otherLocationsQuery(filters, ids, names),
         coords,
         outlines,
         ids.length,
@@ -5369,60 +5393,60 @@ export class HybridSearchService {
     return names ? this.withFacts(request, hits) : hits;
   }
 
-  private runCopiesBatch(
-    requests: ReadonlyMap<number, CopiesRequest>,
-  ): Promise<Map<number, Promise<CopiesReply>>> {
-    const { base, folded, alone } = foldable(
+  private runOtherLocationsBatch(
+    requests: ReadonlyMap<number, OtherLocationsRequest>,
+  ): Promise<Map<number, Promise<OtherLocationsReply>>> {
+    const { base, shared, unshared } = splitByCanShare(
       requests,
       (r) => r.filters,
       (r) => [r.index, r.preference, r.coords, r.outlines, !r.names],
     );
     const union = [
-      ...new Set([...folded.keys()].flatMap((p) => requests.get(p)!.ids)),
+      ...new Set([...shared.keys()].flatMap((p) => requests.get(p)!.ids)),
     ];
     const unionNames = base.names && [
-      ...new Set([...folded.keys()].flatMap((p) => requests.get(p)!.names!)),
+      ...new Set([...shared.keys()].flatMap((p) => requests.get(p)!.names!)),
     ];
     if (
       union.length > (unionNames ? NAMED_COPIES_LIMIT : SERVICE_COPIES_LIMIT)
     ) {
-      alone.push(...folded.keys());
-      folded.clear();
+      unshared.push(...shared.keys());
+      shared.clear();
     }
-    const out = new Map<number, Promise<CopiesReply>>();
-    if (folded.size > 0) {
+    const out = new Map<number, Promise<OtherLocationsReply>>();
+    if (shared.size > 0) {
       const narrowExtra = new Map<number, QueryDslQueryContainer[]>();
       const should: QueryDslQueryContainer[] = [];
       const name = (_name: string, filter: QueryDslQueryContainer[]) => {
         if (filter.length > 0) should.push({ bool: { filter, _name } });
       };
-      for (const [party, extra] of folded) {
-        name(`copies${party}`, extra);
-        const narrow = requests.get(party)!.narrow;
+      for (const [tab, extra] of shared) {
+        name(`copies${tab}`, extra);
+        const narrow = requests.get(tab)!.narrow;
         const more = narrow && extraFilters(base.filters, narrow);
         if (more) {
-          narrowExtra.set(party, more);
-          name(`narrow${party}`, more);
+          narrowExtra.set(tab, more);
+          name(`narrow${tab}`, more);
         }
       }
-      const shared = this.searchCopies(
+      const sharedRead = this.searchOtherLocations(
         base,
-        this.copiesQuery(base.filters, union, unionNames, should),
+        this.otherLocationsQuery(base.filters, union, unionNames, should),
         base.coords,
         base.outlines,
         union.length,
         unionNames !== undefined,
       );
-      const checked = shared.then((response) => {
-        const hits = this.checkCopies(response);
+      const checked = sharedRead.then((response) => {
+        const hits = this.checkOtherLocations(response);
         return unionNames ? this.withFacts(base, hits) : hits;
       });
       const replyTo = (
-        hits: EsCopies['hits']['hits'],
-        party: number,
+        hits: EsOtherLocations['hits']['hits'],
+        tab: number,
         extra: QueryDslQueryContainer[],
-      ): CopiesReply => {
-        const request = requests.get(party)!;
+      ): OtherLocationsReply => {
+        const request = requests.get(tab)!;
         const ids = new Set(request.ids);
         const names = new Set(request.names);
         const isWanted = (hit: (typeof hits)[number]) =>
@@ -5434,9 +5458,9 @@ export class HybridSearchService {
         const own = hits.filter(
           (hit) =>
             isWanted(hit) &&
-            (extra.length === 0 || matches(hit, `copies${party}`)),
+            (extra.length === 0 || matches(hit, `copies${tab}`)),
         );
-        const more = narrowExtra.get(party);
+        const more = narrowExtra.get(tab);
         return {
           hits: own,
           ...(more && {
@@ -5445,35 +5469,35 @@ export class HybridSearchService {
                 .filter(
                   (hit) =>
                     isWanted(hit) &&
-                    (more.length === 0 || matches(hit, `narrow${party}`)),
+                    (more.length === 0 || matches(hit, `narrow${tab}`)),
                 )
                 .map((hit) => hit._id as string),
             ),
           }),
         };
       };
-      for (const [party, extra] of folded) {
+      for (const [tab, extra] of shared) {
         out.set(
-          party,
-          checked.then((hits) => replyTo(hits, party, extra)),
+          tab,
+          checked.then((hits) => replyTo(hits, tab, extra)),
         );
       }
     }
-    for (const party of alone) {
+    for (const tab of unshared) {
       out.set(
-        party,
-        this.readCopies(requests.get(party)!).then((hits) => ({ hits })),
+        tab,
+        this.readOtherLocations(requests.get(tab)!).then((hits) => ({ hits })),
       );
     }
     return Promise.resolve(out);
   }
 
-  private async fetchServiceCopies(
+  private async fetchServiceLocations(
     args: {
       index: string;
       preference: string;
       documentFacts: DocumentFactsReads;
-      batch?: BatchSeat;
+      batch?: BatchTab;
       narrow?: QueryDslQueryContainer[];
     },
     filters: QueryDslQueryContainer[],
@@ -5481,8 +5505,8 @@ export class HybridSearchService {
     coords: number[] | undefined,
     outlines?: ReachGeometry[],
     names?: string[],
-  ): Promise<Map<string, ServiceCopies>> {
-    const request: CopiesRequest = {
+  ): Promise<Map<string, ServiceLocations>> {
+    const request: OtherLocationsRequest = {
       index: args.index,
       preference: args.preference,
       documentFacts: args.documentFacts,
@@ -5494,9 +5518,9 @@ export class HybridSearchService {
       narrow: args.batch && args.narrow,
     };
     const hits =
-      (await args.batch?.batch.joinCopies(args.batch.party, request))?.hits ??
-      (await this.readCopies(request));
-    const found = new Map<string, ServiceCopies>();
+      (await args.batch?.batch.joinOtherLocations(args.batch.tab, request))
+        ?.hits ?? (await this.readOtherLocations(request));
+    const found = new Map<string, ServiceLocations>();
     for (const hit of hits) {
       if (hit._id === undefined) continue;
       const key =
@@ -5760,13 +5784,21 @@ export class HybridSearchService {
     keptKeys: string[];
     seenByKey: ReadonlyMap<string, string[]>;
     keys: ReadonlyMap<string, string>;
-    copies: ReadonlyMap<string, ServiceCopies> | undefined;
+    serviceLocations: ReadonlyMap<string, ServiceLocations> | undefined;
   }): Promise<Map<string, number>> {
-    const { args, filters, coords, keptKeys, seenByKey, keys, copies } = input;
+    const {
+      args,
+      filters,
+      coords,
+      keptKeys,
+      seenByKey,
+      keys,
+      serviceLocations,
+    } = input;
     const miles = new Map<string, number>();
-    if (copies) {
+    if (serviceLocations) {
       for (const key of keptKeys) {
-        const meters = copies.get(key)?.nearestMeters;
+        const meters = serviceLocations.get(key)?.nearestMeters;
         if (meters !== undefined) miles.set(key, meters / METERS_PER_MILE);
       }
       return miles;
@@ -6909,10 +6941,10 @@ export class HybridSearchService {
    */
   private async fetchPinnedGate(
     args: GateArgs,
-    seat?: BatchSeat,
+    seat?: BatchTab,
   ): Promise<PinnedGate> {
     try {
-      const shared = seat?.batch.gate.join(seat.party, args);
+      const shared = seat?.batch.gate.join(seat.tab, args);
       if (shared) return await shared;
       const response = await this.searchGate(args, {});
       return this.readGate(args, response.aggregations);
@@ -7058,7 +7090,7 @@ export class HybridSearchService {
   private async runGateBatch(
     requests: ReadonlyMap<number, GateArgs>,
   ): Promise<Map<number, PinnedGate>> {
-    const { base, folded, alone } = foldable(
+    const { base, shared, unshared } = splitByCanShare(
       requests,
       (r) => r.filters,
       (request) => ({
@@ -7070,25 +7102,25 @@ export class HybridSearchService {
     );
     const out = new Map<number, PinnedGate>();
     const named = Object.fromEntries(
-      [...folded]
+      [...shared]
         .filter(([, extra]) => extra.length > 0)
-        .map(([party, extra]) => [`tab${party}`, extra]),
+        .map(([tab, extra]) => [`tab${tab}`, extra]),
     );
     const response = await this.searchGate(base, named);
     const aggregations = response.aggregations as Record<string, unknown>;
-    for (const [party, extra] of folded) {
+    for (const [tab, extra] of shared) {
       out.set(
-        party,
+        tab,
         this.readGate(
-          requests.get(party)!,
-          extra.length > 0 ? aggregations?.[`tab${party}`] : aggregations,
+          requests.get(tab)!,
+          extra.length > 0 ? aggregations?.[`tab${tab}`] : aggregations,
         ),
       );
     }
     await Promise.all(
-      alone.map(async (party) => {
-        const args = requests.get(party)!;
-        out.set(party, await this.fetchPinnedGate(args));
+      unshared.map(async (tab) => {
+        const args = requests.get(tab)!;
+        out.set(tab, await this.fetchPinnedGate(args));
       }),
     );
     return out;

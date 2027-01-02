@@ -7,9 +7,9 @@ import {
 import type { GateArgs, ListCut, PinnedGate } from './hybrid-search.service';
 import type { ReachGeometry } from './internal/area/area-match';
 
-export const MAIN_PARTY = 0;
+export const MAIN_TAB = 0;
 
-export class Rendezvous<Request, Result> {
+export class SharedRead<Request, Result> {
   private readonly requests = new Map<number, Request>();
   private readonly waiters = new Map<
     number,
@@ -19,40 +19,39 @@ export class Rendezvous<Request, Result> {
     }
   >();
   private readonly settled = new Set<number>();
-  /** The party that comes last starts the run; a loss in it counts for all of them. */
+  /** The tab that comes last starts the run; a loss in it counts for all of them. */
   private readonly inScopeOfAll = AsyncLocalStorage.snapshot();
 
   constructor(
-    private readonly parties: number,
+    private readonly tabCount: number,
     private readonly run: (
       requests: ReadonlyMap<number, Request>,
     ) => Promise<ReadonlyMap<number, Result | Promise<Result>>>,
   ) {}
 
-  join(party: number, request: Request): Promise<Result> | undefined {
-    if (this.settled.has(party)) return undefined;
-    this.settled.add(party);
-    this.requests.set(party, request);
+  join(tab: number, request: Request): Promise<Result> | undefined {
+    if (this.settled.has(tab)) return undefined;
+    this.settled.add(tab);
+    this.requests.set(tab, request);
     const result = new Promise<Result>((resolve, reject) =>
-      this.waiters.set(party, { resolve, reject }),
+      this.waiters.set(tab, { resolve, reject }),
     );
     this.fire();
     return result;
   }
 
-  skip(party: number): void {
-    if (this.settled.has(party)) return;
-    this.settled.add(party);
+  skip(tab: number): void {
+    if (this.settled.has(tab)) return;
+    this.settled.add(tab);
     this.fire();
   }
 
   private fire(): void {
-    if (this.settled.size < this.parties || this.waiters.size === 0) return;
+    if (this.settled.size < this.tabCount || this.waiters.size === 0) return;
     const waiters = [...this.waiters];
     this.waiters.clear();
     void this.inScopeOfAll(() => this.run(this.requests)).then(
-      (results) =>
-        waiters.forEach(([party, w]) => w.resolve(results.get(party)!)),
+      (results) => waiters.forEach(([tab, w]) => w.resolve(results.get(tab)!)),
       (error) => waiters.forEach(([, w]) => w.reject(error)),
     );
   }
@@ -66,12 +65,12 @@ export const extraFilters = (
   filters: readonly QueryDslQueryContainer[],
 ): QueryDslQueryContainer[] | null => {
   const sent = filters.map((f) => JSON.stringify(f));
-  const held = base.map((f) => JSON.stringify(f));
-  if (!held.every((f) => sent.includes(f))) return null;
-  return filters.filter((_, i) => !held.includes(sent[i]));
+  const inBase = base.map((f) => JSON.stringify(f));
+  if (!inBase.every((f) => sent.includes(f))) return null;
+  return filters.filter((_, i) => !inBase.includes(sent[i]));
 };
 
-export function baseParty<Request>(
+export function widestTab<Request>(
   requests: ReadonlyMap<number, Request>,
   filtersOf: (request: Request) => readonly QueryDslQueryContainer[],
 ): [number, Request] {
@@ -80,29 +79,29 @@ export function baseParty<Request>(
   )[0];
 }
 
-export function foldable<Request>(
+export function splitByCanShare<Request>(
   requests: ReadonlyMap<number, Request>,
   filtersOf: (request: Request) => readonly QueryDslQueryContainer[],
   contextOf: (request: Request) => unknown,
 ): {
   base: Request;
-  folded: Map<number, QueryDslQueryContainer[]>;
-  alone: number[];
+  shared: Map<number, QueryDslQueryContainer[]>;
+  unshared: number[];
 } {
-  const [, base] = baseParty(requests, filtersOf);
-  const folded = new Map<number, QueryDslQueryContainer[]>();
-  const alone: number[] = [];
-  for (const [party, request] of requests) {
+  const [, base] = widestTab(requests, filtersOf);
+  const shared = new Map<number, QueryDslQueryContainer[]>();
+  const unshared: number[] = [];
+  for (const [tab, request] of requests) {
     const extra = same(contextOf(base), contextOf(request))
       ? extraFilters(filtersOf(base), filtersOf(request))
       : null;
-    if (extra) folded.set(party, extra);
-    else alone.push(party);
+    if (extra) shared.set(tab, extra);
+    else unshared.push(tab);
   }
-  return { base, folded, alone };
+  return { base, shared, unshared };
 }
 
-export type CopiesRequest = {
+export type OtherLocationsRequest = {
   index: string;
   preference: string;
   documentFacts: DocumentFactsReads;
@@ -115,14 +114,14 @@ export type CopiesRequest = {
   outlines?: ReachGeometry[];
 };
 
-export type EsCopies = SearchResponse<unknown>;
+export type EsOtherLocations = SearchResponse<unknown>;
 
-export type CopiesReply = {
-  hits: EsCopies['hits']['hits'];
+export type OtherLocationsReply = {
+  hits: EsOtherLocations['hits']['hits'];
   narrowed?: Set<string>;
 };
 
-export type BatchSeat = { batch: TabBatch; party: number };
+export type BatchTab = { batch: TabBatch; tab: number };
 
 /** The services of the whole list, once its search has decided them. Undefined: the scores did not decide. */
 export class SharedCut {
@@ -138,33 +137,36 @@ export class SharedCut {
 
 export class TabBatch {
   readonly cut = new SharedCut();
-  readonly gate: Rendezvous<GateArgs, PinnedGate>;
-  readonly copies: Rendezvous<CopiesRequest, CopiesReply>;
+  readonly gate: SharedRead<GateArgs, PinnedGate>;
+  readonly otherLocations: SharedRead<
+    OtherLocationsRequest,
+    OtherLocationsReply
+  >;
   private readonly known = new Map<
     number,
     { ids: Set<string>; filters: string; matching: Set<string> }
   >();
 
   constructor(
-    parties: number,
+    tabCount: number,
     gate: (
       requests: ReadonlyMap<number, GateArgs>,
     ) => Promise<Map<number, PinnedGate>>,
-    copies: (
-      requests: ReadonlyMap<number, CopiesRequest>,
-    ) => Promise<Map<number, Promise<CopiesReply>>>,
+    otherLocations: (
+      requests: ReadonlyMap<number, OtherLocationsRequest>,
+    ) => Promise<Map<number, Promise<OtherLocationsReply>>>,
   ) {
-    this.gate = new Rendezvous(parties, gate);
-    this.copies = new Rendezvous(parties, copies);
+    this.gate = new SharedRead(tabCount, gate);
+    this.otherLocations = new SharedRead(tabCount, otherLocations);
   }
 
-  async joinCopies(
-    party: number,
-    request: CopiesRequest,
-  ): Promise<CopiesReply | undefined> {
-    const reply = await this.copies.join(party, request);
+  async joinOtherLocations(
+    tab: number,
+    request: OtherLocationsRequest,
+  ): Promise<OtherLocationsReply | undefined> {
+    const reply = await this.otherLocations.join(tab, request);
     if (reply?.narrowed && request.narrow) {
-      this.known.set(party, {
+      this.known.set(tab, {
         ids: new Set(request.ids),
         filters: JSON.stringify(request.narrow),
         matching: reply.narrowed,
@@ -174,19 +176,19 @@ export class TabBatch {
   }
 
   narrowed(
-    party: number,
+    tab: number,
     ids: readonly string[],
     filters: QueryDslQueryContainer[],
   ): Set<string> | undefined {
-    const known = this.known.get(party);
+    const known = this.known.get(tab);
     if (!known || known.filters !== JSON.stringify(filters)) return undefined;
     if (!ids.every((id) => known.ids.has(id))) return undefined;
     return new Set(ids.filter((id) => known.matching.has(id)));
   }
 
-  done(party: number): void {
-    this.gate.skip(party);
-    this.copies.skip(party);
-    if (party === MAIN_PARTY) this.cut.settle(undefined);
+  done(tab: number): void {
+    this.gate.skip(tab);
+    this.otherLocations.skip(tab);
+    if (tab === MAIN_TAB) this.cut.settle(undefined);
   }
 }
