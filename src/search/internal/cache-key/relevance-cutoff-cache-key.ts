@@ -1,6 +1,5 @@
 import { hashCacheKey } from 'src/common/lib/hash-cache-key';
 import { SearchIdentity, searchFingerprint } from '../search-fingerprint';
-import type { RankingVersion } from '../../hybrid-search.service';
 
 /**
  * Keyed on the search's identity, so pages 2..n of the same search reuse one
@@ -23,7 +22,6 @@ import type { RankingVersion } from '../../hybrid-search.service';
 export const relevanceCutoffCacheKey = (
   args: SearchIdentity & {
     pinnedMode: string;
-    rankingVersion?: RankingVersion;
     /**
      * Active needs when the probe applies the need boost (v2, option A). Their
      * code, tier and score size the boost, so they move the cut. Absent or
@@ -47,9 +45,5 @@ export const relevanceCutoffCacheKey = (
     ...(needs.length > 0 ? { needs } : {}),
   });
 
-  // v1 keeps the key string it always had; v2 scores differently, so it must
-  // never be served a v1 probe.
-  const version = args.rankingVersion === 'v2' ? ':v2' : '';
-
-  return `search:cutoff:${args.tenantId}:${args.lang}:${fingerprint}${version}`;
+  return `search:cutoff:${args.tenantId}:${args.lang}:${fingerprint}`;
 };

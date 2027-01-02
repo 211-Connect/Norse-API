@@ -50,7 +50,6 @@ const build = () => {
     { getSearchConfig: async () => ({}) } as never,
     { findSummaries } as never,
     {} as never,
-    {} as never,
     { get: () => undefined } as never,
     new V2AnswerCache(
       requestCache as never,
@@ -58,10 +57,12 @@ const build = () => {
     ),
     {} as never,
     {} as never,
-    {} as never,
   );
   const run = jest
-    .spyOn(service as unknown as { run: () => Promise<unknown> }, 'run')
+    .spyOn(
+      service as unknown as { newAnswer: () => Promise<unknown> },
+      'newAnswer',
+    )
     .mockImplementation(async () => typedUsedAnswer());
   const controller = new V2SearchController(
     service,

@@ -90,6 +90,8 @@ describe('HybridSearchService need boost — rank gate (ISS-2745)', () => {
           hits: { hits: [{ _id: 'top', _score: topScore }] },
         });
       }
+      // Every judge fails, so the summed score with the need boost ranks.
+      if (req.size === 100) return Promise.reject(new Error('lists off'));
       mainRequests.push(req);
       return Promise.resolve({
         took: 1,
@@ -156,7 +158,7 @@ describe('HybridSearchService need boost — rank gate (ISS-2745)', () => {
         score,
       })),
     });
-    const req = mainRequests.find((r) => r._source !== false);
+    const req = mainRequests.find((r) => r._source !== false && r.size === 25);
     const q = req.query;
     const should = (q.function_score ? q.function_score.query : q).bool.should;
     return should.filter((c: any) => c.rank_feature) as {

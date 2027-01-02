@@ -2,6 +2,7 @@ import { withDocValueReads } from './testing/doc-value-reads';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { v1Of } from './testing/v1-of';
 import { HybridSearchService } from './hybrid-search.service';
 import * as nameMatch from './internal/name-match/name-match';
 import { SERVICE_KEY_SOURCE } from './internal/ranking/service-dedupe';
@@ -372,8 +373,13 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     service.searchHybrid({
       headers,
       query: { ...baseQuery, ...queryOverrides },
-      rankingVersion: 'v2',
       ...extra,
+    } as any);
+
+  const runV1 = (queryOverrides: Record<string, unknown> = {}): Promise<any> =>
+    v1Of(service).search({
+      headers,
+      query: { ...baseQuery, ...queryOverrides },
     } as any);
 
   beforeEach(async () => {
@@ -397,7 +403,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   });
 
   it('1. v1 boost: no gate request; +5 pinned bonus and priority function as today', async () => {
-    await run({ coords: SEA }, { rankingVersion: undefined });
+    await runV1({ coords: SEA });
     expect(gates()).toHaveLength(0);
     const main = mainRequest();
     expect(pinnedBonus(main)).toBe(true);
@@ -409,7 +415,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
   it('2. v1 top: no gate request; sort leads with pinned then priority', async () => {
     searchConfig = { pinned_resources_mode: 'top' };
     await build();
-    await run({ coords: SEA }, { rankingVersion: undefined });
+    await runV1({ coords: SEA });
     expect(gates()).toHaveLength(0);
     const main = mainRequest();
     expect(main.sort.slice(0, 2)).toEqual([
@@ -760,14 +766,11 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     const browse = async (
       mode: string,
       extra: Record<string, unknown> = {},
-      rankingVersion: string | null = 'v2',
+      search = run,
     ) => {
       searchConfig = { pinned_resources_mode: mode };
       await build();
-      await run(
-        { query: '', coords: SEA, ...extra },
-        { rankingVersion: rankingVersion ?? undefined },
-      );
+      await search({ query: '', coords: SEA, ...extra });
       expect(gates()).toHaveLength(0);
       return mainRequest();
     };
@@ -788,7 +791,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
     expect(pinnedSortTier(named)).toBe(false);
     expect(pinnedBonus(named)).toBe(false);
 
-    const v1 = await browse('boost', {}, null);
+    const v1 = await browse('boost', {}, runV1);
     expect(pinnedBonus(v1)).toBe(true);
     expect(pinnedSortTier(v1)).toBe(false);
   });
@@ -834,11 +837,6 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
       }
     });
 
-    it('N2. v1 (no rankingVersion) ignores nameWords', async () => {
-      const res = await run({}, { ...named, rankingVersion: undefined });
-      expect(res).not.toHaveProperty('nameClaim');
-    });
-
     it("N3. the named org's services lead in the fused order; no request is added", async () => {
       await run();
       const before = requests.length;
@@ -857,7 +855,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         status: 'ok',
         org_ids: ['org-1'],
         veto: null,
-        pins: ['a', 'c'],
+        leadingServiceIds: ['a', 'c'],
         named: expect.anything(),
       });
     });
@@ -898,7 +896,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
           status: 'failed',
           org_ids: [],
           veto: null,
-          pins: [],
+          leadingServiceIds: [],
         });
         expect(order()[0]).toBe('b');
       },
@@ -989,7 +987,7 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
           status: 'ok',
           org_ids: [],
           veto: null,
-          pins: [],
+          leadingServiceIds: [],
         });
       });
 
@@ -1019,12 +1017,9 @@ describe('HybridSearchService — v2 pinned gate (Lucas 2026-11-18)', () => {
         },
       );
 
-      it('L5. no nameWords, or v1: no lift', async () => {
+      it('L5. no nameWords: no lift', async () => {
         await run({ query: 'day center' });
         expect(order().slice(0, 3)).toEqual(['b', 'a', 'c']);
-        requests.length = 0;
-        await run({}, { ...service2, rankingVersion: undefined });
-        expect(JSON.stringify(mainRequest())).not.toContain('["c","b"');
       });
     });
   });

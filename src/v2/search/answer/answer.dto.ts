@@ -2,7 +2,7 @@ import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import {
   V2HotlineDto,
   V2QuestionDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
   V2TaxonomyDto,
 } from '../dto/v2-search-response.dto';
 import {
@@ -341,7 +341,7 @@ export class V2AnswerLocationDto {
   selected: V2PlaceDto[];
 }
 
-export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
+export class V2SearchAnswerDto extends OmitType(V2InternalAnswerDto, [
   'search',
   'clarification',
   'crisis_more',

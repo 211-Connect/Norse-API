@@ -310,7 +310,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     service.searchHybrid({
       headers,
       query: { ...baseQuery, ...queryOverrides },
-      rankingVersion: 'v2',
       ...extra,
     } as any);
 
@@ -468,9 +467,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     });
 
     it('a failing state read retries without the state outline and marks the response degraded', async () => {
-      const original = (service as any).fetchCrisisPins.bind(service);
+      const original = (service as any).crisisServicesByTaxonomyCode.bind(
+        service,
+      );
       jest
-        .spyOn(service as any, 'fetchCrisisPins')
+        .spyOn(service as any, 'crisisServicesByTaxonomyCode')
         .mockImplementation(async (args: any) => {
           if (JSON.stringify(args.filters).includes('state:NY')) return null;
           return original(args);
@@ -491,9 +492,11 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         radiusMatch: 'located',
         unlocated: 'virtual',
       };
-      const original = (service as any).fetchCrisisPins.bind(service);
+      const original = (service as any).crisisServicesByTaxonomyCode.bind(
+        service,
+      );
       jest
-        .spyOn(service as any, 'fetchCrisisPins')
+        .spyOn(service as any, 'crisisServicesByTaxonomyCode')
         .mockImplementation(async (args: any) => {
           if (JSON.stringify(args.filters).includes('state:NY')) return [];
           return original(args);
@@ -778,21 +781,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       );
       expect(JSON.stringify(crisisGate.query)).not.toContain('gauss');
     });
-
-    it('sets the main fusion flag from the crisis request, not from its result', async () => {
-      poolList = [];
-      plainCrisisIds = [];
-      const fusionPlanFor = jest.fn();
-      const result = await run({ crisisPins: pins(), fusionPlanFor });
-      expect(result.crisisPinned).toBeUndefined();
-      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), true);
-    });
-
-    it('sets the flag false when no crisis search is requested', async () => {
-      const fusionPlanFor = jest.fn();
-      await run({ fusionPlanFor });
-      expect(fusionPlanFor).toHaveBeenCalledWith(expect.anything(), false);
-    });
   });
 
   describe('no crisis option', () => {
@@ -849,7 +837,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       const grouped = await service.searchHybrid({
         headers,
         query: baseQuery,
-        rankingVersion: 'v2',
         groupBy: 'service',
         crisisPins: pins(),
       } as any);
@@ -879,7 +866,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         const result = await service.searchHybrid({
           headers,
           query: baseQuery,
-          rankingVersion: 'v2',
           groupBy,
           crisisPins: pins(),
         } as any);
@@ -1064,16 +1050,6 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   it('a search with no crisis option never tags a hit crisis_pin', async () => {
     const result = await run({}, {});
     expect(JSON.stringify(result.search.hits.hits)).not.toContain('crisis_pin');
-  });
-
-  it('a v1 search never tags a hit crisis_pin, even with the crisis option sent', async () => {
-    const result = await service.searchHybrid({
-      headers,
-      query: { ...baseQuery },
-      rankingVersion: 'v1',
-      crisisPins: pins(),
-    } as any);
-    expect(JSON.stringify(result)).not.toContain('crisis_pin');
   });
 
   it('a v2 answer carries no crisis_*, elig_* or sune_* key on any hit', async () => {

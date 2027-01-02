@@ -2,6 +2,7 @@ import { SearchUtilsService } from './search-utils.service';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { v1Of } from './testing/v1-of';
 import { HybridSearchService } from './hybrid-search.service';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -166,7 +167,6 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     service.searchHybrid({
       headers,
       query: baseQuery,
-      rankingVersion: 'v2',
       ...extra,
     } as any);
 
@@ -234,8 +234,8 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     expect(full.search.hits.total).toEqual(fast.search.hits.total);
   });
 
-  it('non-v2 hybrid keeps AND: two values of one facet stay two clauses', async () => {
-    await run({ rankingVersion: 'v1' });
+  it('v1 keeps AND: two values of one facet stay two clauses', async () => {
+    await v1Of(service).search({ headers, query: baseQuery });
     // The v1 hybrid request wraps its bool query in function_score.
     const filters: any[] = requests[0].query.function_score.query.bool.filter;
     const ageClauses = filters.filter((f: any) =>
@@ -255,7 +255,6 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
         organization_id: undefined,
         age: undefined,
       },
-      rankingVersion: 'v2',
     } as any);
     expect(filtersOf(requests.find(isMain))).toEqual([
       { term: { tenant_id: 'tenant-a' } },
@@ -447,7 +446,6 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     await service.searchHybrid({
       headers: { ...headers, 'accept-language': 'es' },
       query: { ...baseQuery, organization_name: 'Salvation Army' },
-      rankingVersion: 'v2',
     } as any);
     const sent = JSON.stringify(requests);
     expect(sent).toContain(
@@ -462,16 +460,15 @@ describe('HybridSearchService facets, filters and need counts (ISS-2499)', () =>
     const { request } = await service.buildPinsRequest({
       headers,
       query: { ...baseQuery, organization_name: 'Salvation Army' },
-      rankingVersion: 'v2',
     } as any);
     expect(JSON.stringify(request)).toContain(JSON.stringify(orgNameClause));
   });
 
   it('organization_name is not a v1 parameter: a v1 request ignores it', async () => {
-    await run({
-      rankingVersion: 'v1',
+    await v1Of(service).search({
+      headers,
       query: { ...baseQuery, organization_name: 'Salvation Army' },
-    });
+    } as any);
     expect(JSON.stringify(requests)).not.toContain('Salvation Army');
   });
 });

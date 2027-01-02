@@ -41,7 +41,6 @@ describe('HybridSearchService.townWordSignals', () => {
     HybridSearchService.prototype.townWordSignals.call(self, {
       headers: { 'x-tenant-id': 't1', 'accept-language': 'en' },
       query: { query: text },
-      rankingVersion: 'v2',
     } as never);
 
   it('returns the cached word counts without starting the early stage', async () => {

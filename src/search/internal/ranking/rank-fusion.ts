@@ -1,3 +1,13 @@
+const SCORE_EPSILON = 1e-12;
+
+const itemWeightOf = (
+  itemMap: ReadonlyMap<string, number> | undefined,
+  id: string,
+): number => {
+  const w = itemMap?.get(id) ?? 1;
+  return Number.isFinite(w) && w > 0 ? w : 0;
+};
+
 /**
  * Reciprocal rank fusion (Cormack et al., 2009). Each list votes for an id
  * with 1 / (k + rank), where rank is the 1-based position of the id's first
@@ -13,27 +23,6 @@
  * then to the id whose best rank sits in the earlier list, then to the id
  * string in ascending order.
  */
-const SCORE_EPSILON = 1e-12;
-
-const itemWeightOf = (
-  itemMap: ReadonlyMap<string, number> | undefined,
-  id: string,
-): number => {
-  const w = itemMap?.get(id) ?? 1;
-  return Number.isFinite(w) && w > 0 ? w : 0;
-};
-
-export function reciprocalRankFusion(
-  lists: readonly (readonly string[])[],
-  k: number,
-  weights?: readonly number[],
-  itemWeights?: readonly (ReadonlyMap<string, number> | undefined)[],
-): string[] {
-  return reciprocalRankFusionScored(lists, k, weights, itemWeights).map(
-    (e) => e.id,
-  );
-}
-
 export function reciprocalRankFusionScored(
   lists: readonly (readonly string[])[],
   k: number,

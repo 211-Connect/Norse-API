@@ -17,14 +17,14 @@ const isZip = (w: string): boolean => /^\d{5}$/.test(w);
 export const queryTokens = (words: string[]): string[] =>
   words.filter((w) => w.length >= 2 && !REQUEST_WORDS.has(w) && !isZip(w));
 
-const tokHit = (t: string, ts: string[]): boolean =>
+const sameOrLongStart = (t: string, ts: string[]): boolean =>
   ts.some((n) => n === t || (t.length >= 4 && n.startsWith(t)));
 
 /** Every query word is a word, or the start of one, of the text. */
 export function holdsAllWords(words: string[], text: string): boolean {
   const qt = queryTokens(words);
   const ts = queryWords(text);
-  return qt.length > 0 && qt.every((t) => tokHit(t, ts));
+  return qt.length > 0 && qt.every((t) => sameOrLongStart(t, ts));
 }
 
 /** Damerau-Levenshtein distance of at most 1 (insert, delete, substitute, adjacent swap). */
@@ -81,3 +81,27 @@ export function holdsWord(t: string, words: Set<string>): boolean {
   }
   return false;
 }
+
+export const samePluralOrStart = (w: string, t: string): boolean =>
+  w === t ||
+  w === t + 's' ||
+  t === w + 's' ||
+  (t.length >= 5 && w.startsWith(t));
+
+export const sameOrSharesStem = (t: string, w: string): boolean =>
+  w === t ||
+  (t.length >= 4 &&
+    Math.abs(w.length - t.length) <= 3 &&
+    w.startsWith(t.slice(0, Math.max(4, t.length - 2))));
+
+export const sameOrMistyped = (
+  query: string,
+  word: string,
+  { typoFrom, twoTypoFrom }: { typoFrom: number; twoTypoFrom: number },
+): boolean => {
+  if (query === word) return true;
+  if (query.length < typoFrom) return false;
+  return query.length < twoTypoFrom
+    ? withinOneEdit(query, word)
+    : withinEdits(query, word, 2);
+};

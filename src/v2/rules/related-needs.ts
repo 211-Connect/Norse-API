@@ -1,3 +1,4 @@
+import { URGENCY } from 'src/common/urgency-codes';
 /**
  * Lucas 2026-12-09 (T4 rule, 18:43 answer): broaden options start with Mental
  * Health, then Safety, then Substance Use, in that order. He named the three
@@ -23,6 +24,6 @@ export const crisisRank = (code: string): number => {
  * Needs that also set the urgency of the search when picked ("A Place to Sleep
  * Tonight" means help today: U-1, Lucas 2026-12-07).
  */
-export const NEED_URGENCY: Readonly<Record<string, 'U-1'>> = {
-  'N-HOU-01': 'U-1',
+export const NEED_URGENCY: Readonly<Record<string, typeof URGENCY.today>> = {
+  'N-HOU-01': URGENCY.today,
 };

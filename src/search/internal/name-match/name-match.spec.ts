@@ -181,7 +181,7 @@ describe('claimName: vetoes', () => {
       status: 'ok',
       org_ids: [],
       veto: 'topic',
-      pins: [],
+      leadingServiceIds: [],
     });
     expect(named('food bank', [start()])).toEqual(['Food Bank of X']);
   });
@@ -269,21 +269,25 @@ describe('claimName: typos', () => {
   });
 });
 
-describe('claimName: pins', () => {
+describe('claimName: leading services', () => {
   const many = () =>
     Array.from({ length: 5 }, (_, i) => svc('Compass Housing', `s${i}`));
   it('at most 3, in the fused order, then in the keyword order', () => {
     const hits = many();
     const r = claim('compass housing', hits, { fusedIds: ['x', 's4', 's2'] });
-    expect(r.pins).toEqual(['s4', 's2', 's1']);
+    expect(r.leadingServiceIds).toEqual(['s4', 's2', 's1']);
   });
   it('no fused order: the keyword order', () => {
-    expect(claim('compass housing', many()).pins).toEqual(['s1', 's2', 's3']);
+    expect(claim('compass housing', many()).leadingServiceIds).toEqual([
+      's1',
+      's2',
+      's3',
+    ]);
   });
 });
 
 describe('claimName: no list', () => {
-  const none = { org_ids: [], veto: null, pins: [] };
+  const none = { org_ids: [], veto: null, leadingServiceIds: [] };
   it('failed (also with part of the hits) is a failed status, skipped is not', () => {
     const hits = [svc('Compass Housing')];
     expect(claim('compass', hits, { state: 'failed' })).toEqual({
@@ -739,7 +743,7 @@ describe('serviceLift (P1 + typo, a fusion lift, never a claim)', () => {
         unknownWords: [],
         fusedIds: undefined,
       }),
-    ).toEqual({ status: 'ok', org_ids: [], veto: null, pins: [] });
+    ).toEqual({ status: 'ok', org_ids: [], veto: null, leadingServiceIds: [] });
   });
 
   describe('the 15 missed queries of 2026-12-01', () => {
@@ -887,7 +891,7 @@ describe('claimName: read without and with the typed place', () => {
       foodBank('Thurston County Food Bank'),
     ]);
     expect(found.org_ids).toEqual(['Thurston County Food Bank']);
-    expect(found.pins).toEqual(['s2']);
+    expect(found.leadingServiceIds).toEqual(['s2']);
     expect(found.veto).toBeNull();
     expect(namedOrganization('Thurston County Food Bank', found)).toEqual({
       organization_name: 'Thurston County Food Bank',
@@ -910,7 +914,7 @@ describe('claimName: read without and with the typed place', () => {
       svc('Tacoma Rescue Mission'),
     ]);
     expect(found.org_ids).toEqual(['Tacoma Rescue Mission']);
-    expect(found.pins).toEqual(['s2']);
+    expect(found.leadingServiceIds).toEqual(['s2']);
   });
 
   it('an organization plus a place names the organization', () => {
@@ -950,7 +954,11 @@ describe('claimName: read without and with the typed place', () => {
     const found = read('food bank Mason County', 'Mason County', [
       foodBank('Tenino Community Service Center'),
     ]);
-    expect(found).toMatchObject({ org_ids: [], veto: null, pins: [] });
+    expect(found).toMatchObject({
+      org_ids: [],
+      veto: null,
+      leadingServiceIds: [],
+    });
   });
 
   it('a reading that could not be decided is not "no organization"', () => {

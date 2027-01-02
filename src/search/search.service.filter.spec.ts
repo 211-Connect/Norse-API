@@ -8,7 +8,7 @@ import { BadRequestException } from '@nestjs/common';
 import { SearchResourcesBodyDto } from './dto/search-body.dto';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
-import { HybridSearchService } from './hybrid-search.service';
+import { HybridSearchV1Service } from './hybrid-search-v1.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 
@@ -35,7 +35,7 @@ describe('SearchService Logic', () => {
   };
 
   const mockHybridSearchService = {
-    searchHybrid: jest.fn().mockResolvedValue({
+    search: jest.fn().mockResolvedValue({
       hits: { hits: [], total: { value: 0 } },
       aggregations: {},
       facets: {},
@@ -60,7 +60,7 @@ describe('SearchService Logic', () => {
           useValue: mockOrchestrationConfigService,
         },
         {
-          provide: HybridSearchService,
+          provide: HybridSearchV1Service,
           useValue: mockHybridSearchService,
         },
         {

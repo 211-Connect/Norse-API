@@ -1,6 +1,6 @@
-import type { V2SearchResponseDto } from '../../v2/search/dto/v2-search-response.dto';
+import type { V2InternalAnswerDto } from '../../v2/search/dto/v2-search-response.dto';
 
-export type OldAnswer = V2SearchResponseDto & {
+export type OldAnswer = V2InternalAnswerDto & {
   partial?: true;
   relevance_cutoff?: unknown;
 };

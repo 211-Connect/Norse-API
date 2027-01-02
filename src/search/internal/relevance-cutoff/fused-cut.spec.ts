@@ -1,6 +1,6 @@
 import {
-  ALWAYS_KEPT,
-  bestPerService,
+  KEPT_TOP_COUNT,
+  highestPerService,
   cutTo,
   ListScores,
   lowestShareKept,
@@ -53,7 +53,7 @@ describe('bestPerService', () => {
       ['a2', 'A'],
       ['b1', 'B'],
     ]);
-    const list = bestPerService(listOf({ a1: 1, a2: 3, b1: 2 }), keys);
+    const list = highestPerService(listOf({ a1: 1, a2: 3, b1: 2 }), keys);
     expect([...list.scores]).toEqual([
       ['A', 3],
       ['B', 2],
@@ -110,9 +110,9 @@ describe('cutTo', () => {
     ['all', 121],
     ['uncut', 100],
   ] as const)('%s follows its row of the table', (row, kept) => {
-    expect(cutTo(row, { order, scores: shareFalling, held: none })).toEqual(
-      order.slice(0, kept),
-    );
+    expect(
+      cutTo(row, { order, scores: shareFalling, alwaysKeep: none }),
+    ).toEqual(order.slice(0, kept));
   });
 
   it.each([
@@ -121,20 +121,24 @@ describe('cutTo', () => {
     ['uncut', 100],
   ] as const)('%s stops at its size when everything matches', (row, kept) => {
     const scores = scoresOf(() => 1);
-    expect(cutTo(row, { order, scores, held: none })).toHaveLength(kept);
+    expect(cutTo(row, { order, scores, alwaysKeep: none })).toHaveLength(kept);
   });
 
   it('keeps the first services when no score reaches the line', () => {
     const scores = scoresOf(() => 0);
-    expect(cutTo('best', { order, scores, held: none })).toEqual(
-      order.slice(0, ALWAYS_KEPT),
+    expect(cutTo('best', { order, scores, alwaysKeep: none })).toEqual(
+      order.slice(0, KEPT_TOP_COUNT),
     );
   });
 
   it('keeps a held service in its place', () => {
     const scores = scoresOf(() => 0);
-    const kept = cutTo('best', { order, scores, held: new Set(['s300']) });
-    expect(kept).toEqual([...order.slice(0, ALWAYS_KEPT), 's300']);
+    const kept = cutTo('best', {
+      order,
+      scores,
+      alwaysKeep: new Set(['s300']),
+    });
+    expect(kept).toEqual([...order.slice(0, KEPT_TOP_COUNT), 's300']);
   });
 });
 

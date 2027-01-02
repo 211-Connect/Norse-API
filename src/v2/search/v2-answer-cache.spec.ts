@@ -4,13 +4,13 @@ import {
   DEFAULT_V2_ANSWER_CACHE_TTL_MS,
   V2AnswerCache,
 } from './v2-answer-cache';
-import { V2SearchResponseDto } from './dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from './dto/v2-search-response.dto';
 
 const answer = {
   search: { hits: { hits: [] } },
   intent: { query: null, needs: [] },
   clarification: { questions: [] },
-} as unknown as V2SearchResponseDto;
+} as unknown as V2InternalAnswerDto;
 
 function build(stored: unknown) {
   const getMany = jest.fn().mockResolvedValue([stored]);
@@ -44,7 +44,7 @@ describe('V2AnswerCache', () => {
     const typed = {
       ...answer,
       intent: { query: 'my private text', needs: [] },
-    } as unknown as V2SearchResponseDto;
+    } as unknown as V2InternalAnswerDto;
     const { cache, setMany } = build(undefined);
     await cache.write('k', typed);
     const stored = setMany.mock.calls[0][0].k;
@@ -67,7 +67,7 @@ describe('V2AnswerCache', () => {
       clarification: {
         questions: [{ kind: 'spread', stem: 'Which kind of private words?' }],
       },
-    } as unknown as V2SearchResponseDto);
+    } as unknown as V2InternalAnswerDto);
     expect(setMany).not.toHaveBeenCalled();
   });
 
@@ -83,7 +83,7 @@ describe('V2AnswerCache', () => {
       ...answer,
       intent: { query: 'Salvation Army', needs: [] },
       ...over,
-    }) as unknown as V2SearchResponseDto;
+    }) as unknown as V2InternalAnswerDto;
 
   it.each([
     ['organization words', { named_organization: { words: 'Salvation Army' } }],

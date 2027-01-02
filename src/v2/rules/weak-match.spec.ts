@@ -1,13 +1,25 @@
 import { req, sig } from '../../common/testing/v2-rules-helpers';
 import { CUTOFFS } from './config';
-import { isWeakMatch, wordsBeatMeaning } from './weak-match';
+import {
+  areOnlyWordsSure,
+  isWeakMatch,
+  JudgeTops,
+  weakLimitsOf,
+} from './weak-match';
 import { RulesRequest, RulesSignals } from './types';
 
-type Input = Parameters<typeof isWeakMatch>[0];
+type Input = Parameters<typeof weakLimitsOf>[0] & {
+  judges: JudgeTops | null;
+};
+
+const isTextWeak = ({ judges, ...text }: Input) =>
+  isWeakMatch(judges, weakLimitsOf(text));
+const wordsBeatMeaning = ({ judges, ...text }: Input) =>
+  areOnlyWordsSure(judges, weakLimitsOf(text));
 
 const quiet = { keyword_top: 0.5, vector_top: 0.3 };
 const weak = (over: Partial<Input> = {}): boolean =>
-  isWeakMatch({
+  isTextWeak({
     req: req(),
     signals: sig({ 'N-FOD': 0.2 }),
     ai: 'on',
@@ -29,7 +41,7 @@ describe('wordsBeatMeaning', () => {
 
   it('the words are found and neither the need nor the meaning is sure', () => {
     expect(wordsBeatMeaning(input())).toBe(true);
-    expect(isWeakMatch(input())).toBe(false);
+    expect(isTextWeak(input())).toBe(false);
   });
 
   it.each<[string, Partial<Input>]>([

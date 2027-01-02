@@ -291,13 +291,11 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
   const run = (
     needScores: Needs | undefined,
     overrides: Record<string, unknown> = {},
-    rankingVersion: 'v1' | 'v2' = 'v2',
   ) =>
     service.searchHybrid({
       headers,
       query: { ...baseQuery, relevance_cutoff: 'on', ...overrides },
       needScores,
-      rankingVersion,
     } as any);
 
   const keptIdsOfMain = () =>
@@ -414,22 +412,6 @@ describe('HybridSearchService — cutoff after the need boost (ISS-2499, option 
     // main top score, pinned gate (v2, default mode boost), main search
     expect(requests.filter(isKindMiles)).toHaveLength(1);
     expect(requests.filter((r) => !isKindMiles(r))).toHaveLength(3);
-  });
-
-  it('5. v1 path unchanged: no probe boost, boost top score after the cut with the ids filter', async () => {
-    await run(tier2Fod, {}, 'v1');
-
-    expect(probeOwnTop()).toHaveLength(0);
-    for (const call of probeCalls()) expect(hasRankFeature(call)).toBe(false);
-    expect(probeCalls()).toHaveLength(2);
-
-    const top = mainTop();
-    expect(top).toHaveLength(1);
-    expect(JSON.stringify(top[0].query)).toContain('"ids"');
-    // the top-score call comes after the probe's last call
-    expect(requests.indexOf(top[0])).toBeGreaterThan(
-      requests.indexOf(probeCalls()[1]),
-    );
   });
 
   it('6. the cutoff cache key separates different needs and keeps the old key without a boost', async () => {

@@ -7,11 +7,11 @@ import { toContractClarification } from '../../rules/contract';
 import { decide, finalize } from '../../rules/engine';
 import { localizeClarification } from '../../rules/localize';
 import type { RulesRequest, RulesSignals } from '../../rules/types';
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from '../dto/v2-search-response.dto';
 import type { InternalAnswer } from './index';
 import { StepRequest, withOnlyNextQuestion } from './next-question';
 
-type Questions = V2SearchResponseDto['clarification']['questions'];
+type Questions = V2InternalAnswerDto['clarification']['questions'];
 
 const question = (over: Record<string, unknown>) =>
   ({
@@ -37,7 +37,7 @@ const area = question({
 const kindOfHelp = question({ kind: 'area', about: 'N-FOD', type: 'need' });
 const broaden = question({ kind: 'broaden', type: 'need' });
 
-type Urgency = V2SearchResponseDto['intent']['urgency'];
+type Urgency = V2InternalAnswerDto['intent']['urgency'];
 const NO_GUESS: Urgency = { value: 'U-X', source: 'default', state: 'drop' };
 
 const answerWith = (

@@ -1,12 +1,12 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { RelevanceCutoffDto } from '../../dto/search-response.dto';
-import type { DedupeInfo } from '../../hybrid-search.service';
+import type { OtherLocations } from '../../hybrid-search.service';
 import type { NameClaim } from '../name-match/name-match';
 import type { ResultList } from '../relevance-cutoff/fused-cut';
 
 export interface ListedService {
   groupId: string;
-  leader: string;
+  shownId: string;
   followers: string[];
 }
 
@@ -20,7 +20,7 @@ export interface ListFacts {
   list?: ResultList;
   cutoff?: RelevanceCutoffDto;
   nearby?: 'some' | 'none';
-  nameClaim?: Omit<NameClaim, 'pins'>;
+  nameClaim?: Omit<NameClaim, 'leadingServiceIds'>;
 }
 
 export interface DecidedList {
@@ -52,10 +52,10 @@ const groupsOfServices = (
   services: readonly ListedService[],
 ): ServiceCopiesGroup[] => {
   const byGroup = new Map<string, string[]>();
-  for (const { groupId, leader, followers } of services) {
+  for (const { groupId, shownId, followers } of services) {
     byGroup.set(
       groupId,
-      unique([...(byGroup.get(groupId) ?? []), leader, ...followers]),
+      unique([...(byGroup.get(groupId) ?? []), shownId, ...followers]),
     );
   }
   return [...byGroup].map(([groupId, ids]) => ({ groupId, ids }));
@@ -80,7 +80,7 @@ export const decidedListFrom = ({
   keyOf,
   publicId,
   followersByKey,
-  copiesByKey,
+  locationsByKey,
   locations,
   facts,
 }: {
@@ -88,19 +88,19 @@ export const decidedListFrom = ({
   keyOf: (id: string) => string;
   publicId: (key: string) => string;
   followersByKey: ReadonlyMap<string, readonly string[]>;
-  copiesByKey: Iterable<readonly [string, readonly string[]]>;
+  locationsByKey: Iterable<readonly [string, readonly string[]]>;
   locations?: readonly string[];
   facts: ListFacts;
 }): DecidedList => {
-  const services = ids.map((leader) => {
-    const key = keyOf(leader);
+  const services = ids.map((shownId) => {
+    const key = keyOf(shownId);
     return {
       groupId: publicId(key),
-      leader,
+      shownId,
       followers: [...(followersByKey.get(key) ?? [])],
     };
   });
-  const copies = [...copiesByKey]
+  const copies = [...locationsByKey]
     .filter(([, copyIds]) => copyIds.length > 0)
     .map(([key, copyIds]) => ({
       groupId: publicId(key),
@@ -122,7 +122,7 @@ export const pageOf = (
   page: number,
   limit: number | undefined,
 ): { ids: string[]; total: number } => {
-  const all = list.locations ?? list.services.map(({ leader }) => leader);
+  const all = list.locations ?? list.services.map(({ shownId }) => shownId);
   const size = limit || 25;
   const start = (page - 1) * size;
   return { ids: all.slice(start, start + size), total: all.length };
@@ -142,8 +142,8 @@ export const keptLocationsOf = (list: DecidedList): string[] => {
     copiesOf(list).map(({ groupId, ids }) => [groupId, ids]),
   );
   return unique(
-    list.services.flatMap(({ groupId, leader }) => [
-      leader,
+    list.services.flatMap(({ groupId, shownId }) => [
+      shownId,
       ...(copies.get(groupId) ?? []),
     ]),
   );
@@ -155,21 +155,21 @@ export const foldInfoOf = (
   pageIds: string[],
   cap: number,
   copiesFailed = false,
-): DedupeInfo => {
+): OtherLocations => {
   const followers = new Map(
     list.services.map((service) => [service.groupId, service.followers]),
   );
   return {
     keyOfDoc: groupIdOfDocs(list),
     followersByKey: followers,
-    copiesByKey: new Map(
+    locationsByKey: new Map(
       copiesOf(list).map(({ groupId, ids }) => [groupId, ids]),
     ),
     alsoAtByKey: new Map(
       [...followers].map(([groupId, ids]) => [groupId, ids.length]),
     ),
     takeByKey: new Map([...followers.keys()].map((groupId) => [groupId, cap])),
-    windowLeaders: pageIds,
+    windowShownLocations: pageIds,
     publicKey: (key) => key,
     degraded: copiesFailed,
   };

@@ -5,7 +5,6 @@ import type { SearchResourcesQueryDto } from '../../dto/search-query.dto';
 import type { ResolvedLocationDto } from '../../dto/search-response.dto';
 import {
   AreaFilter,
-  DEFAULT_UNLOCATED,
   MAX_AREA_DISTANCE_MI,
   tenantRadiusMatch,
   tenantUnlocated,
@@ -17,9 +16,8 @@ import {
  * `radius_match`/`unlocated` from the tenant's CMS search settings when the
  * caller left them out, and with `distance` > 0 loads each Region grown by
  * that many miles, and each Region's core for the "Area only" service-area
- * test — see docs/area-search.md. v2 (`rankingVersion: 'v2'`)
- * ignores the tenant `unlocated` default and uses `virtual` (Lucas
- * 2026-11-18). `area_match` is ignored (deprecated). No `region`: no area,
+ * test — see docs/area-search.md. `opts.unlocated` replaces the tenant's
+ * `unlocated` default. `area_match` is ignored (deprecated). No `region`: no area,
  * and no dependency is called.
  */
 export async function resolveArea(
@@ -30,7 +28,7 @@ export async function resolveArea(
   regionService: Pick<RegionService, 'getSummaries'>,
   regionReach: Pick<RegionReachService, 'reach' | 'outline' | 'core'>,
   searchConfig: () => Promise<SearchConfigCache>,
-  opts: { rankingVersion?: 'v1' | 'v2'; regionDistance?: boolean } = {},
+  opts: { unlocated?: AreaFilter['unlocated']; outlines?: boolean } = {},
 ): Promise<{ area?: AreaFilter; resolved?: ResolvedLocationDto }> {
   if (!query.region?.length) return {};
 
@@ -43,11 +41,10 @@ export async function resolveArea(
     );
   }
 
-  const withOutlines = opts.rankingVersion === 'v2' && opts.regionDistance;
   const [regions, config, outlines] = await Promise.all([
     regionService.getSummaries(query.region),
     searchConfig(),
-    withOutlines
+    opts.outlines
       ? Promise.all(query.region.map((id) => regionReach.outline(id)))
       : undefined,
   ]);
@@ -63,11 +60,7 @@ export async function resolveArea(
     regionIds: query.region,
     distance,
     radiusMatch: query.radius_match ?? tenantRadiusMatch(config),
-    unlocated:
-      query.unlocated ??
-      (opts.rankingVersion === 'v2'
-        ? DEFAULT_UNLOCATED
-        : tenantUnlocated(config)),
+    unlocated: query.unlocated ?? opts.unlocated ?? tenantUnlocated(config),
     ...(reach && { reach }),
     ...(outlines && { outlines }),
     ...(cores.some(Boolean) && { cores }),

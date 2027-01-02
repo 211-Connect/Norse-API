@@ -19,9 +19,10 @@ import {
   UrgencyState,
 } from './types';
 import { cmp } from './util';
+import { URGENCY } from 'src/common/urgency-codes';
 
 const URGENCY_DROP: UrgencyState = {
-  value: 'U-X',
+  value: URGENCY.notSaid,
   source: 'default',
   state: 'drop',
 };
@@ -44,7 +45,7 @@ export function urgencyState(
   signals: RulesSignals,
 ): UrgencyState {
   // U-X (time not known) is no urgency answer: fall through to the model guess.
-  if (req.urgency && req.urgency !== 'U-X') {
+  if (req.urgency && req.urgency !== URGENCY.notSaid) {
     return { value: req.urgency, source: 'caller', state: 'use' };
   }
   if (signals.needs.status !== 'ok' || !signals.urgency) {
@@ -59,7 +60,7 @@ export function urgencyState(
     return { ...URGENCY_DROP };
   }
   if (score < CUTOFFS.urgency.use) {
-    return { value: 'U-X', source: 'default', state: 'ask' };
+    return { value: URGENCY.notSaid, source: 'default', state: 'ask' };
   }
   return { value: level, source: 'inferred', state: 'use' };
 }
@@ -82,7 +83,7 @@ export function confirmedCodes(req: RulesRequest): string[] {
   return out;
 }
 
-export function passedCodes(req: RulesRequest): Set<string> {
+export function declinedCodes(req: RulesRequest): Set<string> {
   return new Set((req.passed_needs ?? []).filter(isKnownCode));
 }
 
@@ -91,12 +92,14 @@ export function skippedCodes(req: RulesRequest): Set<string> {
 }
 
 export function areaDeclined(req: RulesRequest, t: string): boolean {
-  const passed = passedCodes(req);
+  const declined = declinedCodes(req);
   const confirmed = confirmedCodes(req);
   if (confirmed.includes(t)) return false;
   if (confirmed.some((c) => isTier2(c) && tier1Of(c) === t)) return false;
   const kids = childrenOf(t);
-  return passed.has(t) || (kids.length > 0 && kids.every((c) => passed.has(c)));
+  return (
+    declined.has(t) || (kids.length > 0 && kids.every((c) => declined.has(c)))
+  );
 }
 
 export function needStates(
@@ -104,10 +107,10 @@ export function needStates(
   signals: RulesSignals,
 ): NeedStatesResult {
   const confirmed = confirmedCodes(req);
-  const passed = passedCodes(req);
+  const declined = declinedCodes(req);
   const skip = new Set([
     ...confirmed,
-    ...passed,
+    ...declined,
     ...TIER1_CODES.filter((t) => areaDeclined(req, t)),
   ]);
 

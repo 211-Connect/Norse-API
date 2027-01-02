@@ -13,8 +13,8 @@ const FIVE_MINUTES_MS = 300_000;
 const never = () => new Promise<never>(() => undefined);
 
 const services: ListedService[] = [
-  { groupId: 'g1', leader: 'a', followers: ['a2', 'a3'] },
-  { groupId: 'g2', leader: 'b', followers: [] },
+  { groupId: 'g1', shownId: 'a', followers: ['a2', 'a3'] },
+  { groupId: 'g2', shownId: 'b', followers: [] },
 ];
 
 const list: DecidedList = { services, facts: { list: 'best' } };
@@ -199,7 +199,7 @@ describe('V2AnswerCache list order', () => {
         ...list,
         services: Array.from({ length: 2000 }, (_, i) => ({
           groupId: String(i).padStart(12, '0'),
-          leader: id(i * 11),
+          shownId: id(i * 11),
           followers: Array.from({ length: followers }, (_f, j) =>
             id(i * 11 + j + 1),
           ),

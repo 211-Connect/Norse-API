@@ -15,7 +15,7 @@ import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
 import { V2SearchService } from './v2-search.service';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
 import { answerCacheKey } from './answer-cache-key';
-import { toSwitchDayAnswer } from './answer';
+import { toPublicAnswer } from './answer';
 import { CRISIS_POOL } from './crisis-pool';
 import { HeadersDto } from '../../common/dto/headers.dto';
 
@@ -219,7 +219,7 @@ describe('clarify=step', () => {
       const stored = storedAnswer();
       search.mockResolvedValue(stored);
       const expected = JSON.stringify(
-        toSwitchDayAnswer(storedAnswer(), {
+        toPublicAnswer(storedAnswer(), {
           debug: false,
           place: { regions: new Map(), lookupFailed: false },
           locale: 'en',
