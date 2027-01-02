@@ -45,6 +45,7 @@ import {
   isPlaceOnly,
   modelInputText,
   rankingText,
+  replacedByPickedPlace,
   townRunOfSavedList,
   type TownOutcome,
 } from './typed-text';
@@ -150,9 +151,14 @@ export class UnderstandingService {
       this.townSignals(request, started),
       { region: dto.region, coords: dto.coords },
     );
-    return dto.town === 'off'
-      ? { ...run, outcome: run.outcome.then(addressWordsOnly) }
-      : run;
+    if (dto.town !== 'off') return run;
+    const picked = Boolean(dto.region?.length || dto.coords);
+    return {
+      ...run,
+      outcome: run.outcome.then(
+        picked ? replacedByPickedPlace : addressWordsOnly,
+      ),
+    };
   }
 
   /** The word counts that tell a typed town from a common word. */

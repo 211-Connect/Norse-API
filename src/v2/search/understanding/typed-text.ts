@@ -47,7 +47,10 @@ export function hasContentWord(text: string, lang: string): boolean {
   );
 }
 
-export type TownOutcome = TownResolution & { failed?: true };
+export type TownOutcome = TownResolution & {
+  failed?: true;
+  replacedTown?: PlaceName;
+};
 
 export const placeNameOf = ({
   matched_text,
@@ -76,8 +79,14 @@ export const addressWordsOnly = ({ address }: TownOutcome): TownOutcome => ({
   ...(address && { address }),
 });
 
+export const replacedByPickedPlace = (town: TownOutcome): TownOutcome => ({
+  ...addressWordsOnly(town),
+  ...(town.kind === 'apply' && { replacedTown: placeNameOf(town) }),
+});
+
 const placeWordsOf = (town: TownOutcome, text: string): PlaceName[] => [
   ...(town.kind === 'apply' ? [placeNameOf(town)] : []),
+  ...(town.replacedTown ? [town.replacedTown] : []),
   ...addressOf(town, text),
 ];
 
