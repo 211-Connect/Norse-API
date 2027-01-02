@@ -522,18 +522,24 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       ]);
     });
 
-    it.each(['name', 'organization', 'distance'])(
+    it.each(['relevance', 'name', 'organization', 'distance'])(
       'a search with no text takes the same crisis services when sorted by %s',
       async (sort) => {
+        pinnedMode = 'top';
         poolList = ['a', 'b', 'c'];
         poolCrisisP = { a: 0.9, b: 0.9, c: 0.9 };
         const place = { query: '', coords: [-122, 47] };
-        await run({ crisisPins: pins() }, { ...place, sort: 'relevance' });
+        await run({ crisisPins: pins() }, place);
         await run({ crisisPins: pins() }, { ...place, sort });
         expect(poolLists()).toHaveLength(2);
-        const [byRelevance, bySort] = poolLists();
-        expect(byRelevance.sort).toContain('_score');
-        expect(bySort).toEqual(byRelevance);
+        const [unsorted, sorted] = poolLists();
+        expect(unsorted.sort).toEqual([
+          { pinned: 'desc' },
+          { priority: 'desc' },
+          expect.objectContaining({ _geo_distance: expect.anything() }),
+          expect.anything(),
+        ]);
+        expect(sorted).toEqual(unsorted);
       },
     );
 
