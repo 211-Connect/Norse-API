@@ -28,7 +28,7 @@ const typedClear: Answer = {
 };
 
 const offered = (
-  reason: 'weak_match' | 'several_places',
+  reason: 'weak_match' | 'several_places' | 'replaced',
   ...regions: RegionSummaryDto[]
 ): Answer => ({
   location_used: { source: 'request' },
@@ -46,6 +46,13 @@ const namesAndUse = (places: { name: string; used: boolean }[]) =>
   places.map(({ name, used }) => [name, used]);
 
 describe('toLocation', () => {
+  it('names a replaced place apart from the offers, which an older client reads', () => {
+    const out = toLocation(offered('replaced', SEATTLE), sent(SPOKANE));
+    expect(out.typed).toEqual([]);
+    expect(out.replaced).toMatchObject({ name: 'Seattle, WA', used: false });
+    expect(out.selected[0].used).toBe(true);
+  });
+
   it('only picked: the selected region is used', () => {
     expect(toLocation({}, sent(SPOKANE))).toEqual({
       typed: [],

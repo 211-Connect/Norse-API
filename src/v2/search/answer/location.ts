@@ -33,8 +33,17 @@ const typedPlaces = ({
   ...(location_used?.source === 'query' && location_used.region
     ? [placeOf(location_used.region, true)]
     : []),
-  ...(location_note?.options ?? []).map((o) => placeOf(o.region, false)),
+  ...(location_note && location_note.reason !== 'replaced'
+    ? location_note.options.map((o) => placeOf(o.region, false))
+    : []),
 ];
+
+const replacedPlace = ({
+  location_note,
+}: PlaceAnswer): Pick<V2AnswerLocationDto, 'replaced'> =>
+  location_note?.reason === 'replaced'
+    ? { replaced: placeOf(location_note.options[0].region, false) }
+    : {};
 
 const selectedPlaces = (
   { region, coords, regions }: PlaceRequest,
@@ -60,5 +69,5 @@ export function toLocation(
 ): V2AnswerLocationDto {
   const typed = typedPlaces(answer);
   const selected = selectedPlaces(request, !typed.some((p) => p.used));
-  return { typed, selected };
+  return { typed, selected, ...replacedPlace(answer) };
 }

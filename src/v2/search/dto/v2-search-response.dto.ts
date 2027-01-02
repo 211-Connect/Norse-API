@@ -640,11 +640,11 @@ export class V2LocationNoteDto {
   @ApiProperty({ enum: ['offer'] }) type: 'offer';
 
   @ApiProperty({
-    enum: ['weak_match', 'several_places'],
+    enum: ['weak_match', 'several_places', 'replaced'],
     description:
-      '`weak_match`: a common or misspelled word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
+      '`weak_match`: a common or misspelled word may name a place. `several_places`: the query names more than one place. `replaced`: the caller sent `town=off` with a place, and the query names another one. The search area is not changed.',
   })
-  reason: 'weak_match' | 'several_places';
+  reason: 'weak_match' | 'several_places' | 'replaced';
 
   @ApiProperty({ type: [V2LocationOptionDto] })
   options: V2LocationOptionDto[];

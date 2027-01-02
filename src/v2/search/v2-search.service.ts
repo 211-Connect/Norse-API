@@ -646,10 +646,10 @@ const eligibilityOf = (
 
 type TownOutcome = TownResolution & {
   failed?: true;
-  replacedTown?: PlaceName;
+  replacedTown?: TownMatch;
 };
 
-const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
+const placeNameOf = ({ matched_text, region }: TownMatch): PlaceName => ({
   matched_text,
   state: region.state,
   sure: true,
@@ -674,7 +674,12 @@ const addressWordsOnly = ({ address }: TownOutcome): TownOutcome => ({
 
 const replacedByPickedPlace = (outcome: TownOutcome): TownOutcome => ({
   ...addressWordsOnly(outcome),
-  ...(outcome.kind === 'apply' && { replacedTown: placeNameOf(outcome) }),
+  ...(outcome.kind === 'apply' && {
+    replacedTown: {
+      matched_text: outcome.matched_text,
+      region: outcome.region,
+    },
+  }),
 });
 
 const placeWordsOf = (
@@ -684,7 +689,7 @@ const placeWordsOf = (
   if (!resolution) return [];
   return [
     ...(resolution.kind === 'apply' ? [placeNameOf(resolution)] : []),
-    ...(resolution.replacedTown ? [resolution.replacedTown] : []),
+    ...(resolution.replacedTown ? [placeNameOf(resolution.replacedTown)] : []),
     ...addressOf(resolution, text),
   ];
 };
@@ -875,11 +880,16 @@ function locationFields(
     source: dto.region?.length || dto.coords ? 'request' : 'none',
     ...(resolution.failed && { town_lookup_failed: true as const }),
   };
+  const { replacedTown } = resolution;
   return {
     location_used,
     ...(resolution.kind === 'offer' && {
       location_note: locationNote(resolution.reason, resolution.options),
     }),
+    ...(replacedTown &&
+      !dto.region?.includes(replacedTown.region.id) && {
+        location_note: locationNote('replaced', [replacedTown]),
+      }),
   };
 }
 
