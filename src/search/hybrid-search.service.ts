@@ -2711,20 +2711,21 @@ export class HybridSearchService {
         filters: narrow,
         narrows: hasPanelFilters(scope) || asked.narrows,
       },
-      browse: this.browseOrderOf(asked, judged),
+      browse: this.browseOrderOf(asked, judged, asked.sort),
     };
   }
 
-  /** With no text there is no word to judge: the summed score and the asked sort order the services. */
+  /** With no text there is no word to judge: the summed score and the given sort order the services. */
   private browseOrderOf(
     asked: AskedSearch,
     filters: QueryDslQueryContainer[],
+    order: AskedSearch['sort'],
   ): BrowseOrder | undefined {
-    const { options, scope, sort, rankingPinnedMode } = asked;
+    const { options, scope, rankingPinnedMode } = asked;
     if (scope.queryStr.trim()) return undefined;
     return {
       query: buildHybridScoredQuery(this.summedScoreOf(asked, filters)),
-      sort: buildHybridSort(sort, options.query.coords, rankingPinnedMode),
+      sort: buildHybridSort(order, options.query.coords, rankingPinnedMode),
     };
   }
 
@@ -2960,7 +2961,8 @@ export class HybridSearchService {
         gate: asked.crisisGateActive,
         coords: options.query.coords,
         pool,
-        browseOrder: (filters) => this.browseOrderOf(asked, filters),
+        browseOrder: (filters) =>
+          this.browseOrderOf(asked, filters, 'relevance'),
         dedupe: asked.crisisDedupe,
         keysOut,
         count: lines * CRISIS_CANDIDATE_FACTOR,
