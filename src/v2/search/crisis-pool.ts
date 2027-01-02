@@ -1,5 +1,11 @@
 export const CRISIS_P_FIELD = 'crisis_p';
 export const CRISIS_FALLBACK_TAXONOMY_CODES = ['RP-1500'];
+export const isCrisisPick = (codes: readonly string[]) =>
+  codes.some((code) =>
+    CRISIS_FALLBACK_TAXONOMY_CODES.some((root) =>
+      code.toUpperCase().startsWith(root),
+    ),
+  );
 export type CrisisPoolSettings = { cutoff: number; grade: number };
 
 export const CRISIS_POOL: CrisisPoolSettings = { cutoff: 0.3, grade: 0.15 };

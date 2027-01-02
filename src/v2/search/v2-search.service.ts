@@ -80,7 +80,7 @@ import {
   type CrisisPins,
 } from './crisis-pins';
 import { marksOf } from './needs-marks';
-import { CRISIS_POOL } from './crisis-pool';
+import { CRISIS_POOL, isCrisisPick } from './crisis-pool';
 import { envFlag } from 'src/common/config/configuration';
 import {
   RegionReachService,
@@ -1491,11 +1491,14 @@ export class V2SearchService {
       ? { ...read, emergency: withoutPlaceGuess(read.emergency) }
       : read;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
+    const topic = hasText
+      ? null
+      : await this.readTopic(dto.taxonomy, headers, aiClassification);
     const checked = {
       ...classifiedSignals,
       emergency: hasText
         ? classifiedSignals.emergency
-        : await this.topicEmergency(dto.taxonomy, headers, aiClassification),
+        : (topic?.emergency ?? null),
     };
     const signals = limitedLocale
       ? floorOnlyEmergency(checked)
@@ -1507,7 +1510,7 @@ export class V2SearchService {
 
     const rulesRequest: RulesRequest = {
       has_text: hasText,
-      has_content_word: hasContentWord(modelInput, lang),
+      has_content_word: hasContentWord(topic?.words ?? modelInput, lang),
       needs: callerNeeds,
       passed_needs: marks.notNeeded,
       taxonomy_picked: (dto.taxonomy?.length ?? 0) > 0,
@@ -1555,29 +1558,32 @@ export class V2SearchService {
     };
   }
 
-  private async topicEmergency(
+  private async readTopic(
     codes: string[] | undefined,
     headers: HeadersDto,
     aiClassification: AiClassificationSetting,
-  ): Promise<EmergencySignal | null> {
+  ): Promise<{ emergency: EmergencySignal | null; words?: string } | null> {
     if (!codes?.length) return null;
     return readBesideList('questions', async () => {
       try {
         const names = await this.taxonomy.namesOfCodes(headers, codes);
         if (names.length === 0) return null;
+        const words = names.join(', ');
         const {
           signals: { emergency },
         } = await this.classifier.classify(
-          cutWholeCharacters(names.join(', '), CLASSIFY_MAX_TEXT_LENGTH),
+          cutWholeCharacters(words, CLASSIFY_MAX_TEXT_LENGTH),
           headers['x-tenant-id'],
           aiClassification,
         );
         if (emergency?.status === 'error') noteDegraded();
-        return emergency && { ...emergency, floor_hit: false };
+        return isCrisisPick(codes)
+          ? { emergency, words }
+          : { emergency: emergency && { ...emergency, floor_hit: false } };
       } catch (error) {
         noteDegraded();
         this.logger.warn(`Topic name read failed: ${String(error)}`);
-        return { status: 'error' };
+        return { emergency: { status: 'error' } };
       }
     });
   }
