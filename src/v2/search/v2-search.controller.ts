@@ -42,9 +42,9 @@ import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import {
   V2ErrorDto,
   V2SearchPinsResponseDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
 } from './dto/v2-search-response.dto';
-import { toSwitchDayAnswer } from './answer';
+import { toPublicAnswer } from './answer';
 import { withOnlyNextQuestion } from './answer/next-question';
 import { V2SearchAnswerDto } from './answer/answer.dto';
 import { V2HeadersPipe } from './v2-headers.pipe';
@@ -53,6 +53,10 @@ import { V2SearchEnabledGuard } from './v2-search-enabled.guard';
 import { V2UrlMirrorsGuard } from './v2-url-mirrors.guard';
 import { V2SearchService } from './v2-search.service';
 import { setSearchIdHeader } from '../../common/request-id/request-id';
+import {
+  rankTraceFor,
+  type RankTrace,
+} from '../../search/internal/ranking/rank-trace';
 import { SEARCH_RESPONSE_HEADERS } from '../../common/swagger/response-headers';
 import { ApiSearchNavigationHeaders } from '../../analytics/v2/context/analytics-context.swagger';
 
@@ -66,6 +70,15 @@ const SEARCH_UNAVAILABLE = `${PAGE_NOT_READ} ${GATEWAY_UNAVAILABLE}`;
 const PINS_UNAVAILABLE = `A search with a text could not read the need list. Send the same request again. ${GATEWAY_UNAVAILABLE}`;
 const NOT_FOUND =
   'The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`.';
+
+/** ADR 0039 Question 11 (Lucas, 2026-11-18): a calm answer is cached 30 minutes, because the index and pins change fast. */
+export const V2_SEARCH_CDN_TTL = THIRTY_MINUTES;
+
+const splitAnswerOptions = ({ debug, ...query }: V2SearchQueryDto) => {
+  const step = query.clarify === 'step';
+  const search = step ? { ...query, clarify: 'auto' as const } : query;
+  return { debug, step, search: search as V2SearchQueryDto };
+};
 
 /**
  * Reached by `GET /v2/search` and `POST /v2/search` only: the path picks the
@@ -84,19 +97,6 @@ const NOT_FOUND =
  * generates the frontend SDK, and a draft must not reach it. Remove
  * `@ApiExcludeController()` when the v2 ADR (ISS-2493) is accepted.
  */
-/** ADR 0039 Question 11 (Lucas, 2026-11-18): a calm answer is cached 30 minutes, because the index and pins change fast. */
-import {
-  rankTraceFor,
-  type RankTrace,
-} from '../../search/internal/ranking/rank-trace';
-export const V2_SEARCH_CDN_TTL = THIRTY_MINUTES;
-
-const splitAnswerOptions = ({ debug, ...query }: V2SearchQueryDto) => {
-  const step = query.clarify === 'step';
-  const search = step ? { ...query, clarify: 'auto' as const } : query;
-  return { debug, step, search: search as V2SearchQueryDto };
-};
-
 @ApiExcludeController()
 @ApiTags('Search v2')
 @Controller('search')
@@ -300,7 +300,7 @@ export class V2SearchController {
   }
 
   private async answerFor(
-    response: V2SearchResponseDto,
+    response: V2InternalAnswerDto,
     { region, coords }: Partial<V2SearchQueryDto>,
     debug: V2SearchQueryDto['debug'],
     headers: HeadersDto,
@@ -308,7 +308,7 @@ export class V2SearchController {
     rankTrace: RankTrace | undefined,
   ): Promise<V2SearchAnswerDto> {
     const lookup = await this.v2SearchService.selectedRegions(response, region);
-    return toSwitchDayAnswer(response, {
+    return toPublicAnswer(response, {
       debug: debug === 'true',
       rankTrace,
       place: { region, coords, ...lookup },
@@ -320,8 +320,8 @@ export class V2SearchController {
   // Same usage counter as v1's SearchController.trackSearch: once per request.
   private async trackSearch(
     req: Request,
-    run: () => Promise<V2SearchResponseDto>,
-  ): Promise<V2SearchResponseDto> {
+    run: () => Promise<V2InternalAnswerDto>,
+  ): Promise<V2InternalAnswerDto> {
     const context = {
       tenantId: req?.tenantId,
       acceptLanguage: req?.headers?.['accept-language'],

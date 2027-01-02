@@ -7,7 +7,7 @@ import { RegionReachService, RegionService } from 'src/region/internal';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
 import { SearchService } from './search.service';
-import { HybridSearchService } from './hybrid-search.service';
+import { HybridSearchV1Service } from './hybrid-search-v1.service';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { SearchUtilsService } from './search-utils.service';
 import { isMarkedNotStorable } from '../common/interceptors/cdn-cache-control.interceptor';
@@ -76,8 +76,8 @@ describe('SearchService area search (region)', () => {
           useValue: { getCustomAttributesByTenantId: jest.fn(async () => []) },
         },
         {
-          provide: HybridSearchService,
-          useValue: { searchHybrid, buildPinsRequest },
+          provide: HybridSearchV1Service,
+          useValue: { search: searchHybrid, buildPinsRequest },
         },
         { provide: MetricsService, useValue: createMetricsServiceMock() },
         { provide: RegionService, useValue: { getSummaries } },
@@ -328,35 +328,14 @@ describe('SearchService area search (region)', () => {
     );
   });
 
-  it('passes the ranking version to the pins request only when set', async () => {
-    await service.searchPins({
-      headers,
-      query: query({ query_type: 'hybrid' }),
-    });
-    await service.searchPins({
-      headers,
-      query: query({ query_type: 'hybrid' }),
-      rankingVersion: 'v2',
-    });
-
-    expect(buildPinsRequest.mock.calls[0][0].rankingVersion).toBeUndefined();
-    expect(buildPinsRequest.mock.calls[1][0].rankingVersion).toBe('v2');
-  });
-
-  it('v2 pins ignore the tenant unlocated default; v1 pins keep it', async () => {
+  it('pins keep the tenant unlocated default', async () => {
     getSearchConfig.mockResolvedValue({ unlocated_in_area_search: 'none' });
     await service.searchPins({
       headers,
       query: query({ query_type: 'hybrid', region: ['county:53033'] }),
     });
-    await service.searchPins({
-      headers,
-      query: query({ query_type: 'hybrid', region: ['county:53033'] }),
-      rankingVersion: 'v2',
-    });
 
     expect(buildPinsRequest.mock.calls[0][0].area.unlocated).toBe('none');
-    expect(buildPinsRequest.mock.calls[1][0].area.unlocated).toBe('virtual');
   });
 
   it('leaves a search without region untouched', async () => {

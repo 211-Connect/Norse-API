@@ -6,7 +6,7 @@ import type {
   V2IntentDto,
   V2IntentNeedDto,
   V2QuestionDto,
-  V2SearchResponseDto,
+  V2InternalAnswerDto,
 } from '../../../v2/search/dto/v2-search-response.dto';
 
 /**
@@ -55,7 +55,7 @@ export interface V1SearchEventResponse {
 
 export type V2SearchEventResponse = V1SearchEventResponse &
   Pick<
-    V2SearchResponseDto,
+    V2InternalAnswerDto,
     'model_version' | 'rules_version' | 'weak_match'
   > & {
     intent: Pick<V2IntentDto, 'query' | 'urgency'> & {

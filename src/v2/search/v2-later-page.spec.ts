@@ -14,12 +14,12 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RegionReachService, RegionService } from 'src/region/internal';
 import { HybridSearchService } from 'src/search/hybrid-search.service';
-import { SearchService } from 'src/search/search.service';
 import { FakeDoc, FakeHybridIndex } from 'src/search/testing/fake-hybrid-index';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { SearchClassificationClient } from './search-classification.client';
 import { TypedTownService } from './typed-town/typed-town.service';
 import { V2AnswerCache } from './v2-answer-cache';
+import { UnderstandingService } from './understanding/understanding.service';
 import { V2SearchService } from './v2-search.service';
 
 const headers = {
@@ -182,13 +182,27 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
         .spyOn((hybrid as any).logger, level)
         .mockImplementation(() => undefined);
     }
+    const typedTown = {
+      begin: () => ({
+        quick: Promise.resolve([]),
+        places: Promise.resolve([]),
+        outcome: Promise.resolve({ kind: 'none' }),
+      }),
+      tenantPlaces: () => Promise.resolve({ states: [], cityDocs: new Map() }),
+    } as unknown as TypedTownService;
     return new V2SearchService(
-      { classify } as unknown as SearchClassificationClient,
+      new UnderstandingService(
+        { classify } as unknown as SearchClassificationClient,
+        hybrid,
+        typedTown,
+        {
+          namesOfCodes: () => Promise.resolve([]),
+        } as unknown as TaxonomyService,
+      ),
       hybrid,
       tenantConfig as unknown as TenantConfigService,
       {} as RegionService,
       {} as RegionReachService,
-      {} as SearchService,
       config as unknown as ConfigService,
       {
         read: () => Promise.resolve(undefined),
@@ -197,16 +211,7 @@ describe('v2 search: a later page is true to its list, or fails openly', () => {
         writeListOrder: () => Promise.resolve(),
       } as unknown as V2AnswerCache,
       metrics,
-      {
-        begin: () => ({
-          quick: Promise.resolve([]),
-          places: Promise.resolve([]),
-          outcome: Promise.resolve({ kind: 'none' }),
-        }),
-        tenantPlaces: () =>
-          Promise.resolve({ states: [], cityDocs: new Map() }),
-      } as unknown as TypedTownService,
-      { namesOfCodes: () => Promise.resolve([]) } as unknown as TaxonomyService,
+      typedTown,
     );
   };
 

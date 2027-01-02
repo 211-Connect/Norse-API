@@ -3,7 +3,6 @@ import {
   NotImplementedException,
   Logger,
   BadRequestException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
@@ -29,12 +28,7 @@ import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { OrchestrationConfigService } from 'src/cms-config/orchestration-config.service';
 import { fuzzyFallbackFor } from './internal/text-matching/fuzzy-match';
 import { SearchUtilsService } from './search-utils.service';
-import {
-  HybridSearchService,
-  NeedScore,
-  RankingVersion,
-  HybridSearchOptions,
-} from './hybrid-search.service';
+import { HybridSearchV1Service } from './hybrid-search-v1.service';
 import { FacetConfig } from 'src/cms-config/types/facet-config';
 import { CustomAttribute } from 'src/cms-config/types/custom-attribute';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
@@ -64,26 +58,7 @@ type SearchOptions = {
   body?: SearchResourcesBodyDto;
   /** Set by `withArea`; never by a caller. */
   area?: AreaFilter;
-  /** Set by the v2 routes only; absent means v1 rules. Hybrid pins only. */
-  rankingVersion?: RankingVersion;
-  /** Set by the v2 pins route: `service` pins every copy of the kept services. Hybrid pins only. */
-  groupBy?: 'service' | 'location';
-  /** Set by the v2 pins route: the need list of the kept set. Hybrid pins only. */
-  needScores?: NeedScore[];
-  /** Set by the v2 pins route: the used urgency of the kept set. Hybrid pins only. */
-  urgencyBoost?: { code: 'U-1' | 'U-2' | 'U-3' | 'U-4'; score: number };
-  /** Set by the v2 pins route: the words of a named org of the kept set. Hybrid pins only. */
-  nameWords?: string[];
-  nameWordsWithPlace?: string[];
-  /** Set by the v2 pins route: the picks and the need tab of the list. Hybrid pins only. */
-  selectedNeeds?: string[];
-  memberNeeds?: string[][];
-  memberStrong?: boolean;
-  fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
-} & Pick<
-  HybridSearchOptions,
-  'list' | 'listNeeds' | 'showsNothing' | 'crisisPins' | 'eligibility'
->;
+};
 
 @Injectable()
 export class SearchService {
@@ -97,7 +72,7 @@ export class SearchService {
     private readonly elasticsearchService: ElasticsearchService,
     private readonly tenantConfigService: TenantConfigService,
     private readonly orchestrationConfigService: OrchestrationConfigService,
-    private readonly hybridSearchService: HybridSearchService,
+    private readonly hybridSearch: HybridSearchV1Service,
     private readonly metrics: MetricsService,
     private readonly regionService: RegionService,
     private readonly regionReach: RegionReachService,
@@ -189,7 +164,6 @@ export class SearchService {
         this.tenantConfigService
           .getSearchConfig(options.headers['x-tenant-id'])
           .catch((): SearchConfigCache => ({})),
-      { rankingVersion: options.rankingVersion },
     );
     return area
       ? {
@@ -205,7 +179,7 @@ export class SearchService {
 
   private async searchWithin(options: SearchOptions): Promise<SearchResponse> {
     if (options.query.query_type === 'hybrid') {
-      return this.hybridSearchService.searchHybrid(options);
+      return this.hybridSearch.search(options);
     }
 
     const { request, queryType, tenantFacets, locale } =
@@ -288,30 +262,19 @@ export class SearchService {
       ...options,
       query: { ...q, page: 1, limit: SEARCH_PINS_LIMIT },
     };
-    // v1 never sets rankingVersion, so its request is unchanged.
-
-    const withServiceId = options.rankingVersion === 'v2';
     const isHybrid = q.query_type === 'hybrid';
-    const built = isHybrid
-      ? await this.hybridSearchService.buildPinsRequest(pinsOptions)
-      : { request: (await this.buildClassicRequest(pinsOptions)).request };
-    if ('needListFailed' in built && built.needListFailed) {
-      throw new ServiceUnavailableException('the need list could not be read');
-    }
-    const { request } = built;
-    const groupKeyOfDoc =
-      'groupKeyOfDoc' in built ? built.groupKeyOfDoc : undefined;
+    const request = isHybrid
+      ? await this.hybridSearch.buildPinsRequest(pinsOptions)
+      : (await this.buildClassicRequest(pinsOptions)).request;
 
     const data = await this.metrics.observeDownstream(
       'elasticsearch',
       isHybrid ? 'hybrid_pins' : 'resources_pins',
       () =>
-        this.elasticsearchService.search<SearchSource>(
-          toPinsRequest(request, withServiceId),
-        ),
+        this.elasticsearchService.search<SearchSource>(toPinsRequest(request)),
     );
 
-    return toPinsResponse(data, groupKeyOfDoc, withServiceId);
+    return toPinsResponse(data);
   }
 
   private async buildClassicRequest(options: SearchOptions) {

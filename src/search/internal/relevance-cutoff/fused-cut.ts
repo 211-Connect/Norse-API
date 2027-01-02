@@ -22,7 +22,7 @@ export const CUT_TABLE: Record<
 export const MARKS = { need: 0.15, topic: 0.1, word: 0.03 } as const;
 
 /** The first services of the ranking stay in every list. */
-export const ALWAYS_KEPT = 20;
+export const KEPT_TOP_COUNT = 20;
 
 export interface ListScores {
   scores: ReadonlyMap<string, number>;
@@ -50,7 +50,7 @@ export const scoredHits = (
 };
 
 /** Folds the locations of a list to services: a service has its best score. */
-export const bestPerService = (
+export const highestPerService = (
   list: ListScores,
   keys: ReadonlyMap<string, string>,
 ): ListScores => {
@@ -98,15 +98,15 @@ export function cutTo(
   args: {
     order: readonly string[];
     scores: ReadonlyMap<string, number>;
-    held: ReadonlySet<string>;
+    alwaysKeep: ReadonlySet<string>;
   },
 ): string[] {
   const { line, stopsAt } = CUT_TABLE[row];
   return args.order
     .filter(
       (key, i) =>
-        i < ALWAYS_KEPT ||
-        args.held.has(key) ||
+        i < KEPT_TOP_COUNT ||
+        args.alwaysKeep.has(key) ||
         (args.scores.get(key) ?? 0) >= line,
     )
     .slice(0, stopsAt);

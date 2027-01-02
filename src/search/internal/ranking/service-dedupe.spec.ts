@@ -74,25 +74,27 @@ describe('pickShown', () => {
     expect(
       pickShown({
         key: 'S',
-        copiesNearestFirst: ['b', 'a'],
+        locationsNearestFirst: ['b', 'a'],
         docRank,
-        seenCopies: ['a', 'b'],
+        seenLocations: ['a', 'b'],
       }),
     ).toBe('b');
   });
 
   it('picks the best fused seen copy when no copy has a point', () => {
-    expect(pickShown({ key: 'S', docRank, seenCopies: ['a', 'b'] })).toBe('b');
+    expect(pickShown({ key: 'S', docRank, seenLocations: ['a', 'b'] })).toBe(
+      'b',
+    );
   });
 
   it('picks the first seen copy when none has a rank', () => {
     expect(
-      pickShown({ key: 'S', docRank: new Map(), seenCopies: ['z', 'y'] }),
+      pickShown({ key: 'S', docRank: new Map(), seenLocations: ['z', 'y'] }),
     ).toBe('z');
   });
 
   it('returns the key when nothing is known', () => {
-    expect(pickShown({ key: 'S', docRank, seenCopies: [] })).toBe('S');
+    expect(pickShown({ key: 'S', docRank, seenLocations: [] })).toBe('S');
   });
 });
 
@@ -250,7 +252,7 @@ describe('planFoldPage', () => {
       limit: 8,
       cap: 3,
       page: 1,
-      pinnedLeaders: 3,
+      leadingCount: 3,
     });
     expect(plan.start).toBe(0);
     expect(plan.count).toBe(3);
@@ -373,7 +375,7 @@ describe('countFoldEntries', () => {
       available: many(40, 10),
       limit: 8,
       cap: 3,
-      pinnedLeaders: 3,
+      leadingCount: 3,
     });
     expect(total).toBeGreaterThan(40);
   });

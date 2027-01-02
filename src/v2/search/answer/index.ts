@@ -2,7 +2,7 @@ import {
   isMarkedNotStorable,
   markNotStorable,
 } from '../../../common/interceptors/cdn-cache-control.interceptor';
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
 import type { RankTrace } from '../../../search/internal/ranking/rank-trace';
@@ -13,7 +13,7 @@ import { NoticeSource, noticesOf } from './notices';
 import { toAnswerQuestion } from './questions';
 import { toCrisisMoreResult, toResult } from './results';
 
-export type InternalAnswer = V2SearchResponseDto & {
+export type InternalAnswer = V2InternalAnswerDto & {
   partial?: true;
   relevance_cutoff?: unknown;
   optional_questions_off?: true;
@@ -52,7 +52,7 @@ const copiedFieldsOf = (answer: InternalAnswer) =>
       .map((field) => [field, answer[field as CopiedField]]),
   ) as Pick<V2SearchAnswerDto, CopiedField>;
 
-const totalOf = (answer: V2SearchResponseDto): number => {
+const totalOf = (answer: V2InternalAnswerDto): number => {
   const total = answer.search.hits.total;
   return typeof total === 'number' ? total : (total?.value ?? 0);
 };
@@ -63,7 +63,7 @@ const totalOf = (answer: V2SearchResponseDto): number => {
  * Runs after the answer cache read, so the cache keeps one full answer and a
  * request never sees another request's `debug` or notices.
  */
-export function toSwitchDayAnswer(
+export function toPublicAnswer(
   answer: InternalAnswer,
   options: {
     debug: boolean;

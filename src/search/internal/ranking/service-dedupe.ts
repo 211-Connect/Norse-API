@@ -3,7 +3,7 @@ import { wordsOfEveryLanguage } from '../text-matching/words';
 
 export const FOLLOWERS_PER_GROUP_ADDRESS = 3;
 export const FOLLOWERS_PER_GROUP_REGION = 10;
-export const LEADER_SHARE = 0.25;
+export const SHOWN_LOCATION_SHARE = 0.25;
 export const PINS_PER_GROUP = 11;
 export const FOLLOWER_MAX_METERS = 50 * 1609.344;
 
@@ -122,16 +122,16 @@ export function toServiceItemWeights(
 
 export function pickShown(args: {
   key: string;
-  copiesNearestFirst?: readonly string[];
+  locationsNearestFirst?: readonly string[];
   docRank: ReadonlyMap<string, number>;
-  seenCopies: readonly string[];
+  seenLocations: readonly string[];
 }): string {
-  const { key, copiesNearestFirst, docRank, seenCopies } = args;
-  if (copiesNearestFirst && copiesNearestFirst.length > 0) {
-    return copiesNearestFirst[0];
+  const { key, locationsNearestFirst, docRank, seenLocations } = args;
+  if (locationsNearestFirst && locationsNearestFirst.length > 0) {
+    return locationsNearestFirst[0];
   }
   let best: string | undefined;
-  for (const id of seenCopies) {
+  for (const id of seenLocations) {
     if (best === undefined) {
       best = id;
       continue;
@@ -178,7 +178,7 @@ function planOnePage(
 ): FoldPagePlan {
   const remaining = available.length - start;
   let count = Math.min(
-    Math.max(Math.ceil(limit * LEADER_SHARE), minLeaders),
+    Math.max(Math.ceil(limit * SHOWN_LOCATION_SHARE), minLeaders),
     remaining,
     limit,
   );
@@ -201,10 +201,10 @@ export function planFoldPage(args: {
   limit: number;
   cap: number;
   page: number;
-  pinnedLeaders?: number;
+  leadingCount?: number;
 }): FoldPagePlan {
-  const { available, limit, cap, page, pinnedLeaders = 0 } = args;
-  let plan = planOnePage(available, 0, limit, cap, pinnedLeaders);
+  const { available, limit, cap, page, leadingCount = 0 } = args;
+  let plan = planOnePage(available, 0, limit, cap, leadingCount);
   for (let p = 2; p <= page; p++) {
     const end = plan.start + plan.count;
     if (end >= available.length) {
@@ -219,12 +219,12 @@ export function countFoldEntries(args: {
   available: number[];
   limit: number;
   cap: number;
-  pinnedLeaders?: number;
+  leadingCount?: number;
 }): number {
-  const { available, limit, cap, pinnedLeaders = 0 } = args;
+  const { available, limit, cap, leadingCount = 0 } = args;
   let total = 0;
   let start = 0;
-  let minLeaders = pinnedLeaders;
+  let minLeaders = leadingCount;
   while (start < available.length) {
     const plan = planOnePage(available, start, limit, cap, minLeaders);
     total += plan.count + plan.takes.reduce((sum, take) => sum + take, 0);

@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import { v1Of } from './testing/v1-of';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -263,7 +264,7 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
 
   const run = async (overrides: Record<string, unknown> = {}) => {
     await build();
-    const res: any = await service.searchHybrid({
+    const res: any = await v1Of(service).search({
       headers,
       query: { ...baseQuery, relevance_cutoff: 'on', ...overrides },
     });
@@ -282,25 +283,25 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
     // goes red, someone changed what /search returns for callers who never
     // asked for a cutoff.
     it('issues exactly one search and no probe', async () => {
-      await service.searchHybrid({ headers, query: baseQuery });
+      await v1Of(service).search({ headers, query: baseQuery });
 
       expect(requests).toHaveLength(1);
       expect(requests.some(isProbe)).toBe(false);
     });
 
     it('builds the same request with the param absent, off, or undefined', async () => {
-      await service.searchHybrid({ headers, query: baseQuery });
+      await v1Of(service).search({ headers, query: baseQuery });
       const absent = mainRequest();
 
       await build();
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, relevance_cutoff: 'off' },
       });
       const off = mainRequest();
 
       await build();
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, relevance_cutoff: undefined },
       });
@@ -312,7 +313,7 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
     });
 
     it('omits relevance_cutoff from the response document', async () => {
-      const response: any = await service.searchHybrid({
+      const response: any = await v1Of(service).search({
         headers,
         query: baseQuery,
       });
@@ -326,24 +327,6 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
     // The need counts feed option results_count, which finalize compares with
     // the result total; both must count the same cut population (David, PR
     // #279 review).
-    it('counts needs over the kept ids, the same population as the results', async () => {
-      await build();
-      await service.searchHybrid({
-        headers,
-        query: { ...baseQuery, relevance_cutoff: 'on' },
-        countCodes: ['N-FOD'],
-      } as any);
-      const count = requests.find((r) => r.aggs?.need_counts);
-      const main = requests.find((r) => !isProbe(r) && !r.aggs?.need_counts);
-      const idsOf = (filters: any[]) =>
-        filters.find((clause: any) => clause.ids)?.ids.values;
-
-      expect(idsOf(count.query.bool.filter)).toHaveLength(18);
-      expect(idsOf(count.query.bool.filter)).toEqual(
-        idsOf(main.query.function_score.query.bool.filter),
-      );
-    });
-
     it('constrains the main query to the kept ids', async () => {
       await run();
 
@@ -813,7 +796,7 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
     };
 
     it('does not cache the v2 probe when the rarity lookup fails', async () => {
-      const res: any = await runWith({ rankingVersion: 'v2' });
+      const res: any = await runWith({});
       expect(cachedKeys()).toEqual([]);
       // the probe still runs, uncached
       expect(res.relevance_cutoff).toMatchObject({ applied: true });
@@ -821,13 +804,18 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
 
     it('caches the v2 probe when the rarity lookup succeeds', async () => {
       plan.rarityOk = true;
-      await runWith({ rankingVersion: 'v2' });
+      await runWith({});
       expect(cachedKeys()).toHaveLength(1);
       expect(cachedKeys()[0]).toMatch(/:v2$/);
     });
 
     it('still caches the v1 probe, which never looks up rarity', async () => {
-      await runWith({});
+      await build();
+      getOrSet = (service as any).requestCacheService.getOrSet;
+      await v1Of(service).search({
+        headers,
+        query: { ...baseQuery, relevance_cutoff: 'on' },
+      });
       expect(cachedKeys()).toHaveLength(1);
       expect(cachedKeys()[0]).not.toMatch(/:v2$/);
     });
@@ -846,7 +834,6 @@ describe('HybridSearchService — relevance cutoff (ISS-1752)', () => {
       return service.searchHybrid({
         headers,
         query: { ...baseQuery, relevance_cutoff: 'on', filters },
-        rankingVersion: 'v2',
       } as any);
     };
 

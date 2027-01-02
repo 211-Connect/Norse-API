@@ -11,6 +11,8 @@ import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
 import { SearchService } from './search.service';
 import { HybridSearchService } from './hybrid-search.service';
+import { HybridSearchV1Service } from './hybrid-search-v1.service';
+import { v1Of } from './testing/v1-of';
 import { shouldRecordFixture } from './testing/should-record-fixture';
 
 const headers = { 'x-tenant-id': 'tenant-a', 'accept-language': 'en' } as any;
@@ -172,7 +174,7 @@ describe('v1 search snapshot (ES request and response body)', () => {
             getCustomAttributesByTenantId: jest.fn().mockResolvedValue([]),
           },
         },
-        { provide: HybridSearchService, useValue: { searchHybrid: jest.fn() } },
+        { provide: HybridSearchV1Service, useValue: { search: jest.fn() } },
         { provide: MetricsService, useValue: createMetricsServiceMock() },
         {
           provide: RegionService,
@@ -240,10 +242,9 @@ describe('v1 search snapshot (ES request and response body)', () => {
     const service = module.get(HybridSearchService);
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
 
-    const response = await service.searchHybrid({
+    const response = await v1Of(service).search({
       headers,
       query,
-      rankingVersion: undefined,
       ...extra,
     } as any);
 

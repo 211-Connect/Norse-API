@@ -194,7 +194,7 @@ describe('V2SearchController', () => {
         process.env.DEPLOYMENT_ENVIRONMENT = environment;
         const search = jest.fn(
           async ({ rankTrace }: { rankTrace?: RankTrace }) => {
-            rankTrace?.fusion(['keyword'])([['d1']], 60, [1]);
+            rankTrace?.fuse([{ name: 'keyword', ids: ['d1'], weight: 1 }]);
             return oneHit();
           },
         );

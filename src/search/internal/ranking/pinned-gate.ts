@@ -46,18 +46,6 @@ export function selectGatedPinnedIds(
 }
 
 /**
- * True when the v2 query path drops the pinned bonus and the gate decides
- * the lead: v2, a ranked request and a non-empty query.
- */
-export function pinnedGateUsesQuery(args: {
-  v2: boolean;
-  rank: boolean;
-  queryStr: string;
-}): boolean {
-  return args.v2 && args.rank && args.queryStr.trim().length > 0;
-}
-
-/**
  * In v2 the tenant `pinned_resources_mode` has two states only (Lucas
  * 2026-11-18): `care` (boost or top) and `do_not_care` (ignore). The boost/top
  * difference does not change any v2 request.
@@ -97,19 +85,19 @@ const METERS_PER_MILE = 1609.344;
  * first, in place. A pin with no known distance (no map point) is not far.
  * Returns `ordered` unchanged when no pin is far.
  */
-export function demoteFarPins(args: {
+export function demoteFarLeadingIds(args: {
   ordered: string[];
   crisisIds: string[];
-  pinIds: string[];
+  demotableIds: string[];
   meters: Map<string, number>;
   radiusMiles: number;
 }): string[] {
-  const { ordered, crisisIds, pinIds, meters, radiusMiles } = args;
+  const { ordered, crisisIds, demotableIds, meters, radiusMiles } = args;
   const limit =
     (radiusMiles > 0 ? radiusMiles : FAR_PIN_DEFAULT_MILES) * METERS_PER_MILE;
   const crisis = new Set(crisisIds);
   const far = new Set(
-    pinIds.filter((id) => {
+    demotableIds.filter((id) => {
       const m = meters.get(id);
       return !crisis.has(id) && m !== undefined && m > limit;
     }),
@@ -131,7 +119,7 @@ export function demoteFarPins(args: {
  * An id with no known key keeps its own slot. An id in `keep` is never dropped
  * (crisis pins have their own selection) but still claims its service key.
  */
-export function foldPinsByService(
+export function onePinnedPerService(
   ids: string[],
   keyOf: (id: string) => string | undefined,
   keep: ReadonlySet<string> = new Set(),

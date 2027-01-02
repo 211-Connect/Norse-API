@@ -2,7 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { HybridSearchService } from './hybrid-search.service';
+import { v1Of } from './testing/v1-of';
 import { SearchUtilsService } from './search-utils.service';
+import { buildLexicalShouldClauses } from './internal/ranking/word-query';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
@@ -194,8 +196,11 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     jest.spyOn(service, 'embedQuery').mockResolvedValue([0.1, 0.2, 0.3, 0.4]);
   };
 
-  const run = (query: string, v2 = true) =>
-    service.searchHybrid({
+  const run = (
+    query: string,
+    searchOf = (options: any): Promise<any> => service.searchHybrid(options),
+  ) =>
+    searchOf({
       headers,
       query: {
         query,
@@ -205,7 +210,6 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
         distance: 0,
         taxonomy: [] as string[],
       } as any,
-      ...(v2 ? { rankingVersion: 'v2' } : {}),
     } as any);
 
   const searchRequests = () => requests;
@@ -283,7 +287,7 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   });
 
   it('v1 never reads the eligibility text', async () => {
-    await run('homebound meals', false);
+    await run('homebound meals', (options) => v1Of(service).search(options));
     expect(searchRequests().length).toBeGreaterThan(0);
     expect(JSON.stringify(searchRequests())).not.toContain(
       'service.eligibility',
@@ -352,14 +356,11 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   });
 
   it('v1: no rarity request, typo clauses present, clauses equal the null-rarity build', async () => {
-    await run('food shelter', false);
+    await run('food shelter', (options) => v1Of(service).search(options));
     expect(rarityRequests).toHaveLength(0);
     const sent = JSON.stringify(requests);
     expect(sent).toContain('"fuzziness"');
-    const built = (service as any).buildLexicalShouldClauses(
-      'food shelter',
-      null,
-    ) as any[];
+    const built = buildLexicalShouldClauses('food shelter', null) as any[];
     expect(fuzzyClauses(built)).toHaveLength(2);
     for (const clause of built) {
       expect(sent).toContain(JSON.stringify(clause));
@@ -367,12 +368,13 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
   });
 
   it('typoClauses false removes exactly the two typo clauses and keeps every other clause in place', () => {
-    const build2 = (service as any).buildLexicalShouldClauses.bind(service);
-    const kept = build2('food shelter', null) as any[];
-    const gated = build2('food shelter', {
+    const kept = buildLexicalShouldClauses('food shelter', null) as any[];
+    const gated = buildLexicalShouldClauses('food shelter', {
       words: {},
       splits: [],
       typoClauses: false,
+      unknown: [],
+      docs: {},
     }) as any[];
     expect(fuzzyClauses(kept)).toHaveLength(2);
     expect(fuzzyClauses(gated)).toHaveLength(0);

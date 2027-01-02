@@ -1,7 +1,11 @@
 import type { Match } from './match';
+import {
+  ModelUrgencyLevel,
+  UrgencyCode,
+  URGENCY,
+} from 'src/common/urgency-codes';
 
-export type UrgencyCode = 'U-0' | 'U-1' | 'U-2' | 'U-3' | 'U-4' | 'U-X';
-export type ModelUrgencyLevel = 'U-1' | 'U-2' | 'U-3' | 'U-4';
+export type { ModelUrgencyLevel, UrgencyCode };
 
 export interface RulesRequest {
   has_text: boolean; // query non-empty after trim
@@ -103,7 +107,7 @@ export interface QuestionOption {
   preselected?: boolean;
   secondary?: boolean;
   /** Need option only: urgency the pick also sends (additive; absent for most options). */
-  urgency?: 'U-1';
+  urgency?: typeof URGENCY.today;
 }
 export type QuestionKind =
   | 'emergency'

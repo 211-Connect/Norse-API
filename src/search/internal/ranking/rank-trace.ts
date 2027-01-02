@@ -1,4 +1,4 @@
-import { reciprocalRankFusionScored } from './rank-fusion';
+import { fuse, type RankListName, type Vote } from './votes';
 
 export const PLACE_RULES = [
   'points',
@@ -14,15 +14,6 @@ export const PLACE_RULES = [
 ] as const;
 
 export type PlaceRule = (typeof PLACE_RULES)[number];
-
-export type RankListName =
-  | 'browse'
-  | 'keyword'
-  | 'vector'
-  | 'taxonomy'
-  | 'need'
-  | 'name_lift'
-  | 'proximity';
 
 export type RankListState = {
   name: RankListName;
@@ -75,32 +66,24 @@ export class RankTrace {
   private readonly distances = new Map<string, RankDistance>();
   private sorted = false;
 
-  fusion(names: readonly RankListName[]): typeof reciprocalRankFusionScored {
-    return (lists, k, weights, itemWeights, tieScores) => {
-      const sizes = lists.map((list) => new Set(list).size);
-      this.weights = new Map(names.map((name, i) => [name, weights?.[i] ?? 1]));
-      this.parts = new Map();
-      const scored = reciprocalRankFusionScored(
-        lists,
-        k,
-        weights,
-        itemWeights,
-        tieScores,
-        ({ id, list, ...vote }) =>
-          this.parts.set(id, {
-            ...this.parts.get(id),
-            [names[list]]: { ...vote, of: sizes[list] },
-          }),
-      );
-      this.points = new Map(
-        scored.map(({ id, score }, i) => [
-          id,
-          { points: score, points_place: i + 1 },
-        ]),
-      );
-      return scored;
-    };
-  }
+  readonly fuse = (votes: Vote[]): { id: string; score: number }[] => {
+    const sizes = votes.map(({ ids }) => new Set(ids).size);
+    this.weights = new Map(votes.map(({ name, weight }) => [name, weight]));
+    this.parts = new Map();
+    const scored = fuse(votes, ({ id, list, ...vote }) =>
+      this.parts.set(id, {
+        ...this.parts.get(id),
+        [votes[list].name]: { ...vote, of: sizes[list] },
+      }),
+    );
+    this.points = new Map(
+      scored.map(({ id, score }, i) => [
+        id,
+        { points: score, points_place: i + 1 },
+      ]),
+    );
+    return scored;
+  };
 
   listFailed(name: RankListName): void {
     this.failed.add(name);

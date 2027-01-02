@@ -1,12 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mock';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { v1Of } from './testing/v1-of';
+import { HybridSearchService } from './hybrid-search.service';
 import {
-  HybridSearchService,
   VIRTUAL_DISTANCE_IN_SCALES,
   virtualDistanceWeight,
-} from './hybrid-search.service';
+} from './internal/ranking/summed-score';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { SearchUtilsService } from './search-utils.service';
 import { BoundedKeyRegistry } from './internal/cache-key/bounded-key-registry';
@@ -176,7 +178,7 @@ describe('HybridSearchService', () => {
   } as any;
 
   it('runs a single _search (no msearch) with the hybrid scoring shape', async () => {
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     // v1: one taxonomy lookup + one main search; never msearch.
     expect(esSearch).toHaveBeenCalledTimes(2);
@@ -188,7 +190,7 @@ describe('HybridSearchService', () => {
   });
 
   it('scores the vector via an exact cosineSimilarity script_score', async () => {
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     const functions = capturedMainRequest.query.function_score.functions;
     const scriptFn = functions.find((f: any) => f.script_score);
@@ -205,7 +207,7 @@ describe('HybridSearchService', () => {
   // without the filter a listing with no map point got the full distance bonus,
   // as if it sat exactly at the search point.
   it('gives the distance bonus only to documents that have a map point', async () => {
-    await service.searchHybrid({
+    await v1Of(service).search({
       headers,
       query: { ...baseQuery, coords: [-74.89, 44.93], distance: 25 },
     });
@@ -238,8 +240,8 @@ describe('HybridSearchService', () => {
       ids: ['a'],
       coords: undefined,
     };
-    const main = batch.copies.join(0, { ...request, index: 'docs' })!;
-    const tab = batch.copies.join(1, { ...request, index: 'broken' })!;
+    const main = batch.locations.join(0, { ...request, index: 'docs' })!;
+    const tab = batch.locations.join(1, { ...request, index: 'broken' })!;
     await expect(tab).rejects.toThrow('shard down');
     await expect(main).resolves.toMatchObject({ hits: [{ _id: 'a' }] });
   });
@@ -301,14 +303,14 @@ describe('HybridSearchService', () => {
     };
 
     it('query text: semantic function present alongside the gated gauss', async () => {
-      await service.searchHybrid({ headers, query: proximity });
+      await v1Of(service).search({ headers, query: proximity });
 
       expectProximityRuleAndGatedGauss(capturedMainRequest);
       expect(functionKinds()).toEqual(['semantic', 'gauss', 'priority']);
     });
 
     it('browse (no query text), default boost mode: priority function still present', async () => {
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...proximity, query: '' },
       });
@@ -322,7 +324,7 @@ describe('HybridSearchService', () => {
         .spyOn(service, 'embedQuery')
         .mockRejectedValue(new Error('embedding down'));
 
-      await service.searchHybrid({ headers, query: proximity });
+      await v1Of(service).search({ headers, query: proximity });
 
       expectProximityRuleAndGatedGauss(capturedMainRequest);
       expect(functionKinds()).toEqual(['gauss', 'priority']);
@@ -333,7 +335,7 @@ describe('HybridSearchService', () => {
       async (mode) => {
         withPinnedMode(mode);
 
-        await service.searchHybrid({
+        await v1Of(service).search({
           headers,
           query: { ...proximity, query: '' },
         });
@@ -349,14 +351,14 @@ describe('HybridSearchService', () => {
         .spyOn(service, 'embedQuery')
         .mockRejectedValue(new Error('embedding down'));
 
-      await service.searchHybrid({ headers, query: proximity });
+      await v1Of(service).search({ headers, query: proximity });
 
       expectProximityRuleAndGatedGauss(capturedMainRequest);
       expect(functionKinds()).toEqual(['gauss']);
     });
 
     it('pins request', async () => {
-      const { request }: any = await service.buildPinsRequest({
+      const request: any = await v1Of(service).buildPinsRequest({
         headers,
         query: { ...proximity, limit: 10000 },
       });
@@ -393,7 +395,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: { ...baseQuery, coords: COORDS, distance },
-          rankingVersion: 'v2',
         });
 
         const fns = virtualFns();
@@ -413,7 +414,7 @@ describe('HybridSearchService', () => {
     );
 
     it('v1 with coords: no virtual function (unchanged)', async () => {
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, coords: COORDS, distance: 10 },
       });
@@ -426,7 +427,6 @@ describe('HybridSearchService', () => {
       await service.searchHybrid({
         headers,
         query: baseQuery,
-        rankingVersion: 'v2',
       });
 
       expect(virtualFns()).toHaveLength(0);
@@ -436,7 +436,6 @@ describe('HybridSearchService', () => {
       await service.searchHybrid({
         headers,
         query: { ...baseQuery, coords: COORDS, distance: 10, sort: 'distance' },
-        rankingVersion: 'v2',
       });
 
       const geoSort = capturedMainRequest.sort.find(
@@ -461,7 +460,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: { ...baseQuery, coords: COORDS, sort: 'distance' },
-          rankingVersion: 'v2',
         });
 
         expect(hasPointFilter()).toBe(false);
@@ -474,7 +472,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: { ...baseQuery, coords: COORDS, sort: 'distance' },
-          rankingVersion: 'v2',
           area,
         } as any);
 
@@ -485,7 +482,6 @@ describe('HybridSearchService', () => {
         const request = (sort: string) => ({
           headers,
           query: { ...baseQuery, coords: COORDS, sort },
-          rankingVersion: 'v2' as const,
         });
         // Stand-in for Elasticsearch: applies an `exists location.point`
         // filter if the request carries one, and sorts no-point rows last.
@@ -544,7 +540,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: { ...baseQuery, sort: 'distance' },
-          rankingVersion: 'v2',
           area,
         } as any);
 
@@ -556,7 +551,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: { ...baseQuery, sort: 'distance' },
-          rankingVersion: 'v2',
         });
 
         expect(hasPointFilter()).toBe(false);
@@ -568,7 +562,6 @@ describe('HybridSearchService', () => {
           await service.searchHybrid({
             headers,
             query: { ...baseQuery, coords: COORDS, sort },
-            rankingVersion: 'v2',
           });
 
           expect(hasPointFilter()).toBe(false);
@@ -648,7 +641,6 @@ describe('HybridSearchService', () => {
                 coords: [ORIGIN.lon, ORIGIN.lat],
                 sort: 'distance',
               },
-              rankingVersion: 'v2',
               selectedNeeds,
             } as any);
 
@@ -676,7 +668,6 @@ describe('HybridSearchService', () => {
               coords: [ORIGIN.lon, ORIGIN.lat],
               sort: 'relevance',
             },
-            rankingVersion: 'v2',
             selectedNeeds: ['N-A'],
           } as any);
 
@@ -687,7 +678,7 @@ describe('HybridSearchService', () => {
       });
 
       it('v1, coords, sort=distance: unchanged, no map-point filter', async () => {
-        await service.searchHybrid({
+        await v1Of(service).search({
           headers,
           query: { ...baseQuery, coords: COORDS, sort: 'distance' },
         });
@@ -701,7 +692,6 @@ describe('HybridSearchService', () => {
     await service.searchHybrid({
       headers,
       query: baseQuery,
-      rankingVersion: 'v2',
     });
 
     const taxonomyCall = esSearch.mock.calls
@@ -725,7 +715,6 @@ describe('HybridSearchService', () => {
     await service.searchHybrid({
       headers,
       query: baseQuery,
-      rankingVersion: 'v2',
       queryVector: Promise.resolve(vector),
     });
 
@@ -749,7 +738,6 @@ describe('HybridSearchService', () => {
     await service.searchHybrid({
       headers,
       query: baseQuery,
-      rankingVersion: 'v2',
       queryVector: Promise.resolve(undefined),
     });
 
@@ -765,7 +753,7 @@ describe('HybridSearchService', () => {
   });
 
   it('emits one score-weighted constant_score clause per predicted code', async () => {
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     const should = capturedMainRequest.query.function_score.query.bool.should;
     const taxonomyClauses = should.filter(
@@ -795,7 +783,7 @@ describe('HybridSearchService', () => {
   it('keeps the x1 taxonomy boost baseline for short queries', async () => {
     // 'food shelf' = 2 tokens: at or below the per-unit length, the boost is
     // exactly the flat baseline the ranking was tuned on.
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     const should = capturedMainRequest.query.function_score.query.bool.should;
     const boost = should.find((c: any) => c.nested?.query?.constant_score)
@@ -810,7 +798,7 @@ describe('HybridSearchService', () => {
       ...baseQuery,
       query: 'help paying rent after losing my job',
     };
-    await service.searchHybrid({ headers, query: long });
+    await v1Of(service).search({ headers, query: long });
 
     const should = capturedMainRequest.query.function_score.query.bool.should;
     const boost = should.find((c: any) => c.nested?.query?.constant_score)
@@ -825,7 +813,7 @@ describe('HybridSearchService', () => {
       query:
         'need to know what steps to do when someone dies at home in the family',
     };
-    await service.searchHybrid({ headers, query: veryLong });
+    await v1Of(service).search({ headers, query: veryLong });
 
     const should = capturedMainRequest.query.function_score.query.bool.should;
     const boost = should.find((c: any) => c.nested?.query?.constant_score)
@@ -834,7 +822,7 @@ describe('HybridSearchService', () => {
   });
 
   it('uses a 2-key deterministic sort by default (boost mode)', async () => {
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     expect(capturedMainRequest.sort).toEqual([
       '_score',
@@ -848,7 +836,7 @@ describe('HybridSearchService', () => {
     it('skips the embedding and taxonomy lookup, keeping the same filters', async () => {
       const embed = jest.spyOn(service, 'embedQuery');
 
-      const { request }: any = await service.buildPinsRequest({
+      const request: any = await v1Of(service).buildPinsRequest({
         headers,
         query: { ...pinsQuery, filters: { language: 'en' } },
       });
@@ -861,14 +849,13 @@ describe('HybridSearchService', () => {
     });
 
     it('v2 pins match taxonomy child codes; v1 pins match the exact code only', async () => {
-      const { request: v1 }: any = await service.buildPinsRequest({
+      const v1: any = await v1Of(service).buildPinsRequest({
         headers,
         query: { ...pinsQuery, taxonomy: ['BH-1800'] },
       });
       const { request: v2 }: any = await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, taxonomy: ['BH-1800'] },
-        rankingVersion: 'v2',
       });
 
       expect(JSON.stringify(v1.query)).toContain(
@@ -892,16 +879,14 @@ describe('HybridSearchService', () => {
       await service.buildPinsRequest({
         headers,
         query: { ...pinsQuery, query: '' },
-        rankingVersion: 'v2',
       });
       expect(embed).not.toHaveBeenCalled();
 
       await service.buildPinsRequest({
         headers,
         query: pinsQuery,
-        rankingVersion: 'v2',
       });
-      expect(embed).toHaveBeenCalledWith('food', 'v2');
+      expect(embed).toHaveBeenCalledWith('food', 'race');
     });
 
     it('keeps the embedding when relevance_cutoff reads the scores', async () => {
@@ -909,18 +894,18 @@ describe('HybridSearchService', () => {
         .spyOn(service, 'embedQuery')
         .mockResolvedValue([0.1, 0.2]);
 
-      await service.buildPinsRequest({
+      await v1Of(service).buildPinsRequest({
         headers,
         query: { ...pinsQuery, relevance_cutoff: 'on' },
       });
 
-      expect(embed).toHaveBeenCalledWith('food', undefined);
+      expect(embed).toHaveBeenCalledWith('food', 'remote');
     });
   });
 
   describe('sort param (ISS-1367)', () => {
     it('honors sort=distance by emitting a _geo_distance tier when coords are present', async () => {
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'distance', coords: [-76.6122, 39.2904] },
       });
@@ -939,7 +924,7 @@ describe('HybridSearchService', () => {
     });
 
     it('falls back to _score for sort=distance when no coords are provided', async () => {
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'distance' },
       });
@@ -951,7 +936,7 @@ describe('HybridSearchService', () => {
     });
 
     it('honors sort=name with a case-insensitive alphabetical tier on the hybrid-index .lc field', async () => {
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'name' },
       });
@@ -963,7 +948,7 @@ describe('HybridSearchService', () => {
     });
 
     it('honors sort=organization with provider-then-name .lc tiers', async () => {
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'organization' },
       });
@@ -980,7 +965,7 @@ describe('HybridSearchService', () => {
         .fn()
         .mockResolvedValue({});
 
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'distance', coords: [-76.6122, 39.2904] },
       });
@@ -1013,7 +998,7 @@ describe('HybridSearchService', () => {
         .fn()
         .mockResolvedValue({ pinned_resources_mode: 'boost' });
 
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'distance', coords: [-76.6122, 39.2904] },
       });
@@ -1047,7 +1032,7 @@ describe('HybridSearchService', () => {
         .fn()
         .mockResolvedValue({ pinned_resources_mode: 'top' });
 
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'distance', coords: [-76.6122, 39.2904] },
       });
@@ -1083,7 +1068,7 @@ describe('HybridSearchService', () => {
         .fn()
         .mockResolvedValue({ pinned_resources_mode: 'ignore' });
 
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, sort: 'distance', coords: [-76.6122, 39.2904] },
       });
@@ -1119,7 +1104,6 @@ describe('HybridSearchService', () => {
       await service.searchHybrid({
         headers: h,
         query,
-        rankingVersion: 'v2',
       });
       return esSearch.mock.calls.map(([req]) => req.preference);
     };
@@ -1215,7 +1199,7 @@ describe('HybridSearchService', () => {
   });
 
   it('maps from/size from page and limit (no app-side slicing)', async () => {
-    await service.searchHybrid({
+    await v1Of(service).search({
       headers,
       query: { ...baseQuery, page: 3, limit: 50 },
     });
@@ -1225,7 +1209,7 @@ describe('HybridSearchService', () => {
   });
 
   it('returns hits.total.value as the full count and ES hits directly', async () => {
-    const result = await service.searchHybrid({ headers, query: baseQuery });
+    const result = await v1Of(service).search({ headers, query: baseQuery });
 
     expect(result.search.hits.total).toEqual({ value: 1234, relation: 'eq' });
     expect(result.search.hits.hits).toHaveLength(1);
@@ -1233,7 +1217,7 @@ describe('HybridSearchService', () => {
   });
 
   it('omits lexical and taxonomy boost clauses in browse mode (empty query)', async () => {
-    await service.searchHybrid({
+    await v1Of(service).search({
       headers,
       query: { ...baseQuery, query: '' },
     });
@@ -1251,7 +1235,7 @@ describe('HybridSearchService', () => {
   });
 
   it('adds a hard taxonomy scope filter when the taxonomy param is provided', async () => {
-    await service.searchHybrid({
+    await v1Of(service).search({
       headers,
       query: { ...baseQuery, taxonomy: ['BM-1400', 'BM-1700'] },
     });
@@ -1268,7 +1252,7 @@ describe('HybridSearchService', () => {
   });
 
   it('excludes SUNE enrichment fields from _source in the request (ISS-2754)', async () => {
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     const excludes = capturedMainRequest._source.excludes;
     expect(excludes).toEqual(
@@ -1309,7 +1293,7 @@ describe('HybridSearchService', () => {
       });
     });
 
-    const result = await service.searchHybrid({ headers, query: baseQuery });
+    const result = await v1Of(service).search({ headers, query: baseQuery });
     const source = result.search.hits.hits[0]._source as any;
 
     expect(source.name).toBe('Shelter');
@@ -1347,7 +1331,7 @@ describe('HybridSearchService', () => {
       });
     });
 
-    const result = await service.searchHybrid({ headers, query: baseQuery });
+    const result = await v1Of(service).search({ headers, query: baseQuery });
     const source = result.search.hits.hits[0]._source as any;
 
     expect(source.name).toBe('Shelter');
@@ -1361,7 +1345,7 @@ describe('HybridSearchService', () => {
   });
 
   it('excludes crisis_* and elig_* from _source in the request', async () => {
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     expect(capturedMainRequest._source.excludes).toEqual(
       expect.arrayContaining(['crisis_*', 'elig_*']),
@@ -1376,7 +1360,7 @@ describe('HybridSearchService', () => {
     it('searches the tenant alias when it exists', async () => {
       esExistsAlias.mockResolvedValue(true);
 
-      await service.searchHybrid({ headers, query: baseQuery });
+      await v1Of(service).search({ headers, query: baseQuery });
 
       expect(esExistsAlias).toHaveBeenCalledWith(
         { name: 'tenant-a-hybrid_search_resources_en' },
@@ -1398,7 +1382,7 @@ describe('HybridSearchService', () => {
     });
 
     it('falls back to the shared name when the tenant has no alias', async () => {
-      await service.searchHybrid({ headers, query: baseQuery });
+      await v1Of(service).search({ headers, query: baseQuery });
 
       expect(capturedMainRequest.index).toBe('hybrid_search_resources_en');
     });
@@ -1406,7 +1390,7 @@ describe('HybridSearchService', () => {
     it('searches the shared name when the alias check fails', async () => {
       esExistsAlias.mockRejectedValue(new Error('security_exception'));
 
-      await service.searchHybrid({ headers, query: baseQuery });
+      await v1Of(service).search({ headers, query: baseQuery });
 
       expect(capturedMainRequest.index).toBe('hybrid_search_resources_en');
     });
@@ -1436,10 +1420,10 @@ describe('HybridSearchService', () => {
         .mockRejectedValueOnce(new Error('timeout'))
         .mockResolvedValueOnce(true);
 
-      await service.searchHybrid({ headers, query: baseQuery });
+      await v1Of(service).search({ headers, query: baseQuery });
       expect(capturedMainRequest.index).toBe('hybrid_search_resources_en');
 
-      await service.searchHybrid({ headers, query: baseQuery });
+      await v1Of(service).search({ headers, query: baseQuery });
       expect(capturedMainRequest.index).toBe(
         'tenant-a-hybrid_search_resources_en',
       );
@@ -1497,7 +1481,7 @@ describe('HybridSearchService', () => {
   // the name tiers are phrase/prefix by design and the use_references clause is
   // curated, where an approximate match defeats the curation.
   it('pairs each recall clause with a de-boosted fuzzy fallback', async () => {
-    await service.searchHybrid({ headers, query: baseQuery });
+    await v1Of(service).search({ headers, query: baseQuery });
 
     const should = capturedMainRequest.query.function_score.query.bool.should;
     const all = [
@@ -1551,7 +1535,6 @@ describe('HybridSearchService', () => {
       await service.searchHybrid({
         headers,
         query: q('my boyfriend hits me'),
-        rankingVersion: 'v2',
       });
 
       const clauses = nameEdgeClauses(capturedMainRequest.query);
@@ -1587,7 +1570,6 @@ describe('HybridSearchService', () => {
       await service.searchHybrid({
         headers,
         query: q('my boyfriend hits me'),
-        rankingVersion: 'v2',
       });
 
       const clauses = nameEdgeClauses(capturedMainRequest.query);
@@ -1600,7 +1582,6 @@ describe('HybridSearchService', () => {
       await service.searchHybrid({
         headers,
         query: q('me'),
-        rankingVersion: 'v2',
       });
 
       expect(rarityRequests).toHaveLength(0);
@@ -1611,7 +1592,6 @@ describe('HybridSearchService', () => {
       await service.searchHybrid({
         headers,
         query: q('boyfriend hits'),
-        rankingVersion: 'v2',
       });
 
       expect(rarityRequests).toHaveLength(1);
@@ -1640,12 +1620,10 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('boyfriend hits'),
-          rankingVersion: 'v2',
         });
         await service.searchHybrid({
           headers,
           query: q('boyfriend shelter'),
-          rankingVersion: 'v2',
         });
 
         expect(rarityRequests).toHaveLength(2);
@@ -1657,13 +1635,11 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('boyfriend hits'),
-          rankingVersion: 'v2',
         });
         const first = JSON.stringify(capturedMainRequest.query);
         await service.searchHybrid({
           headers,
           query: q('hits boyfriend'),
-          rankingVersion: 'v2',
         });
 
         expect(rarityRequests).toHaveLength(1);
@@ -1686,7 +1662,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('hits'),
-          rankingVersion: 'v2',
         });
         const boostFor = () => {
           const found: any[] = [];
@@ -1706,7 +1681,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('hits'),
-          rankingVersion: 'v2',
         });
         expect(rarityRequests).toHaveLength(1);
         expect(boostFor()).toBeCloseTo(probedBoost);
@@ -1717,12 +1691,10 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('hits'),
-          rankingVersion: 'v2',
         });
         await service.searchHybrid({
           headers: { ...headers, 'x-tenant-id': 'tenant-b' },
           query: q('hits'),
-          rankingVersion: 'v2',
         });
         expect(rarityRequests).toHaveLength(2);
       });
@@ -1747,13 +1719,11 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('foodbank'),
-          rankingVersion: 'v2',
         });
         const first = JSON.stringify(capturedMainRequest.query);
         await service.searchHybrid({
           headers,
           query: q('foodbank'),
-          rankingVersion: 'v2',
         });
         expect(rarityRequests).toHaveLength(1);
         expect(JSON.stringify(capturedMainRequest.query)).toBe(first);
@@ -1765,7 +1735,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('hits'),
-          rankingVersion: 'v2',
         });
         expect(cacheStore.size).toBe(0);
       });
@@ -1775,7 +1744,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('boyfriend hits shelter'),
-          rankingVersion: 'v2',
         });
         expect(cacheStore.size).toBe(2);
         const keys = [...cacheStore.keys()];
@@ -1788,7 +1756,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('boyfriend hits'),
-          rankingVersion: 'v2',
         });
         expect(rarityRequests).toHaveLength(1);
         expect(nameEdgeClauses(capturedMainRequest.query)).toHaveLength(2);
@@ -1799,7 +1766,6 @@ describe('HybridSearchService', () => {
         await service.searchHybrid({
           headers,
           query: q('boyfriend hits'),
-          rankingVersion: 'v2',
         });
         expect(nameEdgeClauses(capturedMainRequest.query)).toEqual([
           { 'name.edge': { query: 'boyfriend hits', boost: 15 } },
@@ -1816,7 +1782,6 @@ describe('HybridSearchService', () => {
         service.searchHybrid({
           headers,
           query: { ...baseQuery, query: long(600) },
-          rankingVersion: 'v2',
         }),
       ).rejects.toMatchObject({ status: 400 });
       expect(esSearch).not.toHaveBeenCalled();
@@ -1827,14 +1792,13 @@ describe('HybridSearchService', () => {
         service.searchHybrid({
           headers,
           query: { ...baseQuery, query: 'a'.repeat(500) },
-          rankingVersion: 'v2',
         }),
       ).resolves.toBeDefined();
     });
 
     it('v1 rejects a query over 500 characters with a 400', async () => {
       await expect(
-        service.searchHybrid({
+        v1Of(service).search({
           headers,
           query: { ...baseQuery, query: long(600) },
         }),
@@ -1844,7 +1808,7 @@ describe('HybridSearchService', () => {
 
     it('v1 accepts a query of exactly 500 characters', async () => {
       await expect(
-        service.searchHybrid({
+        v1Of(service).search({
           headers,
           query: { ...baseQuery, query: 'a'.repeat(500) },
         }),
@@ -1852,17 +1816,16 @@ describe('HybridSearchService', () => {
     });
 
     it.each([
-      ['v1', undefined],
-      ['v2', 'v2' as const],
+      ['v1', (o: any): Promise<unknown> => v1Of(service).search(o)],
+      ['v2', (o: any): Promise<unknown> => service.searchHybrid(o)],
     ])(
       '%s info log carries length and id only, never any query text',
-      async (_n, rankingVersion) => {
-        const logSpy = jest.spyOn((service as any).logger, 'log');
+      async (_n, searchOf) => {
+        const logSpy = jest.spyOn(Logger.prototype, 'log');
         const text = `help ${'q'.repeat(300)}`;
-        await service.searchHybrid({
+        await searchOf({
           headers,
           query: { ...baseQuery, query: text },
-          rankingVersion,
         });
         const lines = logSpy.mock.calls.map((c) => String(c[0]));
         expect(lines.length).toBeGreaterThan(0);
@@ -1877,26 +1840,22 @@ describe('HybridSearchService', () => {
   });
 
   it.each([
-    ['v1', undefined],
-    ['v2', 'v2' as const],
-  ])(
-    '%s debug log never carries the full query text',
-    async (_n, rankingVersion) => {
-      const debugSpy = jest.spyOn((service as any).logger, 'debug');
-      const text = `help ${'q'.repeat(300)}`;
-      await service.searchHybrid({
-        headers,
-        query: { ...baseQuery, query: text },
-        rankingVersion,
-      });
-      const lines = debugSpy.mock.calls.map((c) => String(c[0]));
-      for (const line of lines) {
-        expect(line).not.toContain(text);
-        expect(line).not.toContain('q'.repeat(41));
-      }
-      expect(lines.join('\n')).toMatch(/len=305 id=[0-9a-f]{12}/);
-    },
-  );
+    ['v1', (o: any): Promise<unknown> => v1Of(service).search(o)],
+    ['v2', (o: any): Promise<unknown> => service.searchHybrid(o)],
+  ])('%s debug log never carries the full query text', async (_n, searchOf) => {
+    const debugSpy = jest.spyOn(Logger.prototype, 'debug');
+    const text = `help ${'q'.repeat(300)}`;
+    await searchOf({
+      headers,
+      query: { ...baseQuery, query: text },
+    });
+    const lines = debugSpy.mock.calls.map((c) => String(c[0]));
+    for (const line of lines) {
+      expect(line).not.toContain(text);
+      expect(line).not.toContain('q'.repeat(41));
+    }
+    expect(lines.join('\n')).toMatch(/len=305 id=[0-9a-f]{12}/);
+  });
 
   describe('v1 is unchanged without rankingVersion (/search regression guard)', () => {
     const collect = (node: any, pred: (n: any) => boolean, out: any[] = []) => {
@@ -1909,7 +1868,7 @@ describe('HybridSearchService', () => {
     };
 
     it('sends no rarity request, keeps approximate knn and the flat name edge match', async () => {
-      await service.searchHybrid({
+      await v1Of(service).search({
         headers,
         query: { ...baseQuery, query: 'my boyfriend hits me' },
       });
@@ -2001,7 +1960,6 @@ describe('HybridSearchService', () => {
       service.searchHybrid({
         headers,
         query: { ...baseQuery, query },
-        rankingVersion: 'v2',
       });
 
     it('JOIN: "food bank near me" adds a prefix clause for "foodbank" worth both word rarities', async () => {

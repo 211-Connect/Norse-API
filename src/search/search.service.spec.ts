@@ -5,11 +5,8 @@ import { SearchService } from './search.service';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { OrchestrationConfigService } from '../cms-config/orchestration-config.service';
-import { HybridSearchService } from './hybrid-search.service';
-import {
-  BadRequestException,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { HybridSearchV1Service } from './hybrid-search-v1.service';
+import { BadRequestException } from '@nestjs/common';
 import { SearchResourcesQueryDto } from './dto/search-query.dto';
 import { MetricsService } from 'src/metrics/metrics.service';
 
@@ -41,9 +38,9 @@ describe('SearchService', () => {
           },
         },
         {
-          provide: HybridSearchService,
+          provide: HybridSearchV1Service,
           useValue: {
-            searchHybrid: jest.fn(),
+            search: jest.fn(),
             buildPinsRequest: jest.fn(),
           },
         },
@@ -283,41 +280,6 @@ describe('SearchService', () => {
         'physical_address',
         'service_at_location_id',
       ]);
-    });
-
-    it('v2 pins: service_id is requested and returned', async () => {
-      (elasticsearchService.search as jest.Mock).mockResolvedValueOnce({
-        hits: { total: { value: 1, relation: 'eq' }, hits: [locatedHit] },
-      });
-      const result = await service.searchPins({
-        headers,
-        query: pinsQuery,
-        rankingVersion: 'v2',
-      });
-      const request = (elasticsearchService.search as jest.Mock).mock
-        .calls[0][0];
-
-      expect(request._source).toContain('service_id');
-      expect(result.pins[0].service_id).toBe('svc-a');
-    });
-
-    it('v2 need tab pins with a failed need list are a 503, not an empty map', async () => {
-      const hybrid = (service as any).hybridSearchService;
-      (hybrid.buildPinsRequest as jest.Mock).mockResolvedValueOnce({
-        request: { index: 'resources' },
-        needListFailed: true,
-      });
-
-      await expect(
-        service.searchPins({
-          headers,
-          query: { ...pinsQuery, query_type: 'hybrid' },
-          rankingVersion: 'v2',
-          memberNeeds: [['N-FOD']],
-          memberStrong: true,
-        }),
-      ).rejects.toThrow(ServiceUnavailableException);
-      expect(elasticsearchService.search).not.toHaveBeenCalled();
     });
 
     it('rejects the queries GET /search rejects', async () => {

@@ -12,7 +12,7 @@ import {
   typedOfferedAnswer,
   typedUsedAnswer,
 } from '../../../common/testing/v2-old-answer';
-import { toSwitchDayAnswer } from './index';
+import { toPublicAnswer } from './index';
 
 const hit = (n: number, extra: Record<string, unknown> = {}) =>
   oldHit(n, extra);
@@ -92,19 +92,19 @@ const textFields = [
   'organization_summary',
 ];
 
-describe('toSwitchDayAnswer', () => {
+describe('toPublicAnswer', () => {
   it('keeps an internal field that nobody published out of the answer', () => {
     const options = { debug: true };
-    const out = toSwitchDayAnswer(
+    const out = toPublicAnswer(
       internal({ eligibility_signal: { status: 'ok', codes: ['VETERAN'] } }),
       options,
     );
     expect(out).not.toHaveProperty('eligibility_signal');
-    expect(out).toEqual(toSwitchDayAnswer(internal(), options));
+    expect(out).toEqual(toPublicAnswer(internal(), options));
   });
 
   it('maps crisis_more to the flat result shape', () => {
-    const out = toSwitchDayAnswer(internal({ crisis_more: [hit(9)] }), {
+    const out = toPublicAnswer(internal({ crisis_more: [hit(9)] }), {
       debug: false,
     });
     expect(out.crisis_more).toHaveLength(1);
@@ -118,7 +118,7 @@ describe('toSwitchDayAnswer', () => {
   it('uses the hit _id as the result id, the same id need_tabs ids carry', () => {
     const h = hit(3);
     (h._source as Record<string, unknown>).id = 'other';
-    const out = toSwitchDayAnswer(
+    const out = toPublicAnswer(
       internal({ search: { hits: { total: 1, hits: [h] } } }),
       { debug: false },
     );
@@ -126,7 +126,7 @@ describe('toSwitchDayAnswer', () => {
   });
 
   it('leaves out a non-finite distance_miles', () => {
-    const out = toSwitchDayAnswer(
+    const out = toPublicAnswer(
       internal({
         search: {
           hits: { total: 1, hits: [hit(4, { distance_miles: NaN })] },
@@ -138,7 +138,7 @@ describe('toSwitchDayAnswer', () => {
   });
 
   it('gives total_items and flat results[] from the hits', () => {
-    const out = toSwitchDayAnswer(internal(), { debug: false });
+    const out = toPublicAnswer(internal(), { debug: false });
     expect(out.total_items).toBe(40);
     expect(out.results).toHaveLength(2);
     expect(out.results[0]).toMatchObject({
@@ -170,7 +170,7 @@ describe('toSwitchDayAnswer', () => {
   });
 
   it('sends every text field of every result as a string, never null', () => {
-    const out = toSwitchDayAnswer(internal(), { debug: false });
+    const out = toPublicAnswer(internal(), { debug: false });
     for (const r of out.results) {
       for (const f of textFields) {
         expect(typeof (r as unknown as Record<string, unknown>)[f]).toBe(
@@ -182,7 +182,7 @@ describe('toSwitchDayAnswer', () => {
 
   it('sends an empty string, list, object or null for what is unknown', () => {
     const bare = { _index: 'i', _id: 'x', _source: { id: 'x' } };
-    const out = toSwitchDayAnswer(
+    const out = toPublicAnswer(
       internal({
         search: {
           ...internal().search,
@@ -222,7 +222,7 @@ describe('toSwitchDayAnswer', () => {
   });
 
   it('has no debug block without debug=true', () => {
-    const out = toSwitchDayAnswer(internal(), { debug: false });
+    const out = toPublicAnswer(internal(), { debug: false });
     expect(out).not.toHaveProperty('debug');
     for (const key of ['took', 'timed_out', '_shards', 'relevance_cutoff']) {
       expect(JSON.stringify(out)).not.toContain(`"${key}"`);
@@ -230,7 +230,7 @@ describe('toSwitchDayAnswer', () => {
   });
 
   it('has the debug block with debug=true', () => {
-    const out = toSwitchDayAnswer(internal(), { debug: true });
+    const out = toPublicAnswer(internal(), { debug: true });
     expect(out.debug).toMatchObject({
       took: 12,
       timed_out: false,
@@ -260,20 +260,20 @@ describe('toSwitchDayAnswer', () => {
 
   it('adds the place facts of an area search to debug, and nothing without debug=true', () => {
     const answer = typedOfferedAnswer();
-    expect(toSwitchDayAnswer(answer, { debug: true }).debug).toMatchObject({
+    expect(toPublicAnswer(answer, { debug: true }).debug).toMatchObject({
       distance: 5,
       radius_match: 'any',
       unlocated: 'exclude',
       matched_text: ['Seattle'],
       offer_reason: 'weak_match',
     });
-    expect(toSwitchDayAnswer(answer, { debug: false })).not.toHaveProperty(
+    expect(toPublicAnswer(answer, { debug: false })).not.toHaveProperty(
       'debug',
     );
   });
 
   it('has no area or offer in debug without a place', () => {
-    const { debug } = toSwitchDayAnswer(internal(), { debug: true });
+    const { debug } = toPublicAnswer(internal(), { debug: true });
     expect(debug?.matched_text).toEqual([]);
     expect(debug).not.toHaveProperty('distance');
     expect(debug).not.toHaveProperty('offer_reason');
@@ -282,7 +282,7 @@ describe('toSwitchDayAnswer', () => {
   it('adds the partial notice whenever the answer is partial, with or without debug', () => {
     const partial = internal({ partial: true });
     for (const debug of [false, true]) {
-      const out = toSwitchDayAnswer(partial, { debug });
+      const out = toPublicAnswer(partial, { debug });
       expect(out.notices).toEqual([
         { code: 'partial_results', text: expect.any(String) },
       ]);
@@ -291,13 +291,13 @@ describe('toSwitchDayAnswer', () => {
   });
 
   it('has no notices on a complete answer', () => {
-    expect(toSwitchDayAnswer(internal(), { debug: false })).not.toHaveProperty(
+    expect(toPublicAnswer(internal(), { debug: false })).not.toHaveProperty(
       'notices',
     );
   });
 
   it('has no clarification block: questions and rules_version are at the top', () => {
-    const out = toSwitchDayAnswer(internal(), { debug: false });
+    const out = toPublicAnswer(internal(), { debug: false });
     expect(out).not.toHaveProperty('clarification');
     expect(out.questions).toEqual([]);
     expect(out.rules_version).toBe('r1');
@@ -305,11 +305,11 @@ describe('toSwitchDayAnswer', () => {
 
   it('keeps the not-storable mark of the answer it maps', () => {
     expect(
-      isMarkedNotStorable(toSwitchDayAnswer(internal(), { debug: false })),
+      isMarkedNotStorable(toPublicAnswer(internal(), { debug: false })),
     ).toBe(false);
     expect(
       isMarkedNotStorable(
-        toSwitchDayAnswer(markNotStorable(internal()), { debug: false }),
+        toPublicAnswer(markNotStorable(internal()), { debug: false }),
       ),
     ).toBe(true);
   });
@@ -317,12 +317,12 @@ describe('toSwitchDayAnswer', () => {
   it('does not change the answer it maps (the cache holds it)', () => {
     const answer = internal({ partial: true });
     const before = JSON.stringify(answer);
-    toSwitchDayAnswer(answer, { debug: true });
+    toPublicAnswer(answer, { debug: true });
     expect(JSON.stringify(answer)).toBe(before);
   });
 
   it('has a need_names entry for every need code in the answer', () => {
-    const out = toSwitchDayAnswer(
+    const out = toPublicAnswer(
       internal({
         search: {
           ...internal().search,
@@ -353,7 +353,7 @@ describe('toSwitchDayAnswer', () => {
         hits: { total: 1, hits: [hit(1, { matched_needs: undefined })] },
       },
     });
-    expect(toSwitchDayAnswer(answer, { debug: false })).not.toHaveProperty(
+    expect(toPublicAnswer(answer, { debug: false })).not.toHaveProperty(
       'need_names',
     );
   });
@@ -368,7 +368,7 @@ describe('toSwitchDayAnswer', () => {
         },
       }),
     );
-    const out = toSwitchDayAnswer(
+    const out = toPublicAnswer(
       internal({
         search: { ...internal().search, hits: { total: 25, hits } },
       }),
@@ -464,7 +464,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
     internal({ clarification: { rules_version: 'r1', questions: [question] } });
 
   it('an answer with a question is valid: no id', () => {
-    const out = toSwitchDayAnswer(withQuestion(askedQuestion), {
+    const out = toPublicAnswer(withQuestion(askedQuestion), {
       debug: false,
     });
     expect(out.questions[0]).not.toHaveProperty('id');
@@ -474,7 +474,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
   it.each(['kind', 'about', 'level', 'stem', 'options'])(
     'a question without %s is not valid',
     (field) => {
-      const out = toSwitchDayAnswer(withQuestion(askedQuestion), {
+      const out = toPublicAnswer(withQuestion(askedQuestion), {
         debug: false,
       });
       const { [field]: _gone, ...rest } = out.questions[0] as unknown as Record<
@@ -487,7 +487,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
   );
 
   it('an answer without questions is not valid', () => {
-    const { questions: _gone, ...rest } = toSwitchDayAnswer(internal(), {
+    const { questions: _gone, ...rest } = toPublicAnswer(internal(), {
       debug: false,
     });
     void _gone;
@@ -501,7 +501,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
     ['typed unsure', typedUnsure(), false],
     ['with every notice', allNotices(), false],
   ])('%s answer is valid', (_name, answer, debug) => {
-    const out = toSwitchDayAnswer(answer, { debug });
+    const out = toPublicAnswer(answer, { debug });
     expect({ valid: validate(out), errors: validate.errors }).toEqual({
       valid: true,
       errors: null,
@@ -526,7 +526,7 @@ describe('contract: the answer matches the OpenAPI document', () => {
       const place = name.startsWith('typed')
         ? { region: [SPOKANE.id], regions: new Map([[SPOKANE.id, SPOKANE]]) }
         : undefined;
-      const actual = `${JSON.stringify(toSwitchDayAnswer(answer, { debug, place }), null, 2)}\n`;
+      const actual = `${JSON.stringify(toPublicAnswer(answer, { debug, place }), null, 2)}\n`;
       if (process.env.UPDATE_FIXTURES === '1') {
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, actual);

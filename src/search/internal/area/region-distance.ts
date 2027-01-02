@@ -204,12 +204,19 @@ export function orderByRegionHybrid(input: {
   relevance: ReadonlyMap<string, number>;
   miles: ReadonlyMap<string, number | undefined>;
   bandMiles: number;
-  kindMiles?: readonly number[];
+  milesToSimilarServices?: readonly number[];
   cutShare?: number;
   needKeys?: ReadonlySet<string>;
 }): string[] {
-  const { order, relevance, miles, bandMiles, kindMiles, cutShare, needKeys } =
-    input;
+  const {
+    order,
+    relevance,
+    miles,
+    bandMiles,
+    milesToSimilarServices: milesToSimilarServices,
+    cutShare,
+    needKeys,
+  } = input;
   const inBand = (key: string) => {
     const d = miles.get(key);
     return bandMiles <= 0 || d === undefined || d <= bandMiles;
@@ -219,7 +226,7 @@ export function orderByRegionHybrid(input: {
       order: keys,
       relevance,
       miles,
-      kindMiles,
+      milesToSimilarServices: milesToSimilarServices,
       cutShare,
       needKeys,
     });

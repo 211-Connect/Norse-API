@@ -1,7 +1,8 @@
-import {
-  reciprocalRankFusion,
-  reciprocalRankFusionScored,
-} from './rank-fusion';
+import { reciprocalRankFusionScored } from './rank-fusion';
+
+const reciprocalRankFusion = (
+  ...args: Parameters<typeof reciprocalRankFusionScored>
+) => reciprocalRankFusionScored(...args).map((e) => e.id);
 
 describe('reciprocalRankFusion', () => {
   it('returns [] for no lists and for all-empty lists', () => {

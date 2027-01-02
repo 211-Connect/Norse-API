@@ -1,6 +1,3 @@
-import { QueryDslQueryContainer } from '@elastic/elasticsearch/lib/api/types';
-import { MAX_RARITY_WORDS } from './word-rarity';
-
 /**
  * Typo tolerance for lexical matching, shared by both search paths.
  *
@@ -56,6 +53,8 @@ import { MAX_RARITY_WORDS } from './word-rarity';
  * characters removes that and costs nothing on the cases that matter: "hosuing"
  * and "dissability" both keep their first two characters.
  */
+import { QueryDslQueryContainer } from '@elastic/elasticsearch/lib/api/types';
+import { MAX_RARITY_WORDS } from './word-rarity';
 
 /** Edit distance scaled to term length: 0 for 1-2 chars, 1 for 3-5, 2 for 6+. */
 export const FUZZY_FUZZINESS = 'AUTO' as const;

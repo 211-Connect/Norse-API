@@ -7,8 +7,10 @@ import {
   holdsAllWords,
   holdsWord,
   queryTokens,
-  withinEdits,
   withinOneEdit,
+  sameOrMistyped,
+  sameOrSharesStem,
+  samePluralOrStart,
 } from '../text-matching/word-match';
 
 /**
@@ -59,7 +61,7 @@ export const NAME_SOURCE = [
 ];
 
 /** Most services of the named org(s) that lead the relevance order. */
-export const NAMED_ORG_PIN_MAX = 3;
+export const NAMED_ORG_LEAD_MAX = 3;
 
 export type NameHit = {
   id: string;
@@ -91,7 +93,7 @@ export type NameClaim = {
   /** Why a claim was dropped: a common word, or a topic of the directory. */
   veto: 'generic' | 'topic' | null;
   /** The ids that lead a relevance order, in the fused order. */
-  pins: string[];
+  leadingServiceIds: string[];
   /** Only with a claim: its words, the claimed orgs' names, and the words of the less specific name read from the same text. */
   named?: ReadWords & { names: string[]; lessSpecific?: ReadWords };
 };
@@ -178,12 +180,6 @@ export function nameHead(name: string): string[] {
   return head.filter((w, i) => head.indexOf(w) === i);
 }
 
-const headWordHit = (w: string, t: string): boolean =>
-  w === t ||
-  w === t + 's' ||
-  t === w + 's' ||
-  (t.length >= 5 && w.startsWith(t));
-
 /** Lowercased all-caps tokens of 3+ letters ('DSHS'); none when the whole name is caps. */
 export function capsTokens(name: string): string[] {
   if (name.toUpperCase() === name) return [];
@@ -195,7 +191,7 @@ function nameFits(qt: string[], name: string, prefix: boolean): boolean {
   if (!holdsAllWords(qt, name)) return false;
   const head = nameHead(name);
   if (head.length === 0) return false;
-  const covered = head.filter((w) => qt.some((t) => headWordHit(w, t)));
+  const covered = head.filter((w) => qt.some((t) => samePluralOrStart(w, t)));
   if (covered.length / head.length < NAME.headCoverMin) return false;
   return !prefix || covered.includes(head[0]);
 }
@@ -252,12 +248,6 @@ export function genericName(words: string[], hits: NameHit[]): boolean {
   );
 }
 
-const topicWordHit = (t: string, w: string): boolean =>
-  w === t ||
-  (t.length >= 4 &&
-    Math.abs(w.length - t.length) <= 3 &&
-    w.startsWith(t.slice(0, Math.max(4, t.length - 2))));
-
 /**
  * Is the query a topic the directory itself has a term for ('food bank',
  * 'housing authority')? A term holds every query word, and the query words
@@ -270,8 +260,9 @@ export function topicPhrase(words: string[], terms: string[]): boolean {
   return terms.some((term) =>
     term.split(/[/*]/).some((part) => {
       const tw = queryWords(part).filter((w) => !NAME_FUNCTION.has(w));
-      if (!qt.every((t) => tw.some((w) => topicWordHit(t, w)))) return false;
-      const covered = tw.filter((w) => qt.some((t) => topicWordHit(t, w)));
+      if (!qt.every((t) => tw.some((w) => sameOrSharesStem(t, w))))
+        return false;
+      const covered = tw.filter((w) => qt.some((t) => sameOrSharesStem(t, w)));
       return covered.length / tw.length >= NAME.topicTermMin;
     }),
   );
@@ -309,7 +300,12 @@ interface NameReading {
  * the directory or a common word in the top hits.
  */
 function claimReading(i: NameReading): NameClaim {
-  const none: NameClaim = { status: 'ok', org_ids: [], veto: null, pins: [] };
+  const none: NameClaim = {
+    status: 'ok',
+    org_ids: [],
+    veto: null,
+    leadingServiceIds: [],
+  };
   const { hits, state } = i.list;
   if (state !== 'ok') {
     return { ...none, status: state === 'failed' ? 'failed' : 'ok' };
@@ -366,7 +362,9 @@ function claimReading(i: NameReading): NameClaim {
         .filter((c) => ids.has(c.id))
         .flatMap((c) => [c.name, ...c.alternate_names]),
     },
-    pins: [...order, ...rest].filter(own).slice(0, NAMED_ORG_PIN_MAX),
+    leadingServiceIds: [...order, ...rest]
+      .filter(own)
+      .slice(0, NAMED_ORG_LEAD_MAX),
   };
 }
 
@@ -447,17 +445,16 @@ const stem = (w: string): string => {
 
 const stems = (text: string): string[] => queryWords(text).map(stem);
 
-const sameWord = (query: string, word: string): boolean => {
-  if (query === word) return true;
-  if (query.length < NAME.typoMinLength) return false;
-  return query.length < LIFT.twoTypoLength
-    ? withinOneEdit(query, word)
-    : withinEdits(query, word, 2);
-};
-
 const holdsEvery = (query: string[], text: string): boolean => {
   const words = stems(text);
-  return query.every((q) => words.some((w) => sameWord(q, w)));
+  return query.every((q) =>
+    words.some((w) =>
+      sameOrMistyped(q, w, {
+        typoFrom: NAME.typoMinLength,
+        twoTypoFrom: LIFT.twoTypoLength,
+      }),
+    ),
+  );
 };
 
 const liftServiceName = (name: string): string =>
@@ -473,7 +470,14 @@ function orgWordFits(query: string[], hits: NameHit[]): NameHit[] {
     const org = [h.org_name, ...h.alternate_names].join(' ');
     return (
       stems(org).some(
-        (w) => !categories.has(w) && asked.some((q) => sameWord(q, w)),
+        (w) =>
+          !categories.has(w) &&
+          asked.some((q) =>
+            sameOrMistyped(q, w, {
+              typoFrom: NAME.typoMinLength,
+              twoTypoFrom: LIFT.twoTypoLength,
+            }),
+          ),
       ) &&
       holdsEvery(query, `${org} ${liftServiceName(h.service_name)} ${h.text}`)
     );

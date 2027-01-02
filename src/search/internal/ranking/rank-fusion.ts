@@ -1,18 +1,3 @@
-/**
- * Reciprocal rank fusion (Cormack et al., 2009). Each list votes for an id
- * with 1 / (k + rank), where rank is the 1-based position of the id's first
- * occurrence in that list. The votes add up.
- *
- * Each list can carry a weight (default 1) and a per-id item weight (default 1):
- * the vote is weight * itemWeight / (k + rank).
- *
- * A list can carry tie scores (id to raw score). Ids with equal adjacent
- * scores then share the rank of the first id of their run.
- *
- * Order: score descending. A tie goes to the id with the smaller best rank,
- * then to the id whose best rank sits in the earlier list, then to the id
- * string in ascending order.
- */
 const SCORE_EPSILON = 1e-12;
 
 const itemWeightOf = (
@@ -32,17 +17,21 @@ export type FusionVote = {
   points: number;
 };
 
-export function reciprocalRankFusion(
-  lists: readonly (readonly string[])[],
-  k: number,
-  weights?: readonly number[],
-  itemWeights?: readonly (ReadonlyMap<string, number> | undefined)[],
-): string[] {
-  return reciprocalRankFusionScored(lists, k, weights, itemWeights).map(
-    (e) => e.id,
-  );
-}
-
+/**
+ * Reciprocal rank fusion (Cormack et al., 2009). Each list votes for an id
+ * with 1 / (k + rank), where rank is the 1-based position of the id's first
+ * occurrence in that list. The votes add up.
+ *
+ * Each list can carry a weight (default 1) and a per-id item weight (default 1):
+ * the vote is weight * itemWeight / (k + rank).
+ *
+ * A list can carry tie scores (id to raw score). Ids with equal adjacent
+ * scores then share the rank of the first id of their run.
+ *
+ * Order: score descending. A tie goes to the id with the smaller best rank,
+ * then to the id whose best rank sits in the earlier list, then to the id
+ * string in ascending order.
+ */
 export function reciprocalRankFusionScored(
   lists: readonly (readonly string[])[],
   k: number,

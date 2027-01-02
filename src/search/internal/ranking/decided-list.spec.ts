@@ -8,7 +8,7 @@ const listOf = (copies: [string, string[]][], ids = ['a', 'b']) =>
     keyOf: (id) => keys[id] ?? id,
     publicId: (key) => `p-${key}`,
     followersByKey: new Map([['A', ['a2']]]),
-    copiesByKey: copies,
+    locationsByKey: copies,
     facts,
   });
 
@@ -21,8 +21,8 @@ describe('decided list', () => {
       ]),
     ).toEqual({
       services: [
-        { groupId: 'p-A', leader: 'a', followers: ['a2'] },
-        { groupId: 'p-B', leader: 'b', followers: [] },
+        { groupId: 'p-A', shownId: 'a', followers: ['a2'] },
+        { groupId: 'p-B', shownId: 'b', followers: [] },
       ],
       facts,
     });
@@ -80,7 +80,7 @@ describe('decided list', () => {
     expect(info.keyOfDoc.get('a2')).toBe('p-A');
     expect(info.followersByKey.get('p-A')).toEqual(['a2']);
     expect(info.takeByKey?.get('p-A')).toBe(2);
-    expect(info.windowLeaders).toEqual(['a']);
+    expect(info.windowShownLocations).toEqual(['a']);
     expect(info.publicKey('p-A')).toBe('p-A');
     expect(info.degraded).toBe(false);
   });

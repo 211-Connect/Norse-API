@@ -1,4 +1,5 @@
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
+import { URGENCY } from 'src/common/urgency-codes';
 
 type MarkInput = Pick<
   V2SearchQueryDto,
@@ -23,6 +24,6 @@ export function marksOf(dto: MarkInput): NeedsMarks {
     notNeeded: dto.not_needed ?? [],
     unanswered: dto.unanswered ?? [],
     crisis,
-    urgency: crisis === 'yes' ? 'U-0' : dto.urgency,
+    urgency: crisis === 'yes' ? URGENCY.dangerNow : dto.urgency,
   };
 }

@@ -1,5 +1,5 @@
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
-import { toSwitchDayAnswer } from './index';
+import { V2InternalAnswerDto } from '../dto/v2-search-response.dto';
+import { toPublicAnswer } from './index';
 import { NOTICE_TEXT, noticesOf } from './notices';
 
 const leader = (extra: Record<string, unknown> = {}) => ({
@@ -97,10 +97,10 @@ describe('the old flags leave the answer', () => {
     nearby: 'none',
     need_tabs_failed: true,
     location_used: { source: 'none', town_lookup_failed: true },
-  }) as unknown as V2SearchResponseDto;
+  }) as unknown as V2InternalAnswerDto;
 
   it('has no weak_match, nearby or need_tabs_failed field', () => {
-    const out = toSwitchDayAnswer(full, {
+    const out = toPublicAnswer(full, {
       debug: false,
     }) as unknown as Record<string, unknown>;
     for (const key of ['weak_match', 'nearby', 'need_tabs_failed']) {
@@ -110,7 +110,7 @@ describe('the old flags leave the answer', () => {
   });
 
   it('has no location_used field: location and notices carry it', () => {
-    expect(toSwitchDayAnswer(full, { debug: false })).not.toHaveProperty(
+    expect(toPublicAnswer(full, { debug: false })).not.toHaveProperty(
       'location_used',
     );
   });
@@ -133,8 +133,8 @@ describe('noticesOf: a named organization', () => {
   });
 
   it('the answer holds it only as a notice', () => {
-    const out = toSwitchDayAnswer(
-      answer({ named_organization }) as unknown as V2SearchResponseDto,
+    const out = toPublicAnswer(
+      answer({ named_organization }) as unknown as V2InternalAnswerDto,
       { debug: false },
     );
     expect(out.notices?.map((n) => n.code)).toEqual(['organization_named']);

@@ -1,12 +1,12 @@
 import type { RankTrace } from '../../../search/internal/ranking/rank-trace';
-import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
+import { V2InternalAnswerDto } from '../dto/v2-search-response.dto';
 import { V2DebugDto } from './answer.dto';
 
 const placeDebug = ({
   resolved_location,
   location_used,
   location_note,
-}: V2SearchResponseDto) => ({
+}: V2InternalAnswerDto) => ({
   ...(resolved_location && {
     distance: resolved_location.distance,
     radius_match: resolved_location.radius_match,
@@ -23,7 +23,7 @@ const placeDebug = ({
 
 const rankOf = (
   rankTrace: RankTrace,
-  hit: V2SearchResponseDto['search']['hits']['hits'][number],
+  hit: V2InternalAnswerDto['search']['hits']['hits'][number],
 ) =>
   (hit as { folded?: boolean }).folded
     ? { placed_by: 'folded' as const }
@@ -31,7 +31,7 @@ const rankOf = (
 
 /** Elasticsearch and place-matching internals. The answer carries them only when the request sends `debug=true`. */
 export function toDebug(
-  answer: V2SearchResponseDto,
+  answer: V2InternalAnswerDto,
   relevanceCutoff: unknown,
   rankTrace?: RankTrace,
 ): V2DebugDto {

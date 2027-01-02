@@ -1,24 +1,37 @@
-const LEAVING_LOSS = 0.1;
-const DROP_LOSS = 0.2;
-const LOSS_PER_TURN = 0.1;
-export const KIND_COUNT = 20;
-const MIN_TURN_MILES = 2;
-const MAX_TURN_MILES = 50;
-const DOUBT_TURNS = 2;
+const ANY_MILES_LOSS = 0.1;
+const FAR_MILES_LOSS = 0.2;
+const LOSS_PER_SIMILAR_SPAN = 0.1;
+export const SIMILAR_SERVICE_COUNT = 20;
+const MIN_SIMILAR_MILES = 2;
+const MAX_SIMILAR_MILES = 50;
+const MISSING_NEED_PENALTY = 2;
 const CLEARLY_MORE_RELEVANT = 0.5;
 
-export function turnMiles(kindMiles: readonly number[]): number {
-  const sorted = kindMiles.filter(Number.isFinite).sort((a, b) => a - b);
+export function similarMiles(
+  milesToSimilarServices: readonly number[],
+): number {
+  const sorted = milesToSimilarServices
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
   const reach =
-    sorted[Math.min(sorted.length, KIND_COUNT) - 1] ?? MAX_TURN_MILES;
-  return Math.min(MAX_TURN_MILES, Math.max(MIN_TURN_MILES, reach));
+    sorted[Math.min(sorted.length, SIMILAR_SERVICE_COUNT) - 1] ??
+    MAX_SIMILAR_MILES;
+  return Math.min(MAX_SIMILAR_MILES, Math.max(MIN_SIMILAR_MILES, reach));
 }
 
-export function distanceLoss(miles: number, turn: number, doubt = 0): number {
-  const leaving = 1 - 1 / (1 + miles);
-  const turns = miles / turn + doubt;
-  const drop = 1 - 1 / (1 + turns ** 4);
-  return LEAVING_LOSS * leaving + DROP_LOSS * drop + LOSS_PER_TURN * turns;
+export function distanceLoss(
+  miles: number,
+  similar: number,
+  missingNeedPenalty = 0,
+): number {
+  const anyMiles = 1 - 1 / (1 + miles);
+  const similarSpans = miles / similar + missingNeedPenalty;
+  const farMiles = 1 - 1 / (1 + similarSpans ** 4);
+  return (
+    ANY_MILES_LOSS * anyMiles +
+    FAR_MILES_LOSS * farMiles +
+    LOSS_PER_SIMILAR_SPAN * similarSpans
+  );
 }
 
 export function stretchedRelevance(share: number, cutShare: number): number {
@@ -45,7 +58,7 @@ export function orderByDistanceScore(input: {
   order: readonly string[];
   relevance: ReadonlyMap<string, number>;
   miles: ReadonlyMap<string, number | undefined>;
-  kindMiles?: readonly number[];
+  milesToSimilarServices?: readonly number[];
   cutShare?: number;
   needKeys?: ReadonlySet<string>;
   explain?: (
@@ -60,16 +73,18 @@ export function orderByDistanceScore(input: {
 }): string[] {
   const { order, relevance, miles, cutShare = 0, needKeys, explain } = input;
   const listMiles = order.flatMap((key) => miles.get(key) ?? []);
-  const turn = turnMiles(input.kindMiles ?? listMiles);
+  const similar = similarMiles(input.milesToSimilarServices ?? listMiles);
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
   const rows = order.map((key) => {
     const stretched = stretchedRelevance(
       (relevance.get(key) ?? 0) / top,
       cutShare,
     );
-    const doubt = needKeys?.has(key) ? 0 : DOUBT_TURNS * (1 - stretched);
+    const missingNeedPenalty = needKeys?.has(key)
+      ? 0
+      : MISSING_NEED_PENALTY * (1 - stretched);
     const away = miles.get(key);
-    const loss = distanceLoss(away ?? turn, turn, doubt);
+    const loss = distanceLoss(away ?? similar, similar, missingNeedPenalty);
     const score = stretched - loss;
     explain?.(key, {
       ...(away !== undefined && { miles: away }),

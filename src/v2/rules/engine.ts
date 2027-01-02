@@ -36,6 +36,7 @@ import {
   TenantContext,
 } from './types';
 import { cmp } from './util';
+import { URGENCY } from 'src/common/urgency-codes';
 
 const byScoreDesc = (a: QuestionOption, b: QuestionOption) =>
   (b.score ?? 0) - (a.score ?? 0);
@@ -49,7 +50,8 @@ export function decide(
 ): Decision {
   // U-X means "time not known": same as no urgency sent (ISS-2499).
   const skippedUrgency =
-    request.urgency === 'U-X' || (request.urgency as string) === 'skipped';
+    request.urgency === URGENCY.notSaid ||
+    (request.urgency as string) === 'skipped';
   const req: RulesRequest = skippedUrgency
     ? { ...request, urgency: undefined, urgency_skipped: true }
     : request;
@@ -187,8 +189,7 @@ export function gridRule(base: Decision, input: FinalizeInput): GridRule {
 /**
  * Rule R5 (no clear need, the hits do not hold the query words): the start
  * question only, with the notice and the phone line. R5 is not final (Lucas
- * 2026-11-23 13:50): every effect of R5 lives here, so a later change touches
- * one place.
+ * 2026-11-23 13:50).
  */
 function applyR5(questions: Question[]): {
   questions: Question[];
