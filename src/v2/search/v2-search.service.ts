@@ -82,6 +82,7 @@ import {
   listFromCutoffParameter,
   type SearchPlan,
   stillHolds,
+  pinsOf,
   whereOf,
   withTown,
 } from './search-plan';
@@ -239,21 +240,14 @@ const withAreaDistance = (where: HybridCall): HybridCall =>
       }
     : where;
 
-/** The map shows one tab at most. Its services come from the whole list, so the needs of that list go along. */
+/** The map shows one tab at most. */
 function openTabOf(
   dto: V2SearchQueryDto,
-  { where, lifts }: SearchPlan,
-): Partial<HybridCall> {
+  { lifts }: SearchPlan,
+): Pick<HybridCall, 'openTab'> {
   if (dto.need_tab === undefined) return {};
   const [open] = tabsToShow(dto, lifts.needScores ?? []);
-  if (!open) return {};
-  return {
-    ...tabCallOf(open),
-    listNeeds: {
-      needScores: lifts.needScores,
-      selectedNeeds: where.selectedNeeds,
-    },
-  };
+  return open ? { openTab: tabCallOf(open) } : {};
 }
 
 /** What a list and its need tabs give: the tabs run beside the list, so their read may still be open. */
@@ -615,6 +609,7 @@ export class V2SearchService {
       ...plan.where,
       ...plan.lifts,
       ...(await this.rankingRulesOf(request, understood, plan)),
+      ...pinsOf(dto),
       ...countsOf(request, understood.decision),
       ...(early && { early }),
       ...(lists.decidesAgain && { decidesAgain: true }),
@@ -693,6 +688,7 @@ export class V2SearchService {
       ? this.runCrisisOnly(
           {
             ...where,
+            ...pinsOf(request.dto),
             needScores: lifts.needScores,
             ...eligibilityOf(eligibility),
             crisisPins: await this.inSearchedPlace(
@@ -737,7 +733,6 @@ export class V2SearchService {
               page: 1,
             },
             needScores: [],
-            withPins: false,
             ...counts,
           },
           headers,

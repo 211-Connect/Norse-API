@@ -19,8 +19,7 @@ const pinsOf = async (down: string[] = []) => {
     query,
     needScores,
     selectedNeeds: [FOOD],
-    memberNeeds: [[FOOD]],
-    memberStrong: true,
+    openTab: { memberNeeds: [[FOOD]], memberStrong: true },
   });
 };
 

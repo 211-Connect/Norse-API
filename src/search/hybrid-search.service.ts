@@ -1002,8 +1002,11 @@ export type HybridSearchOptions = {
    * each to its last page. Absent: `best`.
    */
   list?: ResultList;
-  /** v2 pins of a need tab only: the needs of the whole list, which decide its services. */
-  listNeeds?: Pick<HybridSearchOptions, 'needScores' | 'selectedNeeds'>;
+  /** v2 pins only. The open need tab: the map shows its services, out of the list that the rest of the call describes. */
+  openTab?: Pick<
+    HybridSearchOptions,
+    'needScores' | 'selectedNeeds' | 'memberNeeds' | 'memberStrong'
+  >;
   /** v2 only. A list decided before: show its cards and decide nothing. */
   decided?: DecidedList;
   /** v2 only. A saved list was gone from the index: read no saved need list either. */
@@ -1875,6 +1878,8 @@ export class HybridSearchService {
       this.prepareMap(call).finally(() =>
         call.batch?.batch.done(call.batch.seat),
       );
+    const { openTab, emptyUnder, crisisPinsWhenEmpty, ...whole } = options;
+    const tab = openTab && { ...whole, crisisPins: undefined, ...openTab };
     const {
       request,
       groupKeyOfDoc,
@@ -1882,16 +1887,15 @@ export class HybridSearchService {
       judges,
       crisisPinned,
       crisisPinsFailed,
-    } = await (options.list && options.memberNeeds
-      ? this.prepareNeedTab(options, prepare)
-      : prepare(options));
+    } = await (tab && whole.list
+      ? this.prepareNeedTab(whole, tab, prepare)
+      : prepare(tab ?? whole));
     if (crisisPinsFailed) noteDegraded();
-    const empty =
-      crisisPinned === undefined && isWeakMatch(judges, options.emptyUnder);
-    if (empty && options.crisisPinsWhenEmpty) {
+    const empty = crisisPinned === undefined && isWeakMatch(judges, emptyUnder);
+    if (empty && crisisPinsWhenEmpty) {
       return this.buildPinsRequest({
         ...options,
-        crisisPins: options.crisisPinsWhenEmpty,
+        crisisPins: crisisPinsWhenEmpty,
         crisisPinsWhenEmpty: undefined,
         emptyUnder: undefined,
       });
@@ -1906,25 +1910,16 @@ export class HybridSearchService {
 
   /** A need tab holds services of its whole list, so the whole list is decided beside it. */
   private async prepareNeedTab<T>(
-    options: HybridSearchOptions,
+    whole: HybridSearchOptions,
+    tab: HybridSearchOptions,
     prepare: (call: HybridSearchOptions) => Promise<T>,
   ): Promise<T> {
     const batch = this.createTabBatch(2);
-    const [, tab] = await Promise.all([
-      prepare({
-        ...options,
-        ...options.listNeeds,
-        memberNeeds: undefined,
-        memberStrong: undefined,
-        batch: { batch, seat: MAIN_SEAT },
-      }),
-      prepare({
-        ...options,
-        crisisPins: undefined,
-        batch: { batch, seat: MAIN_SEAT + 1 },
-      }),
+    const [, prepared] = await Promise.all([
+      prepare({ ...whole, batch: { batch, seat: MAIN_SEAT } }),
+      prepare({ ...tab, batch: { batch, seat: MAIN_SEAT + 1 } }),
     ]);
-    return tab;
+    return prepared;
   }
 
   /**

@@ -1402,7 +1402,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       const built = await service.buildPinsRequest({
         headers,
         query: { ...baseQuery },
-        ...tab,
+        openTab: tab,
       } as any);
       expect(built.needListFailed).toBe(true);
     });
@@ -1418,7 +1418,7 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       const built = await service.buildPinsRequest({
         headers,
         query: { ...baseQuery },
-        ...tab,
+        openTab: tab,
       } as any);
       expect(built.needListFailed).toBeUndefined();
       expect(JSON.stringify(built.request.query)).toContain('"sune_needs"');
@@ -1446,12 +1446,14 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
       const built = await service.buildPinsRequest({
         headers,
         query: { ...baseQuery },
-        needScores: [
-          { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
-          { code: 'N-HOU-02', tier: 'tier2', score: 1, picked: true },
-        ],
-        memberNeeds: [['N-FOD-01'], ['N-HOU-02']],
-        memberStrong: true,
+        openTab: {
+          needScores: [
+            { code: 'N-FOD-01', tier: 'tier2', score: 1, picked: true },
+            { code: 'N-HOU-02', tier: 'tier2', score: 1, picked: true },
+          ],
+          memberNeeds: [['N-FOD-01'], ['N-HOU-02']],
+          memberStrong: true,
+        },
       } as any);
       const sent = JSON.stringify(built.request.query);
       expect(sent).toContain('"ids":{"values":["both"]}');

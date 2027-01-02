@@ -198,6 +198,12 @@ function searchFieldsOf(query: V2SearchQueryDto) {
   return fields;
 }
 
+/** The list also reads the pins of its map, when the client asks for both at once. */
+export const pinsOf = (
+  query: V2SearchQueryDto,
+): Pick<HybridCall, 'withPins'> =>
+  query.include_pins === 'true' ? { withPins: true } : {};
+
 /** What to search and where, and how a card holds its services: nothing that the text only hints at. */
 export function whereOf(
   { headers, body }: Pick<V2Request, 'headers' | 'body'>,
@@ -225,7 +231,6 @@ export function whereOf(
     ...(query.followers_per_service !== undefined && {
       followersPerService: query.followers_per_service,
     }),
-    ...(query.include_pins === 'true' && { withPins: true }),
     ...(picked.length > 0 && { selectedNeeds: picked }),
     body,
   };

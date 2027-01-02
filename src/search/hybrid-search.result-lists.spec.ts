@@ -248,7 +248,7 @@ describe('HybridSearchService - the lists Best and All', () => {
       expect(whole.seen).toEqual(expect.arrayContaining(leadersOf(tab)));
       const pins = await pinned(
         {},
-        { ...extra, memberNeeds: [[NEED]], memberStrong: true },
+        { ...extra, openTab: { memberNeeds: [[NEED]], memberStrong: true } },
       );
       expect(new Set(pins.map(serviceOf))).toEqual(new Set(leadersOf(tab)));
     });

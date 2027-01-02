@@ -2609,27 +2609,26 @@ describe('V2SearchService.pins', () => {
 
     it('need_tab keeps only the members of that tab, as the list tab does', async () => {
       const sent = await sentFor({ needs, need_tab: 'N-FOD' });
-      expect(sent.memberNeeds).toEqual([['N-FOD']]);
-      expect(sent.memberStrong).toBe(true);
-      expect(sent.selectedNeeds).toEqual(['N-FOD']);
-      expect(sent.needScores.map((n: { code: string }) => n.code)).toEqual([
-        'N-FOD',
-      ]);
+      expect(sent.openTab.memberNeeds).toEqual([['N-FOD']]);
+      expect(sent.openTab.memberStrong).toBe(true);
+      expect(sent.openTab.selectedNeeds).toEqual(['N-FOD']);
+      expect(
+        sent.openTab.needScores.map((n: { code: string }) => n.code),
+      ).toEqual(['N-FOD']);
       expect(sent.query).not.toHaveProperty('need_tab');
     });
 
     it('all_needs keeps the services that serve every picked area', async () => {
       const sent = await sentFor({ needs, need_tab: 'all_needs' });
-      expect(sent.memberNeeds).toEqual([['N-FOD'], ['N-HOU-02']]);
-      expect(sent.memberStrong).toBe(true);
+      expect(sent.openTab.memberNeeds).toEqual([['N-FOD'], ['N-HOU-02']]);
+      expect(sent.openTab.memberStrong).toBe(true);
     });
 
     it.each([undefined, 'all_results', 'N-TRN'])(
       'need_tab=%s ranks and cuts with the picks but filters nothing',
       async (need_tab) => {
         const sent = await sentFor({ needs, need_tab });
-        expect(sent).not.toHaveProperty('memberNeeds');
-        expect(sent).not.toHaveProperty('memberStrong');
+        expect(sent).not.toHaveProperty('openTab');
         expect(sent.selectedNeeds).toEqual(['N-FOD', 'N-HOU-02', 'N-HOU']);
         expect(sent.fusion.plan).toMatchObject({ tieAwareNeeds: true });
       },
@@ -2637,7 +2636,7 @@ describe('V2SearchService.pins', () => {
 
     it('need_tab with no pick changes nothing', async () => {
       const sent = await sentFor({ need_tab: 'N-FOD' });
-      expect(sent).not.toHaveProperty('memberNeeds');
+      expect(sent).not.toHaveProperty('openTab');
       expect(sent).not.toHaveProperty('selectedNeeds');
     });
   });
