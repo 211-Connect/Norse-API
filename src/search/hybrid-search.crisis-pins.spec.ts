@@ -573,6 +573,22 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
       ]);
     });
 
+    it('gives the extra lines a map pin beside a list that is known in full', async () => {
+      await run(
+        { crisisPins: pins({ more: 2 }), list: 'all', withPins: true },
+        { relevance_cutoff: 'on' },
+      );
+      const pinsRead = requests.find(
+        (r) => r.track_total_hits && r.query?.bool?.filter?.[0]?.exists,
+      );
+      const [{ bool: within }] = pinsRead.query.bool.must;
+      const [inList, beside] = within.should;
+      expect(inList.bool.filter.at(-1).ids.values).toEqual(
+        expect.arrayContaining(['x4', 'x5']),
+      );
+      expect(beside.ids.values).toEqual(['x1', 'x2', 'x3', 'x4', 'x5']);
+    });
+
     it('returns no crisisMore when the request asks for none', async () => {
       const result = await run({ crisisPins: pins() });
       expect(result.crisisMore).toBeUndefined();
