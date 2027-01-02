@@ -242,10 +242,10 @@ export class V2DebugDto {
   })
   matched_text: string[];
   @ApiPropertyOptional({
-    enum: ['weak_match', 'several_places'],
-    description: 'Why a typed place is only offered.',
+    enum: ['weak_match', 'several_places', 'replaced'],
+    description: 'Why a typed place is not the searched place.',
   })
-  offer_reason?: 'weak_match' | 'several_places';
+  offer_reason?: 'weak_match' | 'several_places' | 'replaced';
 }
 
 /** An open string in the schema, so a generated client accepts a new value. */
@@ -339,6 +339,13 @@ export class V2AnswerLocationDto {
       'The `region` ids the request sent, in order, else its `coords`. When nothing in either list is used, there is no place limit, except the `geometry` of a POST body.',
   })
   selected: V2PlaceDto[];
+
+  @ApiPropertyOptional({
+    type: V2PlaceDto,
+    description:
+      'The place the query names when `selected` replaced it (`town=off`). Send the request without `town=off` to search there. Absent otherwise.',
+  })
+  replaced?: V2PlaceDto;
 }
 
 export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [

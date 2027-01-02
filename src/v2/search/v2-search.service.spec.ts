@@ -4802,6 +4802,28 @@ describe('V2SearchService typed town (G6)', () => {
     });
 
     it.each([
+      ['another picked place', { region: ['place:5370000'] }, true],
+      ['a picked point', { coords: [-122.2, 47.6] }, true],
+      ['the same place picked', { region: [apply.region.id] }, false],
+      ['no picked place', {}, false],
+    ])(
+      'town=off with %s names the replaced town: %s',
+      async (_name, place, named) => {
+        const { service } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        const query = dto({
+          query: 'food pantry in Spokane',
+          town: 'off',
+          ...(place as object),
+        });
+        const { location_note } = await service.search({ headers, query });
+        expect(location_note?.reason).toBe(named ? 'replaced' : undefined);
+      },
+    );
+
+    it.each([
       ['a picked place', { region: ['place:5370000'] }, 'food pantry'],
       ['a picked point', { coords: [-122.2, 47.6] }, 'food pantry'],
       ['no picked place', {}, 'food pantry in spokane'],
@@ -5328,7 +5350,7 @@ describe('V2SearchService typed town (G6)', () => {
         }),
       });
       expect(res.location_used).toEqual({ source: 'request' });
-      expect(res).not.toHaveProperty('location_note');
+      expect(res.location_note?.reason).toBe('replaced');
       expect(searchHybrid.mock.calls[0][0].query.coords).toEqual([-120, 47]);
       expect(searchHybrid.mock.calls[0][0].query).not.toHaveProperty('town');
     });
