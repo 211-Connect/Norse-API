@@ -6,7 +6,7 @@ import type { ResultList } from '../relevance-cutoff/fused-cut';
 
 export interface ListedService {
   groupId: string;
-  leader: string;
+  shownId: string;
   followers: string[];
 }
 
@@ -52,10 +52,10 @@ const groupsOfServices = (
   services: readonly ListedService[],
 ): ServiceCopiesGroup[] => {
   const byGroup = new Map<string, string[]>();
-  for (const { groupId, leader, followers } of services) {
+  for (const { groupId, shownId, followers } of services) {
     byGroup.set(
       groupId,
-      unique([...(byGroup.get(groupId) ?? []), leader, ...followers]),
+      unique([...(byGroup.get(groupId) ?? []), shownId, ...followers]),
     );
   }
   return [...byGroup].map(([groupId, ids]) => ({ groupId, ids }));
@@ -92,11 +92,11 @@ export const decidedListFrom = ({
   locations?: readonly string[];
   facts: ListFacts;
 }): DecidedList => {
-  const services = ids.map((leader) => {
-    const key = keyOf(leader);
+  const services = ids.map((shownId) => {
+    const key = keyOf(shownId);
     return {
       groupId: publicId(key),
-      leader,
+      shownId,
       followers: [...(followersByKey.get(key) ?? [])],
     };
   });
@@ -122,7 +122,7 @@ export const pageOf = (
   page: number,
   limit: number | undefined,
 ): { ids: string[]; total: number } => {
-  const all = list.locations ?? list.services.map(({ leader }) => leader);
+  const all = list.locations ?? list.services.map(({ shownId }) => shownId);
   const size = limit || 25;
   const start = (page - 1) * size;
   return { ids: all.slice(start, start + size), total: all.length };
@@ -142,8 +142,8 @@ export const keptLocationsOf = (list: DecidedList): string[] => {
     copiesOf(list).map(({ groupId, ids }) => [groupId, ids]),
   );
   return unique(
-    list.services.flatMap(({ groupId, leader }) => [
-      leader,
+    list.services.flatMap(({ groupId, shownId }) => [
+      shownId,
       ...(copies.get(groupId) ?? []),
     ]),
   );

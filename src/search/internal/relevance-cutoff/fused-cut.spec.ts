@@ -1,5 +1,5 @@
 import {
-  ALWAYS_KEPT,
+  KEPT_TOP_COUNT,
   bestPerService,
   cutTo,
   ListScores,
@@ -127,7 +127,7 @@ describe('cutTo', () => {
   it('keeps the first services when no score reaches the line', () => {
     const scores = scoresOf(() => 0);
     expect(cutTo('best', { order, scores, alwaysKeep: none })).toEqual(
-      order.slice(0, ALWAYS_KEPT),
+      order.slice(0, KEPT_TOP_COUNT),
     );
   });
 
@@ -138,7 +138,7 @@ describe('cutTo', () => {
       scores,
       alwaysKeep: new Set(['s300']),
     });
-    expect(kept).toEqual([...order.slice(0, ALWAYS_KEPT), 's300']);
+    expect(kept).toEqual([...order.slice(0, KEPT_TOP_COUNT), 's300']);
   });
 });
 

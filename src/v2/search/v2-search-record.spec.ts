@@ -18,7 +18,7 @@ import {
   UNSURE_MEANING_DOCS,
   WEAK_DOCS,
 } from 'src/search/testing/search-record';
-import { ALWAYS_KEPT } from 'src/search/internal/relevance-cutoff/fused-cut';
+import { KEPT_TOP_COUNT } from 'src/search/internal/relevance-cutoff/fused-cut';
 import { V2SearchService } from './v2-search.service';
 
 const FOLDER = join(__dirname, '__fixtures__', 'search-record');
@@ -397,7 +397,7 @@ describe('v2 search: the order of the leaders', () => {
         name: 'far pin',
         docs: [
           near('best', 'Spanish'),
-          ...Array.from({ length: ALWAYS_KEPT }, (_, i) =>
+          ...Array.from({ length: KEPT_TOP_COUNT }, (_, i) =>
             near(`other${i}`, 'English'),
           ),
           near(PINNED.id, 'Spanish', { pinned: true, meters: 200_000 }),

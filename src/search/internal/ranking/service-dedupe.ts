@@ -201,10 +201,10 @@ export function planFoldPage(args: {
   limit: number;
   cap: number;
   page: number;
-  pinnedLeaders?: number;
+  leadingCount?: number;
 }): FoldPagePlan {
-  const { available, limit, cap, page, pinnedLeaders = 0 } = args;
-  let plan = planOnePage(available, 0, limit, cap, pinnedLeaders);
+  const { available, limit, cap, page, leadingCount = 0 } = args;
+  let plan = planOnePage(available, 0, limit, cap, leadingCount);
   for (let p = 2; p <= page; p++) {
     const end = plan.start + plan.count;
     if (end >= available.length) {
@@ -219,12 +219,12 @@ export function countFoldEntries(args: {
   available: number[];
   limit: number;
   cap: number;
-  pinnedLeaders?: number;
+  leadingCount?: number;
 }): number {
-  const { available, limit, cap, pinnedLeaders = 0 } = args;
+  const { available, limit, cap, leadingCount = 0 } = args;
   let total = 0;
   let start = 0;
-  let minLeaders = pinnedLeaders;
+  let minLeaders = leadingCount;
   while (start < available.length) {
     const plan = planOnePage(available, start, limit, cap, minLeaders);
     total += plan.count + plan.takes.reduce((sum, take) => sum + take, 0);

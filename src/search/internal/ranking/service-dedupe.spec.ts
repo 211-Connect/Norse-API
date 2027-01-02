@@ -252,7 +252,7 @@ describe('planFoldPage', () => {
       limit: 8,
       cap: 3,
       page: 1,
-      pinnedLeaders: 3,
+      leadingCount: 3,
     });
     expect(plan.start).toBe(0);
     expect(plan.count).toBe(3);
@@ -375,7 +375,7 @@ describe('countFoldEntries', () => {
       available: many(40, 10),
       limit: 8,
       cap: 3,
-      pinnedLeaders: 3,
+      leadingCount: 3,
     });
     expect(total).toBeGreaterThan(40);
   });

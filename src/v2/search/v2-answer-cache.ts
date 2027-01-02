@@ -88,9 +88,9 @@ const isStoredList = (value: unknown): value is StoredList => {
 const toStored = ({ list, weak, town }: SavedList): StoredList => {
   const { services, copies, locations, facts } = list;
   return {
-    services: services.map(({ groupId, leader, followers }): StoredGroup => [
+    services: services.map(({ groupId, shownId, followers }): StoredGroup => [
       groupId,
-      leader,
+      shownId,
       ...followers,
     ]),
     ...(copies && {
@@ -112,9 +112,9 @@ const fromStored = ({
   town,
 }: StoredList): SavedList => ({
   list: {
-    services: services.map(([groupId, leader, ...followers]) => ({
+    services: services.map(([groupId, shownId, ...followers]) => ({
       groupId,
-      leader,
+      shownId,
       followers,
     })),
     ...(copies && {

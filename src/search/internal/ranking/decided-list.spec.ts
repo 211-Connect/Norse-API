@@ -21,8 +21,8 @@ describe('decided list', () => {
       ]),
     ).toEqual({
       services: [
-        { groupId: 'p-A', leader: 'a', followers: ['a2'] },
-        { groupId: 'p-B', leader: 'b', followers: [] },
+        { groupId: 'p-A', shownId: 'a', followers: ['a2'] },
+        { groupId: 'p-B', shownId: 'b', followers: [] },
       ],
       facts,
     });

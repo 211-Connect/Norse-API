@@ -957,7 +957,7 @@ const windowOf = (
     ),
     limit: limit || 25,
     cap: followerCapOf(options),
-    pinnedLeaders: leading.ids.length,
+    leadingCount: leading.ids.length,
   };
   const { start, count, takes } = planFoldPage({ ...foldArgs, page });
   return {
@@ -1643,7 +1643,7 @@ export class HybridSearchService {
         ...(crisisPinIds.has(hit._id) ? { crisis_pin: true as const } : {}),
       };
     };
-    const leaderHits = inOrderOf(
+    const shownHits = inOrderOf(
       listPage?.ids,
       (data.hits.hits ?? []).map(toHit),
     );
@@ -1651,7 +1651,7 @@ export class HybridSearchService {
       options,
       request,
       dedupeInfo,
-      leaderHits,
+      shownHits: shownHits,
       toHit,
       followerRead,
     });
@@ -2075,14 +2075,7 @@ export class HybridSearchService {
     matchingShown: Set<string> | undefined;
     batch?: BatchTab;
   }): Promise<{ shown: string[]; promoted: Map<string, string> }> {
-    const {
-      dedupeInfo,
-      shownIds: shownIds,
-      cap,
-      filters,
-      index,
-      preference,
-    } = args;
+    const { dedupeInfo, shownIds, cap, filters, index, preference } = args;
     const promoted = new Map<string, string>();
     if (!dedupeInfo || dedupeInfo.degraded) return { shown: [], promoted };
     const keyOf = (id: string) => dedupeInfo.keyOfDoc.get(id);
@@ -2200,7 +2193,7 @@ export class HybridSearchService {
     const { index, preference, tenantFacets, lang, filters } = scope;
     const { page, limit } = options.query;
     const folds = options.groupBy === 'service';
-    const services = list.services.map(({ leader: shownId }) => shownId);
+    const services = list.services.map(({ shownId }) => shownId);
     const listPage = pageOf(list, page, limit);
     const groupIds = groupIdOfDocs(list);
     const sort = scope.orderedByFusion
@@ -5097,19 +5090,25 @@ export class HybridSearchService {
     options: HybridSearchOptions;
     request: SearchRequest;
     dedupeInfo: OtherLocations | undefined;
-    leaderHits: SearchHit[];
+    shownHits: SearchHit[];
     toHit: (hit: EsHit<SearchSource>) => SearchHit;
     followerRead?: FollowerRead;
   }): Promise<SearchHit[]> {
-    const { options, request, dedupeInfo, leaderHits, toHit, followerRead } =
-      args;
-    if (!dedupeInfo) return leaderHits;
+    const {
+      options,
+      request,
+      dedupeInfo,
+      shownHits: shownHits,
+      toHit,
+      followerRead,
+    } = args;
+    if (!dedupeInfo) return shownHits;
     const keyOfHit = (hit: SearchHit) =>
       dedupeInfo.keyOfDoc.get(hit._id as string) ??
       serviceKeyOf(hit._id as string, hit._source);
 
     if (dedupeInfo.degraded) {
-      return leaderHits.map((hit) => {
+      return shownHits.map((hit) => {
         const key = keyOfHit(hit);
         const count = dedupeInfo.alsoAtByKey.get(key);
         return {
@@ -5120,10 +5119,10 @@ export class HybridSearchService {
       });
     }
 
-    const shownIds = new Set(leaderHits.map((hit) => hit._id as string));
+    const shownIds = new Set(shownHits.map((hit) => hit._id as string));
     const chosen = this.chooseFollowers(
       dedupeInfo,
-      leaderHits.map((hit) => ({ id: hit._id as string, key: keyOfHit(hit) })),
+      shownHits.map((hit) => ({ id: hit._id as string, key: keyOfHit(hit) })),
       shownIds,
     );
 
@@ -5150,7 +5149,7 @@ export class HybridSearchService {
 
     const out: SearchHit[] = [];
     const placed = new Set<string>();
-    for (const hit of leaderHits) {
+    for (const hit of shownHits) {
       const key = keyOfHit(hit);
       const groupKey = dedupeInfo.publicKey(key);
       if (failed) {
@@ -5184,11 +5183,11 @@ export class HybridSearchService {
 
   private chooseFollowers(
     dedupeInfo: OtherLocations,
-    leading: { id: string; key: string }[],
+    shownLocations: { id: string; key: string }[],
     shownIds: Set<string>,
   ): Map<string, string[]> {
     const chosen = new Map<string, string[]>();
-    for (const { key } of leading) {
+    for (const { key } of shownLocations) {
       if (chosen.has(key)) continue;
       const ids = (dedupeInfo.followersByKey.get(key) ?? [])
         .filter((id) => !shownIds.has(id))
@@ -5214,14 +5213,14 @@ export class HybridSearchService {
     ) {
       return undefined;
     }
-    const leading = dedupeInfo.windowShownLocations.flatMap((id) => {
+    const shownLocations = dedupeInfo.windowShownLocations.flatMap((id) => {
       const key = dedupeInfo.keyOfDoc.get(id);
       return key === undefined ? [] : [{ id, key }];
     });
     const planned = [
       ...this.chooseFollowers(
         dedupeInfo,
-        leading,
+        shownLocations,
         new Set(dedupeInfo.windowShownLocations),
       ).values(),
     ].flat();
