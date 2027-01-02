@@ -1,5 +1,5 @@
 type Order = {
-  top: string[];
+  first: string[];
   /** The services that follow all of `best`, whatever their distance. */
   rest: string[];
 };
@@ -28,7 +28,7 @@ export function leadingServicesFirst({
   const unled = (ids: string[]) =>
     ids.filter((id) => !isLeading.has(id) && ledKeyOf(id) === undefined);
   const followers = new Map(followersByKey);
-  for (const id of [...order.top, ...order.rest]) {
+  for (const id of [...order.first, ...order.rest]) {
     const key = ledKeyOf(id);
     if (key === undefined || isLeading.has(id)) continue;
     followers.set(
@@ -39,7 +39,7 @@ export function leadingServicesFirst({
     );
   }
   return {
-    top: [...leading, ...unled(order.top)],
+    first: [...leading, ...unled(order.first)],
     rest: unled(order.rest),
     followersByKey: followers,
   };

@@ -1,6 +1,6 @@
 import {
   PINNED_GATE_FRACTION,
-  demoteFarPins,
+  demoteFarLeadingIds,
   onePinnedPerService,
   selectGatedPinnedIds,
   v2PinnedState,
@@ -122,10 +122,10 @@ describe('demoteFarPins', () => {
   };
 
   it('moves a far pinned service from rank 1 to rank 3', () => {
-    const out = demoteFarPins({
+    const out = demoteFarLeadingIds({
       ...base,
       ordered: ['farpin', 'a', 'b', 'c'],
-      pinIds: ['farpin'],
+      demotableIds: ['farpin'],
       meters: new Map([['farpin', mi(120)]]),
     });
     expect(out).toEqual(['a', 'b', 'farpin', 'c']);
@@ -134,10 +134,10 @@ describe('demoteFarPins', () => {
   it('keeps a near pinned service first', () => {
     const ordered = ['nearpin', 'a', 'b'];
     expect(
-      demoteFarPins({
+      demoteFarLeadingIds({
         ...base,
         ordered,
-        pinIds: ['nearpin'],
+        demotableIds: ['nearpin'],
         meters: new Map([['nearpin', mi(3)]]),
       }),
     ).toBe(ordered);
@@ -147,25 +147,25 @@ describe('demoteFarPins', () => {
     const args = {
       ...base,
       ordered: ['pin', 'a', 'b'],
-      pinIds: ['pin'],
+      demotableIds: ['pin'],
       meters: new Map([['pin', mi(12)]]),
     };
-    expect(demoteFarPins({ ...args, radiusMiles: 10 })).toEqual([
+    expect(demoteFarLeadingIds({ ...args, radiusMiles: 10 })).toEqual([
       'a',
       'b',
       'pin',
     ]);
-    expect(demoteFarPins({ ...args, radiusMiles: 0 })).toBe(args.ordered);
+    expect(demoteFarLeadingIds({ ...args, radiusMiles: 0 })).toBe(args.ordered);
   });
 
   it('never moves a crisis pin, even a far one', () => {
     const ordered = ['crisis', 'a', 'b'];
     expect(
-      demoteFarPins({
+      demoteFarLeadingIds({
         ...base,
         ordered,
         crisisIds: ['crisis'],
-        pinIds: ['crisis'],
+        demotableIds: ['crisis'],
         meters: new Map([['crisis', mi(500)]]),
       }),
     ).toBe(ordered);
@@ -173,11 +173,11 @@ describe('demoteFarPins', () => {
 
   it('keeps crisis pins ahead of a demoted far pin', () => {
     expect(
-      demoteFarPins({
+      demoteFarLeadingIds({
         ...base,
         ordered: ['crisis', 'farpin', 'a', 'b'],
         crisisIds: ['crisis'],
-        pinIds: ['farpin'],
+        demotableIds: ['farpin'],
         meters: new Map([['farpin', mi(90)]]),
       }),
     ).toEqual(['crisis', 'a', 'b', 'farpin']);
@@ -186,10 +186,10 @@ describe('demoteFarPins', () => {
   it('does not treat a pin with no map point as far', () => {
     const ordered = ['virtual', 'a', 'b'];
     expect(
-      demoteFarPins({
+      demoteFarLeadingIds({
         ...base,
         ordered,
-        pinIds: ['virtual'],
+        demotableIds: ['virtual'],
         meters: new Map(),
       }),
     ).toBe(ordered);
@@ -197,10 +197,10 @@ describe('demoteFarPins', () => {
 
   it('puts several far pins after two near results, in their order', () => {
     expect(
-      demoteFarPins({
+      demoteFarLeadingIds({
         ...base,
         ordered: ['f1', 'near', 'f2', 'a', 'b'],
-        pinIds: ['f1', 'near', 'f2'],
+        demotableIds: ['f1', 'near', 'f2'],
         meters: new Map([
           ['f1', mi(80)],
           ['near', mi(2)],
