@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { QueryDslQueryContainer } from '@elastic/elasticsearch/lib/api/types';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 import { callElasticsearch } from 'src/common/elasticsearch/es-call';
+import { isPartialElasticsearchResult } from '../../common/degraded/degraded-scope';
 import {
   REGION_SEARCH_DEFAULT_LIMIT,
   RegionDetailDto,
@@ -283,9 +284,15 @@ export class RegionService {
   }
 
   async get(id: string): Promise<RegionDetailDto> {
-    const result = await this.call('lookup', () =>
-      this.elasticsearch.search<RegionSource>(buildRegionGet(id)),
-    );
+    const result = await this.call('lookup', async () => {
+      const reply = await this.elasticsearch.search<RegionSource>(
+        buildRegionGet(id),
+      );
+      if (!reply.hits.hits.length && isPartialElasticsearchResult(reply)) {
+        throw new Error('partial reply');
+      }
+      return reply;
+    });
     const source = result.hits.hits[0]?._source;
     if (!source) throw new NotFoundException(`Region ${id} not found`);
 
@@ -376,20 +383,30 @@ export class RegionService {
   private async mget(
     ids: readonly string[],
   ): Promise<Map<string, RegionSource>> {
-    const result = await this.call('check', () =>
-      this.elasticsearch.mget<RegionSource>({
-        index: REGIONS_INDEX,
-        ids: [...ids],
-        _source: REGION_SUMMARY_FIELDS,
-      }),
-    );
+    const docs = await this.readDocs(ids, REGION_SUMMARY_FIELDS);
     const byId = new Map<string, RegionSource>();
-    for (const doc of result.docs) {
+    for (const doc of docs) {
       if ('found' in doc && doc.found && doc._source) {
         byId.set(doc._id, doc._source);
       }
     }
     return byId;
+  }
+
+  /** A document ES could not read is a 502, never an id with no Region. */
+  private async readDocs(ids: readonly string[], source: string[] | false) {
+    const result = await this.call('check', async () => {
+      const reply = await this.elasticsearch.mget<RegionSource>({
+        index: REGIONS_INDEX,
+        ids: [...ids],
+        _source: source,
+      });
+      if (reply.docs.some((doc) => 'error' in doc)) {
+        throw new Error('partial reply');
+      }
+      return reply;
+    });
+    return result.docs;
   }
 
   /**
@@ -398,15 +415,9 @@ export class RegionService {
    */
   async assertExist(ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
-    const result = await this.call('check', () =>
-      this.elasticsearch.mget({
-        index: REGIONS_INDEX,
-        ids: [...ids],
-        _source: false,
-      }),
-    );
+    const docs = await this.readDocs(ids, false);
     const found = new Set(
-      result.docs.filter((d) => 'found' in d && d.found).map((d) => d._id),
+      docs.filter((d) => 'found' in d && d.found).map((d) => d._id),
     );
     const unknown = ids.filter((id) => !found.has(id));
     if (unknown.length > 0) throw unknownRegionsError(unknown);

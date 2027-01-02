@@ -2,6 +2,7 @@ import type { QueryDslQueryContainer } from '@elastic/elasticsearch/lib/api/type
 import { fuzzyFallbackFor } from '../text-matching/fuzzy-match';
 import { hitText, taxonomyNames } from '../text-matching/hit-text';
 import { queryWords } from '../text-matching/query-words';
+import { wordsOfEveryLanguage } from '../text-matching/words';
 import {
   holdsAllWords,
   holdsWord,
@@ -165,20 +166,7 @@ function fixTypos(
   );
 }
 
-const NAME_FUNCTION = new Set([
-  'the',
-  'of',
-  'and',
-  'for',
-  'a',
-  'an',
-  'in',
-  'inc',
-  'llc',
-  'at',
-  'to',
-  'on',
-]);
+const NAME_FUNCTION = wordsOfEveryLanguage('nameFunction');
 
 const NAME_SEP = /,|\s[-\u2013]\s|['’]s\s|\sof\s|\(|:|\sat\s|\//i;
 

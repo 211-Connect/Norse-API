@@ -5,7 +5,7 @@ import tree from '../../search/internal/eligibility-tree.json';
 import { RULES_VERSION } from '../rules';
 import { ELIGIBILITY_DEMOTE } from '../rules/config';
 import {
-  CHILD_MAX_BELOW,
+  CHILD_ONLY_MAX,
   OLDER_MIN,
   PARENT_CREDIT,
   SIBLING_CREDIT,
@@ -14,7 +14,7 @@ import { CrisisPoolSettings } from './crisis-pool';
 import { V2SearchQueryDto } from './dto/v2-search-query.dto';
 import { eligibilityCutoffParts } from './eligibility-cutoff-parts';
 
-export const ANSWER_CACHE_KEY_VERSION = 15;
+export const ANSWER_CACHE_KEY_VERSION = 17;
 
 export interface AnswerCacheRequest {
   headers: HeadersDto;
@@ -40,7 +40,7 @@ export const eligibilityDemoteDigest = (): string => {
         ELIGIBILITY_DEMOTE,
         PARENT_CREDIT,
         SIBLING_CREDIT,
-        CHILD_MAX_BELOW,
+        CHILD_ONLY_MAX,
         OLDER_MIN,
         tree,
       ]),

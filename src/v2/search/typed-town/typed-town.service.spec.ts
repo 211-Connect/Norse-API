@@ -1,10 +1,16 @@
 import { ElasticsearchService } from '@nestjs/elasticsearch';
+import { GeocodingService } from 'src/geocoding/geocoding.service';
 import { RegionService } from 'src/region/internal';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { runTrackingDegraded } from 'src/common/degraded/degraded-scope';
 import type { EarlyTownSignals } from 'src/search/hybrid-search.service';
-import { TypedTownService } from './typed-town.service';
+import type { AddressHit } from './street';
+import {
+  GEOCODE_TIMEOUT_MS,
+  TypedTownService,
+  type ChosenPlace,
+} from './typed-town.service';
 
 const signalsOf = (
   wordDocs: Record<string, number> | null = { spokane: 500, jobs: 800 },
@@ -35,6 +41,8 @@ function build(memory?: Map<string, unknown>) {
   const search = jest.fn();
   const existsAlias = jest.fn().mockResolvedValue(false);
   const namedIn = jest.fn().mockResolvedValue([]);
+  const findSummaries = jest.fn().mockResolvedValue(new Map());
+  const addressesOf = jest.fn().mockResolvedValue([]);
   const service = new TypedTownService(
     { search, indices: { existsAlias } } as unknown as ElasticsearchService,
     {
@@ -52,9 +60,17 @@ function build(memory?: Map<string, unknown>) {
         run: () => Promise<unknown>,
       ) => run(),
     } as unknown as MetricsService,
-    { namedIn } as unknown as RegionService,
+    { namedIn, findSummaries } as unknown as RegionService,
+    { addressesOf } as unknown as GeocodingService,
   );
-  return { service, search, existsAlias, namedIn };
+  return {
+    service,
+    search,
+    existsAlias,
+    namedIn,
+    findSummaries,
+    addressesOf,
+  };
 }
 
 describe('TypedTownService', () => {
@@ -138,9 +154,7 @@ describe('TypedTownService', () => {
           { key: 'NM ', doc_count: 5 },
         ]),
       );
-      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
-        'AZ',
-      ]);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual(['AZ']);
     });
 
     it('drops a state key that is empty after the trim', async () => {
@@ -151,9 +165,7 @@ describe('TypedTownService', () => {
           { key: 'AZ ', doc_count: 900 },
         ]),
       );
-      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual([
-        'AZ',
-      ]);
+      expect((await service.tenantPlaces(TENANT, 'en')).states).toEqual(['AZ']);
     });
 
     it('answers from the cache for an hour', async () => {
@@ -489,6 +501,382 @@ describe('TypedTownService', () => {
         { matched_text: 'spokane', state: 'WA', sure: true },
       ]);
       expect(namedIn).toHaveBeenCalledTimes(1);
+    });
+  });
+  describe('a misspelled town', () => {
+    const CITY_DOCS: Record<string, number> = {
+      Seattle: 9000,
+      Spokane: 4000,
+      Tacoma: 3000,
+      Yakima: 1500,
+      Vancouver: 2000,
+      Bellingham: 1200,
+      Everett: 1800,
+      Olympia: 1600,
+      Kent: 700,
+      Grant: 3,
+      Sumner: 80,
+      Ellensburg: 200,
+      'Walla Walla': 600,
+      Clarkston: 90,
+      Stanwood: 80,
+      Starbuck: 3,
+      Seatle: 1,
+    };
+
+    const misspelled = async (
+      text: string,
+      wordDocs: Record<string, number> | null,
+    ) => {
+      const { service, search, namedIn } = build();
+      search.mockResolvedValue(
+        statesResponse(
+          20000,
+          [{ key: 'WA', doc_count: 20000 }],
+          Object.entries(CITY_DOCS).map(([key, doc_count]) => ({
+            key,
+            doc_count,
+          })),
+        ),
+      );
+      namedIn.mockImplementation(({ names }: { names: string[] }) =>
+        Promise.resolve(
+          Object.keys(CITY_DOCS)
+            .filter((town) => town !== 'Seatle')
+            .filter((town) => names.includes(town.toLowerCase()))
+            .map((town) => ({
+              region: {
+                id: `place:${town}`,
+                type: 'place',
+                name: town,
+                state: 'WA',
+              },
+              names: [town],
+            })),
+        ),
+      );
+      return service.resolve(text, TENANT, 'en', signalsOf(wordDocs));
+    };
+
+    it.each([
+      ['rent payment seatle', 'seatle', 'Seattle'],
+      ['rent payment seattel', 'seattel', 'Seattle'],
+      ['rent payment seattl', 'seattl', 'Seattle'],
+      ['food tacma', 'tacma', 'Tacoma'],
+      ['food spokne', 'spokne', 'Spokane'],
+      ['food spokan', 'spokan', 'Spokane'],
+      ['food yakma', 'yakma', 'Yakima'],
+      ['food bellingam', 'bellingam', 'Bellingham'],
+      ['food vancover', 'vancover', 'Vancouver'],
+      ['food evrett', 'evrett', 'Everett'],
+      ['shelter walla wala', 'walla wala', 'Walla Walla'],
+    ])('offers the town for "%s"', async (text, typed, town) => {
+      const out = await misspelled(text, {
+        rent: 900,
+        payment: 700,
+        food: 5000,
+        shelter: 800,
+        walla: 600,
+        wala: 0,
+        [typed]: 0,
+      });
+
+      expect(out).toMatchObject({
+        kind: 'offer',
+        reason: 'weak_match',
+        options: [{ matched_text: typed, region: { name: town } }],
+      });
+      expect(out.kind === 'offer' && out.options).toHaveLength(1);
+    });
+
+    it.each([
+      ['grants for single parents', { grants: 400, single: 90, parents: 700 }],
+      ['summer camp for kids', { summer: 2000, camp: 500, kids: 1500 }],
+      ['rent assistance', { rent: 900, assistance: 6000 }],
+      ['food bank', { food: 5000, bank: 900 }],
+      ['utility bill help', { utility: 800, bill: 300 }],
+      ['dental care for seniors', { dental: 500, care: 7000, seniors: 2000 }],
+      ['bus passes', { bus: 300, passes: 100 }],
+      ['mental health counseling', { mental: 3000, health: 6000 }],
+      ['child care', { child: 2000, care: 7000 }],
+      ['diapers', { diapers: 90 }],
+      ['legal aid for eviction', { legal: 900, aid: 800, eviction: 300 }],
+      ['job training', { job: 700, training: 2000 }],
+      ['domestic violence shelter', { domestic: 600, violence: 700 }],
+      ['free clothing', { free: 4000, clothing: 600 }],
+      ['veterans housing', { veterans: 900, housing: 3000 }],
+      ['wheelchair ramp', { wheelchair: 60, ramp: 20 }],
+      ['drug treatment', { drug: 800, treatment: 1500 }],
+      ['tax preparation', { tax: 200, preparation: 100 }],
+      ['senior center', { senior: 2000, center: 8000 }],
+      ['rent kent', { rent: 900, kent: 700 }],
+    ])('offers nothing for "%s"', async (text, wordDocs) => {
+      const out = await misspelled(text, wordDocs);
+
+      expect(out.kind === 'offer' && out.reason).not.toBe('weak_match');
+    });
+
+    it('offers no town that only a few services are in', async () => {
+      expect(
+        await misspelled('coffee near starbucks', {
+          coffee: 50,
+          starbucks: 0,
+        }),
+      ).toEqual({ kind: 'none' });
+    });
+
+    it('offers nothing when two towns are misspelled', async () => {
+      expect(
+        await misspelled('from seatle to tacma', { seatle: 0, tacma: 0 }),
+      ).toEqual({ kind: 'none' });
+    });
+
+    it('offers nothing without word counts', async () => {
+      expect(await misspelled('food seatle', null)).toEqual({ kind: 'none' });
+    });
+  });
+
+  describe('begin: a typed street address', () => {
+    const USES: Record<string, [number, number]> = {
+      broad: [2601, 3695],
+      monroe: [900, 700],
+      st: [30806, 19501],
+      n: [23261, 1459],
+      food: [7, 79741],
+      housing: [21, 46852],
+      '400': [900, 200],
+    };
+    const MONROE = {
+      region: {
+        id: 'place:5347245',
+        type: 'place',
+        name: 'Monroe',
+        state: 'WA',
+      },
+      names: ['Monroe'],
+    };
+    const hit = (street: string, place = 'Spokane'): AddressHit => ({
+      address: `${street}, ${place}, Washington 99201, United States`,
+      coordinates: [-117.41, 47.65],
+      place_type: ['address'],
+      place,
+      state_code: 'WA',
+    });
+    const point = (name: string) => ({
+      id: '',
+      type: 'address',
+      name,
+      state: 'WA',
+      centroid: { lat: 47.65, lng: -117.41 },
+    });
+    const countsOf = (words: { filters: { filters: object } }) => ({
+      aggregations: {
+        words: {
+          buckets: Object.fromEntries(
+            Object.keys(words.filters.filters).map((key) => {
+              const [kind, word] = key.split(':');
+              const [address, text] = USES[word] ?? [0, 0];
+              return [key, { doc_count: kind === 'address' ? address : text }];
+            }),
+          ),
+        },
+      },
+    });
+    const outcomeOf = async (
+      text: string,
+      {
+        hits = [],
+        chosen,
+        counts,
+        geocode,
+        memory,
+        chosenRegions = [],
+      }: {
+        hits?: AddressHit[];
+        chosen?: ChosenPlace;
+        counts?: () => Promise<unknown>;
+        geocode?: () => Promise<unknown>;
+        memory?: Map<string, unknown>;
+        chosenRegions?: (typeof SPOKANE)['region'][];
+      } = {},
+    ) => {
+      const built = build(memory);
+      built.search.mockImplementation(
+        ({ query, aggs }: { query?: object; aggs: never }) => {
+          if (!query) {
+            return counts
+              ? counts()
+              : Promise.resolve(countsOf(aggs['words' as never]));
+          }
+          return Promise.resolve(
+            statesResponse(
+              10,
+              [{ key: 'WA', doc_count: 10 }],
+              [
+                { key: 'Spokane', doc_count: 9 },
+                { key: 'Monroe', doc_count: 9 },
+              ],
+            ),
+          );
+        },
+      );
+      built.namedIn.mockResolvedValue([SPOKANE, MONROE]);
+      built.findSummaries.mockResolvedValue(
+        new Map(chosenRegions.map((region) => [region.id, region])),
+      );
+      built.addressesOf.mockImplementation(
+        geocode ?? (() => Promise.resolve(hits)),
+      );
+      const { result, degraded } = await runTrackingDegraded(
+        () =>
+          built.service.begin(
+            text,
+            TENANT,
+            'en',
+            signalsOf({ spokane: 10, monroe: 10 }),
+            chosen,
+          ).outcome,
+      );
+      return { result, degraded, ...built };
+    };
+
+    it('is the place when the geocoder is sure', async () => {
+      const { result, addressesOf } = await outcomeOf(
+        'food 400 Broad St, Spokane WA',
+        { hits: [hit('400 Broad Street')] },
+      );
+      expect(result).toEqual({
+        kind: 'apply',
+        region: point('400 Broad Street, Spokane'),
+        matched_text: '400 broad st spokane',
+        address: { from: 1, to: 5 },
+      });
+      expect(addressesOf).toHaveBeenCalledWith(
+        '400 broad st, Spokane, WA',
+        undefined,
+        'en',
+      );
+    });
+
+    it('sends the geocoder no word beside the address', async () => {
+      const { addressesOf } = await outcomeOf('food 400 Broad St Spokane');
+      expect(JSON.stringify(addressesOf.mock.calls)).not.toContain('food');
+    });
+
+    it('reads a street that is named like a town', async () => {
+      const { result } = await outcomeOf('food 400 N Monroe St Spokane', {
+        hits: [hit('400 North Monroe Street')],
+      });
+      expect(result).toMatchObject({
+        kind: 'apply',
+        region: { name: '400 North Monroe Street, Spokane' },
+      });
+    });
+
+    it('keeps the town and offers the street when the house is not found', async () => {
+      const { result } = await outcomeOf('food 400 Broad St Spokane', {
+        hits: [hit('Broad Street')],
+      });
+      expect(result).toMatchObject({
+        kind: 'apply',
+        region: { id: 'place:5367000' },
+        offers: [{ region: point('Broad Street, Spokane') }],
+        address: { from: 1, to: 5 },
+      });
+    });
+
+    it.each([
+      ['another town', [hit('400 Broad Street', 'Seattle')]],
+      ['nothing', []],
+    ])('keeps the town when the geocoder finds %s', async (_name, hits) => {
+      const { result } = await outcomeOf('food 400 Broad St Spokane', { hits });
+      expect(result).toEqual({
+        kind: 'apply',
+        region: SPOKANE.region,
+        matched_text: 'spokane',
+        address: { from: 1, to: 5 },
+      });
+    });
+
+    it.each([
+      ['fails', () => Promise.reject(new Error('down'))],
+      ['is slow', () => new Promise(() => undefined)],
+    ])('keeps the town when the geocoder %s', async (_name, geocode) => {
+      jest.useFakeTimers({ doNotFake: ['Date'] });
+      const pending = outcomeOf('food 400 Broad St Spokane', { geocode });
+      await jest.advanceTimersByTimeAsync(GEOCODE_TIMEOUT_MS);
+      const { result, degraded } = await pending;
+      jest.useRealTimers();
+      expect(result).toMatchObject({ kind: 'apply', matched_text: 'spokane' });
+      expect(result).not.toHaveProperty('failed');
+      expect(degraded).toBe(true);
+    });
+
+    it.each([
+      ['fails', () => Promise.reject(new Error('down'))],
+      [
+        'is partial',
+        () => Promise.resolve({ aggregations: {}, timed_out: true }),
+      ],
+    ])('keeps the town when the word count %s', async (_name, counts) => {
+      const { result, degraded, addressesOf } = await outcomeOf(
+        'food 400 Broad St Spokane',
+        { counts },
+      );
+      expect(result).toMatchObject({ kind: 'apply', matched_text: 'spokane' });
+      expect(result).not.toHaveProperty('address');
+      expect(addressesOf).not.toHaveBeenCalled();
+      expect(degraded).toBe(true);
+    });
+
+    it('looks a street alone up in the chosen region', async () => {
+      const { result, addressesOf } = await outcomeOf('food Broad St', {
+        hits: [hit('Broad Street')],
+        chosen: { region: ['place:5367000'] },
+        chosenRegions: [SPOKANE.region],
+      });
+      expect(result).toMatchObject({
+        kind: 'apply',
+        region: { type: 'address', name: 'Broad Street, Spokane' },
+        matched_text: 'broad st',
+      });
+      expect(addressesOf.mock.calls[0][0]).toBe('broad st, Spokane, WA');
+    });
+
+    it.each<[string, [number, number], string]>([
+      ['near', [-117.42, 47.66], 'apply'],
+      ['far from', [-120.5, 46.6], 'none'],
+    ])(
+      'looks a street alone up %s the chosen point',
+      async (_n, coords, kind) => {
+        const { result, addressesOf } = await outcomeOf('food Broad St', {
+          hits: [hit('Broad Street')],
+          chosen: { coords },
+        });
+        expect(result.kind).toBe(kind);
+        expect(addressesOf.mock.calls[0]).toEqual(['broad st', coords, 'en']);
+      },
+    );
+
+    it.each([
+      ['no place at all', 'food 400 Broad St', {}],
+      ['no street word', 'section 8 housing Spokane', {}],
+      ['a street the words only start with', 'Broad St food Spokane', {}],
+    ])('asks no geocoder with %s', async (_name, text, options) => {
+      const { addressesOf } = await outcomeOf(text, options);
+      expect(addressesOf).not.toHaveBeenCalled();
+    });
+
+    it('keeps no readable address in the cache', async () => {
+      const memory = new Map<string, unknown>();
+      await outcomeOf('food 400 Broad St Spokane', {
+        memory,
+        hits: [hit('400 Broad Street')],
+      });
+      expect([...memory.keys()].join()).not.toContain('broad');
+      expect(JSON.stringify([...memory.values()])).not.toContain(
+        'Broad Street',
+      );
     });
   });
 });

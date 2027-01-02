@@ -21,6 +21,8 @@ import {
   SearchSource,
 } from './dto/search-response.dto';
 import { RegionReachService, RegionService } from 'src/region/internal';
+import { runReportingLoss } from '../common/degraded/degraded-scope';
+import { markNotStorable } from '../common/interceptors/cdn-cache-control.interceptor';
 import { AreaFilter } from './internal/area/area-match';
 import { resolveArea } from './internal/area/resolve-area';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
@@ -145,9 +147,27 @@ export class SearchService {
   async searchResources(input: SearchOptions): Promise<SearchResponse> {
     this.assertSearchableQuery(input.query.query);
 
-    const { options, resolved } = await this.withArea(input);
-    const response = await this.searchWithin(options);
-    return resolved ? { ...response, resolved_location: resolved } : response;
+    return this.inArea(input, async ({ options, resolved }) => {
+      const response = await this.searchWithin(options);
+      return resolved ? { ...response, resolved_location: resolved } : response;
+    });
+  }
+
+  /**
+   * Runs `search` in the settled area. An area that lost a Region read keeps
+   * the answer out of shared caches.
+   */
+  private async inArea<T extends object>(
+    input: SearchOptions,
+    search: (
+      area: Awaited<ReturnType<SearchService['withArea']>>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const { result: area, degraded } = await runReportingLoss(() =>
+      this.withArea(input),
+    );
+    const answer = await search(area);
+    return degraded ? markNotStorable(answer) : answer;
   }
 
   /**
@@ -257,8 +277,15 @@ export class SearchService {
     const { query: q } = options;
     this.assertSearchableQuery(q.query);
 
+    return this.inArea(options, (area) => this.pinsIn(area.options, q));
+  }
+
+  private async pinsIn(
+    options: SearchOptions,
+    q: SearchResourcesQueryDto,
+  ): Promise<SearchPinsResponseDto> {
     const pinsOptions = {
-      ...(await this.withArea(options)).options,
+      ...options,
       query: { ...q, page: 1, limit: SEARCH_PINS_LIMIT },
     };
     // v1 never sets rankingVersion, so its request is unchanged.

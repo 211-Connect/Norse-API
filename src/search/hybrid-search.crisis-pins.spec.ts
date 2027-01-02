@@ -74,6 +74,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
   let poolEmptyWith: string | null;
   let gateHits: { id: string; score: number; service?: string }[];
   let pinnedMode: string;
+  let moreInResults: string[];
 
   const hitsOf = (ids: string[]) => ({
     hits: { hits: ids.map((id) => ({ _id: id })) },
@@ -214,6 +215,9 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
             hits: idsFilter.ids.values.map((id: string) => ({
               _index: 'hybrid_search_resources_en',
               _id: id,
+              ...(moreInResults.includes(id) && {
+                matched_queries: ['in_results'],
+              }),
               _source: {
                 name: id,
                 facets: {},
@@ -327,6 +331,7 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
     poolEmptyWith = null;
     gateHits = [];
     pinnedMode = 'ignore';
+    moreInResults = [];
     await build();
   });
 
@@ -400,6 +405,21 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         'must_not',
       );
       expect(result.crisisPinned).toEqual(['x1', 'x2', 'x3']);
+    });
+
+    it('a search with no text ranks the pool in its browse order, and nothing failed', async () => {
+      poolList = ['a', 'b', 'c', 'd'];
+      poolCrisisP = { a: 0.9, b: 0.9, c: 0.9, d: 0.9 };
+      const { result, degraded } = await runTrackingDegraded(() =>
+        run(
+          { crisisPins: pins({ more: 1 }) },
+          { query: '', taxonomy: ['RP-1500.1400-800'] },
+        ),
+      );
+      expect(poolLists()).toHaveLength(1);
+      expect(result.crisisPinned).toEqual(['a', 'b', 'c']);
+      expect(result.crisisMore.map((h: any) => h._id)).toEqual(['d']);
+      expect(degraded).toBe(false);
     });
 
     it('on the unfused path the crisis ids lead the page', async () => {
@@ -501,6 +521,93 @@ describe('HybridSearchService - v2 crisis pins (ISS-2890)', () => {
         'x3',
         'a',
       ]);
+    });
+
+    it.each(['relevance', 'name', 'organization', 'distance'])(
+      'a search with no text takes the same crisis services when sorted by %s',
+      async (sort) => {
+        pinnedMode = 'top';
+        poolList = ['a', 'b', 'c'];
+        poolCrisisP = { a: 0.9, b: 0.9, c: 0.9 };
+        const place = { query: '', coords: [-122, 47] };
+        await run({ crisisPins: pins() }, place);
+        await run({ crisisPins: pins() }, { ...place, sort });
+        expect(poolLists()).toHaveLength(2);
+        const [unsorted, sorted] = poolLists();
+        expect(unsorted.sort).toEqual([
+          { pinned: 'desc' },
+          { priority: 'desc' },
+          expect.objectContaining({ _geo_distance: expect.anything() }),
+          expect.anything(),
+        ]);
+        expect(sorted).toEqual(unsorted);
+      },
+    );
+
+    describe('in_results', () => {
+      const moreRead = () =>
+        requests.find((r) =>
+          JSON.stringify(r.query ?? {}).includes('"_name":"in_results"'),
+        );
+      const listedIds = () =>
+        moreRead().query.bool.should[0].bool.should[0].ids.values;
+
+      it('names the lines whose service the kept set holds', async () => {
+        fusedList = ['a', 'x5', 'b'];
+        await run({ crisisPins: pins({ more: 2 }) });
+        expect(moreRead().query.bool.filter).toEqual([
+          { ids: { values: ['x4', 'x5'] } },
+        ]);
+        expect(listedIds()).toEqual(['x5']);
+      });
+
+      it('also asks the query of the list, which holds what no kept set names', async () => {
+        await run({ crisisPins: pins({ more: 2 }) }, { query: '' });
+        expect(moreRead().query.bool.should[0].bool.should[1]).toEqual(
+          mainRequest().query,
+        );
+      });
+
+      it('is what Elasticsearch matched for each line', async () => {
+        moreInResults = ['x5'];
+        const result = await run({ crisisPins: pins({ more: 2 }) });
+        expect(
+          result.crisisMore.map((h: any) => [h._id, h.in_results]),
+        ).toEqual([
+          ['x4', false],
+          ['x5', true],
+        ]);
+      });
+    });
+
+    it('gives the extra lines a map pin', async () => {
+      await run({ crisisPins: pins({ more: 2 }), withPins: true });
+      const pinsRead = requests.find(
+        (r) => r.size > 1000 && r.query?.bool?.must,
+      );
+      expect(pinsRead.query.bool.must[0].pinned.ids).toEqual([
+        'x1',
+        'x2',
+        'x3',
+        'x4',
+        'x5',
+      ]);
+    });
+
+    it('gives the extra lines a map pin beside a list that is known in full', async () => {
+      await run(
+        { crisisPins: pins({ more: 2 }), list: 'all', withPins: true },
+        { relevance_cutoff: 'on' },
+      );
+      const pinsRead = requests.find(
+        (r) => r.track_total_hits && r.query?.bool?.filter?.[0]?.exists,
+      );
+      const [{ bool: within }] = pinsRead.query.bool.must;
+      const [inList, beside] = within.should;
+      expect(inList.bool.filter.at(-1).ids.values).toEqual(
+        expect.arrayContaining(['x4', 'x5']),
+      );
+      expect(beside.ids.values).toEqual(['x1', 'x2', 'x3', 'x4', 'x5']);
     });
 
     it('returns no crisisMore when the request asks for none', async () => {

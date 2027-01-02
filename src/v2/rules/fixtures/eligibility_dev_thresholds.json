@@ -1,5 +1,5 @@
 {
-  "head": "hq-head-v5t2 (round 3, per code, dev precision 0.95)",
+  "head": "hq-v6-youth: hq-head-v5t2 (round 3, per code, dev precision 0.95) plus AGE-YOUTH (dev precision 0.90)",
   "thresholds": {
     "E-VET": 0.5546,
     "E-VET-01": 0.6597,
@@ -12,6 +12,7 @@
     "E-DIS-05:cancer": 0.6496,
     "E-ID-02": 0.3158,
     "AGE-CHILD": 0.9931,
-    "AGE-OLDER": 0.573
+    "AGE-OLDER": 0.573,
+    "AGE-YOUTH": 0.785
   }
 }

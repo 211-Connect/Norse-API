@@ -133,9 +133,11 @@ The TTL is **5 minutes**, not `RequestCacheService`'s one-hour default. Holding
 a decision only has to outlive someone paging through results; a longer window
 is pure exposure. The readers reindex blue/green, and a reindex inside the TTL
 changes scores and can delete documents, so `relevance_cutoff.kept` would report
-a number the main query no longer returns. Document `_id`s are stable
-(`{tenant}:{sal}:{lang}`), so the `ids` filter still resolves — it resolves to a
-stale decision, silently, which is the worse failure.
+a number the main query no longer returns. An incremental publish keeps
+the document `_id`s (`{tenant}:{sal}:{lang}`), so the `ids` filter still resolves,
+to a stale decision, silently. A full publish gives every document a new `_id`, so
+the filter finds nothing until the entry expires. The saved lists of v2 notice
+this and decide the list again; this probe does not.
 
 Two ranking inputs cannot be keyed: the query embedding and the predicted
 taxonomy codes. Both are functions of `queryStr` and tenant, so they are stable

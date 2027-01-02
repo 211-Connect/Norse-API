@@ -41,8 +41,7 @@ in the frontend repo). This means:
 
 0. `requestIdMiddleware` (all requests, first in `configureHttp`) — sets `req.id` and
    `x-request-id` (a UUIDv7) — see [docs/observability.md](docs/observability.md#request-and-search-ids).
-1. `ServiceProviderMiddleware` (all routes) — attaches `req.cacheService`, `req.configService`.
-   Then `AnalyticsContextMiddleware` (search v1, search v2 and resource controllers,
+1. `AnalyticsContextMiddleware` (search v1, search v2 and resource controllers,
    `ANALYTICS_CONTEXT_CONTROLLERS`) — reads the analytics context headers into
    `req.analyticsContext`; Norse's own only from the gateway consumer `norse-web`; never
    rejects a request — see [docs/analytics-context-headers.md](docs/analytics-context-headers.md).

@@ -16,9 +16,9 @@ import type { ClassifyResult } from './to-rules-signals';
  * | State              | Cause                                      | Needs                               | Emergency band                   | Cacheable | Eligibility |
  * | ------------------ | ------------------------------------------ | ----------------------------------- | -------------------------------- | --------- | ----------- |
  * | `ok`               | needs ok, emergency ok                     | normal                              | from the signal, as normal       | yes, when band is `none` and the answer holds no emergency question | from the signal; a bad or missing field is `unknown` and never changes the outcome |
- * | `needs_failed`     | body `needs.status` is `error`             | no scores, no urgency (U-X drop), no need questions from the model | from the emergency signal, as normal (a keyword floor still gives the soft card, ADR 0037 item 3) | no (engine needs `needs.status` ok) | as for `ok` |
+ * | `needs_failed`     | body `needs.status` is `error`, or a bad needs or urgency value beside an ok emergency block | no scores, no urgency (U-X drop), no need questions from the model | from the emergency signal, as normal (a keyword floor still gives the soft card, ADR 0037 item 3) | no (engine needs `needs.status` ok) | as for `ok` |
  * | `emergency_failed` | body emergency missing, unknown status, or `status` error; a score that is not finite gives the same band | normal | `unknown` | no (engine needs band `none`) | as for `ok` |
- * | `failed`           | any thrown error: every `MlBrokerErrorKind` (`unconfigured`, `timeout`, `http`, `network`, `malformed`), or `unexpected` for a non-MlBrokerError | both signals `error` | `unknown` | no | `unknown`, cause `failed` |
+ * | `failed`           | any thrown error: every `MlBrokerErrorKind` (`unconfigured`, `timeout`, `http`, `network`, `malformed`: unparsable body, or a bad needs or urgency value without an ok emergency block), or `unexpected` for a non-MlBrokerError | both signals `error` | `unknown` | no | `unknown`, cause `failed` |
  */
 export type ClassifyOutcome =
   'ok' | 'needs_failed' | 'emergency_failed' | 'failed';

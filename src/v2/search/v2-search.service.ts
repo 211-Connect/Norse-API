@@ -45,6 +45,7 @@ import {
   RulesSignals,
   Hotline,
 } from '../rules/types';
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { SearchResourcesBodyDto } from 'src/search/dto/search-body.dto';
 import {
   V2RelevanceCutoffValue,
@@ -52,17 +53,25 @@ import {
 } from './dto/v2-search-query.dto';
 import {
   V2NeedTabDto,
+  V2LocationNoteDto,
   V2SearchHitDto,
   V2SearchResponseDto,
   V2SearchPinsResponseDto,
 } from './dto/v2-search-response.dto';
 import { toV2Region } from './typed-town/to-v2-region';
-import type { AppliedTown, PlaceName } from './typed-town/detect';
+import { DEFAULT_ADDRESS_DISTANCE_MI } from './typed-town/address-place';
+import type {
+  AppliedTown,
+  PlaceName,
+  TownMatch,
+  TypedPlace,
+} from './typed-town/detect';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
+import { wordsOfEveryLanguage } from 'src/search/internal/text-matching/words';
 import { modelText } from './model-text';
 import { applyCorrections } from 'src/search/internal/text-matching/word-rarity';
 import {
@@ -97,6 +106,7 @@ import { answerCacheKey, type AnswerCacheRequest } from './answer-cache-key';
 import {
   TownResolution,
   withoutTownText,
+  placeLeadOf,
   queryWords as allWords,
 } from './typed-town/detect';
 import { TownRun, TypedTownService } from './typed-town/typed-town.service';
@@ -104,7 +114,10 @@ import { classifyOutcomeOf } from './classify-outcome';
 import { EligibilitySignal } from './eligibility-signal';
 import { SavedList, V2AnswerCache } from './v2-answer-cache';
 import { RequestLists } from './request-lists';
-import type { DecidedList } from '../../search/internal/ranking/decided-list';
+import {
+  ListGoneError,
+  type DecidedList,
+} from '../../search/internal/ranking/decided-list';
 import {
   isMarkedNotStorable,
   markNotStorable,
@@ -228,7 +241,7 @@ const needFilterOf = (
   );
   return {
     selectedNeeds: tab?.picks ?? picked,
-    fusionPlanFor: () => fusionPlanOf(false, true),
+    fusionPlanFor: () => fusionPlanOf('trusted', sentNeeds),
     ...(tab && {
       listNeeds: { needScores, selectedNeeds: picked },
       needScores: tab.scores,
@@ -357,8 +370,8 @@ function cutWholeCharacters(text: string, max: number): string {
 }
 
 // Filler the function-word lists do not hold ("ok" is not a stop word in
-// search, so it is kept out of the shared lists). Only this check reads it.
-const FILLER_WORDS = new Set(['ok', 'okay']);
+// search, so it is kept out of the stop words).
+const FILLER_WORDS = wordsOfEveryLanguage('filler');
 
 /**
  * True when the text has a content word: a token with 2 or more letters
@@ -516,13 +529,18 @@ const NO_TOWN_SIGNALS: EarlyTownSignals = { wordDocs: null };
 type HybridCall = Parameters<HybridSearchService['searchHybrid']>[0];
 
 const WEAK_TEXT_WEIGHT = 0.25;
+const UNSURE_MEANING_WEIGHT = 0.25;
 
 const PICKED_NEED_WEIGHT = 2;
 const PICKED_NAME_LIFT_WEIGHT = 1;
 
-function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
-  if (weakWithPicks) return { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
-  if (picked) {
+type TextMatch = 'weak' | 'wordsOnly' | 'trusted';
+
+function fusionPlanOf(match: TextMatch, callerNeeds: string[]): FusionPlan {
+  if (match === 'weak' && callerNeeds.length > 0) {
+    return { textWeight: WEAK_TEXT_WEIGHT, cut: 'never' };
+  }
+  if (callerNeeds.some((code) => code !== 'N-X')) {
     return {
       textWeight: 1,
       needWeight: PICKED_NEED_WEIGHT,
@@ -531,7 +549,11 @@ function fusionPlanOf(weakWithPicks: boolean, picked: boolean): FusionPlan {
       cut: 'always',
     };
   }
-  return { textWeight: 1, cut: 'always' };
+  return {
+    textWeight: 1,
+    ...(match === 'wordsOnly' && { meaningWeight: UNSURE_MEANING_WEIGHT }),
+    cut: 'always',
+  };
 }
 
 /** The texts of a result page's top hits. */
@@ -622,13 +644,60 @@ const eligibilityOf = (
     : {};
 };
 
-type TownOutcome = TownResolution & { failed?: true };
+type TownOutcome = TownResolution & {
+  failed?: true;
+  replacedTown?: PlaceName;
+};
 
 const placeNameOf = ({ matched_text, region }: AppliedTown): PlaceName => ({
   matched_text,
   state: region.state,
   sure: true,
 });
+
+const addressOf = (resolution: TownOutcome, text: string): PlaceName[] => {
+  const { address } = resolution;
+  if (!address) return [];
+  return [
+    {
+      matched_text: allWords(text).slice(address.from, address.to).join(' '),
+      ...(resolution.kind === 'apply' && { state: resolution.region.state }),
+      sure: true,
+    },
+  ];
+};
+
+const addressWordsOnly = ({ address }: TownOutcome): TownOutcome => ({
+  kind: 'none',
+  ...(address && { address }),
+});
+
+const replacedByPickedPlace = (outcome: TownOutcome): TownOutcome => ({
+  ...addressWordsOnly(outcome),
+  ...(outcome.kind === 'apply' && { replacedTown: placeNameOf(outcome) }),
+});
+
+const placeWordsOf = (
+  resolution: TownOutcome | undefined,
+  text: string,
+): PlaceName[] => {
+  if (!resolution) return [];
+  return [
+    ...(resolution.kind === 'apply' ? [placeNameOf(resolution)] : []),
+    ...(resolution.replacedTown ? [resolution.replacedTown] : []),
+    ...addressOf(resolution, text),
+  ];
+};
+
+const isAddress = ({ region }: { region: TypedPlace }): boolean =>
+  region.type === 'address';
+
+const holdsAddress = (resolution: TownOutcome | undefined): boolean => {
+  if (!resolution || resolution.kind === 'none') return false;
+  return resolution.kind === 'apply'
+    ? isAddress(resolution) || (resolution.offers ?? []).some(isAddress)
+    : resolution.options.some(isAddress);
+};
 
 /** A saved list keeps the town it was decided in: it is not looked up again. */
 function townRunOfSavedList(town: AppliedTown): TownRun {
@@ -645,16 +714,6 @@ function moreUrgent(
   const rank = (s: EmergencySignal | null) =>
     s?.status === 'ok' ? (s.floor_hit ? 1 : 0) * 2 + (s.score ?? 0) : -1;
   return rank(typed) > rank(corrected) ? typed : corrected;
-}
-
-const PLACE_LEAD_WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  en: new Set(['in', 'near', 'for', 'at']),
-  es: new Set(['en', 'para']),
-};
-
-function placeLeadOf(lang: string): (word: string) => boolean {
-  const leads = PLACE_LEAD_WORDS[lang.slice(0, 2).toLowerCase()];
-  return (word) => leads?.has(word) ?? false;
 }
 
 /** The text without the places and their lead words, the last place first. */
@@ -703,11 +762,11 @@ function withoutPlaceGuess(
 
 function offerInstead(resolution: TownOutcome): TownOutcome {
   if (resolution.kind !== 'apply') return resolution;
-  const { region, matched_text } = resolution;
+  const { region, matched_text, offers = [] } = resolution;
   return {
     kind: 'offer',
     reason: 'weak_match',
-    options: [{ region, matched_text }],
+    options: [...offers, { region, matched_text }],
   };
 }
 
@@ -721,12 +780,21 @@ function safeForEmergency(
   return emergency ? offerInstead(resolution) : resolution;
 }
 
-/** The query the search runs: a typed town replaces `region`. */
+/** The query the search runs: a typed town replaces `region`, a typed address is the point. */
 function withTown(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
 ): V2SearchQueryDto {
   if (resolution?.kind !== 'apply') return dto;
+  const { centroid } = resolution.region;
+  if (isAddress(resolution) && centroid) {
+    return {
+      ...dto,
+      region: undefined,
+      coords: [centroid.lng, centroid.lat],
+      distance: dto.address_distance ?? DEFAULT_ADDRESS_DISTANCE_MI,
+    };
+  }
   return {
     ...dto,
     coords: undefined,
@@ -746,10 +814,11 @@ function isPlaceOnly(
   band: EmergencyBand | undefined,
   lang: string,
 ): boolean {
-  if (resolution?.kind !== 'apply') return false;
+  const places = placeWordsOf(resolution, text);
+  if (places.length === 0) return false;
   if (band !== 'none') return false;
   const functionWords = functionWordsFor(lang);
-  return wordsBesidePlace(text, [placeNameOf(resolution)], lang).every(
+  return wordsBesidePlace(text, places, lang).every(
     (word) => FILLER_WORDS.has(word) || functionWords?.has(word),
   );
 }
@@ -758,12 +827,9 @@ function rankingText(
   resolution: TownOutcome | undefined,
   lang: string,
 ): string {
-  if (resolution?.kind !== 'apply') return text;
-  const rest = withoutTownText(
-    text,
-    resolution.matched_text,
-    resolution.region.state,
-  );
+  const places = placeWordsOf(resolution, text);
+  if (places.length === 0) return text;
+  const rest = withoutPlaces(text, places, lang);
   return hasContentWord(rest, lang) ? rest : text;
 }
 
@@ -777,37 +843,44 @@ function modelInputText(
   return allWords(rest).length > 0 ? rest : text;
 }
 
+const locationNote = (
+  reason: V2LocationNoteDto['reason'],
+  options: readonly TownMatch[],
+): V2LocationNoteDto => ({
+  type: 'offer',
+  reason,
+  options: options.map((option) => ({
+    ...option,
+    region: toV2Region(option.region),
+  })),
+});
+
 function locationFields(
   dto: V2SearchQueryDto,
   resolution: TownOutcome | undefined,
 ): Pick<V2SearchResponseDto, 'location_used' | 'location_note'> {
   if (!resolution) return {};
   if (resolution.kind === 'apply') {
+    const { region, matched_text, offers } = resolution;
     return {
       location_used: {
         source: 'query',
-        region: toV2Region(resolution.region),
-        matched_text: resolution.matched_text,
+        region: toV2Region(region),
+        matched_text,
       },
+      ...(offers && { location_note: locationNote('weak_match', offers) }),
     };
   }
   const location_used: V2SearchResponseDto['location_used'] = {
     source: dto.region?.length || dto.coords ? 'request' : 'none',
     ...(resolution.failed && { town_lookup_failed: true as const }),
   };
-  return resolution.kind === 'offer'
-    ? {
-        location_used,
-        location_note: {
-          type: 'offer',
-          reason: resolution.reason,
-          options: resolution.options.map((option) => ({
-            ...option,
-            region: toV2Region(option.region),
-          })),
-        },
-      }
-    : { location_used };
+  return {
+    location_used,
+    ...(resolution.kind === 'offer' && {
+      location_note: locationNote(resolution.reason, resolution.options),
+    }),
+  };
 }
 
 export interface SelectedRegions {
@@ -830,9 +903,10 @@ export class V2SearchService {
     private readonly answerCache: V2AnswerCache,
     private readonly metrics: MetricsService,
     private readonly typedTown: TypedTownService,
+    private readonly taxonomy: TaxonomyService,
   ) {}
 
-  /** The town the query names (`none` for `town=off` or no text). */
+  /** The town the query names (`none` for `town=off` or no text; the words of a street stay known, so they never rank). */
   private townOf(
     dto: V2SearchQueryDto,
     headers: HeadersDto,
@@ -848,8 +922,16 @@ export class V2SearchService {
       headers['x-tenant-id'],
       headers['accept-language'] || 'en',
       signals,
+      { region: dto.region, coords: dto.coords },
     );
-    return dto.town === 'off' ? { ...run, outcome: none } : run;
+    if (dto.town !== 'off') return run;
+    const picked = Boolean(dto.region?.length || dto.coords);
+    return {
+      ...run,
+      outcome: run.outcome.then(
+        picked ? replacedByPickedPlace : addressWordsOnly,
+      ),
+    };
   }
 
   /** The town a saved list was decided in, else a new lookup. */
@@ -906,7 +988,7 @@ export class V2SearchService {
   }
 
   /** Weak match (ISS-2796): the text found nothing the judges trust. */
-  private weakTestOf(
+  private textMatchOf(
     decided: Pick<
       Awaited<ReturnType<typeof this.classifyAndDecide>>,
       'rulesRequest' | 'signals' | 'aiClassification'
@@ -918,14 +1000,18 @@ export class V2SearchService {
     return (
       judges: HybridSearchResult['judges'],
       crisisPinned: boolean,
-    ): boolean =>
-      rules.isWeakMatch({
+    ): TextMatch => {
+      if (crisisPinned && callerNeeds.length === 0) return 'trusted';
+      const input = {
         req: decided.rulesRequest,
         signals: decided.signals,
         ai: decided.aiClassification,
         judges: judges ?? null,
         has_content_word_raw: contentWords(searched, lang).length > 0,
-      }) && !(crisisPinned && callerNeeds.length === 0);
+      };
+      if (rules.isWeakMatch(input)) return 'weak';
+      return rules.wordsBeatMeaning(input) ? 'wordsOnly' : 'trusted';
+    };
   }
 
   /**
@@ -951,7 +1037,7 @@ export class V2SearchService {
   > {
     const { decided, searched, dto, headers, lang } = args;
     const callerNeeds = dto.needs ?? [];
-    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
+    const textMatch = this.textMatchOf(decided, searched, callerNeeds, lang);
     const pins = crisisPinsFor(
       decided.decision,
       decided.rulesRequest,
@@ -968,12 +1054,9 @@ export class V2SearchService {
         crisisPinsWhenEmpty: await inState(pinsWhenEmpty),
       }),
       fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(
-          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          callerNeeds.some((code) => code !== 'N-X'),
-        ),
+        fusionPlanOf(textMatch(judges, crisisPinned), callerNeeds),
       showsNothing: (judges, crisisPinned) =>
-        callerNeeds.length === 0 && isWeak(judges, crisisPinned),
+        callerNeeds.length === 0 && textMatch(judges, crisisPinned) === 'weak',
     };
   }
 
@@ -1080,6 +1163,9 @@ export class V2SearchService {
     let failed = false;
     const decided: [string, DecidedList][] = [];
     runs.forEach((run, i) => {
+      if (run.status === 'rejected' && run.reason instanceof ListGoneError) {
+        throw run.reason;
+      }
       if (
         run.status === 'rejected' ||
         isPartial(run.value) ||
@@ -1222,6 +1308,7 @@ export class V2SearchService {
       urgency,
       clarify,
       town,
+      address_distance,
       group_by,
       followers_per_service,
       autocorrect,
@@ -1404,11 +1491,17 @@ export class V2SearchService {
       ? { ...read, emergency: withoutPlaceGuess(read.emergency) }
       : read;
     if (classifyOutcomeOf(classifiedSignals) !== 'ok') noteDegraded();
+    const checked = {
+      ...classifiedSignals,
+      emergency: hasText
+        ? classifiedSignals.emergency
+        : await this.topicEmergency(dto.taxonomy, headers, aiClassification),
+    };
     const signals = limitedLocale
-      ? floorOnlyEmergency(classifiedSignals)
+      ? floorOnlyEmergency(checked)
       : {
-          ...classifiedSignals,
-          emergency: moreUrgent(typedEmergency, classifiedSignals.emergency),
+          ...checked,
+          emergency: moreUrgent(typedEmergency, checked.emergency),
         };
     const scores = classified?.scores ?? {};
 
@@ -1460,6 +1553,33 @@ export class V2SearchService {
       tenantContext,
       eligibility,
     };
+  }
+
+  private async topicEmergency(
+    codes: string[] | undefined,
+    headers: HeadersDto,
+    aiClassification: AiClassificationSetting,
+  ): Promise<EmergencySignal | null> {
+    if (!codes?.length) return null;
+    return readBesideList('questions', async () => {
+      try {
+        const names = await this.taxonomy.namesOfCodes(headers, codes);
+        if (names.length === 0) return null;
+        const {
+          signals: { emergency },
+        } = await this.classifier.classify(
+          cutWholeCharacters(names.join(', '), CLASSIFY_MAX_TEXT_LENGTH),
+          headers['x-tenant-id'],
+          aiClassification,
+        );
+        if (emergency?.status === 'error') noteDegraded();
+        return emergency && { ...emergency, floor_hit: false };
+      } catch (error) {
+        noteDegraded();
+        this.logger.warn(`Topic name read failed: ${String(error)}`);
+        return { status: 'error' };
+      }
+    });
   }
 
   /** The Regions the request sent, for `location.selected`. Read per request: the cached answer is shared. */
@@ -1530,10 +1650,25 @@ export class V2SearchService {
   ): Promise<V2SearchResponseDto> {
     const request = cacheRequestOf(args, cutoffWindow);
     const key = answerCacheKey(request);
-    const lists = new RequestLists(this.answerCache, request);
     const stored = await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
+    const lists = new RequestLists(this.answerCache, request);
+    const show = (from: RequestLists) =>
+      this.runOnLists(args, span, from, { key, configFailed });
+    return show(lists).catch((error: unknown) => {
+      if (!(error instanceof ListGoneError)) throw error;
+      span.setAttribute('v2.list_gone', true);
+      return show(lists.decidedAgain());
+    });
+  }
+
+  private async runOnLists(
+    args: Parameters<V2SearchService['search']>[0],
+    span: Span,
+    lists: RequestLists,
+    { key, configFailed }: { key: string; configFailed: boolean },
+  ): Promise<V2SearchResponseDto> {
     const savedList = isTextList(args.query)
       ? await lists.read(ALL_RESULTS_TAB)
       : undefined;
@@ -1596,6 +1731,7 @@ export class V2SearchService {
         urgency,
         clarify,
         town,
+        address_distance,
         group_by,
         followers_per_service,
         autocorrect,
@@ -1702,13 +1838,10 @@ export class V2SearchService {
 
     const searchQuery = withTown(dto, resolution);
     const townApplied = resolution?.kind === 'apply';
-    const restart = townApplied || corrected;
+    const ranked = placeOnly ? '' : rankingText(searched, resolution, lang);
+    const restart = townApplied || corrected || ranked !== searched;
     const retrievalOptions = restart
-      ? retrievalOptionsFor(
-          searchQuery,
-          placeOnly ? '' : rankingText(searched, resolution, lang),
-          searched,
-        )
+      ? retrievalOptionsFor(searchQuery, ranked, searched)
       : requestOptions;
     const early = restart ? undefined : earlyStart;
 
@@ -1760,7 +1893,7 @@ export class V2SearchService {
           : 'skipped',
     );
 
-    const isWeak = this.weakTestOf(decided, searched, callerNeeds, lang);
+    const textMatch = this.textMatchOf(decided, searched, callerNeeds, lang);
 
     const hybridCall: HybridCall = {
       ...retrievalOptions,
@@ -1777,11 +1910,9 @@ export class V2SearchService {
       ...(countUrgent && { countUrgent }),
       ...eligibilityOf(eligibility),
       nullCountsWithoutNeedTags: true,
+      ...(lists.decidesAgain && { decidesAgain: true }),
       fusionPlanFor: (judges, crisisPinned) =>
-        fusionPlanOf(
-          isWeak(judges, crisisPinned) && callerNeeds.length > 0,
-          selectedNeeds.length > 0,
-        ),
+        fusionPlanOf(textMatch(judges, crisisPinned), callerNeeds),
     };
     // The weak-match count call starts from this call minus the text-only
     // parts and every boost (ISS-2867).
@@ -1871,7 +2002,7 @@ export class V2SearchService {
     span.setAttribute('v2.crisis_pins', crisisPinned?.length ?? 0);
     const weak = savedMain
       ? savedMain.weak
-      : isWeak(judges, (crisisPinned ?? []).length > 0);
+      : textMatch(judges, (crisisPinned ?? []).length > 0) === 'weak';
 
     // The fields below are what the response builder reads; each branch sets them.
     let response: Omit<
@@ -1954,7 +2085,10 @@ export class V2SearchService {
     const tabRun = tabRunPending ? await tabRunPending : undefined;
     if (dto.need_tab !== undefined && tabRun?.failed) noteDegraded();
     if (!crisisPins) {
-      const town = resolution?.kind === 'apply' ? resolution : undefined;
+      const town =
+        resolution?.kind === 'apply' && !holdsAddress(resolution)
+          ? resolution
+          : undefined;
       const keep = (tab: string, list: DecidedList) =>
         lists.keep(tab, { list, weak, town });
       if (firstDecided) keep(ALL_RESULTS_TAB, firstDecided);
@@ -2116,6 +2250,8 @@ export class V2SearchService {
       pinsFailed === true ||
       tabRun?.failed === true ||
       resolution?.failed === true;
-    return decision.cacheable && !degraded ? result : markNotStorable(result);
+    return decision.cacheable && !degraded && !holdsAddress(resolution)
+      ? result
+      : markNotStorable(result);
   }
 }

@@ -45,7 +45,7 @@ export function needUncertainty(
 }
 
 export function uncertainty(q: Question, signals: RulesSignals): number {
-  if (q.id === 'emergency') {
+  if (q.kind === 'emergency') {
     const e = signals.emergency;
     const s = e && e.status === 'ok' ? finiteScore(e.score) : undefined;
     return yesNo(s ?? 0.5);

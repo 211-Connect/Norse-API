@@ -1179,6 +1179,24 @@ describe('HybridSearchService — rank fusion (ISS-2766)', () => {
     const planWith = (needWeight: number) =>
       jest.fn().mockReturnValue({ textWeight: 1, needWeight, cut: 'always' });
 
+    it.each([
+      ['no meaningWeight: agreement in meaning leads', {}, 'meaning'],
+      [
+        'a meaningWeight of 0.25: the services that hold the words lead',
+        { meaningWeight: 0.25 },
+        'word',
+      ],
+    ])('%s', async (_, meaning, leader) => {
+      overrides = {
+        keyword: ['word1', 'word2'],
+        vector: ['meaning1', 'meaning2'],
+        taxonomy: ['meaning2', 'meaning1'],
+      };
+      const plan = { textWeight: 1, cut: 'always', ...meaning };
+      await run({}, { fusionPlanFor: jest.fn().mockReturnValue(plan) });
+      expect(fusedIds().slice(0, 2)).toEqual([`${leader}1`, `${leader}2`]);
+    });
+
     it('a plan needWeight of 2 keeps the picked service first', async () => {
       await run({}, { needScores: PICK, fusionPlanFor: planWith(2) });
       expect(fusedIds()[0]).toBe('n1');

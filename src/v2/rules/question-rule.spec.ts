@@ -1,7 +1,7 @@
 import { contentWords } from '../../search/internal/text-matching/word-rarity';
 import { decide, finalize, gridRule, weakMatchDecision } from './engine';
 import { Match } from './match';
-import { areasInPlay, hasEnoughOptions, isBroadenId } from './questions';
+import { areasInPlay, hasEnoughOptions } from './questions';
 import { placementOf } from './contract';
 import { localizeClarification } from './localize';
 import { clearAreas, needLevel } from './need-level';
@@ -42,7 +42,7 @@ function run(query: string, scores: Record<string, number>, o: Opts = {}) {
     rule: gridRule(decision, input),
     ids: clar.questions
       .map((q) => q.id)
-      .filter((id) => !isBroadenId(id) && !id.startsWith('urgency_')),
+      .filter((id) => !id.startsWith('broaden:') && !id.startsWith('urgency_')),
   };
 }
 

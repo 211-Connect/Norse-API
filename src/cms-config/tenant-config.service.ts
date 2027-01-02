@@ -26,6 +26,16 @@ import { noteDegraded } from 'src/common/degraded/degraded-scope';
 
 const CMS_FETCH_TIMEOUT_MS = 10_000;
 
+const TENANT_KEY_PREFIXES = [
+  'keycloak_realm_id',
+  'facets',
+  'enabled_locales',
+  'search_config',
+  'topics',
+  'suggestions',
+  'orchestration_config',
+];
+
 @Injectable()
 export class TenantConfigService {
   private readonly logger = new Logger(TenantConfigService.name);
@@ -54,12 +64,44 @@ export class TenantConfigService {
     OrchestrationConfigCache | null
   >(LRU_CACHE_CONFIG);
 
+  private readonly knownTenants = new Set<string>();
+  private readonly tenantLookups = new Set<string>();
+
   constructor(
     private readonly cmsRedisService: CmsRedisService,
     @Inject(CACHE_MANAGER) private readonly cacheService: Cache,
     private readonly configService: ConfigService,
     private readonly metrics: MetricsService,
   ) {}
+
+  isKnownTenant(tenantId: string): boolean {
+    if (this.knownTenants.has(tenantId)) return true;
+    void this.learnTenant(tenantId);
+    return false;
+  }
+
+  private async learnTenant(tenantId: string) {
+    if (this.tenantLookups.has(tenantId)) return;
+    this.tenantLookups.add(tenantId);
+    try {
+      const values = await this.cmsRedisService.mGet(
+        TENANT_KEY_PREFIXES.map((prefix) => `${prefix}:${tenantId}`),
+      );
+      if (values.some(Boolean)) this.knownTenants.add(tenantId);
+    } catch (error) {
+      this.logger.debug(
+        `Tenant lookup failed for ${tenantId}: ${error.message}`,
+      );
+    } finally {
+      this.tenantLookups.delete(tenantId);
+    }
+  }
+
+  private async readTenantKey(tenantId: string, redisKey: string) {
+    const value = await this.cmsRedisService.get(redisKey);
+    if (value) this.knownTenants.add(tenantId);
+    return value;
+  }
 
   async getKeycloakRealmId(tenantId: string): Promise<string> {
     this.logger.debug(`Fetching Keycloak Realm ID for tenant: ${tenantId}`);
@@ -77,7 +119,7 @@ export class TenantConfigService {
     const redisKey = `keycloak_realm_id:${tenantId}`;
 
     try {
-      const cmsRedisValue = await this.cmsRedisService.get(redisKey);
+      const cmsRedisValue = await this.readTenantKey(tenantId, redisKey);
       if (cmsRedisValue && typeof cmsRedisValue === 'string') {
         this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
         this.logger.debug(`Redis DB 2 hit for Keycloak Realm ID: ${tenantId}`);
@@ -131,7 +173,7 @@ export class TenantConfigService {
 
     try {
       const redisKey = `facets:${tenantId}`;
-      const redisValue = await this.cmsRedisService.get(redisKey);
+      const redisValue = await this.readTenantKey(tenantId, redisKey);
 
       if (redisValue && typeof redisValue === 'string') {
         this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
@@ -180,7 +222,7 @@ export class TenantConfigService {
 
     try {
       const redisKey = `enabled_locales:${tenantId}`;
-      const redisValue = await this.cmsRedisService.get(redisKey);
+      const redisValue = await this.readTenantKey(tenantId, redisKey);
 
       if (redisValue && typeof redisValue === 'string') {
         this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
@@ -247,7 +289,7 @@ export class TenantConfigService {
   ): Promise<{ config: SearchConfigCache; redisFailed: boolean }> {
     try {
       const redisKey = `search_config:${tenantId}`;
-      const redisValue = await this.cmsRedisService.get(redisKey);
+      const redisValue = await this.readTenantKey(tenantId, redisKey);
 
       if (redisValue) {
         this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
@@ -297,7 +339,7 @@ export class TenantConfigService {
 
     try {
       const redisKey = `topics:${tenantId}`;
-      const redisValue = await this.cmsRedisService.get(redisKey);
+      const redisValue = await this.readTenantKey(tenantId, redisKey);
 
       if (redisValue && typeof redisValue === 'string') {
         this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
@@ -358,7 +400,7 @@ export class TenantConfigService {
 
     try {
       const redisKey = `suggestions:${tenantId}`;
-      const redisValue = await this.cmsRedisService.get(redisKey);
+      const redisValue = await this.readTenantKey(tenantId, redisKey);
 
       if (redisValue && typeof redisValue === 'string') {
         this.metrics.recordCacheAccess('tenant-config-redis', 'hit');
@@ -421,7 +463,7 @@ export class TenantConfigService {
 
     try {
       const redisKey = `orchestration_config:${tenantId}`;
-      const redisValue = await this.cmsRedisService.get(redisKey);
+      const redisValue = await this.readTenantKey(tenantId, redisKey);
 
       if (redisValue && typeof redisValue === 'string') {
         this.metrics.recordCacheAccess('tenant-config-redis', 'hit');

@@ -1,11 +1,13 @@
 import {
+  AgeBand,
+  ageBandsNamedBy,
   childrenOf,
   siblingsOf,
   TreeCode,
   treeCodeOf,
 } from './eligibility-codes';
 import {
-  CHILD_MAX_BELOW,
+  CHILD_ONLY_MAX,
   OLDER_MIN,
   PARENT_CREDIT,
   SIBLING_CREDIT,
@@ -28,19 +30,33 @@ export const ELIGIBILITY_SOURCE_FIELDS = [
 
 const AGE_ITEM = /^AGE:(\d*)-(\d*)$/;
 
-const ageValueOf = (code: string): string | undefined => {
+interface AgeRange {
+  min: number;
+  max: number;
+}
+
+const ageRangeOf = (code: string): AgeRange | undefined => {
   const age = AGE_ITEM.exec(code);
   if (!age) return undefined;
-  const min = age[1] === '' ? undefined : Number(age[1]);
-  const max = age[2] === '' ? undefined : Number(age[2]);
-  if (max !== undefined && max < CHILD_MAX_BELOW) return 'AGE-CHILD';
-  if (min !== undefined && min >= OLDER_MIN) return 'AGE-OLDER';
-  return undefined;
+  return {
+    min: age[1] === '' ? 0 : Number(age[1]),
+    max: age[2] === '' ? Infinity : Number(age[2]),
+  };
 };
 
-const treeEntryOf = (code: string): TreeCode | undefined => {
-  const ageValue = ageValueOf(code);
-  return treeCodeOf(ageValue ?? code);
+const overlaps = (range: AgeRange, band: AgeBand): boolean =>
+  range.min <= (band.max ?? Infinity) && band.min <= range.max;
+
+const isChildOnlyOrOlderOnly = ({ min, max }: AgeRange): boolean =>
+  max <= CHILD_ONLY_MAX || min >= OLDER_MIN;
+
+const ageUnmet = (range: AgeRange, named: ReadonlySet<string>): number => {
+  const bands = ageBandsNamedBy(named);
+  const met =
+    bands.length > 0
+      ? bands.some((band) => overlaps(range, band))
+      : !isChildOnlyOrOlderOnly(range);
+  return met ? 0 : 1;
 };
 
 const cardIsMet = (entry: TreeCode, named: ReadonlySet<string>): boolean =>
@@ -59,7 +75,9 @@ const partialMiss = (entry: TreeCode, named: ReadonlySet<string>): number => {
 };
 
 const itemUnmet = (code: string, named: ReadonlySet<string>): number => {
-  const entry = treeEntryOf(code);
+  const ages = ageRangeOf(code);
+  if (ages) return ageUnmet(ages, named);
+  const entry = treeCodeOf(code);
   if (!entry) return 0;
   if (cardIsMet(entry, named)) return 0;
   return partialMiss(entry, named);

@@ -246,6 +246,50 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     ).toBe(true);
   });
 
+  const eligibilityQueries = (node: any): string[] =>
+    node && typeof node === 'object'
+      ? Object.entries<any>(node).flatMap(([key, value]) => [
+          ...(key === 'service.eligibility' ? [value.query] : []),
+          ...(key === 'multi_match' &&
+          value.fields.includes('service.eligibility')
+            ? [value.query]
+            : []),
+          ...eligibilityQueries(value),
+        ])
+      : [];
+
+  it('v2 reads the eligibility text in the keyword list and the rarity count', async () => {
+    await run('homebound meals');
+    expect(eligibilityQueries(keywordLists()[0])).toEqual(['homebound meals']);
+    expect(
+      rarityRequests[0].aggs.df.filters.filters.c0.multi_match.fields,
+    ).toContain('service.eligibility');
+  });
+
+  it('a function word never matches the eligibility text: "ride to work" is no "want to work"', async () => {
+    await run('ride to work');
+    expect(eligibilityQueries(keywordLists()[0])).toEqual(['ride work']);
+  });
+
+  it('a query of only function words matches no eligibility text', async () => {
+    await run('and the of');
+    expect(eligibilityQueries(keywordLists()[0])).toEqual(['']);
+  });
+
+  it('reads the eligibility text with the typed words when the rarity probe rejects', async () => {
+    rarityFails = true;
+    await run('ride to work');
+    expect(eligibilityQueries(keywordLists()[0])).toEqual(['ride to work']);
+  });
+
+  it('v1 never reads the eligibility text', async () => {
+    await run('homebound meals', false);
+    expect(searchRequests().length).toBeGreaterThan(0);
+    expect(JSON.stringify(searchRequests())).not.toContain(
+      'service.eligibility',
+    );
+  });
+
   it('keeps the typo clauses when a word has 0 documents', async () => {
     docsByWord = { food: 600, shelter: 0 };
     await run('food shelter');
@@ -301,7 +345,7 @@ describe('HybridSearchService - typo clause rarity gate (ISS-2793)', () => {
     expect(filters.c0).toEqual({
       multi_match: {
         query: 'food',
-        fields: SearchUtilsService.GENERAL_RECALL_FIELDS,
+        fields: SearchUtilsService.V2_GENERAL_RECALL_FIELDS,
       },
     });
     expect(filters.c1.multi_match.query).toBe('shelter');

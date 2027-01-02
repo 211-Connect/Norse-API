@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Counter, register } from '@prometheus-io/client';
 import { acceptLanguageSchema } from '../common/dto/headers.dto';
+import { PLATFORM_LANGUAGES, reduceLanguageTag } from '../common/locales';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
+import { tenantLabel, UNKNOWN_TENANT } from './tenant-label';
 
 /**
  * Search engines a search request can exercise. Mirrors the actual code paths:
@@ -29,54 +31,16 @@ export type ResourceOutcome = 'found' | 'not_found' | 'error';
 
 const DEFAULT_LOCALE = 'en';
 const OTHER_LOCALE = 'other';
-const UNKNOWN_TENANT = 'unknown';
+
+const primaryOf = (tag: string): string => reduceLanguageTag(tag).split('-')[0];
 
 /**
- * Locales the platform ships, reduced to their lowercase primary subtag so a
- * `locale` label can never be an arbitrary client-supplied string. Source of
- * truth: the Norse CMS locale list (`src/payload/i18n/locales.ts`); `zh-Hans`
- * and `zh-Hant` collapse to `zh` because the label keeps only the primary
- * subtag. Keep this list in sync when the platform adds or drops a language.
+ * The platform languages as primary subtags, so a `locale` label can never be
+ * an arbitrary client-supplied string. `zh-hans` and `zh-hant` collapse to `zh`
+ * because the label keeps only the primary subtag.
  */
 export const PLATFORM_LOCALES: readonly string[] = [
-  'am',
-  'ar',
-  'de',
-  'en',
-  'es',
-  'fa',
-  'ff',
-  'fi',
-  'fil',
-  'fj',
-  'fr',
-  'gu',
-  'haw',
-  'hi',
-  'hr',
-  'ht',
-  'ja',
-  'km',
-  'ko',
-  'lo',
-  'mww',
-  'ne',
-  'om',
-  'or',
-  'pl',
-  'prs',
-  'ps',
-  'pt',
-  'ru',
-  'rw',
-  'sm',
-  'so',
-  'sw',
-  'tl',
-  'uk',
-  'vi',
-  'yue',
-  'zh',
+  ...new Set(PLATFORM_LANGUAGES.map(primaryOf)),
 ];
 
 const PLATFORM_LOCALE_SET = new Set(PLATFORM_LOCALES);
@@ -105,7 +69,7 @@ export function primarySubtag(
     resolved = trimmed.split(',')[0];
   }
 
-  const primary = resolved.split(';')[0].split('-')[0].trim().toLowerCase();
+  const primary = primaryOf(resolved);
   return primary.length > 0 ? primary : null;
 }
 
@@ -239,23 +203,16 @@ export class UsageMetricsService {
     tenant_id: string;
     locale: string;
   } {
-    const tenantId =
-      typeof context.tenantId === 'string' && context.tenantId.length > 0
-        ? context.tenantId
-        : UNKNOWN_TENANT;
-
+    const label = tenantLabel(context.tenantId, this.tenantConfigService);
     // Cached locale values only: this runs on the request hot path and must
     // not add Redis or CMS calls.
     const tenantLocales =
-      tenantId === UNKNOWN_TENANT
+      label === UNKNOWN_TENANT
         ? undefined
-        : this.tenantConfigService.getCachedTenantLocales(tenantId);
-
-    // A format-valid but uncached UUID must not create its own metric series.
-    const tenantLabel = tenantLocales === undefined ? UNKNOWN_TENANT : tenantId;
+        : this.tenantConfigService.getCachedTenantLocales(label);
 
     return {
-      tenant_id: tenantLabel,
+      tenant_id: label,
       locale: resolveLocale(context.acceptLanguage, tenantLocales),
     };
   }

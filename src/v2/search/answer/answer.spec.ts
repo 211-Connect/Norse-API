@@ -93,6 +93,16 @@ const textFields = [
 ];
 
 describe('toSwitchDayAnswer', () => {
+  it('keeps an internal field that nobody published out of the answer', () => {
+    const options = { debug: true };
+    const out = toSwitchDayAnswer(
+      internal({ eligibility_signal: { status: 'ok', codes: ['VETERAN'] } }),
+      options,
+    );
+    expect(out).not.toHaveProperty('eligibility_signal');
+    expect(out).toEqual(toSwitchDayAnswer(internal(), options));
+  });
+
   it('maps crisis_more to the flat result shape', () => {
     const out = toSwitchDayAnswer(internal({ crisis_more: [hit(9)] }), {
       debug: false,

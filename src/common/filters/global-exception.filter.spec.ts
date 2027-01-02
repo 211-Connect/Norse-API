@@ -3,6 +3,7 @@ import {
   BadRequestException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ParameterBadRequestException } from 'src/common/errors/api-error';
 import { HttpExceptionFilter } from './global-exception.filter';
@@ -127,5 +128,25 @@ describe('HttpExceptionFilter errors[] (api-sw-errors)', () => {
         message: 'Internal server error',
       },
     ]);
+  });
+});
+
+describe('HttpExceptionFilter normal words in a search (ISS-3403)', () => {
+  let warn: jest.SpyInstance;
+  let error: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('a 503 on "drop in center" logs one error and no warning', () => {
+    new HttpExceptionFilter().catch(
+      new ServiceUnavailableException(),
+      host('/v2/search?query=drop%20in%20center'),
+    );
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(1);
   });
 });

@@ -54,6 +54,7 @@ import {
 } from './internal/ranking/document-facts-reads';
 import { type CrisisPins } from 'src/v2/search/crisis-pins';
 import {
+  CRISIS_FALLBACK_TAXONOMY_CODES,
   CRISIS_P_FIELD,
   CrisisPoolSettings,
   gradePool,
@@ -124,6 +125,7 @@ import {
   foldInfoOf,
   groupIdOfDocs,
   keptLocationsOf,
+  ListGoneError,
   type ListFacts,
   pageOf,
 } from './internal/ranking/decided-list';
@@ -493,7 +495,7 @@ export type HybridSearchResult = SearchResponse & {
   nameClaim?: NameClaim;
   crisisPinned?: string[];
   /** v2 only: the crisis lines after the pins, for "Show more crisis lines". Never pinned. */
-  crisisMore?: SearchHit[];
+  crisisMore?: CrisisMoreHit[];
   crisisPinsFailed?: true;
   /** v2 only, internal. Present when `memberStrong` was asked and the need list was missing or partial. */
   needListFailed?: true;
@@ -532,6 +534,8 @@ export type Judges = { keyword_top: number; vector_top: number };
 
 export type FusionPlan = {
   textWeight: number;
+  /** The fusion weight of the vector and taxonomy lists; default: textWeight. */
+  meaningWeight?: number;
   /** The need list's fusion weight; default: the pick-aware weight of the need scores. */
   needWeight?: number;
   /** The name-lift list's fusion weight; default: RRF_SERVICE_NAME_LIST_WEIGHT x textWeight. */
@@ -665,6 +669,14 @@ type ListScope = {
   rankingPinnedMode: PinnedResourcesMode;
 };
 
+type BrowseOrder = { query: QueryDslQueryContainer; sort: Sort };
+
+const IN_RESULTS = 'in_results';
+
+type CrisisMoreRead = { ids: string[]; listedIds: string[] };
+
+export type CrisisMoreHit = SearchHit & { in_results: boolean };
+
 /** What `runHybrid` and `buildPinsRequest` read of a search before it runs. */
 type PreparedSearch = {
   request: SearchRequest;
@@ -685,7 +697,7 @@ type PreparedSearch = {
   nearby?: 'some' | 'none';
   nameClaim?: NameClaim;
   crisisPinned?: string[];
-  crisisMoreIds?: string[];
+  crisisMore?: CrisisMoreRead;
   crisisPinsFailed?: true;
   needListFailed?: true;
   dedupeInfo?: DedupeInfo;
@@ -716,6 +728,8 @@ export type HybridSearchOptions = {
   listNeeds?: Pick<HybridSearchOptions, 'needScores' | 'selectedNeeds'>;
   /** v2 only. A list decided before: show its cards and decide nothing. */
   decided?: DecidedList;
+  /** v2 only. A saved list was gone from the index: read no saved need list either. */
+  decidesAgain?: boolean;
   /** v2 pins only. True for a search that shows no results. */
   showsNothing?: (judges: Judges | undefined, crisisPinned: boolean) => boolean;
   /** v2 pins only. The crisis services that a search with no results shows instead. */
@@ -859,7 +873,6 @@ const MATCHING_IDS_CHUNK = 5000;
 const RRF_LIST_SIZE = 100;
 const CRISIS_CANDIDATE_FACTOR = 3;
 
-const CRISIS_SCOPE = ['RP-1500'];
 // Weight of the cosine tie-break inside the taxonomy list (taxonomy scores are 25+).
 const RRF_TAXONOMY_TIE_BREAK = 0.001;
 // Weight of the need list in the fusion. Not measured: IL211 had 0 need-tagged
@@ -1016,9 +1029,9 @@ const MIN_CUT_REDUCTION = 0.9;
  * far longer than that, and the extra window is all downside: the readers
  * reindex blue/green, and a reindex inside the TTL changes scores and can
  * delete documents, leaving `relevance_cutoff.kept` reporting a number the main
- * query no longer returns. Document `_id`s are stable (`{tenant}:{sal}:{lang}`)
- * so the ids filter still resolves — it just resolves to a stale decision, and
- * silently.
+ * query no longer returns. A full publish also gives every document a new
+ * `_id`, so the ids filter then finds nothing; an incremental one keeps them
+ * (`{tenant}:{sal}:{lang}`).
  */
 const CUTOFF_PROBE_TTL_MS = 5 * 60 * 1000;
 
@@ -1139,6 +1152,18 @@ type WordRarity = {
   /** Rare words that the index spells another way. */
   corrections?: Record<string, string>;
 } | null;
+
+const eligibilityContentWordsClause = (
+  queryStr: string,
+  wordRarity: WordRarity,
+): QueryDslQueryContainer => ({
+  match: {
+    'service.eligibility': {
+      query: wordRarity ? Object.keys(wordRarity.words).join(' ') : queryStr,
+      minimum_should_match: '2<75%',
+    },
+  },
+});
 
 /** What one word contributes: its idf and its best split, if any. Cached per word. */
 type WordRarityEntry = {
@@ -1307,7 +1332,7 @@ export class HybridSearchService {
       fusedOrder,
       nameClaim,
       crisisPinned,
-      crisisMoreIds,
+      crisisMore: crisisMoreRead,
       crisisPinsFailed,
       needListFailed,
       dedupeInfo,
@@ -1384,6 +1409,15 @@ export class HybridSearchService {
         : undefined,
     ]);
 
+    if (
+      listPage &&
+      listPage.ids.length > 0 &&
+      data.hits.hits.length === 0 &&
+      !isPartialElasticsearchResult(data)
+    ) {
+      throw new ListGoneError();
+    }
+
     const needsSent = (options.selectedNeeds ?? []).length > 0;
     const crisisPinIds = new Set(crisisPinned ?? []);
     const hasPinnedScores = fused || crisisPinIds.size > 0;
@@ -1440,10 +1474,9 @@ export class HybridSearchService {
       toHit,
       followerRead,
     });
-    const crisisMore =
-      crisisMoreIds && crisisMoreIds.length > 0
-        ? await this.fetchCrisisMore(request, crisisMoreIds, toHit)
-        : [];
+    const crisisMore = crisisMoreRead
+      ? await this.fetchCrisisMore(request, crisisMoreRead, toHit)
+      : [];
 
     const facets = SearchUtilsService.transformAggregations(
       tenantFacets,
@@ -2055,8 +2088,13 @@ export class HybridSearchService {
     options: HybridSearchOptions,
     {
       crisisIds = [],
+      crisisMoreIds = [],
       copiesFailed = false,
-    }: { crisisIds?: string[]; copiesFailed?: boolean } = {},
+    }: {
+      crisisIds?: string[];
+      crisisMoreIds?: string[];
+      copiesFailed?: boolean;
+    } = {},
   ): PreparedSearch {
     const { index, preference, tenantFacets, lang, filters } = scope;
     const { page, limit } = options.query;
@@ -2089,8 +2127,8 @@ export class HybridSearchService {
           this.buildListRequest({
             index,
             preference,
-            ids: keptLocationsOf(list),
-            within: { filters, alsoIds: crisisIds },
+            ids: [...new Set([...keptLocationsOf(list), ...crisisMoreIds])],
+            within: { filters, alsoIds: [...crisisIds, ...crisisMoreIds] },
           }),
           scope.v2,
           true,
@@ -2546,16 +2584,15 @@ export class HybridSearchService {
     const listFilters = list ? cutFilters : baseFilters;
     const { query: q } = options;
     const { page, limit, coords, distance } = q;
-    const sort =
-      v2 && !queryStr.trim()
-        ? noTextOrder({
-            sort: q.sort,
-            picks: options.selectedNeeds,
-            taxonomy: q.taxonomy,
-            coords,
-            regionIds: options.area?.regionIds,
-          })
-        : q.sort;
+    const noTextSort = (picked: SearchResourcesQueryDto['sort']) =>
+      noTextOrder({
+        sort: picked,
+        picks: options.selectedNeeds,
+        taxonomy: q.taxonomy,
+        coords,
+        regionIds: options.area?.regionIds,
+      });
+    const sort = v2 && !queryStr.trim() ? noTextSort(q.sort) : q.sort;
 
     // Stage 2: everything below depends on needScores, the cutoff probe or the
     // selected needs.
@@ -2638,6 +2675,7 @@ export class HybridSearchService {
             wordRarity,
             keyword,
             needs,
+            v2,
           }),
         );
 
@@ -2730,6 +2768,36 @@ export class HybridSearchService {
       : Promise.resolve({ ids: [] });
     if (!gateActive) options.batch?.batch.gate.skip(options.batch.party);
 
+    const browseOrder = queryStr.trim()
+      ? undefined
+      : (
+          filters: QueryDslQueryContainer[],
+          order: SearchResourcesQueryDto['sort'],
+          orderPinnedMode: PinnedResourcesMode,
+        ): BrowseOrder => ({
+          query: this.buildHybridScoredQuery({
+            queryStr,
+            queryVector,
+            predicted: predictedTaxonomies,
+            filters,
+            coords,
+            distance: distance ?? 0,
+            pinnedMode: orderPinnedMode,
+            wordRarity,
+            keyword,
+            v2,
+          }),
+          sort: this.buildHybridSort(order, coords, orderPinnedMode),
+        });
+    const unsortedBrowseOrder =
+      browseOrder &&
+      ((filters: QueryDslQueryContainer[]) =>
+        browseOrder(
+          filters,
+          noTextSort(undefined),
+          v2RankingPinnedMode({ mode: pinnedMode, queryStr, sort: undefined }),
+        ));
+
     const crisisPins = options.crisisPins;
     const crisisLineCount = (crisisPins?.count ?? 0) + (crisisPins?.more ?? 0);
     const crisisKeys = new Map<string, string>();
@@ -2756,6 +2824,7 @@ export class HybridSearchService {
         gate: crisisGateActive,
         coords,
         pool: crisisPins!.pool,
+        browseOrder: unsortedBrowseOrder,
         dedupe: crisisDedupe,
         keysOut: crisisKeys,
         count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
@@ -2857,7 +2926,7 @@ export class HybridSearchService {
           crisisRequested: crisisPins !== undefined && crisisPins.count > 0,
           ...(options.memberStrong && {
             strongOut,
-            cacheNeedList: true,
+            cacheNeedList: !options.decidesAgain,
             strongAreas: options.memberNeeds,
           }),
           batch: options.batch,
@@ -2871,22 +2940,8 @@ export class HybridSearchService {
               ? [...baseFilters, ...strong]
               : undefined;
           },
-          ...(!queryStr.trim() && {
-            browse: {
-              query: this.buildHybridScoredQuery({
-                queryStr,
-                queryVector,
-                predicted: predictedTaxonomies,
-                filters: listFilters,
-                coords,
-                distance: distance ?? 0,
-                pinnedMode: rankingPinnedMode,
-                wordRarity,
-                keyword,
-                v2,
-              }),
-              sort: this.buildHybridSort(sort, coords, rankingPinnedMode),
-            },
+          ...(browseOrder && {
+            browse: browseOrder(listFilters, sort, rankingPinnedMode),
           }),
         }),
       );
@@ -3010,7 +3065,7 @@ export class HybridSearchService {
             index,
             preference,
             documentFacts,
-            cacheNeedList: true,
+            cacheNeedList: !options.decidesAgain,
             strongAreas: options.memberNeeds,
           },
           baseFilters,
@@ -3072,6 +3127,7 @@ export class HybridSearchService {
     const pinCount = crisisPins?.count ?? 0;
     const crisisIds = (crisisRead ?? []).slice(0, pinCount);
     const crisisMoreIds = (crisisRead ?? []).slice(pinCount);
+    const crisisLineIds = [...crisisIds, ...crisisMoreIds];
     const crisisSet = new Set(crisisIds);
     const earlierPinned = new Set([...crisisIds, ...namedIds]);
     const knownKeyOf = (id: string) =>
@@ -3174,10 +3230,18 @@ export class HybridSearchService {
     if (keptSetEmpty && fusedIds?.length === 0) {
       baseFilters.push({ ids: { values: [] } });
     }
+    const serviceOf = (id: string) => knownKeyOf(id) ?? id;
+    const listedServices = new Set(fusedIds?.map(serviceOf));
+    const crisisMore = {
+      ids: crisisMoreIds,
+      listedIds: crisisMoreIds.filter((id) =>
+        listedServices.has(serviceOf(id)),
+      ),
+    };
     const beside = {
       judges,
       ...(crisisIds.length > 0 && { crisisPinned: crisisIds }),
-      ...(crisisMoreIds.length > 0 && { crisisMoreIds }),
+      ...(crisisMoreIds.length > 0 && { crisisMore }),
       ...(crisisRead === null && { crisisPinsFailed: true as const }),
       ...(strongOut.failed && { needListFailed: true as const }),
     };
@@ -3213,6 +3277,7 @@ export class HybridSearchService {
       return {
         ...this.showList(scope, decided, options, {
           crisisIds,
+          crisisMoreIds,
           copiesFailed: dedupeInfo?.degraded,
         }),
         ...beside,
@@ -3373,7 +3438,7 @@ export class HybridSearchService {
             aggs: {},
             pinnedMode: !queryStr.trim() ? 'ignore' : rankingPinnedMode,
             sort,
-            leadIds: crisisIds,
+            leadIds: crisisLineIds,
             extraShould: needShould,
             wordRarity,
             keyword,
@@ -3568,7 +3633,7 @@ export class HybridSearchService {
     const { filters, queryStr, wordRarity, keyword } = args;
     const lexical =
       keyword && queryStr.trim().length > 0
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+        ? this.buildLexicalShouldClauses(queryStr, wordRarity, true)
         : [];
     if (lexical.length === 0) return undefined;
     const names = (args.nameWords ?? []).length > 0;
@@ -3753,6 +3818,7 @@ export class HybridSearchService {
     gate?: boolean;
     coords: number[] | undefined;
     pool: CrisisPoolSettings;
+    browseOrder?: (filters: QueryDslQueryContainer[]) => BrowseOrder;
     dedupe?: boolean;
     keysOut?: Map<string, string>;
     count: number;
@@ -3813,6 +3879,7 @@ export class HybridSearchService {
       wantsMeters: false,
       strictDistance: false,
       crisisRequested: false,
+      ...(args.browseOrder && { browse: args.browseOrder(filters) }),
     });
     const pool = await this.gradedPoolPins(args, fused);
     const { ids: lifted } = await gated;
@@ -3868,9 +3935,9 @@ export class HybridSearchService {
 
   private async fetchCrisisMore(
     request: SearchRequest,
-    ids: string[],
+    { ids, listedIds }: CrisisMoreRead,
     toHit: (hit: EsHit<SearchSource>) => SearchHit,
-  ): Promise<SearchHit[]> {
+  ): Promise<CrisisMoreHit[]> {
     return readBesideList('more_crisis_lines', async () => {
       try {
         const data = await this.metrics.observeDownstream(
@@ -3883,11 +3950,34 @@ export class HybridSearchService {
               size: ids.length,
               _source: request._source,
               track_total_hits: false,
-              query: { bool: { filter: [{ ids: { values: ids } }] } },
+              query: {
+                bool: {
+                  filter: [{ ids: { values: ids } }],
+                  should: [
+                    {
+                      bool: {
+                        _name: IN_RESULTS,
+                        should: [
+                          { ids: { values: listedIds } },
+                          ...(request.query ? [request.query] : []),
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
             }),
         );
         const byId = new Map(
-          (data.hits.hits ?? []).map((h) => [h._id, toHit(h as never)]),
+          (data.hits.hits ?? []).map((h) => [
+            h._id,
+            {
+              ...toHit(h as never),
+              in_results: (
+                (h.matched_queries as string[] | undefined) ?? []
+              ).includes(IN_RESULTS),
+            },
+          ]),
         );
         return ids.flatMap((id) => {
           const hit = byId.get(id);
@@ -3976,7 +4066,7 @@ export class HybridSearchService {
     const { count } = args;
     const crisisFilters = [
       ...args.filters,
-      this.buildHardTaxonomyScopeFilter(CRISIS_SCOPE, {
+      this.buildHardTaxonomyScopeFilter(CRISIS_FALLBACK_TAXONOMY_CODES, {
         includeChildren: true,
       }),
     ];
@@ -4355,7 +4445,7 @@ export class HybridSearchService {
         needs.length > 0
           ? this.needRankFeatureClauses(needs, 1)
           : keyword && queryStr.trim().length > 0
-            ? this.buildLexicalShouldClauses(queryStr, args.wordRarity)
+            ? this.buildLexicalShouldClauses(queryStr, args.wordRarity, true)
             : [];
       const read = async (size: number) => {
         const response = await this.metrics.observeDownstream(
@@ -4468,7 +4558,7 @@ export class HybridSearchService {
     strictDistance: boolean;
     fusionPlanFor?: HybridSearchOptions['fusionPlanFor'];
     crisisRequested: boolean;
-    browse?: { query: QueryDslQueryContainer; sort: Sort };
+    browse?: BrowseOrder;
     strongOut?: { ids?: string[]; failed?: true };
     cacheNeedList?: boolean;
     strongAreas?: string[][];
@@ -4595,6 +4685,7 @@ export class HybridSearchService {
         args.crisisRequested,
       );
       const textWeight = plan?.textWeight ?? 1;
+      const meaningWeight = plan?.meaningWeight ?? textWeight;
       const nameLiftWeight =
         plan?.nameLiftWeight ?? RRF_SERVICE_NAME_LIST_WEIGHT * textWeight;
 
@@ -4607,8 +4698,8 @@ export class HybridSearchService {
       for (const [list, weight] of [
         [valueOf(baseRes), 1],
         [keywordList, textWeight],
-        [vectorList, textWeight],
-        [taxonomyList, textWeight],
+        [vectorList, meaningWeight],
+        [taxonomyList, meaningWeight],
         [needList, plan?.needWeight ?? needListWeightOf(needs)],
       ] as const) {
         if (list === undefined) continue;
@@ -6317,7 +6408,7 @@ export class HybridSearchService {
       buckets[`c${i}`] = {
         multi_match: {
           query: w,
-          fields: SearchUtilsService.GENERAL_RECALL_FIELDS,
+          fields: SearchUtilsService.V2_GENERAL_RECALL_FIELDS,
         },
       };
     });
@@ -6986,6 +7077,7 @@ export class HybridSearchService {
   private buildLexicalShouldClauses(
     queryStr: string,
     wordRarity: WordRarity = null,
+    v2 = false,
   ): QueryDslQueryContainer[] {
     // Phrase clauses on org name are noisy for single-token queries: "health"
     // would match every "X Health Center" even when its services are unrelated.
@@ -7042,7 +7134,16 @@ export class HybridSearchService {
         { includePhrase: isMultiToken },
       ),
       // General stemmed recall fallback on analyzed fields (low implicit boost)
-      recallClause,
+      v2
+        ? {
+            dis_max: {
+              queries: [
+                recallClause,
+                eligibilityContentWordsClause(queryStr, wordRarity),
+              ],
+            },
+          }
+        : recallClause,
       // SPLIT recall: lets "foodbank" score documents that say "food bank".
       // Membership is unchanged: the main query has minimum_should_match 0.
       // Plain BM25, no boost.
@@ -7232,6 +7333,7 @@ export class HybridSearchService {
     keyword: boolean;
     /** Active needs; set only for v2 with the need boost active (option A). */
     needs?: NeedScore[];
+    v2: boolean;
   }): Promise<{ keptIds: string[] | null; cutoff: RelevanceCutoffDto }> {
     const {
       index,
@@ -7244,11 +7346,12 @@ export class HybridSearchService {
       wordRarity,
       keyword,
       needs,
+      v2,
     } = args;
 
     const should = [
       ...(queryStr && keyword
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+        ? this.buildLexicalShouldClauses(queryStr, wordRarity, v2)
         : []),
       ...this.buildTaxonomyBoostClauses(predicted, queryStr),
       ...(pinnedMode === 'ignore'
@@ -7677,7 +7780,7 @@ export class HybridSearchService {
         filter: filters,
         should: [
           ...(queryStr && keyword
-            ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+            ? this.buildLexicalShouldClauses(queryStr, wordRarity, true)
             : []),
           ...this.buildTaxonomyBoostClauses(predicted, queryStr),
         ],
@@ -8059,7 +8162,7 @@ export class HybridSearchService {
     // geo + taxonomy boosts still produce a valid ranked, counted, paginated set.
     const lexicalShould =
       queryStr && keyword
-        ? this.buildLexicalShouldClauses(queryStr, wordRarity)
+        ? this.buildLexicalShouldClauses(queryStr, wordRarity, v2)
         : [];
     const taxonomyShould = this.buildTaxonomyBoostClauses(predicted, queryStr);
     // When pinned_resources_mode is `boost`, pinned becomes a small additive

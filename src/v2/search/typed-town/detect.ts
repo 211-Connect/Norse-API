@@ -1,4 +1,16 @@
+import { wordsOf } from 'src/search/internal/text-matching/words';
 import type { RegionSummaryDto } from 'src/region/internal';
+import { withinOneEdit } from 'src/search/internal/text-matching/word-match';
+import {
+  isKeySlip,
+  SPELL_MIN_FREQ,
+  SPELL_MIN_WORD,
+  SPELL_TENANT_RATIO,
+} from 'src/search/internal/text-matching/word-rarity';
+
+export type TypedPlace = Omit<RegionSummaryDto, 'type'> & {
+  type: RegionSummaryDto['type'] | 'address';
+};
 
 export interface Candidate {
   region: RegionSummaryDto;
@@ -6,18 +18,30 @@ export interface Candidate {
   names: string[];
 }
 
+export interface WordSpan {
+  from: number;
+  to: number;
+}
+
 export interface TownMatch {
-  region: RegionSummaryDto;
+  region: TypedPlace;
   matched_text: string;
 }
 
 export type TownResolution =
-  | { kind: 'none' }
-  | { kind: 'apply'; region: RegionSummaryDto; matched_text: string }
+  | { kind: 'none'; address?: WordSpan }
+  | {
+      kind: 'apply';
+      region: TypedPlace;
+      matched_text: string;
+      offers?: TownMatch[];
+      address?: WordSpan;
+    }
   | {
       kind: 'offer';
       reason: 'weak_match' | 'several_places';
       options: TownMatch[];
+      address?: WordSpan;
     };
 
 export type AppliedTown = Extract<TownResolution, { kind: 'apply' }>;
@@ -32,6 +56,7 @@ const MAX_SLICE_WORDS = 3;
 const CENSUS_SUFFIXES = new Set(['city', 'town', 'cdp', 'village']);
 
 export const COMMON_CITY_SHARE_MAX = 0.05;
+export const STREET_WORD_SHARE_MIN = 0.5;
 export const SHARE_CONFIDENCE_Z = 1.64;
 
 /**
@@ -210,16 +235,27 @@ export function nameEvidence(
   return { kind: shareKind(city, text), cityDocs: city };
 }
 
+export interface WordUse {
+  address: number;
+  text: number;
+}
+
+export function placeLeadOf(lang: string): (word: string) => boolean {
+  const leads = wordsOf(lang.slice(0, 2), 'placeLead');
+  return (word) => leads?.has(word) ?? false;
+}
+
 interface Hit {
   start: number;
+  end: number;
   region: RegionSummaryDto;
   matched_text: string;
   sure: boolean;
   cityDocs: number;
 }
 
-/** The places the words name, one hit per Region, by start. */
-function placeHits(
+/** The places the words name, by start; a Region named twice has two hits. */
+export function placeHits(
   words: readonly string[],
   candidates: readonly Candidate[],
   evidenceOf: (slice: string) => NameEvidence,
@@ -250,13 +286,24 @@ function placeHits(
         sure = evidence.kind === 'town' && cityDocs >= 1;
       }
       for (const { region } of matches) {
-        hits.push({ start, region, matched_text: slice, sure, cityDocs });
+        hits.push({
+          start,
+          end: start + length,
+          region,
+          matched_text: slice,
+          sure,
+          cityDocs,
+        });
       }
     }
   }
 
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+function oncePerRegion(hits: readonly Hit[]): Hit[] {
   const byRegion = new Map<string, Hit>();
-  for (const hit of [...hits].sort((a, b) => a.start - b.start)) {
+  for (const hit of hits) {
     if (!byRegion.has(hit.region.id)) byRegion.set(hit.region.id, hit);
   }
   return [...byRegion.values()];
@@ -274,7 +321,7 @@ export function resolveTown(
   candidates: readonly Candidate[],
   evidenceOf: (slice: string) => NameEvidence,
 ): TownResolution {
-  const kept = placeHits(words, candidates, evidenceOf);
+  const kept = oncePerRegion(placeHits(words, candidates, evidenceOf));
   const toMatch = ({ region, matched_text }: Hit): TownMatch => ({
     region,
     matched_text,
@@ -345,4 +392,43 @@ export function confirmedPlaces(
   return possible.length === 1
     ? names.filter((name) => name.matched_text === possible[0].matched_text)
     : [];
+}
+
+export interface Misspelling {
+  typed: string;
+  town: string;
+}
+
+/**
+ * The one town the words misspell: a key slip away from a city that enough of
+ * the tenant's documents are in, and typed in far fewer documents than that, so
+ * a real word is not read as a town. A city name in few documents is no town
+ * to offer and hides none. None when the words are near two towns.
+ */
+export function misspelledTown(
+  words: readonly string[],
+  cityDocs: ReadonlyMap<string, number>,
+  wordDocs: Readonly<Record<string, number>> | null,
+): Misspelling | undefined {
+  if (!wordDocs) return undefined;
+  const towns = new Map(
+    [...cityDocs].filter(([, docs]) => docs >= SPELL_MIN_FREQ),
+  );
+  const found = new Map<string, Misspelling>();
+  for (const typed of townSlices(words).names) {
+    if (typed.length < SPELL_MIN_WORD || towns.has(typed)) continue;
+    const typedDocs = Math.min(
+      ...typed.split(' ').map((word) => wordDocs[word] ?? Infinity),
+    );
+    for (const [town, docs] of towns) {
+      if (
+        docs >= SPELL_TENANT_RATIO * typedDocs &&
+        withinOneEdit(typed, town) &&
+        isKeySlip(typed, town)
+      ) {
+        found.set(town, { typed, town });
+      }
+    }
+  }
+  return found.size === 1 ? [...found.values()][0] : undefined;
 }

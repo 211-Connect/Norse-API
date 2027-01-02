@@ -1,8 +1,4 @@
-import {
-  PRIVATE_SOURCE_EXCLUDES,
-  stripEnrichment,
-  SUNE_ENRICHMENT_FIELDS,
-} from './enrichment-fields';
+import { PRIVATE_SOURCE_EXCLUDES, stripEnrichment } from './enrichment-fields';
 import { SEARCH_SOURCE_EXCLUDES } from './response-fields';
 
 describe('stripEnrichment', () => {
@@ -15,15 +11,13 @@ describe('stripEnrichment', () => {
   };
 
   it('removes all enrichment fields and keeps the others', () => {
-    const result = stripEnrichment(source);
-    expect(result).toEqual({ name: 'Shelter' });
-    for (const f of SUNE_ENRICHMENT_FIELDS)
-      expect(result).not.toHaveProperty(f);
+    expect(stripEnrichment(source)).toEqual({ name: 'Shelter' });
   });
 
-  it('removes sune_urgency_weights (ISS-2867)', () => {
-    expect(SUNE_ENRICHMENT_FIELDS).toContain('sune_urgency_weights');
-    expect(stripEnrichment(source)).not.toHaveProperty('sune_urgency_weights');
+  it('removes a sune_ field that no list names (ISS-3400)', () => {
+    expect(
+      stripEnrichment({ ...source, sune_area_weights: { HOU: 1 } }),
+    ).toEqual({ name: 'Shelter' });
   });
 
   it('removes every crisis_* and elig_* name, known or new', () => {
@@ -48,16 +42,17 @@ describe('stripEnrichment', () => {
   });
 
   it('keeps fields that only contain the prefix words', () => {
-    const kept = { name: 'x', description_crisis_p: 1, eligibility: 'open' };
+    const kept = {
+      name: 'x',
+      description_crisis_p: 1,
+      eligibility: 'open',
+      service_sune_note: 'n',
+    };
     expect(stripEnrichment(kept)).toEqual(kept);
   });
 
   it('is one list: the _source excludes are the same names and prefixes', () => {
-    expect(PRIVATE_SOURCE_EXCLUDES).toEqual([
-      ...SUNE_ENRICHMENT_FIELDS,
-      'crisis_*',
-      'elig_*',
-    ]);
+    expect(PRIVATE_SOURCE_EXCLUDES).toEqual(['sune_*', 'crisis_*', 'elig_*']);
     expect(SEARCH_SOURCE_EXCLUDES).toEqual(
       expect.arrayContaining(PRIVATE_SOURCE_EXCLUDES),
     );

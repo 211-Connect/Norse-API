@@ -38,8 +38,8 @@ describe('answerCacheKey', () => {
     );
   });
 
-  it('uses key version 15', () => {
-    expect(ANSWER_CACHE_KEY_VERSION).toBe(15);
+  it('uses key version 17', () => {
+    expect(ANSWER_CACHE_KEY_VERSION).toBe(17);
   });
 
   it('is stable for equal requests, whatever the field order', () => {
@@ -120,7 +120,7 @@ describe('answerCacheKey', () => {
     },
   );
 
-  it.each(['CHILD_MAX_BELOW', 'OLDER_MIN'])(
+  it.each(['CHILD_ONLY_MAX', 'OLDER_MIN'])(
     'changes when %s changes',
     (name) => {
       const digestWith = (over: Record<string, number>): string => {

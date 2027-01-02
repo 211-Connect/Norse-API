@@ -5,7 +5,6 @@ import { likelyAreas, needLevel, openAreas } from './need-level';
 import {
   asksNeeds,
   hasEnoughOptions,
-  isBroadenId,
   COUNT_BONUS_WEIGHT,
   buildCandidates,
   countCodesOf,
@@ -197,7 +196,7 @@ function applyR5(questions: Question[]): {
   phone_line: Hotline;
 } {
   return {
-    questions: questions.filter((q) => !asksNeeds(q) || q.id === 'start'),
+    questions: questions.filter((q) => !asksNeeds(q) || q.kind === 'start'),
     notice: { kind: 'may_not_match', text: STEMS.notice },
     phone_line: PHONE_LINE,
   };
@@ -211,24 +210,24 @@ function filterByRule(
 ): Question[] {
   const keepNeed = (q: Question): boolean => {
     // Broaden questions are built only for areas the search is sure of.
-    if (isBroadenId(q.id))
+    if (q.kind === 'broaden')
       return rule === 'R1' || rule === 'R2' || rule === 'R3';
     switch (rule) {
       case 'no_results':
-        return q.id === 'no_match';
+        return q.kind === 'no_match';
       case 'R3':
-        return q.id.startsWith('area:');
+        return q.kind === 'area';
       case 'R1':
-        return q.id === 'start' || q.id.startsWith('area:');
+        return q.kind === 'start' || q.kind === 'area';
       case 'R2':
         // Rule C: a likely kind keeps its quiet question beside the results.
-        return likely.some((t) => q.id === `area:${t}`);
+        return q.kind === 'area' && likely.includes(q.about);
       case 'R4': {
         // spread, else the one in-play area question, else start.
         const pick =
-          questions.find((c) => c.id === 'spread') ??
-          questions.find((c) => c.id.startsWith('area:')) ??
-          questions.find((c) => c.id === 'start');
+          questions.find((c) => c.kind === 'spread') ??
+          questions.find((c) => c.kind === 'area') ??
+          questions.find((c) => c.kind === 'start');
         return q === pick;
       }
       default: // R5 (start only, see applyR5)
@@ -246,11 +245,10 @@ function filterByRule(
  */
 function sortAreaQuestions(qs: Question[], decision: Decision): Question[] {
   const conf = (q: Question) =>
-    decision.needs.find((n) => `area:${n.code}` === q.id)?.confidence ?? 0;
+    decision.needs.find((n) => n.code === q.about)?.confidence ?? 0;
   const results = (q: Question) =>
     q.options.reduce((t, o) => t + (o.results_count ?? 0), 0);
-  const vocab = (q: Question) =>
-    TIER1_CODES.indexOf(q.id.slice('area:'.length));
+  const vocab = (q: Question) => TIER1_CODES.indexOf(q.about);
   const eq = (a: number, b: number) => Math.abs(a - b) < 1e-9;
   return [...qs].sort((a, b) => {
     const dh = scoreEntropy(b.options) - scoreEntropy(a.options);
@@ -262,7 +260,7 @@ function sortAreaQuestions(qs: Question[], decision: Decision): Question[] {
 }
 
 function orderAreaQuestions(kept: Question[], decision: Decision): Question[] {
-  const slots = kept.flatMap((q, i) => (q.id.startsWith('area:') ? [i] : []));
+  const slots = kept.flatMap((q, i) => (q.kind === 'area' ? [i] : []));
   if (slots.length < 2) return kept;
   // A 'high' area question goes first, then the entropy order.
   const ordered = sortAreaQuestions(
@@ -379,7 +377,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
       continue;
     }
     if (total !== null && total === 0) continue;
-    const broaden = isBroadenId(q.id);
+    const broaden = q.kind === 'broaden';
     if (broaden && counts.by_code === null) continue;
     const options = [];
     for (const o of q.options) {
@@ -396,7 +394,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     // no_match questions with no model score on any option keep build order, a 0
     // count last (Lucas 12-14).
     const keepsBuildOrder =
-      (q.id === 'start' || q.id === 'no_match') &&
+      (q.kind === 'start' || q.kind === 'no_match') &&
       !options.some((o) => (o.score ?? 0) > 0);
     const maxCount = Math.max(0, ...options.map((o) => o.results_count ?? 0));
     for (const o of options) {
@@ -410,7 +408,7 @@ export function finalize(base: Decision, input: FinalizeInput): Clarification {
     options.sort(keepsBuildOrder ? emptyLast : byScoreDesc); // stable: ties keep build order
     if (decision.danger_on)
       options.sort((a, b) => crisisRank(a.value) - crisisRank(b.value));
-    if (q.id.startsWith('area:') && !decision.danger_on)
+    if (q.kind === 'area' && !decision.danger_on)
       markSecondary(options, confident);
     q.options = options;
     const needOpts = needOptions(options);

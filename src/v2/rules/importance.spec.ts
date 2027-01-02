@@ -132,7 +132,10 @@ describe('valueOf and priorityOf', () => {
 
 describe('uncertainty', () => {
   it('emergency uses the emergency score, score 0.5 (value 1) when unknown', () => {
-    const e = q('emergency', 'emergency', ['U-0']);
+    const e: Question = {
+      ...q('emergency', 'emergency', ['U-0']),
+      kind: 'emergency',
+    };
     expect(
       uncertainty(e, sig({}, { emergency: { status: 'ok', score: 0.9 } })),
     ).toBeCloseTo(0.36);

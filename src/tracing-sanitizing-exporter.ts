@@ -10,7 +10,8 @@ type ExportResultCallback = Parameters<SpanExporter['export']>[1];
  * headers. Keys not listed here and not matching a prefix below are removed.
  * The attributes Norse-API sets itself (`withSpan`, `observeDownstream`) are
  * listed one by one at the end: each holds a name, a count, a flag or a
- * duration, never request text. A new custom attribute must be added here.
+ * duration, never request text. A new custom attribute must be added here;
+ * `tracing-span-attributes.spec.ts` fails until it is.
  */
 const ALLOWED_ATTRIBUTES = [
   'http.request.method',
@@ -65,6 +66,19 @@ const ALLOWED_ATTRIBUTES = [
   'v2.match',
   'v2.match.name',
   'v2.urgency_boost',
+  'hybrid.eligibility.ids',
+  'hybrid.eligibility.skipped',
+  'v2.answer_cache_hit',
+  'v2.saved_list_hit',
+  'v2.list_complete',
+  'v2.list_gone',
+  'v2.typed_town',
+  'v2.crisis_pins',
+  'v2.eligibility.status',
+  'v2.eligibility.cause',
+  'v2.eligibility.code_count',
+  'v2.grid_rule',
+  'v2.questions',
 ] as const;
 
 /** Non-sensitive instrumentation families (e.g. `db.system`, `nestjs.type`). */

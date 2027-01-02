@@ -150,6 +150,12 @@ export class FakeHybridIndex {
               body._name,
             );
       }
+      case 'dis_max': {
+        const scores = body.queries
+          .map((c: any) => this.score(doc, c, names))
+          .filter((s: number | undefined) => s !== undefined);
+        return scores.length > 0 ? Math.max(...scores) : undefined;
+      }
       case 'function_score':
         return this.score(doc, body.query, names);
       case 'match_none':

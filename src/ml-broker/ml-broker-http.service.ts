@@ -13,8 +13,6 @@ const URGENCY_LEVELS: readonly string[] = ['U-1', 'U-2', 'U-3', 'U-4'];
 export interface SearchClassificationRequest {
   query: string;
   tenant_id: string;
-  /** Skip the needs model (ml-broker PR #20); sent only when true. */
-  emergency_only?: boolean;
 }
 
 /** ml-broker `search-classification` response, as sent on the wire. */
@@ -28,7 +26,7 @@ export interface SearchClassificationResponse {
     status?: 'ok' | 'error';
     scores: { code: string; tier: string; score: number }[];
   };
-  /** null for an `emergency_only` request, and when `needs.status` is 'error'. */
+  /** null when `needs.status` is 'error'. */
   urgency: { level: 'U-1' | 'U-2' | 'U-3' | 'U-4'; score: number } | null;
   emergency?: {
     status: 'ok' | 'error';
@@ -166,7 +164,6 @@ export class MlBrokerHttpService {
             body: JSON.stringify({
               query: request.query,
               tenant_id: request.tenant_id,
-              ...(request.emergency_only === true && { emergency_only: true }),
             }),
             signal,
           }),
@@ -197,10 +194,7 @@ export class MlBrokerHttpService {
         `unparsable body: ${errorName(error)}`,
       );
     }
-    return this.assertSearchClassificationShape(
-      body,
-      request.emergency_only === true,
-    );
+    return this.assertSearchClassificationShape(body);
   }
 
   private timeoutMs(): number {
@@ -214,11 +208,11 @@ export class MlBrokerHttpService {
 
   /**
    * Hand-written body check: the one place a schema (zod) will replace.
-   * Checks exactly what the mapping relies on, no more.
+   * Checks exactly what the mapping relies on, no more. A bad needs or urgency
+   * value comes back as `needs.status: 'error'` when the emergency block is ok.
    */
   private assertSearchClassificationShape(
     body: unknown,
-    emergencyOnly: boolean,
   ): SearchClassificationResponse {
     const b = body as Partial<SearchClassificationResponse> | null;
     const needsStatus = b?.needs?.status;
@@ -226,19 +220,26 @@ export class MlBrokerHttpService {
       needsStatus === undefined ||
       needsStatus === 'ok' ||
       needsStatus === 'error';
-    // An emergency_only response, or one whose needs model failed, has
+    // A response whose needs model failed has
     // `urgency: null` and empty need scores.
     const urgencyOk =
-      ((emergencyOnly || needsStatus === 'error') && b?.urgency === null) ||
+      (needsStatus === 'error' && b?.urgency === null) ||
       (URGENCY_LEVELS.includes(b?.urgency?.level as string) &&
         typeof b?.urgency?.score === 'number');
-    if (!b || !statusOk || !scoresOk(b.needs?.scores) || !urgencyOk) {
+    if (statusOk && scoresOk(b?.needs?.scores) && urgencyOk) {
+      return b as SearchClassificationResponse;
+    }
+    if (b?.emergency?.status !== 'ok') {
       throw new MlBrokerError(
         'malformed',
         SEARCH_CLASSIFICATION,
         'unexpected body shape',
       );
     }
-    return b as SearchClassificationResponse;
+    return {
+      ...b,
+      needs: { status: 'error', scores: [] },
+      urgency: null,
+    } as SearchClassificationResponse;
   }
 }

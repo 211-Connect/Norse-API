@@ -3,6 +3,7 @@ import { createMetricsServiceMock } from 'src/metrics/testing/metrics-service.mo
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
 import { MlBrokerHttpService } from 'src/ml-broker/ml-broker-http.service';
+import { emergencyBand } from '../rules/bands';
 import { SearchClassificationClient } from './search-classification.client';
 
 const ERROR_RESULT = {
@@ -90,22 +91,22 @@ describe('SearchClassificationClient', () => {
     global.fetch = realFetch;
   });
 
-  describe('emergency_only (AI classification off)', () => {
+  describe('AI classification off', () => {
     const sentBody = () => JSON.parse(fetchMock.mock.calls[0][1].body);
-    const emergencyOnlyBody = brokerBody({
+    const nullUrgencyBody = brokerBody({
       needs: { scores: [] },
       urgency: null,
     });
-    it('not sent, even for AI off', async () => {
+    it('sends only the query and the tenant', async () => {
       fetchMock.mockResolvedValue(jsonResponse(brokerBody()));
       await build(fullConfig).classify('q', 't1', 'off');
-      expect(sentBody()).not.toHaveProperty('emergency_only');
+      expect(sentBody()).toEqual({ query: 'q', tenant_id: 't1' });
     });
-    it('urgency null without emergency_only sent is still malformed', async () => {
-      fetchMock.mockResolvedValue(jsonResponse(emergencyOnlyBody));
-      expect(await build(fullConfig).classify('q', 't1', 'off')).toEqual(
-        ERROR_RESULT,
-      );
+    it('urgency null with working needs marks only needs as error', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(nullUrgencyBody));
+      const { signals } = await build(fullConfig).classify('q', 't1', 'off');
+      expect(signals.needs).toEqual({ status: 'error' });
+      expect(signals.emergency?.status).toBe('ok');
     });
   });
 
@@ -355,5 +356,56 @@ describe('SearchClassificationClient', () => {
       } as unknown as RequestCacheService,
     );
     expect(await client.classify('q', 't1')).toEqual(ERROR_RESULT);
+  });
+
+  describe('a bad needs or urgency value (ISS-3391)', () => {
+    const emergency = {
+      status: 'ok',
+      score: 0.1,
+      floor_hit: true,
+      calm_context: false,
+      dv_shelter: false,
+    };
+    const good = { level: 'U-2', score: 0.9 };
+
+    it.each([
+      ['a new urgency level', { urgency: { level: 'U-5', score: 0.9 } }],
+      ['a bad urgency score', { urgency: { level: 'U-1', score: '1' } }],
+      ['bad need scores', { needs: { scores: {} }, urgency: good }],
+      ['an unknown needs status', { needs: { status: 'x', scores: [] } }],
+      ['no needs block', { needs: undefined }],
+    ])('keeps the emergency signal with %s', async (_label, over) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(brokerBody({ emergency, ...over })),
+      );
+
+      const result = await build(fullConfig).classify('rent help', 't1');
+
+      expect(result.signals).toEqual({
+        needs: { status: 'error' },
+        emergency,
+      });
+      expect(result.scores).toEqual({});
+      expect(emergencyBand(result.signals.emergency ?? null)).toBe('soft');
+      expect(store.size).toBe(0);
+    });
+
+    it.each([
+      ['no emergency block', undefined],
+      ['an emergency error', { status: 'error' }],
+    ])('fails both signals with %s', async (_label, block) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(
+          brokerBody({
+            urgency: { level: 'U-5', score: 0.9 },
+            emergency: block,
+          }),
+        ),
+      );
+
+      await expect(
+        build(fullConfig).classify('rent help', 't1'),
+      ).resolves.toEqual(ERROR_RESULT);
+    });
   });
 });

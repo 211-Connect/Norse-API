@@ -9,9 +9,16 @@ export class RequestLists {
   constructor(
     private readonly cache: V2AnswerCache,
     private readonly request: AnswerCacheRequest,
+    readonly decidesAgain = false,
   ) {}
 
+  /** The same request, with every list decided again. */
+  decidedAgain(): RequestLists {
+    return new RequestLists(this.cache, this.request, true);
+  }
+
   async read(tab: string): Promise<SavedList | undefined> {
+    if (this.decidesAgain) return undefined;
     const saved = await this.cache.readListOrder(
       listOrderCacheKey(this.request, tab),
     );

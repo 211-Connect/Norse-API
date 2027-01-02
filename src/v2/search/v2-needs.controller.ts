@@ -1,6 +1,7 @@
 import { Controller, Get, Query, UseGuards, Version } from '@nestjs/common';
 import {
   ApiExcludeController,
+  ApiHeader,
   ApiOperation,
   ApiQuery,
   ApiResponse,
@@ -35,7 +36,17 @@ export class V2NeedsController {
       'Required. Exactly one supported language code, for example `en` or `es`.',
   })
   @ApiResponse({ status: 200, type: V2NeedCatalogDto })
-  @ApiResponse({ status: 400, description: 'Missing or unsupported `locale`.' })
+  @ApiHeader({
+    name: 'x-tenant-id',
+    required: true,
+    description:
+      'Tenant UUID. The permission of the key is checked against this tenant.',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Missing or unsupported `locale`, or no `x-tenant-id` header (`message` `tenant_target_required`) or one that is not a UUID (`tenant_target_invalid`).',
+  })
   list(@Query('locale') locale?: string): V2NeedCatalogDto {
     if (typeof locale !== 'string') {
       const message = '`locale` is required.';

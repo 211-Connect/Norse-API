@@ -1,3 +1,4 @@
+import { TaxonomyService } from 'src/taxonomy/taxonomy.service';
 import { TIER1_CODES } from '../rules/sune';
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { CRISIS_POOL } from './crisis-pool';
@@ -143,6 +144,7 @@ function build(opts: {
     begin?: jest.Mock;
     tenantPlaces?: jest.Mock;
   };
+  namesOfCodes?: jest.Mock;
   spelling?: Record<string, string>;
   config?: Record<string, string>;
 }) {
@@ -174,6 +176,7 @@ function build(opts: {
       },
     ),
   };
+  const namesOfCodes = opts.namesOfCodes ?? jest.fn().mockResolvedValue([]);
   const service = new V2SearchService(
     { classify } as unknown as SearchClassificationClient,
     {
@@ -206,6 +209,7 @@ function build(opts: {
       recordEligibilitySignal: jest.fn(),
     }) as unknown as MetricsService,
     typedTown as unknown as TypedTownService,
+    { namesOfCodes } as unknown as TaxonomyService,
   );
   return {
     searchPins,
@@ -1447,7 +1451,7 @@ describe('V2SearchService', () => {
   // canonical page sends codes and no text: no classify call (Decision 14);
   // needs order and boost, never filter (Decision 18).
   describe('taxonomy (ISS-2612)', () => {
-    it('taxonomy alone: no classify, codes reach the hybrid search as the hard scope', async () => {
+    it('taxonomy with no known name: no classify, codes reach the hybrid search as the hard scope', async () => {
       const { service, classify, searchHybrid } = build({});
       const res = await service.search({
         headers,
@@ -1460,6 +1464,95 @@ describe('V2SearchService', () => {
       expect(call.selectedNeeds).toBeUndefined();
       expect(res.intent.query).toBeNull();
       expect(res.model_version).toBeNull();
+    });
+
+    describe('the danger check reads the name of a picked topic (ISS-3504)', () => {
+      const named = (name: string) => jest.fn().mockResolvedValue([name]);
+      const danger = (emergency: Record<string, unknown>) =>
+        jest.fn().mockResolvedValue({
+          ...okResult({ 'N-FOD': 0.9 }),
+          signals: {
+            needs: { status: 'ok', scores: { 'N-FOD': 0.9 } },
+            emergency: { status: 'ok', ...emergency },
+          },
+        });
+      const pick = (
+        opts: Parameters<typeof build>[0],
+        over: Record<string, unknown> = {},
+      ) => {
+        const built = build(opts);
+        return built.service
+          .search({
+            headers,
+            query: dto({ taxonomy: ['RP-1500.1400-800'], ...over }),
+          })
+          .then((res) => ({ ...built, res }));
+      };
+      const questionTypes = (res: any) =>
+        res.clarification.questions.map((q: any) => q.type);
+
+      it('a strong sign asks the emergency question and pins crisis lines', async () => {
+        const { res, classify, searchHybrid } = await pick({
+          namesOfCodes: named('Suicide Prevention Hotlines'),
+          classify: danger({ score: 0.99 }),
+        });
+        expect(classify.mock.calls.map(([text]) => text)).toEqual([
+          'Suicide Prevention Hotlines',
+        ]);
+        expect(questionTypes(res)).toEqual(['emergency']);
+        expect(searchHybrid.mock.calls[0][0].crisisPins.count).toBe(3);
+      });
+
+      it('changes nothing else: no text, no guessed need', async () => {
+        const { searchHybrid, res } = await pick({
+          namesOfCodes: named('Suicide Prevention Hotlines'),
+          classify: danger({ score: 0.99 }),
+        });
+        const call = searchHybrid.mock.calls[0][0];
+        expect(call.query.query).toBe('');
+        expect(call.needScores).toEqual([]);
+        expect(res.intent).toMatchObject({ query: null, needs: [] });
+      });
+
+      it.each([
+        ['Crisis Nurseries/Child Care', { score: 0.4 }],
+        ['Food Poisoning Investigation', { score: 0.1, floor_hit: true }],
+      ])('%s: a soft sign asks nothing', async (name, sign) => {
+        const { res, searchHybrid } = await pick({
+          namesOfCodes: named(name),
+          classify: danger(sign),
+        });
+        expect(questionTypes(res)).toEqual([]);
+        expect(searchHybrid.mock.calls[0][0].crisisPins).toBeUndefined();
+      });
+
+      it('typed words are checked, not the topic name beside them', async () => {
+        const namesOfCodes = named('Suicide Prevention Hotlines');
+        const { classify } = await pick({ namesOfCodes }, { query: 'food' });
+        expect(namesOfCodes).not.toHaveBeenCalled();
+        expect(classify.mock.calls.map(([text]) => text)).toEqual(['food']);
+      });
+
+      it.each([
+        [
+          'the name read fails',
+          { namesOfCodes: jest.fn().mockRejectedValue(new Error('down')) },
+        ],
+        [
+          'the danger check fails',
+          {
+            namesOfCodes: named('Suicide Prevention Hotlines'),
+            classify: jest.fn().mockResolvedValue(errorResult()),
+          },
+        ],
+      ])(
+        '%s: the list is complete, and the answer is not stored',
+        async (_name, opts) => {
+          const { res } = await pick(opts);
+          expect(res).not.toHaveProperty('partial');
+          expect(isMarkedNotStorable(res)).toBe(true);
+        },
+      );
     });
 
     it('taxonomy alone: a clear need, so no which-need question', async () => {
@@ -1977,6 +2070,34 @@ describe('V2SearchService weak match (ISS-2796, Lucas 2026-11-18)', () => {
       };
       expect(call.fusionPlanFor(loudJudges, false)).toEqual(pickedPlan);
       expect(call.fusionPlanFor(undefined, false)).toEqual(pickedPlan);
+    });
+
+    describe('no pick: the words are found, but the meaning is unsure', () => {
+      const unsureMeaning = { keyword_top: 53, vector_top: 0.5 };
+      const defaultPlan = { textWeight: 1, cut: 'always' };
+
+      it('the meaning lists weigh 0.25, the words keep their full vote', async () => {
+        const { call } = await run({ clarify: 'never' });
+        expect(call.fusionPlanFor(unsureMeaning, false)).toEqual({
+          textWeight: 1,
+          meaningWeight: 0.25,
+          cut: 'always',
+        });
+      });
+
+      it('a sure meaning, crisis pins or no judges keep the default plan', async () => {
+        const { call } = await run({ clarify: 'never' });
+        expect(call.fusionPlanFor(loudJudges, false)).toEqual(defaultPlan);
+        expect(call.fusionPlanFor(unsureMeaning, true)).toEqual(defaultPlan);
+        expect(call.fusionPlanFor(undefined, false)).toEqual(defaultPlan);
+      });
+
+      it('a pick keeps the picked plan', async () => {
+        const { call } = await run({ needs: ['N-FOD'] });
+        expect(call.fusionPlanFor(unsureMeaning, false)).toEqual(
+          call.fusionPlanFor(loudJudges, false),
+        );
+      });
     });
 
     it('no pick: weak text keeps the default plan', async () => {
@@ -4142,6 +4263,18 @@ describe('V2SearchService finished-answer cache', () => {
       },
     );
 
+  it('stores a corrected search without the typed or the corrected text', async () => {
+    const r = await searchTwice({ spelling: { hepatitus: 'hepatitis' } }, () =>
+      dto({ query: 'help with hepatitus', page: 1, limit: 25 }),
+    );
+    const stored = [...r.store.values()].join().toLowerCase();
+    expect(r.searchHybrid).toHaveBeenCalledTimes(1);
+    expect(stored).not.toContain('help with hepatitus');
+    expect(stored).not.toContain('help with hepatitis');
+    expect(r.second.corrected_query).toBe('help with hepatitis');
+    expect(r.second).toEqual(JSON.parse(JSON.stringify(r.first)));
+  });
+
   describe('never stores', () => {
     it.each<[string, ClassifyResult]>([
       ['the emergency popup', emergency(0.95)],
@@ -4516,6 +4649,7 @@ describe('V2SearchService typed town (G6)', () => {
         headers['x-tenant-id'],
         'en',
         expect.any(Promise),
+        { region: ['place:5380010'], coords: [-120, 47] },
       );
       const arg = searchHybrid.mock.calls[0][0];
       expect(arg.area.regionIds).toEqual(['place:5367000']);
@@ -4662,9 +4796,219 @@ describe('V2SearchService typed town (G6)', () => {
         searchHybrid.mock.calls[0],
         searchPins.mock.calls[0],
       ]) {
-        expect(arg.query.query).toBe('food pantry in');
+        expect(arg.query.query).toBe('food pantry');
         expect(arg.nameWords).toEqual(['food', 'pantry']);
       }
+    });
+
+    it.each([
+      ['a picked place', { region: ['place:5370000'] }, 'food pantry'],
+      ['a picked point', { coords: [-122.2, 47.6] }, 'food pantry'],
+      ['no picked place', {}, 'food pantry in spokane'],
+    ])(
+      'town=off with %s ranks "food pantry in Spokane" as "%s"',
+      async (_name, place, expected) => {
+        const { service, searchHybrid, searchPins } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        const query = dto({
+          query: 'food pantry in Spokane',
+          town: 'off',
+          ...(place as object),
+        });
+        await service.search({ headers, query });
+        await service.pins({ headers, query });
+        for (const [arg] of [
+          searchHybrid.mock.calls[0],
+          searchPins.mock.calls[0],
+        ]) {
+          expect(arg.query.query).toBe(expected);
+        }
+      },
+    );
+
+    it.each([
+      ['en', 'shelter near Spokane', 'shelter'],
+      ['en', 'food for Spokane', 'food'],
+      ['en', 'walk in clinic Spokane', 'walk in clinic'],
+      ['es', 'refugio en Spokane', 'refugio'],
+      ['es', 'comida para Spokane', 'comida'],
+      ['es', 'ayuda con renta Spokane', 'ayuda con renta'],
+    ])(
+      '%s: ranking and the model read the same words for "%s"',
+      async (lang, text, expected) => {
+        const { service, classify, searchHybrid } = build({
+          typedTown: typed(apply),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        await service.search({
+          headers: { ...headers, 'accept-language': lang },
+          query: dto({ query: text }),
+        });
+        expect(searchHybrid.mock.calls[0][0].query.query).toBe(expected);
+        expect(classify.mock.calls[0][0]).toBe(expected);
+      },
+    );
+
+    describe('a typed street address', () => {
+      /** The five address words, wherever "400" stands in the text. */
+      const spanIn = (text: string, words: number) => {
+        const from = text.split(' ').indexOf('400');
+        return { from, to: from + words };
+      };
+      const townWith = (text: string, words = 4) => ({
+        ...apply,
+        address: spanIn(text, words),
+      });
+      const point = {
+        id: '',
+        type: 'address',
+        name: '400 Broad Street, Spokane',
+        state: 'WA',
+        centroid: { lat: 47.65, lng: -117.41 },
+      };
+      const callsFor = async (
+        text: string,
+        town: object = townWith(text),
+        extra: object = {},
+      ) => {
+        const { service, searchHybrid, searchPins, classify } = build({
+          typedTown: typed(town),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+        });
+        const query = dto({ query: text, ...extra });
+        const answer = await service.search({ headers, query });
+        await service.pins({ headers, query });
+        const calls = [
+          searchHybrid.mock.calls[0][0],
+          searchPins.mock.calls[0][0],
+        ];
+        return { calls, classify, answer };
+      };
+
+      it.each([
+        ['food 400 Broad St Spokane WA', 'food', 4],
+        ['food 400 Broad St., Spokane, WA', 'food', 4],
+        ['400 Broad St Spokane food for 3 kids', 'food for 3 kids', 4],
+        ['food near 400 Broad St in Spokane', 'food', 5],
+        ['food 400 Westlake Ave Spokane', 'food', 4],
+      ])(
+        'ranks %s as %s, on the list and on the pins',
+        async (text, ranked, words) => {
+          const { calls } = await callsFor(text, townWith(text, words));
+          for (const { query } of calls) {
+            expect(query.query).toBe(ranked);
+            expect(query.region).toEqual(['place:5367000']);
+          }
+        },
+      );
+
+      it('leaves out a street whose spelling was corrected', async () => {
+        const { service, searchHybrid } = build({
+          typedTown: typed(townWith('food 400 Wetlake Ave Spokane')),
+          getSummaries: jest.fn().mockResolvedValue([spokane]),
+          spelling: { wetlake: 'westlake' },
+        });
+        await service.search({
+          headers,
+          query: dto({ query: 'food 400 Wetlake Ave Spokane' }),
+        });
+        expect(searchHybrid.mock.calls[0][0].query.query).toBe('food');
+      });
+
+      it('the danger check still reads the street', async () => {
+        const { classify } = await callsFor('food 400 Broad St Spokane WA');
+        expect(classify.mock.calls[0][0]).toBe('food 400 broad st');
+      });
+
+      it('an address alone lists the area', async () => {
+        const { calls } = await callsFor('400 Broad St Spokane WA');
+        for (const { query } of calls) {
+          expect(query.query).toBe('');
+          expect(query.region).toEqual(['place:5367000']);
+        }
+      });
+
+      describe('the geocoder is sure', () => {
+        const text = 'food 400 Broad St Spokane';
+        const sure = {
+          kind: 'apply',
+          region: point,
+          matched_text: '400 broad st spokane',
+          address: spanIn(text, 4),
+        };
+
+        it('searches 10 miles around the point, not the chosen region', async () => {
+          const { calls } = await callsFor(text, sure, {
+            region: ['place:5363000'],
+            distance: 5,
+          });
+          for (const { query } of calls) {
+            expect(query.query).toBe('food');
+            expect(query.region).toBeUndefined();
+            expect(query.coords).toEqual([-117.41, 47.65]);
+            expect(query.distance).toBe(10);
+            expect(query).not.toHaveProperty('address_distance');
+          }
+        });
+
+        it.each([0, 25])('searches the sent address_distance %s', async (d) => {
+          const { calls } = await callsFor(text, sure, { address_distance: d });
+          for (const { query } of calls) expect(query.distance).toBe(d);
+        });
+
+        it('says the address, and nothing stores the answer', async () => {
+          const { answer } = await callsFor(text, sure);
+          expect(answer.location_used).toEqual({
+            source: 'query',
+            region: point,
+            matched_text: '400 broad st spokane',
+          });
+          expect(isMarkedNotStorable(answer)).toBe(true);
+        });
+
+        it('a danger sign offers the address and keeps the chosen place', async () => {
+          const { calls, answer } = await callsFor(text, sure, {
+            region: ['place:5363000'],
+            urgency: 'U-0',
+          });
+          expect(calls[0].query.region).toEqual(['place:5363000']);
+          expect(answer.location_note?.options[0].region).toEqual(point);
+        });
+      });
+
+      it.each([
+        ['food 400 Broad St Spokane', 'food'],
+        ['400 Broad St Spokane', ''],
+      ])(
+        'town=off: %s searches the sent point for "%s"',
+        async (text, ranked) => {
+          const { calls, answer } = await callsFor(text, townWith(text), {
+            town: 'off',
+            coords: [-117.41, 47.65],
+            distance: 25,
+          });
+          for (const { query } of calls) {
+            expect(query.query).toBe(ranked);
+            expect(query.coords).toEqual([-117.41, 47.65]);
+            expect(query.distance).toBe(25);
+          }
+          expect(answer.location_used).toEqual({ source: 'request' });
+        },
+      );
+
+      it('an address that is not sure stands beside the town', async () => {
+        const text = 'food 400 Broad St Spokane';
+        const { calls, answer } = await callsFor(text, {
+          ...townWith(text),
+          offers: [{ region: point, matched_text: '400 broad st spokane' }],
+        });
+        expect(calls[0].query.region).toEqual(['place:5367000']);
+        expect(answer.location_used?.region?.id).toBe('place:5367000');
+        expect(answer.location_note?.options[0].region).toEqual(point);
+        expect(isMarkedNotStorable(answer)).toBe(true);
+      });
     });
 
     describe('the words a name is read from', () => {

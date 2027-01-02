@@ -6,6 +6,10 @@ import { DECORATORS } from '@nestjs/swagger/dist/constants';
 import { ConfigModule } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
+import {
+  ApiGatewayAccess,
+  withGatewayAccess,
+} from 'src/common/swagger/gateway-access';
 import { apiVersioningOptions } from 'src/common/versioning/api-version';
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { UsageMetricsService } from 'src/metrics/usage-metrics.service';
@@ -35,6 +39,7 @@ for (const documented of [
     [false],
     documented,
   );
+  ApiGatewayAccess()(documented);
 }
 
 // Swagger reads metadata only. Empty stand-ins replace the services (the guards need ConfigService and an empty tenant-config stand-in),
@@ -188,7 +193,7 @@ export async function createV2SearchOpenApi(): Promise<OpenAPIObject> {
   });
   try {
     app.enableVersioning(apiVersioningOptions);
-    const config = new DocumentBuilder()
+    const config = withGatewayAccess(new DocumentBuilder())
       .setTitle('Norse API: v2 search (draft)')
       .setDescription(V2_DESCRIPTION)
       .setVersion('2.0.0-draft')

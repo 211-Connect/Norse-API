@@ -328,6 +328,16 @@
             }
           },
           {
+            "name": "address_distance",
+            "required": false,
+            "in": "query",
+            "description": "Miles around a street address typed in the query, when the search uses it (`location.typed` with type `address`). `0`: no limit. Absent: 10. `distance` belongs to the place the request sends and is not used for a typed address.",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          {
             "name": "autocorrect",
             "required": false,
             "in": "query",
@@ -1819,11 +1829,20 @@
               }
             }
           },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
           },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
           "503": {
-            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.",
+            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question. The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1835,6 +1854,11 @@
         },
         "tags": [
           "Search v2"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       },
       "post": {
@@ -2160,6 +2184,16 @@
                 "off"
               ],
               "type": "string"
+            }
+          },
+          {
+            "name": "address_distance",
+            "required": false,
+            "in": "query",
+            "description": "Miles around a street address typed in the query, when the search uses it (`location.typed` with type `address`). `0`: no limit. Absent: 10. `distance` belongs to the place the request sends and is not used for a typed address.",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
             }
           },
           {
@@ -3640,11 +3674,20 @@
               }
             }
           },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
           },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
           "503": {
-            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question.",
+            "description": "A page after the first could not be read completely. Send the same request again. Page 1 answers 200 with the `partial_results` notice instead, and so does every page with an emergency question. The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3656,6 +3699,11 @@
         },
         "tags": [
           "Search v2"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       }
     },
@@ -3986,6 +4034,16 @@
             }
           },
           {
+            "name": "address_distance",
+            "required": false,
+            "in": "query",
+            "description": "Miles around a street address typed in the query, when the search uses it (`location.typed` with type `address`). `0`: no limit. Absent: 10. `distance` belongs to the place the request sends and is not used for a typed address.",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          {
             "name": "autocorrect",
             "required": false,
             "in": "query",
@@ -4128,12 +4186,36 @@
               }
             }
           },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
           "404": {
             "description": "The route looks absent: the `V2_SEARCH_ENABLED` flag is not `true`."
+          },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
+          "503": {
+            "description": "A search with a text could not read the need list. Send the same request again. The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V2ErrorDto"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Search v2"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       }
     },
@@ -4151,6 +4233,15 @@
               "default": "en"
             },
             "description": "Required. Exactly one supported language code, for example `en` or `es`."
+          },
+          {
+            "name": "x-tenant-id",
+            "in": "header",
+            "description": "Tenant UUID. The permission of the key is checked against this tenant.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4179,11 +4270,28 @@
             }
           },
           "400": {
-            "description": "Missing or unsupported `locale`."
+            "description": "Missing or unsupported `locale`, or no `x-tenant-id` header (`message` `tenant_target_required`) or one that is not a UUID (`tenant_target_invalid`)."
+          },
+          "401": {
+            "description": "The `X-API-Key` header is absent, or the key is unknown, disabled or expired. The gateway answers with an empty body."
+          },
+          "403": {
+            "description": "The key has no permission to call Norse-API (empty body), or no permission for the tenant (body with `message` `tenant_scope_denied`). A `GET` needs the read permission of the tenant, a `POST` the write permission."
+          },
+          "429": {
+            "description": "The key is over its rate limit or usage limit. The gateway answers with an empty body and no `Retry-After` header."
+          },
+          "503": {
+            "description": "The gateway answers 503 with an empty body when it cannot check the key. Norse-API answers 503 `permissions_unavailable` when it cannot read the permissions of the key."
           }
         },
         "tags": [
           "v2-search"
+        ],
+        "security": [
+          {
+            "X-API-Key": []
+          }
         ]
       }
     }
@@ -4195,8 +4303,25 @@
     "contact": {}
   },
   "tags": [],
-  "servers": [],
+  "servers": [
+    {
+      "url": "https://services.c211.io/norse-api",
+      "description": "Production"
+    },
+    {
+      "url": "https://dev-services.c211.io/norse-api",
+      "description": "Development"
+    }
+  ],
   "components": {
+    "securitySchemes": {
+      "X-API-Key": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "The API key of the caller. Send it on every request to the gateway. The gateway checks it and does not pass it on."
+      }
+    },
     "schemas": {
       "V2FacetNameDto": {
         "type": "object",
@@ -4493,7 +4618,7 @@
           "id": {
             "type": "string",
             "example": "place:5363000",
-            "description": "Region id. Empty string for sent `coords`."
+            "description": "Region id. Empty string for sent `coords` and for a typed street address."
           },
           "type": {
             "type": "string",
@@ -4502,6 +4627,7 @@
               "county",
               "zip",
               "state",
+              "address",
               ""
             ]
           },
@@ -4531,7 +4657,7 @@
         "type": "object",
         "properties": {
           "typed": {
-            "description": "Places named in the query. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).",
+            "description": "Places named in the query, or the town a misspelled word most likely means (`used` is false). A street address or a street name is a place of type `address`: when it is used, the search runs around its point (`address_distance`). An address that is not sure is listed with `used: false` beside the town the search uses; pick it by sending its `lat` and `lng`. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/V2PlaceDto"
@@ -4885,6 +5011,255 @@
           "pinned",
           "lat",
           "lng"
+        ]
+      },
+      "V2CrisisMoreResultDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "The name to show: the listing name, else the service record name (`service_own_name`). Empty string when the service has no name."
+          },
+          "service_own_name": {
+            "type": "string",
+            "description": "The name on the service record itself, which can differ from `service_name`. Empty string when unknown."
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "url": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "email": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "schedule": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "description": {
+            "type": "string",
+            "description": "The text to show: the listing description, else `service_description`. Empty string when unknown."
+          },
+          "eligibility": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "application_process": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "address": {
+            "$ref": "#/components/schemas/V2ResultAddressDto"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "attribution": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "tenant_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_at_location_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_area_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_alert": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_alert_start_date": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_alternate_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "service_description": {
+            "type": "string",
+            "description": "The description on the service record itself, which can differ from `description`. Empty string when unknown."
+          },
+          "service_summary": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_alternate_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_description": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "location_summary": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_alternate_name": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_description": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "organization_summary": {
+            "type": "string",
+            "description": "Empty string when unknown."
+          },
+          "taxonomies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/V2TaxonomyDto"
+            }
+          },
+          "taxonomy_names": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "facets": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "attribute_values": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "priority": {
+            "type": "number",
+            "nullable": true
+          },
+          "minimum_age": {
+            "type": "number",
+            "nullable": true
+          },
+          "maximum_age": {
+            "type": "number",
+            "nullable": true
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "lat": {
+            "type": "number",
+            "nullable": true,
+            "description": "Latitude. null when the location has no map point."
+          },
+          "lng": {
+            "type": "number",
+            "nullable": true,
+            "description": "Longitude. null when the location has no map point."
+          },
+          "distance_miles": {
+            "type": "number",
+            "description": "Miles from the result's map point to the searched area's outline. Only on an area search."
+          },
+          "matched_needs": {
+            "description": "Need codes sent in `needs` that this service matches, in sent order. Only when the request sent `needs`.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "group_key": {
+            "type": "string",
+            "description": "Opaque id, the same on every result of one service when `grouped_by` is `service`."
+          },
+          "folded": {
+            "type": "boolean",
+            "description": "Always true when present: another location of the service of the leader before it."
+          },
+          "group_size": {
+            "type": "number",
+            "description": "Leaders only: locations of the group in this answer. Absent when the other locations could not be read."
+          },
+          "group_total": {
+            "type": "number",
+            "description": "Leaders only: locations of the group that passed the follower rules, when the cap cut some."
+          },
+          "crisis_pin": {
+            "type": "boolean",
+            "description": "Always true when present: the result is a crisis pin."
+          },
+          "in_results": {
+            "type": "boolean",
+            "description": "True when `results` holds this service too, on this page or a later one. False: `total_items` does not count it."
+          }
+        },
+        "required": [
+          "id",
+          "service_name",
+          "service_own_name",
+          "organization_name",
+          "phone",
+          "url",
+          "email",
+          "schedule",
+          "description",
+          "eligibility",
+          "application_process",
+          "address",
+          "summary",
+          "attribution",
+          "tenant_id",
+          "service_id",
+          "service_at_location_id",
+          "service_area_id",
+          "service_alert",
+          "service_alert_start_date",
+          "service_alternate_name",
+          "service_description",
+          "service_summary",
+          "location_name",
+          "location_alternate_name",
+          "location_description",
+          "location_summary",
+          "organization_id",
+          "organization_alternate_name",
+          "organization_description",
+          "organization_summary",
+          "taxonomies",
+          "taxonomy_names",
+          "facets",
+          "attribute_values",
+          "priority",
+          "minimum_age",
+          "maximum_age",
+          "pinned",
+          "lat",
+          "lng",
+          "in_results"
         ]
       },
       "V2QuestionOptionDto": {
@@ -5249,10 +5624,10 @@
             }
           },
           "crisis_more": {
-            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned and also appear in `results` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
+            "description": "Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a \"Show more crisis lines\" control. They are not pinned. A service can stand in `results` too: `in_results` says so. The services of the whole answer are `total_items` plus the lines with `in_results: false`. Absent when there are no extra lines, after the crisis question is declined, and on every other search.",
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/V2ResultDto"
+              "$ref": "#/components/schemas/V2CrisisMoreResultDto"
             }
           },
           "questions": {

@@ -27,7 +27,7 @@ import type { QuestionKind } from '../../rules/types';
 // checked against real answers. They feed the standalone v2 OpenAPI document
 // (`npm run openapi:v2-search`) only.
 
-export const V2_REGION_TYPES = ['place', 'county', 'zip'] as const;
+export const V2_REGION_TYPES = ['place', 'county', 'zip', 'address'] as const;
 export type V2RegionType = (typeof V2_REGION_TYPES)[number];
 
 export class V2RegionDto {
@@ -286,6 +286,13 @@ export class V2SearchHitDto {
       'Leaders only, and only when the follower cap or the page size cut followers: locations of the group that passed the follower rules, the leader included. Larger than `group_size`. So the service is also offered at `group_total - 1` other locations; with `followers_per_service=0` none of them is in the response. It is not every location of the service: with `coords` and no `distance`, only locations within 50 miles of `coords` (and locations with no map point) count, and every request filter applies. Absent with `group_size` present: every location that passed is in the response, and `group_size` counts them (with `followers_per_service=0`, `group_size` 1 means no other location passed). Absent with the answer marked partial: the other locations could not be read, which never means none.',
   })
   group_total?: number;
+}
+
+export class V2CrisisMoreHitDto extends V2SearchHitDto {
+  @ApiProperty({
+    description: 'True when the results of this search hold this service too.',
+  })
+  in_results: boolean;
 }
 
 export class V2HitsTotalDto {
@@ -635,7 +642,7 @@ export class V2LocationNoteDto {
   @ApiProperty({
     enum: ['weak_match', 'several_places'],
     description:
-      '`weak_match`: a common word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
+      '`weak_match`: a common or misspelled word may name a place. `several_places`: the query names more than one place. The search area is not changed.',
   })
   reason: 'weak_match' | 'several_places';
 
@@ -862,11 +869,11 @@ export class V2SearchResponseDto extends OmitType(SearchResponseDto, [
   @ApiProperty() rules_version: string;
 
   @ApiPropertyOptional({
-    type: [V2SearchHitDto],
+    type: [V2CrisisMoreHitDto],
     description:
-      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in the results at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned. `in_results` says whether the results hold the service too, on this page or a later one. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
   })
-  crisis_more?: V2SearchHitDto[];
+  crisis_more?: V2CrisisMoreHitDto[];
 
   @ApiPropertyOptional({
     type: V2LocationUsedDto,

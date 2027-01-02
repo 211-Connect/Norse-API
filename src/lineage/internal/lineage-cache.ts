@@ -1,3 +1,4 @@
+import { within } from 'src/common/lib/within';
 import { createHash } from 'crypto';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -15,20 +16,6 @@ export const LINEAGE_WORK_DEADLINE_MS = 30_000;
 export const LINEAGE_REDIS_TIMEOUT_MS = 1_000;
 
 class RedisTimeout extends Error {}
-
-/** `promise`, or a rejection with `error()` once `ms` pass first. */
-function within<T>(
-  ms: number,
-  promise: Promise<T>,
-  error: () => Error,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(error()), ms);
-    timer.unref?.();
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-}
 
 /** How long each kind of entry is kept (ISS-3000). */
 export const LINEAGE_CACHE_TTL_MS = {

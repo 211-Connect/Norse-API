@@ -163,6 +163,14 @@ export class V2ResultDto {
   crisis_pin?: true;
 }
 
+export class V2CrisisMoreResultDto extends V2ResultDto {
+  @ApiProperty({
+    description:
+      'True when `results` holds this service too, on this page or a later one. False: `total_items` does not count it.',
+  })
+  in_results: boolean;
+}
+
 export class V2AnswerNoticeDto {
   @ApiProperty({ example: 'partial_results' }) code: string;
   @ApiProperty() text: string;
@@ -283,7 +291,14 @@ export class V2AnswerQuestionDto extends OmitType(V2QuestionDto, [
   level: QuestionLevel;
 }
 
-export const V2_PLACE_TYPES = ['place', 'county', 'zip', 'state', ''] as const;
+export const V2_PLACE_TYPES = [
+  'place',
+  'county',
+  'zip',
+  'state',
+  'address',
+  '',
+] as const;
 
 export class V2PlaceDto {
   @ApiProperty({
@@ -295,7 +310,8 @@ export class V2PlaceDto {
 
   @ApiProperty({
     example: 'place:5363000',
-    description: 'Region id. Empty string for sent `coords`.',
+    description:
+      'Region id. Empty string for sent `coords` and for a typed street address.',
   })
   id: string;
 
@@ -313,7 +329,7 @@ export class V2AnswerLocationDto {
   @ApiProperty({
     type: [V2PlaceDto],
     description:
-      'Places named in the query. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).',
+      'Places named in the query, or the town a misspelled word most likely means (`used` is false). A street address or a street name is a place of type `address`: when it is used, the search runs around its point (`address_distance`). An address that is not sure is listed with `used: false` beside the town the search uses; pick it by sending its `lat` and `lng`. When one is used, the search ran there and `selected` is the fallback (resend it with `town=off`).',
   })
   typed: V2PlaceDto[];
 
@@ -356,11 +372,11 @@ export class V2SearchAnswerDto extends OmitType(V2SearchResponseDto, [
   @ApiProperty({ type: [V2ResultDto] }) results: V2ResultDto[];
 
   @ApiPropertyOptional({
-    type: [V2ResultDto],
+    type: [V2CrisisMoreResultDto],
     description:
-      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned and also appear in `results` at their own rank. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
+      'Page 1 of a crisis search only: up to 7 crisis lines ranked after the crisis pins, for a "Show more crisis lines" control. They are not pinned. A service can stand in `results` too: `in_results` says so. The services of the whole answer are `total_items` plus the lines with `in_results: false`. Absent when there are no extra lines, after the crisis question is declined, and on every other search.',
   })
-  crisis_more?: V2ResultDto[];
+  crisis_more?: V2CrisisMoreResultDto[];
 
   @ApiProperty({
     type: [V2AnswerQuestionDto],

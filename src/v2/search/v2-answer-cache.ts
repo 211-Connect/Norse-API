@@ -6,6 +6,13 @@ import type {
   ListFacts,
 } from '../../search/internal/ranking/decided-list';
 import { RESULT_LISTS } from '../../search/internal/relevance-cutoff/fused-cut';
+import { queryWords } from '../../search/internal/text-matching/query-words';
+import {
+  ChangedWord,
+  changedWords,
+  withChangedWords,
+} from '../../search/internal/text-matching/word-rarity';
+import type { InternalAnswer } from './answer';
 import { V2SearchResponseDto } from './dto/v2-search-response.dto';
 import type { AppliedTown } from './typed-town/detect';
 
@@ -120,15 +127,54 @@ const fromStored = ({
   ...(town && { town }),
 });
 
-const stemEchoesText = (answer: V2SearchResponseDto): boolean =>
-  answer.clarification.questions.some((q) => q.kind === 'spread');
+type StoredAnswer = V2SearchResponseDto & { corrections?: ChangedWord[] };
 
-const withEchoedText = (
-  answer: V2SearchResponseDto,
-  query: string | null,
+const holdsWholeText = (held: string, text: string): boolean => {
+  const words = queryWords(text);
+  const heldWords = new Set(queryWords(held));
+  return words.length > 1 && words.every((word) => heldWords.has(word));
+};
+
+/**
+ * The one rule for what a stored answer may hold of a person's text: never all of it.
+ * `undefined` when the answer cannot be stored within that rule. A new field
+ * that repeats the text belongs here.
+ */
+const toStoredAnswer = (answer: InternalAnswer): StoredAnswer | undefined => {
+  if (answer.clarification.questions.some((q) => q.kind === 'spread')) {
+    return undefined;
+  }
+  const { corrected_query: corrected, ...rest } = answer;
+  const text = answer.intent.query ?? '';
+  const corrections =
+    corrected === undefined ? [] : changedWords(text, corrected);
+  if (!corrections) return undefined;
+  const echoed = [
+    ...corrections.map(([, word]) => word),
+    answer.named_organization?.words,
+    answer.named_organization?.organization_name,
+    answer.location_used?.matched_text,
+    ...(answer.location_note?.options.map((o) => o.matched_text) ?? []),
+  ].join(' ');
+  if ([text, corrected ?? ''].some((full) => holdsWholeText(echoed, full))) {
+    return undefined;
+  }
+  return {
+    ...rest,
+    ...(corrections.length > 0 && { corrections }),
+    intent: { ...rest.intent, query: null },
+  };
+};
+
+const fromStoredAnswer = (
+  { corrections, ...answer }: StoredAnswer,
+  text: string,
 ): V2SearchResponseDto => ({
   ...answer,
-  intent: { ...answer.intent, query },
+  ...(corrections && {
+    corrected_query: withChangedWords(text, corrections),
+  }),
+  intent: { ...answer.intent, query: text.trim().length > 0 ? text : null },
 });
 
 @Injectable()
@@ -144,16 +190,17 @@ export class V2AnswerCache {
   ): Promise<V2SearchResponseDto | undefined> {
     const [stored] = await this.requestCache.getMany<unknown>([key]);
     const answer = isAnswer(stored)
-      ? withEchoedText(stored, text.trim().length > 0 ? text : null)
+      ? fromStoredAnswer(stored, text)
       : undefined;
     this.metrics.recordCacheAccess('v2-answer', answer ? 'hit' : 'miss');
     return answer;
   }
 
   write(key: string, answer: V2SearchResponseDto): Promise<void> {
-    if (stemEchoesText(answer)) return Promise.resolve();
+    const stored = toStoredAnswer(answer);
+    if (!stored) return Promise.resolve();
     return this.requestCache.setMany(
-      { [key]: withEchoedText(answer, null) },
+      { [key]: stored },
       DEFAULT_V2_ANSWER_CACHE_TTL_MS,
     );
   }

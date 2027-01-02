@@ -73,8 +73,8 @@ export const SPELL_OWN_NAME_FIELDS = [
 export const SPELL_COUNT_INDEX =
   'hybrid_search_resources_en,hybrid_search_resources_es';
 export const SPELL_MIN_WORD = 5;
-const SPELL_MIN_FREQ = 20;
-const SPELL_TENANT_RATIO = 10;
+export const SPELL_MIN_FREQ = 20;
+export const SPELL_TENANT_RATIO = 10;
 const SPELL_INDEX_RATIO = 100;
 
 const KEY_ROWS = [
@@ -99,7 +99,7 @@ function areNeighbourKeys(a: string, b: string): boolean {
  * added, two letters swapped, or a neighbouring key. Another letter from
  * across the keyboard makes another word.
  */
-function isKeySlip(typed: string, meant: string): boolean {
+export function isKeySlip(typed: string, meant: string): boolean {
   if (typed.length !== meant.length) return true;
   const [i, j, more] = [...typed]
     .map((_, at) => at)
@@ -139,11 +139,36 @@ export function pickCorrection(args: {
     : null;
 }
 
+const SPELL_WORDS = /[\p{L}\p{M}]+/gu;
+
 export function applyCorrections(
   text: string,
   corrections: Record<string, string>,
 ): string {
-  return text.replace(/[\p{L}\p{M}]+/gu, (word) => {
+  return text.replace(SPELL_WORDS, (word) => {
     return corrections[word.toLowerCase()] ?? word;
   });
+}
+
+export type ChangedWord = [position: number, word: string];
+
+export function withChangedWords(
+  text: string,
+  changes: readonly ChangedWord[],
+): string {
+  const words = new Map(changes);
+  let position = 0;
+  return text.replace(SPELL_WORDS, (word) => words.get(position++) ?? word);
+}
+
+/** Undefined when single words cannot turn `text` into `corrected`. */
+export function changedWords(
+  text: string,
+  corrected: string,
+): ChangedWord[] | undefined {
+  const before = text.match(SPELL_WORDS) ?? [];
+  const changes = (corrected.match(SPELL_WORDS) ?? []).flatMap(
+    (word, i): ChangedWord[] => (word === before[i] ? [] : [[i, word]]),
+  );
+  return withChangedWords(text, changes) === corrected ? changes : undefined;
 }

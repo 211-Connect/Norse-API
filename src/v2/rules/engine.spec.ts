@@ -6,8 +6,8 @@ import { BAND_BASE } from './importance';
 import { needText } from './need-text';
 import { isTier1, isTier2, NX, tier1Of } from './sune';
 import { req, sig } from '../../common/testing/v2-rules-helpers';
-import { Decision } from './types';
-import { asksNeeds, isBroadenId } from './questions';
+import { Decision, Question } from './types';
+import { asksNeeds } from './questions';
 
 const golden: {
   rows: {
@@ -25,8 +25,8 @@ const mk = (
   uncertainty = 0.5,
 ) => ({
   id,
-  kind: 'start' as const,
-  about: null,
+  kind: id.split(':')[0] as Question['kind'],
+  about: id.split(':')[1] ?? null,
   type:
     parameter === 'needs'
       ? ('find_need' as const)
@@ -466,7 +466,7 @@ describe('golden fixture', () => {
       for (let i = 0; i < 1000; i++) expect(JSON.stringify(run(r))).toBe(first);
       const d = run(r);
       for (const q of d.candidates.filter(
-        (c) => asksNeeds(c) && !isBroadenId(c.id),
+        (c) => asksNeeds(c) && c.kind !== 'broaden',
       )) {
         for (const o of q.options) {
           expect(d.boost_needs).not.toContain(o.value);
@@ -484,7 +484,7 @@ describe('golden fixture', () => {
   it('food bank -> no needs candidate', () => {
     const d = run(row('food bank'));
     expect(
-      d.candidates.filter((c) => asksNeeds(c) && !isBroadenId(c.id)),
+      d.candidates.filter((c) => asksNeeds(c) && c.kind !== 'broaden'),
     ).toEqual([]);
     expect(d.needs.find((n) => n.code === 'N-FOD-01').state).toBe('use');
   });
