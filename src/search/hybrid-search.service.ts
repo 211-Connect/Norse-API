@@ -2584,16 +2584,15 @@ export class HybridSearchService {
     const listFilters = list ? cutFilters : baseFilters;
     const { query: q } = options;
     const { page, limit, coords, distance } = q;
-    const sort =
-      v2 && !queryStr.trim()
-        ? noTextOrder({
-            sort: q.sort,
-            picks: options.selectedNeeds,
-            taxonomy: q.taxonomy,
-            coords,
-            regionIds: options.area?.regionIds,
-          })
-        : q.sort;
+    const noTextSort = (picked: SearchResourcesQueryDto['sort']) =>
+      noTextOrder({
+        sort: picked,
+        picks: options.selectedNeeds,
+        taxonomy: q.taxonomy,
+        coords,
+        regionIds: options.area?.regionIds,
+      });
+    const sort = v2 && !queryStr.trim() ? noTextSort(q.sort) : q.sort;
 
     // Stage 2: everything below depends on needScores, the cutoff probe or the
     // selected needs.
@@ -2774,6 +2773,7 @@ export class HybridSearchService {
       : (
           filters: QueryDslQueryContainer[],
           order: SearchResourcesQueryDto['sort'],
+          orderPinnedMode: PinnedResourcesMode,
         ): BrowseOrder => ({
           query: this.buildHybridScoredQuery({
             queryStr,
@@ -2782,13 +2782,21 @@ export class HybridSearchService {
             filters,
             coords,
             distance: distance ?? 0,
-            pinnedMode: rankingPinnedMode,
+            pinnedMode: orderPinnedMode,
             wordRarity,
             keyword,
             v2,
           }),
-          sort: this.buildHybridSort(order, coords, rankingPinnedMode),
+          sort: this.buildHybridSort(order, coords, orderPinnedMode),
         });
+    const unsortedBrowseOrder =
+      browseOrder &&
+      ((filters: QueryDslQueryContainer[]) =>
+        browseOrder(
+          filters,
+          noTextSort(undefined),
+          v2RankingPinnedMode({ mode: pinnedMode, queryStr, sort: undefined }),
+        ));
 
     const crisisPins = options.crisisPins;
     const crisisLineCount = (crisisPins?.count ?? 0) + (crisisPins?.more ?? 0);
@@ -2816,8 +2824,7 @@ export class HybridSearchService {
         gate: crisisGateActive,
         coords,
         pool: crisisPins!.pool,
-        browseOrder:
-          browseOrder && ((filters) => browseOrder(filters, 'relevance')),
+        browseOrder: unsortedBrowseOrder,
         dedupe: crisisDedupe,
         keysOut: crisisKeys,
         count: crisisLineCount * CRISIS_CANDIDATE_FACTOR,
@@ -2933,7 +2940,9 @@ export class HybridSearchService {
               ? [...baseFilters, ...strong]
               : undefined;
           },
-          ...(browseOrder && { browse: browseOrder(listFilters, sort) }),
+          ...(browseOrder && {
+            browse: browseOrder(listFilters, sort, rankingPinnedMode),
+          }),
         }),
       );
       options.batch?.batch.copies.skip(options.batch.party);
