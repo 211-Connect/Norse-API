@@ -10,6 +10,7 @@ import {
   SERVICE_KEY_SOURCE,
   publicGroupKey,
 } from './internal/ranking/service-dedupe';
+import { RankTrace } from './internal/ranking/rank-trace';
 import * as degradedScope from 'src/common/degraded/degraded-scope';
 import { TenantConfigService } from '../cms-config/tenant-config.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -1532,6 +1533,84 @@ describe('HybridSearchService - service dedupe (service fold)', () => {
       const withPins = await run({ coords: COORDS }, { withPins: true });
       expect(ids(withPins)).toEqual(ids(plain));
       expect(withPins.search.hits.total).toEqual(plain.search.hits.total);
+    });
+  });
+
+  describe('rank trace', () => {
+    const traced = async (extra: Record<string, unknown> = {}, query = {}) => {
+      const rankTrace = new RankTrace();
+      const response = await run(query, { ...extra, rankTrace });
+      return {
+        response,
+        lists: rankTrace.lists(),
+        hits: leaders(response).map((h: any) => rankTrace.hit(h._id)),
+      };
+    };
+    const sumOf = (hit: any) =>
+      Object.values(hit.lists as Record<string, { points: number }>).reduce(
+        (sum, part) => sum + part.points,
+        0,
+      );
+
+    it.each([['service'], [undefined]])(
+      'gives the parts of each result, which add up to the order (group %s)',
+      async (groupBy) => {
+        const plain = await run({}, { groupBy });
+        const { response, lists, hits } = await traced({ groupBy });
+
+        expect(ids(response)).toEqual(ids(plain));
+        expect(lists.map((l) => [l.name, l.state])).toEqual([
+          ['keyword', 'ok'],
+          ['vector', 'ok'],
+          ['taxonomy', 'ok'],
+        ]);
+        for (const hit of hits as any[]) {
+          expect(hit.placed_by).toBe('points');
+          expect(sumOf(hit)).toBeCloseTo(hit.points, 10);
+        }
+        const points = (hits as any[]).map((h) => h.points);
+        expect(points).toEqual([...points].sort((a, b) => b - a));
+        expect((hits as any[])[0].lists.keyword).toMatchObject({
+          rank: 1,
+          weight: 1,
+          item_weight: 1,
+        });
+      },
+    );
+
+    it('names the distance rule and its numbers near a location', async () => {
+      const { hits } = await traced({}, { coords: COORDS });
+
+      for (const hit of hits as any[]) {
+        expect(hit.placed_by).toBe('distance');
+        const { relevance, loss, score, miles } = hit.distance;
+        expect(score).toBeCloseTo(relevance - loss, 10);
+        expect(miles).toBeGreaterThan(0);
+      }
+    });
+
+    it('says that a list failed and gives it no points', async () => {
+      jest.spyOn(service, 'embedQuery').mockResolvedValue(undefined as any);
+      const { lists, hits } = await traced();
+
+      expect(lists).toContainEqual({ name: 'vector', state: 'failed' });
+      expect((hits as any[])[0].lists.vector).toBeUndefined();
+    });
+
+    it('names the sort that replaces the points', async () => {
+      const { hits } = await traced({}, { coords: COORDS, sort: 'distance' });
+
+      for (const hit of hits as any[]) expect(hit.placed_by).toBe('sort');
+    });
+
+    it('names the pin that set a place', async () => {
+      crisis = ['solo'];
+      const { response, hits } = await traced({
+        crisisPins: { count: 1, pool: CRISIS_POOL },
+      });
+
+      expect(ids(response)[0]).toBe('solo');
+      expect((hits as any[])[0].placed_by).toBe('crisis_pin');
     });
   });
 });

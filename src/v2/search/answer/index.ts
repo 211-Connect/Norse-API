@@ -5,6 +5,7 @@ import {
 import { V2SearchResponseDto } from '../dto/v2-search-response.dto';
 import { V2SearchAnswerDto } from './answer.dto';
 import { toDebug } from './debug';
+import type { RankTrace } from '../../../search/internal/ranking/rank-trace';
 import { PlaceRequest, toLocation } from './location';
 import { OldRequestName } from '../old-request-names';
 import { needNamesOf } from './need-names';
@@ -66,6 +67,7 @@ export function toSwitchDayAnswer(
   answer: InternalAnswer,
   options: {
     debug: boolean;
+    rankTrace?: RankTrace;
     place?: PlaceRequest;
     locale?: string;
     oldNames?: OldRequestName[];
@@ -91,7 +93,9 @@ export function toSwitchDayAnswer(
   const out: V2SearchAnswerDto = {
     ...body,
     ...(Object.keys(need_names).length > 0 && { need_names }),
-    ...(options.debug && { debug: toDebug(answer, relevance_cutoff) }),
+    ...(options.debug && {
+      debug: toDebug(answer, relevance_cutoff, options.rankTrace),
+    }),
   };
   return isMarkedNotStorable(answer) || options.place?.lookupFailed
     ? markNotStorable(out)

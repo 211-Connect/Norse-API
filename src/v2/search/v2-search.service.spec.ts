@@ -27,6 +27,7 @@ import { V2AnswerCache } from './v2-answer-cache';
 import { modelText } from './model-text';
 import { TypedTownService } from './typed-town/typed-town.service';
 import { answerCacheKey } from './answer-cache-key';
+import { RankTrace } from '../../search/internal/ranking/rank-trace';
 import { noteDegraded } from 'src/common/degraded/degraded-scope';
 import { MetricsService } from 'src/metrics/metrics.service';
 import { RequestCacheService } from 'src/common/services/cache/request-cache.service';
@@ -4227,6 +4228,25 @@ describe('V2SearchService finished-answer cache', () => {
       ['v2-list-order', 'miss'],
       ['v2-answer', 'hit'],
     ]);
+  });
+
+  it('neither reads nor stores an answer for a ranking trace', async () => {
+    const memory = memoryCache();
+    const { service, searchHybrid } = cacheable({
+      answerCache: memory.answerCache,
+    });
+    await service.search({ headers, query: food() });
+    const stored = memory.store.size;
+    const traced = await service.search({
+      headers,
+      query: food(),
+      rankTrace: new RankTrace(),
+    });
+
+    expect(searchHybrid).toHaveBeenCalledTimes(2);
+    expect(searchHybrid.mock.calls[1][0].rankTrace).toBeInstanceOf(RankTrace);
+    expect(memory.store.size).toBe(stored);
+    expect(isMarkedNotStorable(traced)).toBe(true);
   });
 
   it('does not share an answer between two requests that differ', async () => {

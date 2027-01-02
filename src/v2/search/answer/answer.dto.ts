@@ -12,6 +12,13 @@ import {
   QuestionLevel,
 } from './questions';
 
+import {
+  PLACE_RULES,
+  type PlaceRule,
+  type RankDistance,
+  type RankHit,
+  type RankListState,
+} from '../../../search/internal/ranking/rank-trace';
 export class V2ResultAddressDto {
   @ApiProperty({ description: 'Empty string when unknown.' })
   address_1: string;
@@ -211,6 +218,37 @@ export class V2DebugHitDto {
     items: { oneOf: [{ type: 'number' }, { type: 'string' }] },
   })
   sort: (number | string)[] | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Dev deployment only. Points of the service over all ranked lists.',
+  })
+  points?: number;
+
+  @ApiPropertyOptional({ description: 'Dev only. Place by points alone.' })
+  points_place?: number;
+
+  @ApiPropertyOptional({
+    enum: PLACE_RULES,
+    description: 'Dev only. The rule that set the place of the result.',
+  })
+  placed_by?: PlaceRule;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+    description:
+      'Dev only. Miles, and on a distance rule the relevance, loss and score.',
+  })
+  distance?: RankDistance;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+    description:
+      'Dev only. Per ranked list: rank, of, weight, item_weight, points.',
+  })
+  lists?: RankHit['lists'];
 }
 
 export class V2DebugDto {
@@ -221,6 +259,13 @@ export class V2DebugDto {
   @ApiProperty({ type: Number, nullable: true }) max_score: number | null;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   relevance_cutoff?: unknown;
+  @ApiPropertyOptional({
+    type: 'array',
+    items: { type: 'object', additionalProperties: true },
+    description:
+      'Dev only. The ranked lists that ran. A failed list gives no points.',
+  })
+  lists?: RankListState[];
   @ApiProperty({ type: [V2DebugHitDto] }) hits: V2DebugHitDto[];
   @ApiPropertyOptional({
     description:

@@ -48,8 +48,17 @@ export function orderByDistanceScore(input: {
   kindMiles?: readonly number[];
   cutShare?: number;
   needKeys?: ReadonlySet<string>;
+  explain?: (
+    key: string,
+    distance: {
+      miles?: number;
+      relevance: number;
+      loss: number;
+      score: number;
+    },
+  ) => void;
 }): string[] {
-  const { order, relevance, miles, cutShare = 0, needKeys } = input;
+  const { order, relevance, miles, cutShare = 0, needKeys, explain } = input;
   const listMiles = order.flatMap((key) => miles.get(key) ?? []);
   const turn = turnMiles(input.kindMiles ?? listMiles);
   const top = Math.max(0, ...order.map((key) => relevance.get(key) ?? 0)) || 1;
@@ -59,11 +68,16 @@ export function orderByDistanceScore(input: {
       cutShare,
     );
     const doubt = needKeys?.has(key) ? 0 : DOUBT_TURNS * (1 - stretched);
-    return {
-      key,
+    const away = miles.get(key);
+    const loss = distanceLoss(away ?? turn, turn, doubt);
+    const score = stretched - loss;
+    explain?.(key, {
+      ...(away !== undefined && { miles: away }),
       relevance: stretched,
-      score: stretched - distanceLoss(miles.get(key) ?? turn, turn, doubt),
-    };
+      loss,
+      score,
+    });
+    return { key, relevance: stretched, score };
   });
   return bestFirstAfterClearlyMoreRelevant(rows);
 }

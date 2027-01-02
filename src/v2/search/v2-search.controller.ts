@@ -85,6 +85,10 @@ const NOT_FOUND =
  * `@ApiExcludeController()` when the v2 ADR (ISS-2493) is accepted.
  */
 /** ADR 0039 Question 11 (Lucas, 2026-11-18): a calm answer is cached 30 minutes, because the index and pins change fast. */
+import {
+  rankTraceFor,
+  type RankTrace,
+} from '../../search/internal/ranking/rank-trace';
 export const V2_SEARCH_CDN_TTL = THIRTY_MINUTES;
 
 const splitAnswerOptions = ({ debug, ...query }: V2SearchQueryDto) => {
@@ -160,8 +164,9 @@ export class V2SearchController {
     setSearchIdHeader(req);
     const startedAt = Date.now();
     const { debug, step, search } = splitAnswerOptions(query);
+    const rankTrace = rankTraceFor(debug);
     const full = await this.trackSearch(req, () =>
-      this.v2SearchService.search({ headers, query: search }),
+      this.v2SearchService.search({ headers, query: search, rankTrace }),
     );
     const response = step
       ? withOnlyNextQuestion(full, search, headers['accept-language'])
@@ -172,7 +177,7 @@ export class V2SearchController {
       response,
       startedAt,
     });
-    return this.answerFor(response, search, debug, headers, req);
+    return this.answerFor(response, search, debug, headers, req, rankTrace);
   }
 
   @Get('pins')
@@ -284,13 +289,14 @@ export class V2SearchController {
     }
     setSearchIdHeader(req);
     const { debug, step, search } = splitAnswerOptions(query);
+    const rankTrace = rankTraceFor(debug);
     const full = await this.trackSearch(req, () =>
-      this.v2SearchService.search({ headers, query: search, body }),
+      this.v2SearchService.search({ headers, query: search, body, rankTrace }),
     );
     const response = step
       ? withOnlyNextQuestion(full, search, headers['accept-language'])
       : full;
-    return this.answerFor(response, search, debug, headers, req);
+    return this.answerFor(response, search, debug, headers, req, rankTrace);
   }
 
   private async answerFor(
@@ -299,10 +305,12 @@ export class V2SearchController {
     debug: V2SearchQueryDto['debug'],
     headers: HeadersDto,
     req: Request,
+    rankTrace: RankTrace | undefined,
   ): Promise<V2SearchAnswerDto> {
     const lookup = await this.v2SearchService.selectedRegions(response, region);
     return toSwitchDayAnswer(response, {
       debug: debug === 'true',
+      rankTrace,
       place: { region, coords, ...lookup },
       locale: headers['accept-language'],
       oldNames: oldNamesSent(req.query),

@@ -69,6 +69,7 @@ import type {
 import { TenantConfigService } from 'src/cms-config/tenant-config.service';
 import { SearchConfigCache } from 'src/cms-config/types/search-config-cache';
 import { SearchClassificationClient } from './search-classification.client';
+import type { RankTrace } from '../../search/internal/ranking/rank-trace';
 import { contentWords } from 'src/search/internal/text-matching/word-rarity';
 import { functionWordsFor } from 'src/search/internal/text-matching/function-words';
 import { wordsOfEveryLanguage } from 'src/search/internal/text-matching/words';
@@ -1612,6 +1613,7 @@ export class V2SearchService {
     headers: HeadersDto;
     query: V2SearchQueryDto;
     body?: SearchResourcesBodyDto;
+    rankTrace?: RankTrace;
   }): Promise<V2SearchResponseDto> {
     return withSpan('v2.search', async (span) => {
       const searchConfig = await this.tenantConfig.getSearchConfig(
@@ -1650,10 +1652,16 @@ export class V2SearchService {
   ): Promise<V2SearchResponseDto> {
     const request = cacheRequestOf(args, cutoffWindow);
     const key = answerCacheKey(request);
-    const stored = await this.answerCache.read(key, args.query.query);
+    const stored = args.rankTrace
+      ? undefined
+      : await this.answerCache.read(key, args.query.query);
     span.setAttribute('v2.answer_cache_hit', stored !== undefined);
     if (stored) return stored;
-    const lists = new RequestLists(this.answerCache, request);
+    const lists = new RequestLists(
+      this.answerCache,
+      request,
+      args.rankTrace !== undefined,
+    );
     const show = (from: RequestLists) =>
       this.runOnLists(args, span, from, { key, configFailed });
     return show(lists).catch((error: unknown) => {
@@ -1682,11 +1690,15 @@ export class V2SearchService {
     const asksEmergency = result.clarification.questions.some(
       (q) => q.type === 'emergency',
     );
-    void lists.save({ complete: listComplete, asksEmergency });
+    if (!args.rankTrace) {
+      void lists.save({ complete: listComplete, asksEmergency });
+    }
     if (!listComplete) {
       return markNotStorable(incompleteAnswer(result, page, asksEmergency));
     }
-    if (degraded || asksEmergency) return markNotStorable(result);
+    if (degraded || asksEmergency || args.rankTrace) {
+      return markNotStorable(result);
+    }
     if (!lists.usedSavedList() && !isMarkedNotStorable(result)) {
       void this.answerCache.write(key, result);
     }
@@ -1698,10 +1710,12 @@ export class V2SearchService {
       headers,
       query: dto,
       body,
+      rankTrace,
     }: {
       headers: HeadersDto;
       query: V2SearchQueryDto;
       body?: SearchResourcesBodyDto;
+      rankTrace?: RankTrace;
     },
     span: Span,
     lists: RequestLists,
@@ -1941,6 +1955,8 @@ export class V2SearchService {
           (def) => dto.need_tab === undefined || def.key === dto.need_tab,
         )
       : [];
+    const shownTab =
+      dto.need_tab !== undefined && dto.need_tab !== ALL_RESULTS_TAB;
     const savedMain = crisisPins ? undefined : savedList;
     const savedTabs = await savedTabsOf(lists, crisisPins ? [] : tabDefs);
     const newTabs = newTabsOf(tabDefs, savedTabs);
@@ -1955,12 +1971,18 @@ export class V2SearchService {
           ...hybridCall,
           ...(batch && { batch: { batch, party: MAIN_PARTY } }),
           ...(savedMain && { decided: savedMain.list }),
+          ...(!shownTab && { rankTrace }),
         },
         headers,
       ),
     );
     const readTabs = async () => {
-      const call = { hybridCall, headers, defs: tabDefs, saved: savedTabs };
+      const call = {
+        hybridCall: { ...hybridCall, ...(shownTab && { rankTrace }) },
+        headers,
+        defs: tabDefs,
+        saved: savedTabs,
+      };
       const { result, listComplete } = await runReportingLoss(() =>
         savedMain && newTabs.length > 0
           ? this.runTabsOfSavedMain(call)

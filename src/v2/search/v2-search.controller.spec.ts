@@ -9,6 +9,7 @@ import { V2SearchService } from './v2-search.service';
 import { UsageMetricsService } from 'src/metrics/usage-metrics.service';
 import { CDN_CACHE_TTL_KEY } from 'src/common/interceptors/cdn-cache-control.interceptor';
 import { SearchEventService } from 'src/analytics/v2/events/search-event.service';
+import type { RankTrace } from '../../search/internal/ranking/rank-trace';
 
 const headers = { 'x-tenant-id': 't', 'accept-language': 'en' } as HeadersDto;
 const req = {
@@ -174,6 +175,71 @@ describe('V2SearchController', () => {
         );
       expect('debug' in (await call())).toBe(false);
       expect('debug' in (await call('true'))).toBe(true);
+    });
+
+    describe('ranking trace', () => {
+      const deployment = process.env.DEPLOYMENT_ENVIRONMENT;
+      afterEach(() => {
+        process.env.DEPLOYMENT_ENVIRONMENT = deployment;
+      });
+      const hit = { _id: 'd1', _index: 'i', _source: { id: 'd1' } };
+      const oneHit = () => {
+        const full = answer(1);
+        return {
+          ...full,
+          search: { ...full.search, hits: { total: 1, hits: [hit] } },
+        };
+      };
+      const ask = async (environment: string, value?: 'true') => {
+        process.env.DEPLOYMENT_ENVIRONMENT = environment;
+        const search = jest.fn(
+          async ({ rankTrace }: { rankTrace?: RankTrace }) => {
+            rankTrace?.fusion(['keyword'])([['d1']], 60, [1]);
+            return oneHit();
+          },
+        );
+        const { controller } = build(search);
+        const out = await controller.getResources(
+          headers,
+          withDebug(value),
+          req,
+        );
+        return { out, search };
+      };
+
+      it('gives the parts of each result on the dev deployment', async () => {
+        const { out } = await ask('dev', 'true');
+
+        expect(out.debug?.lists).toEqual([
+          { name: 'keyword', state: 'ok', weight: 1 },
+        ]);
+        expect(out.debug?.hits[0]).toMatchObject({
+          id: 'd1',
+          points: 1 / 61,
+          points_place: 1,
+          placed_by: 'points',
+          lists: { keyword: { rank: 1, of: 1, points: 1 / 61 } },
+        });
+      });
+
+      it('asks for no trace without debug=true', async () => {
+        const { search } = await ask('dev');
+
+        expect(search.mock.calls[0][0].rankTrace).toBeUndefined();
+      });
+
+      it('leaves the debug answer as before outside dev', async () => {
+        const { out, search } = await ask('production', 'true');
+
+        expect(search.mock.calls[0][0].rankTrace).toBeUndefined();
+        expect(out.debug).not.toHaveProperty('lists');
+        expect(Object.keys(out.debug!.hits[0])).toEqual([
+          'id',
+          'index',
+          'score',
+          'sort',
+        ]);
+      });
     });
 
     it('keeps debug out of the query the service and the cache key see', async () => {
